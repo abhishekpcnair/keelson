@@ -1,0 +1,26 @@
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.claimMapping.email: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.insecureEnableGroups: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+todo: connector oidc-client: dex-oidc-client is upstream's own Secret, so the Secret is named dex-connector-oidc-client
+todo: kubectl -n auth create secret generic dex-connector-oidc-client --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[1].config.emailToLowercase: not true or false
+todo: kubectl -n auth create secret generic dex-entra --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.groups: Keelson sends groups to Dex only as an allow list (useGroupsAsWhitelist: true)
+todo: connector passwords: dex-passwords is upstream's own Secret, so the Secret is named dex-connector-passwords
+todo: kubectl -n auth create secret generic dex-connector-passwords --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.tenant: Keelson rejects multi-tenant values (any account could log in); the connector is not converted
+todo: connector ghe: make a Secret in namespace auth with the CA certificate (key ca.crt) and set its name in enterprise.rootCASecretRef.name
+not converted: deploykf_core.deploykf_auth.dex.connectors[4].config.loadAllGroups: Keelson does not support it: groups come from orgs
+todo: kubectl -n auth create secret generic dex-ghe --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[5].config.orgs: missing or empty. Keelson requires orgs, so that any GitHub user can't log in; the connector is not converted
+not converted: deploykf_core.deploykf_auth.dex.connectors[6].id: entra is already used by another connector
+not converted: deploykf_core.deploykf_auth.dex.connectors[7].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+not converted: deploykf_core.deploykf_auth.dex.connectors[8].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+not converted: deploykf_core.deploykf_auth.dex.connectors[9].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+not converted: deploykf_core.deploykf_auth.dex.connectors[10].configExistingSecret: the config is in a Secret the converter can't read; write the connector by hand
+not converted: deploykf_core.deploykf_auth.dex.connectors[11].id: not a valid Keelson id (lowercase letters, digits and -, at most 63); it is not renamed
+not read: deploykf_core.deploykf_auth.dex.connectors[12].extra
+not converted: deploykf_core.deploykf_auth.dex.connectors[12].config.issuer: missing or not an http(s) URL; the connector is not converted
+todo: set domain: the output does not render until it is set, because connectors need it
+todo: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef (docs/configuration/authentication.md)
+todo: if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: Pipelines runs and experiments are not moved
+todo: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved

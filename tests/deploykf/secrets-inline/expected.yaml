@@ -1,6 +1,25 @@
 # Keelson values converted by hack/deploykf-convert from: input.yaml
 # Review before use. Each TODO is a report item: something to do by hand or not converted.
-# TODO: not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors
+# TODO: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer (docs/configuration/domain-and-tls.md)
+# TODO: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.clientID: inline credentials are never copied
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.clientSecret: inline credentials are never copied
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.redirectURI: Keelson sets it from domain
+# TODO: kubectl -n auth create secret generic dex-idp --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[1].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.groups: Keelson sends groups to Dex only as an allow list (useGroupsAsWhitelist: true)
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.clientID: inline credentials are never copied
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.clientSecret: inline credentials are never copied
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.someExtraKey: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+# TODO: kubectl -n auth create secret generic dex-entra --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not read: deploykf_core.deploykf_auth.dex.connectors[3].config.orgs[0].someTeamKey
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.hostName: not a lowercase host name without scheme or path
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.rootCA: used only with a converted hostName
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.clientID: inline credentials are never copied
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.clientSecret: inline credentials are never copied
+# TODO: kubectl -n auth create secret generic dex-github --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[4].configExistingSecret: the config is in a Secret the converter can't read; write the connector by hand
+# TODO: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef (docs/configuration/authentication.md)
 # TODO: not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user plain@example.com: Keelson has only upstream's user@example.com (Kind and dev)
 # TODO: not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user hash@example.com: Keelson has only upstream's user@example.com (Kind and dev)
 # TODO: not converted: kubeflow_tools.pipelines.mysql.auth.username: inline credentials are never copied
@@ -15,6 +34,27 @@
 # TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.accessKey: inline credentials are never copied
 # TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.secretKey: inline credentials are never copied
 # TODO: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+    - type: oidc
+      id: idp
+      name: IdP
+      issuer: https://idp.example.com
+      secretRef:
+        name: dex-idp
+    - type: microsoft
+      id: entra
+      tenant: corp.example
+      secretRef:
+        name: dex-entra
+    - type: github
+      id: github
+      orgs:
+      - name: example-org
+      secretRef:
+        name: dex-github
 database:
   mode: external
   external:

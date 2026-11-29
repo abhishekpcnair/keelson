@@ -18,6 +18,7 @@ ROOT = HERE.parent
 SCRIPT = HERE / "deploykf-convert"
 CASES = ROOT / "tests" / "deploykf"
 CHART = ROOT / "charts" / "keelson"
+OWNER = "user@example.com"  # every fixture runs with --owner OWNER
 
 _loader = importlib.machinery.SourceFileLoader("deploykf_convert", str(SCRIPT))
 _spec = importlib.util.spec_from_loader("deploykf_convert", _loader)
@@ -27,6 +28,8 @@ _loader.exec_module(dc)
 
 def run(args, validator=None):
     """Run main() in process. Return (exit code, stdout, report lines)."""
+    if any(a.startswith(str(CASES)) for a in args):
+        args = args + ["--owner", OWNER]
     err, out = io.StringIO(), io.StringIO()
     with mock.patch.object(sys, "stdout", out):
         code = dc.main(args, validator=validator, stderr=err)
@@ -44,7 +47,7 @@ def report_items(lines):
 class Fixtures(unittest.TestCase):
     def test_cases(self):
         cases = sorted(d for d in CASES.iterdir() if d.is_dir())
-        self.assertGreaterEqual(len(cases), 4)
+        self.assertGreaterEqual(len(cases), 7)
         for d in cases:
             with self.subTest(case=d.name):
                 code, out, rep = run(["-f", str(d / "input.yaml")], validator=ok)
@@ -62,11 +65,22 @@ class Fixtures(unittest.TestCase):
         want = yaml.safe_load((ROOT / "tests" / "golden" / "pipelines-external-mysql" / "values.yaml").read_text())
         self.assertEqual(yaml.safe_load(out)["database"], want["database"])
 
-    def test_connectors_and_profiles_are_not_yet(self):
+    def test_profiles_block_matches_e2e_scenario(self):
+        _, out, _ = run(["-f", str(CASES / "kind-profiles" / "input.yaml")], validator=ok)
+        want = yaml.safe_load((ROOT / "tests" / "golden" / "profiles" / "values.yaml").read_text())
+        self.assertEqual(yaml.safe_load(out)["profiles"], want["profiles"])
+
+    def test_full_reads_every_deploykf_core_key(self):
         _, _, rep = run(["-f", str(CASES / "full" / "input.yaml")], validator=ok)
-        self.assertIn("not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors", rep)
-        self.assertIn("not converted yet (#171): deploykf_core.deploykf_profiles_generator", rep)
-        self.assertFalse([l for l in rep if "not read: deploykf_core" in l])
+        self.assertFalse([l for l in rep if "not read: deploykf_core" in l or "yet (#171)" in l])
+
+    def test_upstream_secret_names_get_dex_connector_prefix(self):
+        _, out, rep = run(["-f", str(CASES / "connectors" / "input.yaml")], validator=ok)
+        refs = {c["id"]: c["secretRef"]["name"] for c in yaml.safe_load(out)["auth"]["dex"]["connectors"]}
+        self.assertEqual(refs["oidc-client"], "dex-connector-oidc-client")
+        self.assertEqual(refs["passwords"], "dex-connector-passwords")
+        self.assertEqual(refs["entra"], "dex-entra")
+        self.assertTrue(any("dex-oidc-client is upstream's own Secret" in l for l in rep))
 
 
 def leaves(node):
@@ -80,23 +94,40 @@ def leaves(node):
         yield str(node)
 
 
+# Connector config keys whose values the converter may write, per type. Each value is checked
+# against the output; every other value under config must reach neither output nor report.
+WRITTEN = {"oidc": ("issuer", "scopes", "claimMapping"), "github": ("orgs",), "microsoft": ("tenant",)}
+
+
 class NoLeak(unittest.TestCase):
     def test_no_secret_reaches_output_or_report(self):
         data = yaml.safe_load((CASES / "secrets-inline" / "input.yaml").read_text())
         dex = data["deploykf_core"]["deploykf_auth"]["dex"]
-        secrets = []
+        _, out, rep = run(["-f", str(CASES / "secrets-inline" / "input.yaml")], validator=ok)
+        written = yaml.safe_load(out)["auth"]["dex"]["connectors"]
+        secrets, client = [], []
         for c in dex["connectors"]:
-            # Every config value for now. #171 writes allowlisted keys (e.g. the oidc issuer): narrow
-            # this to config keys off the allowlist then, and keep the "leak" check below.
-            secrets += leaves(c["config"])
+            cfg = c.get("config", {})
+            client += [str(cfg[k]) for k in ("clientID", "clientSecret") if k in cfg]
+            secrets += leaves({k: v for k, v in cfg.items() if k not in WRITTEN.get(c["type"], ())})
+            secrets += leaves({k: v for k, v in c.items() if k.startswith("configExisting")})
+            mine = [w for w in written if w["id"] == c["id"]]
+            for k in WRITTEN.get(c["type"], ()):
+                if k in cfg and mine:
+                    for v in leaves(cfg[k]):
+                        if not v.startswith("leak"):
+                            self.assertIn(v, out, f"{c['id']}.{k}")
+                        else:
+                            secrets.append(v)
+        self.assertEqual(len(client), 6)
+        self.assertTrue(set(client) <= set(secrets))
         for u in dex["staticPasswords"]:
             secrets += leaves(u["password"])
         kt = data["kubeflow_tools"]
         secrets += leaves(kt["pipelines"]["mysql"]["auth"])
         secrets += leaves(kt["pipelines"]["objectStore"]["auth"])
         secrets += leaves(kt["katib"]["mysql"]["auth"])
-        self.assertGreaterEqual(len(secrets), 15)
-        _, out, rep = run(["-f", str(CASES / "secrets-inline" / "input.yaml")], validator=ok)
+        self.assertGreaterEqual(len(secrets), 25)
         text = out + "\n".join(rep)
         for s in secrets:
             self.assertNotIn(s, text)
@@ -199,6 +230,25 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(rep[-1].startswith("deploykf-convert: cannot write"))
 
+    def test_owner_required_only_when_a_profile_converts(self):
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_profiles_generator:\n    profiles:\n      - name: team-a\n")
+        code, out, rep = run(["-f", p], validator=ok)
+        self.assertEqual((code, out), (1, ""))
+        self.assertTrue(rep[-1].startswith("deploykf-convert: --owner is required"))
+        bad = self.write("bad.yaml", "deploykf_core:\n  deploykf_profiles_generator:\n    profiles:\n      - name: Team_A\n")
+        self.assertEqual(run(["-f", bad], validator=ok)[0], 0)
+        self.assertEqual(run(["-f", p, "--owner", "not-an-email"], validator=ok)[0], 1)
+
+    def test_members_merge_case_insensitive(self):
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_profiles_generator:\n"
+                       "    users: [{id: a, email: A@example.com}, {id: b, email: a@EXAMPLE.com}, {id: o, email: Boss@example.com}]\n"
+                       "    profiles:\n      - name: t\n        members:\n"
+                       "          - {user: a, access: {role: view}}\n          - {user: b, access: {role: edit}}\n"
+                       "          - {user: o, access: {role: edit}}\n")
+        _, out, rep = run(["-f", p, "--owner", "boss@example.com"], validator=ok)
+        self.assertEqual(yaml.safe_load(out)["profiles"], [{"name": "t", "owner": "boss@example.com", "contributors": ["A@example.com"]}])
+        self.assertEqual(len([l for l in rep if "is listed more than once" in l]), 2)
+
     def test_host_missing_keeps_bundled(self):
         p = self.write("in.yaml", "kubeflow_tools:\n  pipelines:\n    mysql: {useExternal: true}\n")
         _, out, rep = run(["-f", p], validator=ok)
@@ -252,9 +302,12 @@ class HelmRender(unittest.TestCase):
         for d in sorted(x for x in CASES.iterdir() if x.is_dir()):
             with self.subTest(case=d.name), tempfile.TemporaryDirectory() as t:
                 o = pathlib.Path(t) / "out.yaml"
-                code, _, _ = run(["-f", str(d / "input.yaml"), "-o", str(o)], validator=ok)
+                code, _, rep = run(["-f", str(d / "input.yaml"), "-o", str(o)], validator=ok)
                 self.assertEqual(code, 0)
-                r = subprocess.run(["helm", "template", "keelson", str(CHART), "-f", str(o)],
+                extra = []
+                if "todo: set domain: the output does not render until it is set, because connectors need it" in rep:
+                    extra = ["--set", "domain=kubeflow.example.com"]  # the connectors case has no hostname
+                r = subprocess.run(["helm", "template", "keelson", str(CHART), "-f", str(o)] + extra,
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
 

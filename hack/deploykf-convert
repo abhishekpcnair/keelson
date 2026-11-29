@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Convert deployKF values into Keelson values, and list what can't be converted.
 
-Usage: hack/deploykf-convert -f deploykf-values.yaml [-f more.yaml] [-o keelson-values.yaml]
+Usage: hack/deploykf-convert -f deploykf-values.yaml [-f more.yaml] [--owner EMAIL] [-o keelson-values.yaml]
 See docs/guides/from-deploykf.md. Key names follow deployKF's public docs
 (github.com/deployKF/website at 0c48542); no deployKF code or sample values are used.
 """
@@ -16,7 +16,6 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHART = ROOT / "charts" / "keelson"
 
-LATER = 171  # Dex connectors and profiles
 S3_ISSUE = 38
 KATIB_DB_ISSUE = 167
 
@@ -34,6 +33,19 @@ KEY_RE = re.compile(r"[-._a-zA-Z0-9]+")
 DBNAME_RE = re.compile(r"[A-Za-z0-9_]+")
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+ID_RE = re.compile(r"[a-z0-9-]{1,63}")
+URL_RE = re.compile(r"https?://\S+")
+LABEL_RE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+TENANT_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}|" + DOMAIN_RE.pattern.replace(")*", ")+"))
+GHE_HOST_RE = re.compile(DOMAIN_RE.pattern + r"(:[0-9]{1,5})?")
+
+CONNECTOR_KEYS = ("type", "id", "name", "config", "configExistingSecret", "configExistingSecretKey")
+# Connector ids whose Secret name dex-<id> is upstream's own Secret (the schema rejects it, #148).
+RESERVED_IDS = ("oidc-client", "passwords")
+MULTI_TENANT = ("common", "consumers", "organizations")
+EXTRA = "Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)"
+ROLES = {"owner": 3, "edit": 2, "view": 1}
+is_bool = lambda v: isinstance(v, bool)  # noqa: E731
 
 DEFAULT_SECRET = "kfp-db"
 # deployKF key -> (Keelson key, upstream name at 26.10.0)
@@ -72,10 +84,6 @@ class Report:
     def not_converted(self, path, reason):
         self.explained.add(path)
         self.add(f"not converted: {path}: {reason}")
-
-    def later(self, path, issue):
-        self.explained.add(path)
-        self.add(f"not converted yet (#{issue}): {path}")
 
     def todo(self, text):
         self.add(f"todo: {text}")
@@ -176,9 +184,6 @@ def convert_domain(src, rep, out):
 
 
 def convert_auth(src, rep):
-    connectors = src.get(f"{AUTH}.dex.connectors")
-    if connectors is not None and connectors != []:
-        rep.later(f"{AUTH}.dex.connectors", LATER)
     users = src.get(f"{AUTH}.dex.staticPasswords")
     if users is None or users == []:
         return
@@ -195,10 +200,282 @@ def convert_auth(src, rep):
         rep.add(f"not converted: {path}: Keelson has only upstream's user@example.com (Kind and dev)")
 
 
-def convert_profiles(src, rep):
-    if src.has(PROFILES):
-        src.use(PROFILES)
-        rep.later(PROFILES, LATER)
+def report_extra(rep, path, node, known):
+    """`not read` for each key of a list item that the converter does not know."""
+    for k in node:
+        if k not in known:
+            rep.add(f"not read: {key_path(path, k)}")
+
+
+def str_list(v):
+    return isinstance(v, list) and v != [] and all(isinstance(x, str) and x != "" for x in v)
+
+
+def copy_keys(cfg, p, rep, out, rules):
+    """rules: (key, check, reason[, Keelson key]). Copy a valid value; report an invalid one."""
+    for key, ok, why, *dst in rules:
+        if key in cfg:
+            if ok(cfg[key]):
+                out[dst[0] if dst else key] = cfg[key]
+            else:
+                rep.not_converted(f"{p}.{key}", why)
+
+
+def connector_oidc(cfg, p, rep, out, cid):
+    if not (isinstance(cfg.get("issuer"), str) and URL_RE.fullmatch(cfg["issuer"])):
+        rep.not_converted(f"{p}.issuer", "missing or not an http(s) URL; the connector is not converted")
+        return False
+    out["issuer"] = cfg["issuer"]
+    copy_keys(cfg, p, rep, out, [("scopes", str_list, "not a list of scopes; Keelson uses openid, profile, email, groups")])
+    cm = cfg.get("claimMapping")
+    for k in cm if isinstance(cm, dict) else []:
+        if k == "groups" and isinstance(cm[k], str) and cm[k]:
+            out["groupsClaim"] = cm[k]
+        else:
+            rep.not_converted(key_path(f"{p}.claimMapping", k), EXTRA)
+    if cm is not None and not isinstance(cm, dict):
+        rep.not_converted(f"{p}.claimMapping", "not a map")
+    return {"issuer", "scopes", "claimMapping"}
+
+
+def connector_microsoft(cfg, p, rep, out, cid):
+    tenant = cfg.get("tenant")
+    if isinstance(tenant, str) and tenant.lower() in MULTI_TENANT:
+        rep.not_converted(f"{p}.tenant", "Keelson rejects multi-tenant values (any account could log in); the connector is not converted")
+        return False
+    if not (isinstance(tenant, str) and len(tenant) <= 253 and TENANT_RE.fullmatch(tenant)):
+        rep.not_converted(f"{p}.tenant", "missing or not a tenant ID or lowercase domain; the connector is not converted")
+        return False
+    out["tenant"] = tenant
+    if "groups" in cfg and not is_true(cfg.get("useGroupsAsWhitelist")):
+        rep.not_converted(f"{p}.groups", "Keelson sends groups to Dex only as an allow list (useGroupsAsWhitelist: true)")
+    elif "groups" in cfg:
+        copy_keys(cfg, p, rep, out, [("groups", str_list, "not a list of group names", "allowedGroups")])
+    copy_keys(cfg, p, rep, out, [
+        ("onlySecurityGroups", is_bool, "not true or false"),
+        ("groupNameFormat", lambda v: v in ("name", "id"), "not name or id"),
+        ("emailToLowercase", is_bool, "not true or false"),
+    ])
+    return {"tenant", "groups", "useGroupsAsWhitelist", "onlySecurityGroups", "groupNameFormat", "emailToLowercase"}
+
+
+def connector_github(cfg, p, rep, out, cid):
+    orgs = []
+    for j, o in enumerate(cfg.get("orgs") if isinstance(cfg.get("orgs"), list) else []):
+        if not (isinstance(o, dict) and isinstance(o.get("name"), str) and o["name"]):
+            rep.not_converted(f"{p}.orgs[{j}]", "an entry without a name")
+            continue
+        report_extra(rep, f"{p}.orgs[{j}]", o, ("name", "teams"))
+        org = {"name": o["name"]}
+        copy_keys(o, f"{p}.orgs[{j}]", rep, org, [("teams", str_list, "not a list of team names; the org has no team limit")])
+        orgs.append(org)
+    if not orgs:
+        rep.not_converted(f"{p}.orgs", "missing or empty. Keelson requires orgs, so that any GitHub user can't log in; "
+                          "the connector is not converted")
+        return False
+    out["orgs"] = orgs
+    copy_keys(cfg, p, rep, out, [
+        ("teamNameField", lambda v: v in ("name", "slug", "both"), "not name, slug or both"),
+        ("useLoginAsID", is_bool, "not true or false"),
+    ])
+    ent = {}
+    copy_keys(cfg, p, rep, ent, [("hostName", lambda v: isinstance(v, str) and len(v) <= 259 and GHE_HOST_RE.fullmatch(v),
+                                  "not a lowercase host name without scheme or path")])
+    if ent:
+        out["enterprise"] = ent
+    if "rootCA" in cfg and ent:
+        rep.todo(f"connector {cid}: make a Secret in namespace auth with the CA certificate (key ca.crt) "
+                 "and set its name in enterprise.rootCASecretRef.name")
+    elif "rootCA" in cfg:
+        rep.not_converted(f"{p}.rootCA", "used only with a converted hostName")
+    if "loadAllGroups" in cfg:
+        rep.not_converted(f"{p}.loadAllGroups", "Keelson does not support it: groups come from orgs")
+    return {"orgs", "teamNameField", "useLoginAsID", "hostName", "rootCA", "loadAllGroups"}
+
+
+TYPE_CONVERTERS = {"oidc": connector_oidc, "microsoft": connector_microsoft, "github": connector_github}
+DROPPED = {"clientID": "inline credentials are never copied", "clientSecret": "inline credentials are never copied",
+           "redirectURI": "Keelson sets it from domain"}
+
+
+def convert_connector(c, p, rep):
+    """One deployKF connector -> one Keelson connector, or None. Copies allowlisted keys only."""
+    if not isinstance(c, dict):
+        rep.not_converted(p, "not a map")
+        return None
+    report_extra(rep, p, c, CONNECTOR_KEYS)
+    ctype, cid, cfg = c.get("type"), c.get("id"), c.get("config")
+    if ctype not in TYPE_CONVERTERS:
+        rep.not_converted(f"{p}.type", "Keelson has oidc, microsoft and github connectors only; write this one by hand")
+        return None
+    if not (isinstance(cid, str) and ID_RE.fullmatch(cid)):
+        rep.not_converted(f"{p}.id", "not a valid Keelson id (lowercase letters, digits and -, at most 63); it is not renamed")
+        return None
+    if c.get("configExistingSecret") is not None:
+        rep.not_converted(f"{p}.configExistingSecret", "the config is in a Secret the converter can't read; write the connector by hand")
+        return None
+    if not isinstance(cfg, dict):
+        rep.not_converted(f"{p}.config", "missing or not a map")
+        return None
+    conv = {"type": ctype, "id": cid}
+    copy_keys(c, p, rep, conv, [("name", lambda v: isinstance(v, str) and v.strip() != "" and v.isprintable(),
+                                 "not a one-line text; the login button shows the id")])
+    cp = f"{p}.config"
+    known = TYPE_CONVERTERS[ctype](cfg, cp, rep, conv, cid)
+    for k in cfg:
+        if k in DROPPED:
+            rep.not_converted(f"{cp}.{k}", DROPPED[k])
+        elif known is not False and k not in known:
+            rep.not_converted(key_path(cp, k), EXTRA)
+    if known is False:
+        return None
+    secret = f"dex-connector-{cid}" if cid in RESERVED_IDS else f"dex-{cid}"
+    conv["secretRef"] = {"name": secret}
+    if cid in RESERVED_IDS:
+        rep.todo(f"connector {cid}: dex-{cid} is upstream's own Secret, so the Secret is named {secret}")
+    rep.todo(f"kubectl -n auth create secret generic {secret} "
+             "--from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>")
+    return conv
+
+
+def convert_connectors(src, rep, out):
+    path = f"{AUTH}.dex.connectors"
+    items = src.get(path)
+    if items is None or items == []:
+        return
+    rep.explained.add(path)
+    result, seen = [], set()
+    for i, c in enumerate(as_list(items, path, rep)):
+        conv = convert_connector(c, f"{path}[{i}]", rep)
+        if conv is None:
+            continue
+        if conv["id"] in seen:
+            rep.not_converted(f"{path}[{i}].id", f"{conv['id']} is already used by another connector")
+            continue
+        seen.add(conv["id"])
+        result.append(conv)
+    if not result:
+        return
+    out["auth"] = {"dex": {"connectors": result}}
+    if "domain" not in out:
+        rep.todo("set domain: the output does not render until it is set, because connectors need it")
+    rep.todo("for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef "
+             "(docs/configuration/authentication.md)")
+
+
+def as_list(v, path, rep):
+    if v is not None and not isinstance(v, list):
+        rep.not_converted(path, "not a list")
+    return v if isinstance(v, list) else []
+
+
+def key_path(path, k):
+    return f"{path}.{k}" if str(k).isprintable() else f"{path}.<key with control characters>"
+
+
+def profile_users(src, rep):
+    """users[] -> {id: email}, groups[] -> {id: [user ids]}. Ids are never printed."""
+    found = {"users": {}, "groups": {}}
+    for key, field in (("users", "email"), ("groups", "users")):
+        path = f"{PROFILES}.{key}"
+        for i, u in enumerate(as_list(src.get(path), path, rep)):
+            p = f"{path}[{i}]"
+            if not (isinstance(u, dict) and isinstance(u.get("id"), str) and u["id"]):
+                rep.not_converted(p, "an entry without an id")
+                continue
+            report_extra(rep, p, u, ("id", field))
+            v = u.get(field)
+            if key == "users" and isinstance(v, str) and EMAIL_RE.fullmatch(v):
+                found[key][u["id"]] = v
+            elif key == "groups" and isinstance(v, list):
+                found[key][u["id"]] = [x for x in v if isinstance(x, str)]
+            else:
+                rep.not_converted(f"{p}.{field}", f"missing or not a valid {'email' if key == 'users' else 'list'}; skipped")
+    return found["users"], found["groups"]
+
+
+def member_emails(m, mp, users, groups, rep):
+    if isinstance(m.get("user"), str) and m.get("group") is None:
+        if m["user"] in users:
+            return [users[m["user"]]]
+        rep.not_converted(f"{mp}.user", "no user with this id and a valid email; the member is skipped")
+        return []
+    if not (isinstance(m.get("group"), str) and m.get("user") is None):
+        rep.not_converted(mp, "a member needs exactly one of user or group; it is skipped")
+        return []
+    ids = groups.get(m["group"], [])
+    if any(u not in users for u in ids):
+        rep.not_converted(f"{mp}.group", "the group lists a user id that is not in users with a valid email; that user is skipped")
+    emails = [users[u] for u in ids if u in users]
+    if not emails:
+        rep.not_converted(f"{mp}.group", "no group with this id, or it has no users; the member is skipped")
+    return emails
+
+
+def convert_profile(pr, pp, owner, users, groups, rep):
+    if not isinstance(pr, dict):
+        rep.not_converted(pp, "not a map")
+        return None
+    report_extra(rep, pp, pr, ("name", "members", "owner", "plugins", "tools", "resourceQuota"))
+    name = pr.get("name")
+    if not (isinstance(name, str) and LABEL_RE.fullmatch(name)):
+        rep.not_converted(f"{pp}.name", "not a valid Keelson profile name (DNS label, at most 63); the profile is skipped")
+        return None
+    if "owner" in pr:
+        rep.not_converted(f"{pp}.owner", "Keelson takes the owner from --owner")
+    for k in ("plugins", "tools", "resourceQuota"):
+        if k in pr:
+            rep.not_converted(f"{pp}.{k}", "Keelson has no equivalent")
+    people = {owner.lower(): [owner, "owner"]}  # lowercased email -> [email as first seen, role]
+    for j, m in enumerate(as_list(pr.get("members"), f"{pp}.members", rep)):
+        mp = f"{pp}.members[{j}]"
+        if not isinstance(m, dict):
+            rep.not_converted(mp, "not a map")
+            continue
+        report_extra(rep, mp, m, ("user", "group", "access"))
+        access = m.get("access") if isinstance(m.get("access"), dict) else {}
+        report_extra(rep, f"{mp}.access", access, ("role", "notebooksAccess"))
+        role = access.get("role")
+        if role is None:
+            role = "view"
+            rep.add(f"not converted: {mp}.access.role: not set, so the member gets view")
+        elif role not in ("edit", "view"):
+            rep.not_converted(f"{mp}.access.role", "not edit or view; the member is skipped")
+            continue
+        if access.get("notebooksAccess") is False:
+            rep.not_converted(f"{mp}.access.notebooksAccess", "Keelson has no equivalent; the member gets the role's full access")
+        for email in member_emails(m, mp, users, groups, rep):
+            had = people.setdefault(email.lower(), [email, None])
+            if had[1] is not None:
+                rep.add(f"not converted: {mp}: {had[0]} is listed more than once; kept {max(had[1], role, key=ROLES.get)}")
+            had[1] = max(had[1] or role, role, key=ROLES.get)
+    prof = {"name": name, "owner": owner}
+    for role, key in (("edit", "contributors"), ("view", "viewers")):
+        if any(r == role for _, r in people.values()):
+            prof[key] = [e for e, r in people.values() if r == role]
+    return prof
+
+
+def convert_profiles(src, rep, out, owner):
+    """deployKF users, groups and profiles -> Keelson profiles[]. Returns True when --owner is missing."""
+    if not src.has(PROFILES):
+        return False
+    users, groups = profile_users(src, rep)
+    pd, pdp = src.get(f"{PROFILES}.profileDefaults"), f"{PROFILES}.profileDefaults"
+    for k in pd if isinstance(pd, dict) else []:
+        rep.not_converted(key_path(pdp, k), "Keelson has no profile defaults")
+    if pd is not None and not isinstance(pd, dict):
+        rep.not_converted(pdp, "Keelson has no profile defaults")
+    path = f"{PROFILES}.profiles"
+    items = as_list(src.get(path), path, rep)
+    stand_in = owner or "owner@example.com"  # without --owner, find out whether a profile converts
+    result = [x for i, pr in enumerate(items) if (x := convert_profile(pr, f"{path}[{i}]", stand_in, users, groups, rep))]
+    if result and owner is None:
+        return True
+    if result:
+        out["profiles"] = result
+        rep.todo(f"the owner of every profile is {owner} (from --owner), with admin access to the profile")
+    return False
 
 
 def convert_database(src, rep, out):
@@ -338,11 +615,13 @@ def report_unread(node, src, rep, prefix=""):
             rep.add(f"not read: {path}")
 
 
-def convert(data):
+def convert(data, owner=None):
     src, rep, out = Source(data), Report(), {}
     convert_domain(src, rep, out)
+    convert_connectors(src, rep, out)
     convert_auth(src, rep)
-    convert_profiles(src, rep)
+    if convert_profiles(src, rep, out, owner):
+        raise InputError("--owner is required: the input has profiles. Pass the email of a real admin")
     convert_database(src, rep, out)
     convert_katib(src, rep)
     convert_object_store(src, rep)
@@ -391,14 +670,17 @@ def main(argv=None, validator="auto", stderr=None):
     stderr = stderr or sys.stderr
     ap = Parser(prog="deploykf-convert", description="Convert deployKF values into Keelson values.")
     ap.add_argument("-f", "--values", action="append", required=True, metavar="FILE", help="deployKF values file (repeatable)")
+    ap.add_argument("--owner", metavar="EMAIL", help="owner of every converted profile (required when profiles convert)")
     ap.add_argument("-o", "--output", metavar="FILE", help="write Keelson values here (default: stdout)")
     args = ap.parse_args(argv)
     try:
+        if args.owner is not None and not EMAIL_RE.fullmatch(args.owner):
+            raise InputError("--owner is not a valid email")
         data = load_and_merge(args.values)
+        values, items = convert(data, args.owner)
     except InputError as e:
         print(f"deploykf-convert: {e}", file=stderr)
         return 1
-    values, items = convert(data)
     if validator == "auto":
         validator = jsonschema_validator()
     errors = validator(values) if validator else None

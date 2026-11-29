@@ -1,0 +1,73 @@
+# Keelson values converted by hack/deploykf-convert from: input.yaml
+# Review before use. Each TODO is a report item: something to do by hand or not converted.
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.claimMapping.email: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.insecureEnableGroups: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+# TODO: connector oidc-client: dex-oidc-client is upstream's own Secret, so the Secret is named dex-connector-oidc-client
+# TODO: kubectl -n auth create secret generic dex-connector-oidc-client --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[1].config.emailToLowercase: not true or false
+# TODO: kubectl -n auth create secret generic dex-entra --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.groups: Keelson sends groups to Dex only as an allow list (useGroupsAsWhitelist: true)
+# TODO: connector passwords: dex-passwords is upstream's own Secret, so the Secret is named dex-connector-passwords
+# TODO: kubectl -n auth create secret generic dex-connector-passwords --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.tenant: Keelson rejects multi-tenant values (any account could log in); the connector is not converted
+# TODO: connector ghe: make a Secret in namespace auth with the CA certificate (key ca.crt) and set its name in enterprise.rootCASecretRef.name
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[4].config.loadAllGroups: Keelson does not support it: groups come from orgs
+# TODO: kubectl -n auth create secret generic dex-ghe --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[5].config.orgs: missing or empty. Keelson requires orgs, so that any GitHub user can't log in; the connector is not converted
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[6].id: entra is already used by another connector
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[7].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[8].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[9].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[10].configExistingSecret: the config is in a Secret the converter can't read; write the connector by hand
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[11].id: not a valid Keelson id (lowercase letters, digits and -, at most 63); it is not renamed
+# TODO: not read: deploykf_core.deploykf_auth.dex.connectors[12].extra
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[12].config.issuer: missing or not an http(s) URL; the connector is not converted
+# TODO: set domain: the output does not render until it is set, because connectors need it
+# TODO: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef (docs/configuration/authentication.md)
+# TODO: if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: Pipelines runs and experiments are not moved
+# TODO: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved
+auth:
+  dex:
+    connectors:
+    - type: oidc
+      id: oidc-client
+      name: Corp SSO
+      issuer: https://idp.example.com/realms/corp
+      scopes:
+      - openid
+      - email
+      - groups
+      groupsClaim: roles
+      secretRef:
+        name: dex-connector-oidc-client
+    - type: microsoft
+      id: entra
+      name: Entra ID
+      tenant: 00000000-0000-0000-0000-000000000000
+      allowedGroups:
+      - kubeflow-admins
+      - kubeflow-users
+      onlySecurityGroups: true
+      groupNameFormat: name
+      secretRef:
+        name: dex-entra
+    - type: microsoft
+      id: passwords
+      tenant: corp.example
+      secretRef:
+        name: dex-connector-passwords
+    - type: github
+      id: ghe
+      name: GitHub Enterprise
+      orgs:
+      - name: ml-team
+        teams:
+        - platform
+        - research
+      - name: data-team
+      teamNameField: both
+      useLoginAsID: true
+      enterprise:
+        hostName: github.example.com
+      secretRef:
+        name: dex-ghe

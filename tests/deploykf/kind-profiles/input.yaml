@@ -1,0 +1,15 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# kind-profiles: with --owner user@example.com it gives the profiles block of
+# tests/golden/profiles/values.yaml, which e2e runs (MODULES=profiles).
+deploykf_core:
+  deploykf_profiles_generator:
+    users:
+      - id: bob
+        email: bob@example.com
+    profiles:
+      - name: kubeflow-user-example-com
+        members:
+          - user: bob
+            access:
+              role: edit

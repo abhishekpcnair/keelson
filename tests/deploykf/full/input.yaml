@@ -1,6 +1,7 @@
 # Written by hand from key names in deployKF's public docs
 # (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
-# full: a typical deployKF install with a custom domain, an external MySQL and an external S3 store.
+# full: a typical deployKF install with a custom domain, two connectors, two profiles, an external
+# MySQL and an external S3 store. Run with --owner user@example.com.
 deploykf_core:
   deploykf_istio_gateway:
     gateway:
@@ -23,16 +24,41 @@ deploykf_core:
         - type: oidc
           id: corp-sso
           name: Corp SSO
-          configExistingSecret: dex-corp-sso
-          configExistingSecretKey: config
+          config:
+            issuer: https://idp.example.com/realms/corp
+            redirectURI: https://kubeflow.example.com/dex/callback
+            claimMapping:
+              groups: roles
+        - type: github
+          id: github
+          name: GitHub
+          config:
+            orgs:
+              - name: example-org
+                teams: [ml-platform]
   deploykf_profiles_generator:
     users:
       - id: alice
         email: alice@example.com
+      - id: bob
+        email: bob@example.com
+      - id: carol
+        email: carol@example.com
+    groups:
+      - id: team-1-readers
+        users: [bob, carol]
     profiles:
       - name: team-1
         members:
           - user: alice
+            access:
+              role: edit
+          - group: team-1-readers
+            access:
+              role: view
+      - name: team-2
+        members:
+          - user: bob
             access:
               role: edit
 deploykf_opt:

@@ -1,4 +1,23 @@
-not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors
+todo: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer (docs/configuration/domain-and-tls.md)
+todo: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.clientID: inline credentials are never copied
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.clientSecret: inline credentials are never copied
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.redirectURI: Keelson sets it from domain
+todo: kubectl -n auth create secret generic dex-idp --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[1].type: Keelson has oidc, microsoft and github connectors only; write this one by hand
+not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.groups: Keelson sends groups to Dex only as an allow list (useGroupsAsWhitelist: true)
+not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.clientID: inline credentials are never copied
+not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.clientSecret: inline credentials are never copied
+not converted: deploykf_core.deploykf_auth.dex.connectors[2].config.someExtraKey: Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)
+todo: kubectl -n auth create secret generic dex-entra --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not read: deploykf_core.deploykf_auth.dex.connectors[3].config.orgs[0].someTeamKey
+not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.hostName: not a lowercase host name without scheme or path
+not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.rootCA: used only with a converted hostName
+not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.clientID: inline credentials are never copied
+not converted: deploykf_core.deploykf_auth.dex.connectors[3].config.clientSecret: inline credentials are never copied
+todo: kubectl -n auth create secret generic dex-github --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+not converted: deploykf_core.deploykf_auth.dex.connectors[4].configExistingSecret: the config is in a Secret the converter can't read; write the connector by hand
+todo: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef (docs/configuration/authentication.md)
 not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user plain@example.com: Keelson has only upstream's user@example.com (Kind and dev)
 not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user hash@example.com: Keelson has only upstream's user@example.com (Kind and dev)
 not converted: kubeflow_tools.pipelines.mysql.auth.username: inline credentials are never copied

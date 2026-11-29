@@ -13,6 +13,7 @@ spec:
   description: Keelson-managed Kubeflow modules (pinned upstream sources only).
   sourceRepos:
     - https://github.com/kubeflow/manifests
+    - ghcr.io/abhishekpcnair/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: auth
@@ -30,6 +31,10 @@ spec:
       namespace: kubeflow-workspaces
     - server: https://kubernetes.default.svc
       namespace: oauth2-proxy
+    - server: https://kubernetes.default.svc
+      namespace: team-1
+    - server: https://kubernetes.default.svc
+      namespace: team-2
   # Upstream ships CRDs, ClusterRoles, webhooks and Namespaces.
   clusterResourceWhitelist:
     - group: "*"
@@ -271,6 +276,115 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: set Dex connectors and static users from auth values (upstream-documented config replacement)
+          # upstream: none
+          # remove-when: upstream Dex config supports adding connectors without replacing config.yaml
+          - op: replace
+            path: /data/config.yaml
+            value: |
+              connectors:
+              - config:
+                  claimMapping:
+                    groups: roles
+                  clientID: $KEELSON_DEX_CORP_SSO_CLIENT_ID
+                  clientSecret: $KEELSON_DEX_CORP_SSO_CLIENT_SECRET
+                  insecureEnableGroups: true
+                  issuer: https://idp.example.com/realms/corp
+                  redirectURI: http://kubeflow.example.com/dex/callback
+                  scopes:
+                  - openid
+                  - profile
+                  - email
+                  - groups
+                id: corp-sso
+                name: Corp SSO
+                type: oidc
+              - config:
+                  clientID: $KEELSON_DEX_GITHUB_CLIENT_ID
+                  clientSecret: $KEELSON_DEX_GITHUB_CLIENT_SECRET
+                  orgs:
+                  - name: example-org
+                    teams:
+                    - ml-platform
+                  redirectURI: http://kubeflow.example.com/dex/callback
+                  teamNameField: slug
+                  useLoginAsID: false
+                id: github
+                name: GitHub
+                type: github
+              enablePasswordDB: true
+              issuer: http://dex.auth.svc.cluster.local:5556/dex
+              logger:
+                format: text
+                level: debug
+              oauth2:
+                skipApprovalScreen: true
+              staticClients:
+              - idEnv: OIDC_CLIENT_ID
+                name: Dex Login Application
+                redirectURIs:
+                - /oauth2/callback
+                secretEnv: OIDC_CLIENT_SECRET
+              staticPasswords:
+              - email: user@example.com
+                hashFromEnv: DEX_USER_PASSWORD
+                userID: "15841185641784"
+                username: user
+              storage:
+                config:
+                  inCluster: true
+                type: kubernetes
+              web:
+                http: 0.0.0.0:5556
+        target:
+          kind: ConfigMap
+          name: dex
+          version: v1
+      - patch: |-
+          # purpose: restart Dex when its config changes; pass connector client IDs and secrets from the user's Secret
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors[].secretRef)
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: dex
+          spec:
+            template:
+              metadata:
+                annotations:
+                  keelson.io/dex-config: "12477bed9dca83f1b8d9895aaf52d772cd42a52967fd6cfc1c323490194951bd"
+              spec:
+                containers:
+                  - name: dex
+                    env:
+                      - name: KEELSON_DEX_CORP_SSO_CLIENT_ID
+                        valueFrom:
+                          secretKeyRef:
+                            key: clientID
+                            name: dex-corp-sso
+                      - name: KEELSON_DEX_CORP_SSO_CLIENT_SECRET
+                        valueFrom:
+                          secretKeyRef:
+                            key: clientSecret
+                            name: dex-corp-sso
+                      - name: KEELSON_DEX_GITHUB_CLIENT_ID
+                        valueFrom:
+                          secretKeyRef:
+                            key: clientID
+                            name: dex-github
+                      - name: KEELSON_DEX_GITHUB_CLIENT_SECRET
+                        valueFrom:
+                          secretKeyRef:
+                            key: clientSecret
+                            name: dex-github
+        target:
+          group: apps
+          kind: Deployment
+          name: dex
+          version: v1
     path: common/dex/overlays/oauth2-proxy
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -483,6 +597,59 @@ spec:
     - ServerSideApply=true
     - CreateNamespace=true
     - RespectIgnoreDifferences=true
+
+---
+# Source: keelson/templates/applications.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-profiles
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-profiles
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  destination:
+    namespace: kubeflow
+    server: https://kubernetes.default.svc
+  project: keelson
+  source:
+    chart: keelson
+    helm:
+      valuesObject:
+        auth:
+          serviceAccountIssuers: []
+        component: profiles
+        platform: generic
+        profiles:
+        - contributors:
+          - alice@example.com
+          name: team-1
+          owner: user@example.com
+          viewers:
+          - bob@example.com
+          - carol@example.com
+        - contributors:
+          - bob@example.com
+          name: team-2
+          owner: user@example.com
+    repoURL: ghcr.io/abhishekpcnair/charts
+    targetRevision: 0.1.0
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+      limit: 10
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
 
 ---
 # Source: keelson/templates/applications.yaml
