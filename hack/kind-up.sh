@@ -86,7 +86,7 @@ kq() { k --request-timeout="${kq_timeout}s" "$@"; }
 KIND_UP_DIAG="$ROOT/.cache/e2e/diagnostics/kind-up"
 # shellcheck source=hack/lib/rollout_diagnostics.sh
 source "$ROOT/hack/lib/rollout_diagnostics.sh"
-rm -rf "$KIND_UP_DIAG"   # no stale files from an earlier run
+rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
 # 2. Cluster.
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
