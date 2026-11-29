@@ -34,7 +34,7 @@ Keelson combines the engine from the third project, the phasing from the second 
 4. Profiles, and who belongs to them, are declared in values.
 5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. No Kyverno in v0.1 to v0.3 (§9, ADR 0006).
 6. Core modules: dashboard and profiles, Pipelines, Workspaces (Notebooks v2), plus their dependencies (cert-manager, Istio, Knative only if needed).
-7. Storage and database can be bundled (upstream defaults) or bring-your-own (S3-compatible storage, MySQL). MySQL in v0.1. PostgreSQL when upstream ships a cert-manager overlay (#40).
+7. Storage and database can be bundled (upstream defaults) or bring-your-own (MySQL in v0.1). Object storage stays bundled SeaweedFS: v0.2 adds a copy to a remote store (`storage.remoteSync`, ADR 0007); a true external store waits for upstream (ADR 0007, option 1). PostgreSQL when upstream ships a cert-manager overlay (#40).
 8. Every upstream release triggers an automated bump PR with a rendered diff and an e2e run.
 
 ### Non-goals (v0.1)
@@ -86,7 +86,7 @@ Helpers in `templates/_translate_*.tpl` turn intent into inline `spec.source.kus
 - `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). The Dex issuer stays in-cluster (#5).
 - `auth.connectors[]` → Dex `config.yaml` connectors
 - `profiles[]` → `Profile` resources plus contributor RoleBindings (rendered into a `keelson-profiles` Application)
-- `storage.external.s3` → Pipelines object-store config and the secret reference
+- `storage.remoteSync` → a sidecar on upstream's SeaweedFS that copies objects to a remote store (v0.2, ADR 0007)
 
 Translation logic is the only real code in the project. It is covered by golden tests (§12).
 
@@ -117,8 +117,8 @@ profiles:
     viewers: [ carol@example.com ]
     groups: [ { name: ml-vision, role: edit } ]   # RBAC, Workspaces, workload access (#66)
 storage:
-  objectStore: bundled               # bundled | external
-  external: { endpoint: "", bucket: "", secretRef: {} }
+  objectStore: bundled               # only value; remoteSync (v0.2, ADR 0007) copies to a remote store
+  remoteSync: { enabled: false, type: s3, bucket: "", secretRef: {} }   # v0.2 (#38)
 database:
   mode: bundled                      # bundled | external
 argocd:
@@ -202,7 +202,8 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
-- **External:** any S3-compatible object store and an external MySQL (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL, Azure Workload Identity, and object storage reachable through an S3-compatible endpoint. The exact Azure object-store option must be validated before the AKS guide is published (open question Q4).
+- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL.
+- **Object storage:** bundled SeaweedFS only in v0.1. From v0.2, `storage.remoteSync` copies it to AWS S3 or Azure Blob (ADR 0007); the local volume stays the primary copy.
 
 ## 11. Upgrades and tracking upstream
 - `upstream.manifestsRef` is the single knob. Changing it should be the whole upgrade for users.
@@ -259,7 +260,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **Q1** Final project name (check GitHub org, domain, ArtifactHub and trademarks).
 - ~~**Q2** ArgoCD: should v0.1 ship a bootstrap script that installs ArgoCD, or only document "bring your own ArgoCD"?~~ **Resolved:** a bootstrap script installs ArgoCD for Kind, dev and CI only; everywhere else is bring-your-own ArgoCD. See [ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md).
 - ~~**Q3** Kyverno vs `ValidatingAdmissionPolicy` for the Pod Security baseline.~~ **Resolved for v0.1:** neither. Pod Security Admission, through upstream's labels (#11).
-- **Q4** Production object store on Azure (which S3-compatible option to document).
+- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob); delivered in v0.2.
 - **Q5** *(resolved, #14)* Do not offer notebooks-v1 in v0.1, not even opt-in. Upstream removes it in Kubeflow 27.03 (`example/kustomization.yaml` at 26.10.0). Workspaces is the default.
 
 ## 19. Attribution
