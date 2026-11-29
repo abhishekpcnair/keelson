@@ -1,0 +1,12 @@
+# expected: Progressing
+# A child whose resources are Healthy but whose first sync is still retrying (#163).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-profiles
+  namespace: argocd
+status:
+  health:
+    status: Healthy
+  operationState:
+    phase: Running

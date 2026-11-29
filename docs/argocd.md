@@ -20,7 +20,7 @@ This adds two checks:
 
 | Resource | Healthy | Progressing | Suspended | Degraded |
 |---|---|---|---|---|
-| `argoproj.io/Application` | child app is Healthy | no health yet | child app is Suspended | child app is Degraded |
+| `argoproj.io/Application` | child app is Healthy and its sync operation has ended | no health yet, or a sync operation is still running (#163) | child app is Suspended | child app is Degraded |
 | `kubeflow.org/Workspace` | `state: Running` | `Pending`, `Terminating`, `Unknown`, or no state yet | `Paused` | `Error` (shows `stateMessage`) |
 
 > **Warning:** the `Application` check applies to **every** app-of-apps on this ArgoCD, not only Keelson.
