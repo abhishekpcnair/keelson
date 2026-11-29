@@ -1,0 +1,17 @@
+# mlflow-profiles: per-profile MLflow tracking servers (#161, ADR 0009). Two profiles opt in,
+# one does not. Defaults: SQLite and a PVC (not for production), no domain. Also the e2e
+# scenario (MODULES=mlflow): like `profiles`, it needs the e2e override of keelson.selfSource
+# (the chart under test is served from the in-cluster registry, #129).
+platform: kind
+domain: ""
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    mlflow:
+      enabled: true
+  - name: mlflow-other
+    owner: other@example.com
+    mlflow:
+      enabled: true
+  - name: no-mlflow
+    owner: nobody@example.com

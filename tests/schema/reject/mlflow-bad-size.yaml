@@ -1,0 +1,8 @@
+# storage.size is a Kubernetes quantity (#161).
+# expect: /profiles/0/mlflow/storage/size
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      storage: {size: 10 GB}

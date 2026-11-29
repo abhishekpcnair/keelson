@@ -1,0 +1,7 @@
+# profiles[].mlflow.enabled is a boolean (#161).
+# expect: /profiles/0/mlflow/enabled
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: "yes"

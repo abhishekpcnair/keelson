@@ -1,0 +1,8 @@
+# artifacts.destination is an s3:// URI (#161).
+# expect: /profiles/0/mlflow/artifacts/destination
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      artifacts: {destination: "gs://bucket/mlflow"}

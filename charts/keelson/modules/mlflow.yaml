@@ -1,0 +1,25 @@
+name: mlflow
+wave: 50
+# MLflow's own chart (ADR 0005); not in kubeflow/manifests 26.10.0.
+source:
+  type: helm
+  helm:
+    repo: ghcr.io/mlflow/charts   # OCI, no scheme (ADR 0005 amendment); rendered as repoURL
+    chart: mlflow
+    version: 3.18.0
+    # OCI manifest digest of 3.18.0: `make chart-cache` fails if the pulled chart differs. Not rendered.
+    digest: "sha256:14838bbc4d897fd1675edef7930c5eb0135f0791d4479be2c3357dde5d5b259e"
+  values:
+    fullnameOverride: mlflow      # Deployment, Service, PVC and ServiceAccount are all named mlflow
+# ADR 0009: one Application mlflow-<profile> per profiles[] item with mlflow.enabled: true,
+# destination namespace <profile>. No namespace field: the profile controller owns the namespace.
+instances:
+  from: profiles
+  enabledBy: mlflow.enabled
+# The profile namespace and its AuthorizationPolicies come from the profile controller (dashboard)
+# and keelson-profiles; the sidecar and gateway from istio.
+dependsOn: [dashboard, keelson-profiles, istio]
+# ADR 0009 point 9: on by default, because the opt-in is per profile and zero instances render nothing.
+defaultEnabled: true
+translations: [mlflow]
+smokeTest: tests/e2e/mlflow.sh
