@@ -25,6 +25,12 @@ RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
 
+Hub catalog guard (#162): the unpatched model-catalog build has exactly one init container on
+Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
+--performance-metrics arg.
+
+Untagged image guard (hard rule 3): no image in any patched build lacks a tag or a digest.
+
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
@@ -265,6 +271,70 @@ def check_external_db(where, base: str, patched: str, errors):
         errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
 
 
+def _containers(doc, key="containers"):
+    spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or doc.get("spec") or {})
+    return spec.get(key) or []
+
+
+def _pod_containers(obj):
+    """Every container, init container and ephemeral container in obj, at any depth (CronJob too)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("containers", "initContainers", "ephemeralContainers") and isinstance(v, list):
+                yield from (c for c in v if isinstance(c, dict))
+            else:
+                yield from _pod_containers(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _pod_containers(v)
+
+
+def untagged_images(text: str):
+    """Sorted 'Kind/name: image' for each container image with no tag and no digest."""
+    out = set()
+    for d in yaml.safe_load_all(text):
+        if not isinstance(d, dict):
+            continue
+        for c in _pod_containers(d.get("spec")):
+            img = str(c.get("image") or "")
+            if img and "@" not in img and ":" not in img.rsplit("/", 1)[-1]:
+                out.add(f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}: {img}")
+    return sorted(out)
+
+
+def check_untagged_images(where, built: str, errors):
+    for i in untagged_images(built):
+        errors.append(f"{where}: image without a tag or digest (hard rule 3): {i}")
+
+
+CATALOG_DEPLOYMENT = "model-catalog-server"
+CATALOG_INIT = "perf-data-init"
+
+
+def _deployment(text: str, name: str):
+    for d in yaml.safe_load_all(text):
+        if isinstance(d, dict) and d.get("kind") == "Deployment" and (d.get("metadata") or {}).get("name") == name:
+            return d
+    return None
+
+
+def check_model_catalog(where, base: str, patched: str, errors):
+    """Hub catalog guard (#162): the demo init container is the only one, and the patch drops it and its arg."""
+    b, p = _deployment(base, CATALOG_DEPLOYMENT), _deployment(patched, CATALOG_DEPLOYMENT)
+    if b is None or p is None:
+        errors.append(f"{where}: no Deployment/{CATALOG_DEPLOYMENT} in the build")
+        return
+    names = [c.get("name") for c in _containers(b, "initContainers")]
+    if names != [CATALOG_INIT]:
+        errors.append(f"{where}: upstream Deployment/{CATALOG_DEPLOYMENT} init containers are {names}, "
+                      f"expected exactly [{CATALOG_INIT}] (update keelson.translate.hub)")
+    if _containers(p, "initContainers"):
+        errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has init containers after the patches")
+    args = [a for c in _containers(p) for a in (c.get("args") or []) if str(a).startswith("--performance-metrics")]
+    if args:
+        errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
+
+
 def check_version(upstream: pathlib.Path):
     m = re.search(r'KUSTOMIZE_VERSION="(v[0-9.]+)"', (upstream / "tests/kustomize_install.sh").read_text())
     if not m:
@@ -325,6 +395,7 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
+                check_untagged_images(where, base, errors)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -345,6 +416,10 @@ def main():
                 check_dex_config(where, base, out, errors)
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+                if where.split(":")[-1] == "model-catalog":
+                    check_model_catalog(where, base, out, errors)
+            if rc == 0:
+                check_untagged_images(where, out, errors)
             checked += 1
     for e in errors:
         print(f"FAIL {e}")

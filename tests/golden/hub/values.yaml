@@ -1,0 +1,6 @@
+# hub: the opt-in Hub modules (#162). model-catalog in kubeflow, with the demo init container
+# dropped (its busybox image has no tag).
+platform: kind
+modules:
+  model-catalog:
+    enabled: true

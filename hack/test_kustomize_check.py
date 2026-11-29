@@ -141,6 +141,58 @@ class KindServiceAccountIssuers(unittest.TestCase):
         self.assertIn("no RequestAuthentication", kc.check_kind_sa_issuers([("https://a", "http://j/a")], "kind: ConfigMap\nmetadata: {name: x}\n")[0])
 
 
+def catalog(init=("perf-data-init",), args=("--listen=0.0.0.0:8080",), image="ghcr.io/kubeflow/hub/server:v0.3.18"):
+    spec = {"containers": [{"name": "catalog", "image": image, "args": list(args)}]}
+    if init:
+        spec["initContainers"] = [{"name": n, "image": "busybox"} for n in init]
+    return kc.yaml.safe_dump({"apiVersion": "apps/v1", "kind": "Deployment",
+                              "metadata": {"name": "model-catalog-server"},
+                              "spec": {"template": {"spec": spec}}})
+
+
+class ModelCatalog(unittest.TestCase):
+    def run_check(self, base, patched):
+        errors = []
+        kc.check_model_catalog("m.yaml:model-catalog", base, patched, errors)
+        return errors
+
+    def test_clean_patch_passes(self):
+        self.assertEqual(self.run_check(catalog(), catalog(init=())), [])
+
+    def test_new_upstream_init_container_fails(self):
+        errors = self.run_check(catalog(init=("perf-data-init", "other")), catalog(init=()))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("expected exactly [perf-data-init]", errors[0])
+
+    def test_init_container_left_fails(self):
+        self.assertIn("still has init containers", self.run_check(catalog(), catalog())[0])
+
+    def test_perf_arg_left_fails(self):
+        errors = self.run_check(catalog(), catalog(init=(), args=("--performance-metrics=/perf-data",)))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("--performance-metrics", errors[0])
+
+    def test_missing_deployment_fails(self):
+        self.assertIn("no Deployment", self.run_check("kind: ConfigMap\nmetadata: {name: x}\n", catalog(init=()))[0])
+
+
+class UntaggedImages(unittest.TestCase):
+    def test_tag_and_digest_pass(self):
+        self.assertEqual(kc.untagged_images(catalog(init=())), [])
+        self.assertEqual(kc.untagged_images(catalog(init=(), image="localhost:5000/x@sha256:" + "a" * 64)), [])
+
+    def test_no_tag_fails(self):
+        self.assertEqual(kc.untagged_images(catalog()), ["Deployment/model-catalog-server: busybox"])
+
+    def test_registry_port_is_not_a_tag(self):
+        self.assertEqual(len(kc.untagged_images(catalog(init=(), image="localhost:5000/server"))), 1)
+
+    def test_cronjob_containers_are_found(self):
+        cj = {"kind": "CronJob", "metadata": {"name": "c"},
+              "spec": {"jobTemplate": {"spec": {"template": {"spec": {"containers": [{"name": "a", "image": "alpine"}]}}}}}}
+        self.assertEqual(kc.untagged_images(kc.yaml.safe_dump(cj)), ["CronJob/c: alpine"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

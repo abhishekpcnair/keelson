@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|tls|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|external-mysql|tls|hub|all> [extra helm args...]
 #
 # docs/quickstart-kind.md documents steps 3 and 4 below (install, wait) with the same commands.
 # If you change them here, change the page too.
@@ -34,11 +34,13 @@ case "$MODULES" in
   core) SCENARIO="$E2E_ROOT/tests/golden/kind-core/values.yaml" ;;
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
+  # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
+  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls, hub or all)" ;;
 esac
 
 to_seconds() {
