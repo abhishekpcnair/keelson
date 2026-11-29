@@ -34,4 +34,6 @@ jobs:
           curl -fsSLo argocd "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
           echo "${ARGOCD_SHA256}  argocd" | sha256sum -c -
           sudo install -m 0755 argocd /usr/local/bin/argocd && rm argocd
+      # Third-party Helm charts (ADR 0005): helm-check fails without them when CI=true (#161).
+      - run: make chart-cache
       - run: make verify

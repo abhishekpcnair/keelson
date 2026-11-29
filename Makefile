@@ -7,12 +7,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform rules kustomize-check namespaces health-check values-ref-check ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -42,6 +42,17 @@ golden-check: ## Fail if rendered output differs from snapshots
 kubeconform: ## Validate rendered manifests
 	@ls $(RENDER_DIR)/*.yaml >/dev/null 2>&1 || { echo "no rendered scenarios yet"; exit 0; }; \
 	kubeconform -strict -summary $(KUBECONFORM_SCHEMAS) $(RENDER_DIR)/*.yaml
+
+# Third-party charts (ADR 0005) into .cache/charts/ (gitignored). Fails if a pulled chart's digest
+# differs from the module's source.helm.digest.
+chart-cache: ## Pull the pinned third-party Helm charts into .cache/charts (checks each digest)
+	python3 hack/helm_check.py pull --modules $(CHART)/modules --out .cache/charts
+
+# Renders each helm Application in $(RENDER_DIR) offline from .cache/charts. Without the cache it
+# prints SKIP and passes, except with CI=true.
+helm-check: ## Render third-party chart Applications from the chart cache and check their output
+	python3 -m unittest hack/test_helm_check.py
+	python3 hack/helm_check.py check --rendered $(RENDER_DIR) --cache .cache/charts
 
 rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_check_rules.py
