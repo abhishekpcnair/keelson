@@ -133,12 +133,6 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `platform` | string | "generic" | one of `generic`, `kind` | Cluster type. Selects platform-specific upstream overlays (source.platformPaths). |
 
-## `policy`
-
-| Key | Type | Default | Allowed | Description |
-|---|---|---|---|---|
-| `policy` | object | — | — | Placeholder; defined by #67 |
-
 ## `profileNamespaceLabels`
 
 | Key | Type | Default | Allowed | Description |

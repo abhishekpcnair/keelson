@@ -29,9 +29,12 @@ This adds two checks:
 
 On Kind, `make kind-up` applies the file for you.
 
-There is no check for `Profile`, `PodDefault`, `WorkspaceKind`, `Viewer` or `ScheduledWorkflow`.
-Their status has no reliable health signal, so ArgoCD's default (Healthy once applied) is used.
-`Profile` is tracked in [#33](https://github.com/abhishekpcnair/keelson/issues/33).
+Other Kubeflow resources get no check. ArgoCD's default is used: Healthy once applied.
+
+| Resource | Why there is no check |
+|---|---|
+| `kubeflow.org/Profile` | Upstream never stores a usable condition. The profile controller (`kubeflow/dashboard` `v2.0.1`) writes its condition with a plain update, but the CRD has a status subresource, so the API server drops it. It also never sets `ProfileSucceed`. A check would never turn Healthy. See [#33](https://github.com/abhishekpcnair/keelson/issues/33). |
+| `PodDefault`, `WorkspaceKind`, `Viewer`, `ScheduledWorkflow` | Their status has no reliable health signal. |
 
 ## Install with a root Application (recommended)
 
@@ -78,7 +81,6 @@ The AppProject is at wave `-1000`. Modules follow these bands (design §6):
 | -60 | oauth2-proxy, dex |
 | -55 | keelson-tls (only with `tls.issuer: selfsigned` or `letsencrypt`) |
 | -50 | kubeflow-roles, kubeflow-istio-resources |
-| -40 | Kyverno policies (planned) |
 | 0 | dashboard (planned) |
 | 10 | profiles (planned) |
 | 20 | pipelines, workspaces (planned) |

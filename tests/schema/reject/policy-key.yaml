@@ -1,0 +1,4 @@
+# expect: additional properties 'policy' not allowed
+# Keelson does not install Kyverno through v0.3 (#114, ADR 0006), so there is no `policy` key.
+policy:
+  kyverno: { enabled: true, install: false }

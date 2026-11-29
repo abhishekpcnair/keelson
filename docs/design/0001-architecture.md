@@ -32,7 +32,7 @@ Keelson combines the engine from the third project, the phasing from the second 
 2. The config surface is one `values.yaml`, validated by `values.schema.json`.
 3. Identity uses Dex and oauth2-proxy, with connectors for Entra ID, generic OIDC, GitHub and static test users. Group claims map to profiles. v0.1 caveat: groups grant Kubernetes RBAC, Workspaces and workload network access. The dashboard namespace list and Pipelines still need per-user bindings.
 4. Profiles, and who belongs to them, are declared in values.
-5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. Kyverno is optional and, if needed, handles secret distribution only (decided after the #12 external-storage spike).
+5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. No Kyverno in v0.1 to v0.3 (§9, ADR 0006).
 6. Core modules: dashboard and profiles, Pipelines, Workspaces (Notebooks v2), plus their dependencies (cert-manager, Istio, Knative only if needed).
 7. Storage and database can be bundled (upstream defaults) or bring-your-own (S3-compatible storage, MySQL). MySQL in v0.1. PostgreSQL when upstream ships a cert-manager overlay (#40).
 8. Every upstream release triggers an automated bump PR with a rendered diff and an e2e run.
@@ -121,8 +121,6 @@ storage:
   external: { endpoint: "", bucket: "", secretRef: {} }
 database:
   mode: bundled                      # bundled | external
-policy:                              # Kyverno only if #67 needs it
-  kyverno: { enabled: true, install: false }   # install=false → use an existing Kyverno
 argocd:
   namespace: argocd
   project: keelson
@@ -147,7 +145,6 @@ advanced:
 | -60 | dex | `common/dex/overlays/oauth2-proxy` | ✓ |
 | -55 | keelson-tls (Keelson-generated) | a cert-manager `Certificate` for `domain`, rendered from `tls.issuer` (ADR 0004); needs `cert-manager-kubeflow` and `istio-namespace`, and comes just before the Gateway | ✓ |
 | -50 | kubeflow-roles, kubeflow-istio-resources | `common/kubeflow-roles/base`, `common/istio/kubeflow-istio-resources/base` | ✓ |
-| -40 | kyverno policies (optional) | Keelson-owned policies | ✓ |
 | 0 | dashboard (central dashboard, profile controller, PodDefaults) | `applications/dashboard/overlays/istio` | ✓ |
 | 10 | profiles (Keelson-generated) | rendered from `profiles[]` | ✓ |
 | 20 | pipelines | `applications/pipeline/overlays` | ✓ |
@@ -196,11 +193,12 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. The issuer stays in-cluster.
 - A user-management GUI (Keycloak/Authentik) is an **optional future module** that sits behind Dex as one more connector. It is never the default.
 
-## 9. Policy (Kyverno)
+## 9. Policy (no Kyverno in v0.1 to v0.3)
 
 - **Pod Security baseline:** no policy engine. Upstream's `kubeflow-pss` overlay (dashboard module) labels every profile namespace `pod-security.kubernetes.io/enforce: baseline`, and Kubernetes Pod Security Admission enforces it. `tests/e2e/pss.sh` proves it. The CI `kind` job runs it after the core smoke tests. Values can't lower it.
 - **Default labels:** upstream's profile controller sets them. `profileNamespaceLabels` adds labels through a patch on its `profiles-namespace-labels-data` ConfigMap (#11).
-- **Secret copy:** KFP's profile controller already creates a per-namespace object-store Secret through the store's IAM API. Kyverno is needed only for external stores without an IAM API, if at all. That is decided after the #12 external-storage spike. If Kyverno is kept, it is optional, can use an existing install (`policy.kyverno.install: false`), and CI tests two current minor versions.
+- **Secret copy:** none. KFP's profile controller creates each per-namespace object-store Secret through the store's IAM API. A remote copy of the bundled store is ADR 0007; it uses no policy engine. The user makes both copies of the Dex client Secret (ADR 0006).
+- **No Kyverno in v0.1 to v0.3.** Keelson does not install Kyverno and has no `policy` values key; the schema rejects it. A new use after v0.3 needs a new plan (ADR 0006).
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
@@ -243,7 +241,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `docs/migrating-from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
 
 ## 16. Roadmap
-- **v0.1:** core + auth + profiles (+ Kyverno only if #67 needs it) + Pipelines + Workspaces, Kind + AKS docs
+- **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
 - **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy), Hub/Model Registry
 - **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP

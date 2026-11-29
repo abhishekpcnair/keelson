@@ -64,8 +64,9 @@ Rules:
 - Use any Secret names except `oauth2-proxy`, `dex-oidc-client` and `dex-passwords`. These are the names of
   upstream's Secrets in `auth` and `oauth2-proxy`, and the render rejects them.
 - The client Secret must have the same values in both namespaces. If they differ, the login fails in
-  Dex with `invalid_client`. Keelson cannot check this. External Secrets or a Kyverno policy can keep the
-  two copies equal.
+  Dex with `invalid_client`. Keelson cannot check this. You make both copies yourself.
+  External Secrets can keep them equal. Keelson does not install Kyverno
+  ([ADR 0006](../adr/0006-kyverno-copies-the-oidc-client-secret.md)).
 - The cookie secret must be 16, 24 or 32 bytes long. The command above makes 32 characters.
 - Keelson restarts the pods when a Secret *name* changes. It does not restart them when the
   *contents* of a Secret change. Restart them yourself: `kubectl -n oauth2-proxy rollout restart

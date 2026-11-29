@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-23
+- Amended 2026-11-29 (#114): Kyverno is not used. The `helm` engine work moves to v0.3. See Amendments.
 
 ## Context
 ADR 0002 says every v0.1 module uses `source.type: kustomize`. The engine accepts no other type on `main`.
@@ -24,7 +25,7 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 1. **Scope.**
    - A Kubeflow component is a workload that `kubeflow/manifests` ships, including its Helm charts. It uses Kustomize (ADR 0002 stays for it).
    - A chart for a component that `kubeflow/manifests` also ships stays on Kustomize. Reason: the Kubeflow release tests that version.
-   - A non-Kubeflow upstream chart is a chart that an upstream project publishes, for software that `kubeflow/manifests` does not ship. The first one is Kyverno (#67).
+   - A non-Kubeflow upstream chart is a chart that an upstream project publishes, for software that `kubeflow/manifests` does not ship. The first one was planned to be Kyverno (#67). Kyverno is not used (see Amendments).
 2. **Module fields.** A `helm` module uses the contract in design §7:
    ```yaml
    source:
@@ -37,7 +38,7 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 
    | Repo | Chart | First use |
    |---|---|---|
-   | `https://kyverno.github.io/kyverno` | `kyverno` | #67 |
+   | `https://kyverno.github.io/kyverno` | `kyverno` | not used (#114, ADR 0006) |
 5. **No image changes.** `helm.valuesObject` may hold no `image` key. `check_rules.py` R5 must fail on any `image` key in it, so Keelson cannot change a registry, a repository or a tag (hard rule 2).
 6. **Version tracking.** `/upstream-bump` does not see these charts, because they are not in `kubeflow/manifests`. The first PR that adds a `helm` module also extends `hack/upstream_watch.py` to report a newer stable chart version for each `helm` module. No `helm` module merges without it. #62 does the same for the pins in `hack/kind-up.sh`.
 7. **No copy.** Keelson wraps the chart. It does not copy chart templates (hard rule 1). A `helm` module needs no `NOTICE` entry for the chart.
@@ -58,3 +59,10 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 - A Kubeflow bump does not change `helm` modules. A chart bump is a normal change to the module file, found by `hack/upstream_watch.py`.
 - The Kyverno chart versions in CI follow #67: `3.9.2` and `3.10.0`.
 - A later non-Kubeflow chart needs one new row in the table in point 4, and a reason in its issue.
+
+## Amendments
+- **2026-11-29, #114:** Kyverno is not used.
+  - Keelson does not install Kyverno through v0.3 ([ADR 0006](0006-kyverno-copies-the-oidc-client-secret.md)). #67 (the object-store Secret copy) is not planned; see [ADR 0007](0007-external-object-store.md). The Kyverno row in point 4 is kept only as a record. `check_rules.py` gets no Kyverno repo.
+  - The Kyverno facts in Context and the chart versions in Consequences are history. They are not a plan.
+  - The `helm` engine work moves to v0.3. It lands in the first PR that adds a `helm` module, with R1, R2 and R5 for chart sources and the `hack/upstream_watch.py` chart check (point 6). That PR adds its own row to the table in point 4.
+  - This ADR stays accepted. Its rules apply unchanged to that first `helm` module.

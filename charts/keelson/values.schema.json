@@ -224,7 +224,6 @@
         }
       }
     },
-    "policy": { "type": "object", "description": "Placeholder; defined by #67" },
     "upstream": {
       "type": "object",
       "required": ["manifestsRepo", "manifestsRef"],
