@@ -1,0 +1,15 @@
+todo: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer (docs/configuration/domain-and-tls.md)
+todo: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
+not converted: deploykf_core.deploykf_istio_gateway.gateway.tls: set tls.issuer instead (docs/configuration/domain-and-tls.md)
+not converted: deploykf_core.deploykf_istio_gateway.gatewayService: Keelson does not change the Istio ingress gateway Service
+not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors
+not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user admin@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+not converted yet (#171): deploykf_core.deploykf_profiles_generator
+todo: create Secret kfp-mysql in namespace kubeflow on the new cluster, with the MySQL user name and password
+todo: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
+not converted: kubeflow_tools.katib.mysqlDatabase: Keelson's Katib module uses upstream's bundled database (#167)
+not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host s3.example.com, bucket kfp-artifacts, Secret kfp-object-store
+todo: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38
+not read: kubeflow_tools.notebooks
+not read: argo-cd

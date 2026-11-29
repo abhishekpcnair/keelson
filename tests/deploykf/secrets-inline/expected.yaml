@@ -1,0 +1,23 @@
+# Keelson values converted by hack/deploykf-convert from: input.yaml
+# Review before use. Each TODO is a report item: something to do by hand or not converted.
+# TODO: not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors
+# TODO: not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user plain@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+# TODO: not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user hash@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+# TODO: not converted: kubeflow_tools.pipelines.mysql.auth.username: inline credentials are never copied
+# TODO: not converted: kubeflow_tools.pipelines.mysql.auth.password: inline credentials are never copied
+# TODO: kubectl -n kubeflow create secret generic kfp-db --from-literal=username=<user> --from-literal=password=<password>
+# TODO: kubeflow_tools.pipelines.mysqlDatabases.pipelinesDatabase is not set, so deployKF used its own default name. Set database.external.databases.pipeline to the real name
+# TODO: kubeflow_tools.pipelines.mysqlDatabases.cacheDatabase is not set, so deployKF used its own default name. Set database.external.databases.cache to the real name
+# TODO: kubeflow_tools.pipelines.mysqlDatabases.metadataDatabase is not set, so deployKF used its own default name. Set database.external.databases.metadata to the real name
+# TODO: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+# TODO: not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
+# TODO: not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host minio.example.com, bucket kfp-bucket
+# TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.accessKey: inline credentials are never copied
+# TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.secretKey: inline credentials are never copied
+# TODO: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38
+database:
+  mode: external
+  external:
+    host: mysql.example.com
+    secretRef:
+      name: kfp-db

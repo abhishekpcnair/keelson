@@ -240,8 +240,8 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `SECURITY.md` with a private reporting route.
 
 ## 15. Migration from deployKF
-- `hack/deploykf-convert` (v0.1 stretch goal, required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL/S3) into Keelson values, and lists what can't be converted.
-- `docs/migrating-from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
+- `hack/deploykf-convert` (required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL) into Keelson values, and lists what can't be converted. An external S3 store is reported, not converted, until #38.
+- `docs/guides/from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
 
 ## 16. Roadmap
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs

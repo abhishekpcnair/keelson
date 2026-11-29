@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Convert deployKF values into Keelson values, and list what can't be converted.
+
+Usage: hack/deploykf-convert -f deploykf-values.yaml [-f more.yaml] [-o keelson-values.yaml]
+See docs/guides/from-deploykf.md. Key names follow deployKF's public docs
+(github.com/deployKF/website at 0c48542); no deployKF code or sample values are used.
+"""
+import argparse
+import pathlib
+import re
+import sys
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CHART = ROOT / "charts" / "keelson"
+
+LATER = 171  # Dex connectors and profiles
+S3_ISSUE = 38
+KATIB_DB_ISSUE = 167
+
+GW = "deploykf_core.deploykf_istio_gateway"
+AUTH = "deploykf_core.deploykf_auth"
+PROFILES = "deploykf_core.deploykf_profiles_generator"
+KFP = "kubeflow_tools.pipelines"
+KATIB = "kubeflow_tools.katib"
+
+# Always use fullmatch: in Python, "$" also matches before a trailing newline.
+DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+HOST_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+SECRET_RE = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
+KEY_RE = re.compile(r"[-._a-zA-Z0-9]+")
+DBNAME_RE = re.compile(r"[A-Za-z0-9_]+")
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+
+DEFAULT_SECRET = "kfp-db"
+# deployKF key -> (Keelson key, upstream name at 26.10.0)
+DATABASES = [
+    ("pipelinesDatabase", "pipeline", "mlpipeline"),
+    ("cacheDatabase", "cache", "cachedb"),
+    ("metadataDatabase", "metadata", "metadb"),
+]
+
+
+class InputError(Exception):
+    pass
+
+
+def one_line(text):
+    """Escape control characters, so a report item stays on one comment line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
+def valid_secret_name(v):
+    return isinstance(v, str) and len(v) <= 253 and SECRET_RE.fullmatch(v) is not None
+
+
+class Report:
+    """Report items in a fixed order. Each path is reported once."""
+
+    def __init__(self):
+        self.items = []
+        self.explained = set()
+
+    def add(self, line):
+        line = one_line(line)
+        if line not in self.items:
+            self.items.append(line)
+
+    def not_converted(self, path, reason):
+        self.explained.add(path)
+        self.add(f"not converted: {path}: {reason}")
+
+    def later(self, path, issue):
+        self.explained.add(path)
+        self.add(f"not converted yet (#{issue}): {path}")
+
+    def todo(self, text):
+        self.add(f"todo: {text}")
+
+
+class Source:
+    """The merged deployKF values. Records which paths the converter read."""
+
+    def __init__(self, data):
+        self.data = data
+        self.used = set()
+
+    def get(self, path, default=None, use=True):
+        node = self.data
+        for part in path.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        if use:
+            self.used.add(path)
+        return node
+
+    def has(self, path):
+        return self.get(path, use=False) is not None
+
+    def use(self, path):
+        self.used.add(path)
+
+
+def deep_merge(base, over):
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_and_merge(paths):
+    merged = {}
+    for p in paths:
+        try:
+            text = pathlib.Path(p).read_text()
+        except OSError as e:
+            raise InputError(f"cannot read {p}: {e.strerror}")
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise InputError(f"{p} is not valid YAML: {e}")
+        if data is None:
+            continue
+        if not isinstance(data, dict):
+            raise InputError(f"{p} is not a YAML map")
+        merged = deep_merge(merged, data)
+    return merged
+
+
+def is_true(v):
+    return v is True or (isinstance(v, str) and v.lower() == "true")
+
+
+def as_port(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str) and v.isdigit():
+        v = int(v)
+    if isinstance(v, int) and 1 <= v <= 65535:
+        return v
+    return None
+
+
+def convert_domain(src, rep, out):
+    host = src.get(f"{GW}.gateway.hostname")
+    if host is None:
+        return
+    if isinstance(host, str) and DOMAIN_RE.fullmatch(host.lower()) and len(host) <= 253:
+        out["domain"] = host.lower()
+        rep.todo(
+            "deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer "
+            "(docs/configuration/domain-and-tls.md)"
+        )
+        rep.todo(
+            f"deployKF serves other tools on subdomains of {out['domain']}. Keelson uses only "
+            f"{out['domain']}; those subdomains have no Keelson equivalent"
+        )
+    else:
+        rep.not_converted(f"{GW}.gateway.hostname", "not a valid Keelson domain (lowercase hostname, no scheme)")
+    for name, std in (("http", 80), ("https", 443)):
+        path = f"{GW}.gateway.ports.{name}"
+        port = src.get(path)
+        if port is not None and as_port(port) != std:
+            rep.not_converted(path, f"Keelson serves on the Istio ingress gateway's port {std}")
+    if src.has(f"{GW}.gateway.tls"):
+        rep.not_converted(f"{GW}.gateway.tls", "set tls.issuer instead (docs/configuration/domain-and-tls.md)")
+    if src.has(f"{GW}.gatewayService"):
+        rep.not_converted(f"{GW}.gatewayService", "Keelson does not change the Istio ingress gateway Service")
+
+
+def convert_auth(src, rep):
+    connectors = src.get(f"{AUTH}.dex.connectors")
+    if connectors is not None and connectors != []:
+        rep.later(f"{AUTH}.dex.connectors", LATER)
+    users = src.get(f"{AUTH}.dex.staticPasswords")
+    if users is None or users == []:
+        return
+    path = f"{AUTH}.dex.staticPasswords"
+    rep.explained.add(path)
+    entries = users if isinstance(users, list) else []
+    for u in entries:
+        email = u.get("email") if isinstance(u, dict) else None
+        if isinstance(email, str) and EMAIL_RE.fullmatch(email):
+            rep.add(f"not converted: {path}: static user {email}: Keelson has only upstream's user@example.com (Kind and dev)")
+        else:
+            rep.add(f"not converted: {path}: an entry without a valid email")
+    if not entries:
+        rep.add(f"not converted: {path}: Keelson has only upstream's user@example.com (Kind and dev)")
+
+
+def convert_profiles(src, rep):
+    if src.has(PROFILES):
+        src.use(PROFILES)
+        rep.later(PROFILES, LATER)
+
+
+def convert_database(src, rep, out):
+    m = f"{KFP}.mysql"
+    if not is_true(src.get(f"{m}.useExternal")):
+        if src.get(f"{KFP}.enabled", use=False) is not False:
+            rep.todo(
+                "if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: "
+                "Pipelines runs and experiments are not moved"
+            )
+        return
+    src.use("deploykf_opt.deploykf_mysql.enabled")
+    host = src.get(f"{m}.host")
+    if not (isinstance(host, str) and HOST_RE.fullmatch(host) and len(host) <= 253):
+        rep.not_converted(f"{m}.host", "missing or not a valid host name; database.mode stays bundled")
+        rep.todo("set database.mode: external and database.external.host by hand")
+        return
+    ext = {"host": host}
+    port = src.get(f"{m}.port")
+    if port is not None and port != "":
+        p = as_port(port)
+        if p is None:
+            rep.not_converted(f"{m}.port", "not a valid port; Keelson uses 3306")
+        elif p != 3306:
+            ext["port"] = p
+
+    a = f"{m}.auth"
+    for k in ("username", "password"):
+        if src.get(f"{a}.{k}") is not None:
+            rep.not_converted(f"{a}.{k}", "inline credentials are never copied")
+    secret = src.get(f"{a}.existingSecret")
+    ref = {}
+    if isinstance(secret, str) and secret == "mysql-secret":
+        rep.not_converted(f"{a}.existingSecret", "the name mysql-secret is upstream's Secret with public literals")
+        ref["name"] = DEFAULT_SECRET
+        rep.todo(f"copy your Secret mysql-secret to a Secret named {DEFAULT_SECRET} in namespace kubeflow")
+    elif valid_secret_name(secret):
+        ref["name"] = secret
+        rep.todo(f"create Secret {secret} in namespace kubeflow on the new cluster, with the MySQL user name and password")
+    else:
+        if secret is not None:
+            rep.not_converted(f"{a}.existingSecret", "not a valid Secret name")
+        ref["name"] = DEFAULT_SECRET
+        rep.todo(
+            f"kubectl -n kubeflow create secret generic {DEFAULT_SECRET} "
+            "--from-literal=username=<user> --from-literal=password=<password>"
+        )
+    keep_keys = valid_secret_name(secret)
+    for dk, kk, std in (("existingSecretUsernameKey", "usernameKey", "username"),
+                        ("existingSecretPasswordKey", "passwordKey", "password")):
+        v = src.get(f"{a}.{dk}")
+        if v is None or v == std or not keep_keys:
+            continue
+        if isinstance(v, str) and KEY_RE.fullmatch(v):
+            ref[kk] = v
+        else:
+            rep.not_converted(f"{a}.{dk}", f"not a valid Secret key; Keelson uses {std}")
+    ext["secretRef"] = ref
+
+    dbs = {}
+    for dk, kk, std in DATABASES:
+        path = f"{KFP}.mysqlDatabases.{dk}"
+        v = src.get(path)
+        if isinstance(v, int) and not isinstance(v, bool):
+            v = str(v)
+        if v is None:
+            rep.todo(f"{path} is not set, so deployKF used its own default name. Set database.external.databases.{kk} to the real name")
+        elif not (isinstance(v, str) and DBNAME_RE.fullmatch(v)):
+            rep.not_converted(path, "not a valid database name")
+        elif v != std:
+            dbs[kk] = v
+    if dbs:
+        ext["databases"] = dbs
+    out["database"] = {"mode": "external", "external": ext}
+    rep.todo(
+        "copy the Pipelines databases into new databases (mysqldump) before you install Keelson. "
+        "Never share them between installs (docs/guides/from-deploykf.md)"
+    )
+
+
+def convert_katib(src, rep):
+    if not is_true(src.get(f"{KATIB}.mysql.useExternal")):
+        return
+    for k in ("mysql", "mysqlDatabase"):
+        path = f"{KATIB}.{k}"
+        if src.has(path):
+            src.use(path)
+            rep.not_converted(path, f"Keelson's Katib module uses upstream's bundled database (#{KATIB_DB_ISSUE})")
+
+
+def convert_object_store(src, rep):
+    """Report only. storage.remoteSync (#38) copies the bundled store; it does not replace it."""
+    os_path, b_path = f"{KFP}.objectStore", f"{KFP}.bucket"
+    if not is_true(src.get(f"{os_path}.useExternal")):
+        if src.get(f"{KFP}.enabled", use=False) is not False:
+            rep.todo(
+                "if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: "
+                "Pipelines artifacts are not moved"
+            )
+        return
+    src.use(os_path)
+    src.use(b_path)
+    src.use("deploykf_opt.deploykf_minio.enabled")
+    host = src.get(f"{os_path}.host")
+    bucket = src.get(f"{b_path}.name")
+    secret = src.get(f"{os_path}.auth.existingSecret")
+    parts = []
+    if isinstance(host, str) and HOST_RE.fullmatch(host):
+        parts.append(f"host {host}")
+    if isinstance(bucket, str) and BUCKET_RE.fullmatch(bucket):
+        parts.append(f"bucket {bucket}")
+    if valid_secret_name(secret):
+        parts.append(f"Secret {secret}")
+    detail = (": " + ", ".join(parts)) if parts else ""
+    rep.explained.add(os_path)
+    rep.add(f"not convertible yet (#{S3_ISSUE}): {os_path}{detail}")
+    for k in ("accessKey", "secretKey"):
+        if src.get(f"{os_path}.auth.{k}", use=False) is not None:
+            rep.add(f"not converted: {os_path}.auth.{k}: inline credentials are never copied")
+    rep.todo("Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38")
+
+
+def report_unread(node, src, rep, prefix=""):
+    """Report each input key that was not read, at the first level where it leaves the read paths."""
+    if not isinstance(node, dict):
+        return
+    for k in node:
+        path = f"{prefix}{k}"
+        if not str(k).isprintable():
+            rep.add(f"not read: {prefix}<key with control characters>")
+            continue
+        if path in src.used or path in rep.explained:
+            continue
+        if any(u.startswith(path + ".") for u in src.used | rep.explained):
+            report_unread(node[k], src, rep, path + ".")
+        else:
+            rep.add(f"not read: {path}")
+
+
+def convert(data):
+    src, rep, out = Source(data), Report(), {}
+    convert_domain(src, rep, out)
+    convert_auth(src, rep)
+    convert_profiles(src, rep)
+    convert_database(src, rep, out)
+    convert_katib(src, rep)
+    convert_object_store(src, rep)
+    report_unread(data, src, rep)
+    return out, rep.items
+
+
+def jsonschema_validator():
+    """Return a function values -> list of errors, or None when jsonschema is not installed."""
+    try:
+        import json
+        import jsonschema
+    except ImportError:
+        return None
+    schema = json.loads((CHART / "values.schema.json").read_text())
+    defaults = yaml.safe_load((CHART / "values.yaml").read_text()) or {}
+    cls = jsonschema.validators.validator_for(schema)
+    v = cls(schema)
+
+    def check(values):
+        merged = deep_merge(defaults, values)
+        return sorted(f"{'.'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in v.iter_errors(merged))
+
+    return check
+
+
+def render(values, items, names, invalid):
+    lines = []
+    if invalid:
+        lines.append("# INVALID: these values fail charts/keelson/values.schema.json. See the report.")
+    lines.append(f"# Keelson values converted by hack/deploykf-convert from: {one_line(', '.join(names))}")
+    lines.append("# Review before use. Each TODO is a report item: something to do by hand or not converted.")
+    lines += [f"# TODO: {one_line(i[len('todo: '):] if i.startswith('todo: ') else i)}" for i in items]
+    body = yaml.safe_dump(values, sort_keys=False, default_flow_style=False) if values else "{}\n"
+    return "\n".join(lines) + "\n" + body
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(f"deploykf-convert: error: {message}", file=sys.stderr)
+        sys.exit(1)
+
+
+def main(argv=None, validator="auto", stderr=None):
+    stderr = stderr or sys.stderr
+    ap = Parser(prog="deploykf-convert", description="Convert deployKF values into Keelson values.")
+    ap.add_argument("-f", "--values", action="append", required=True, metavar="FILE", help="deployKF values file (repeatable)")
+    ap.add_argument("-o", "--output", metavar="FILE", help="write Keelson values here (default: stdout)")
+    args = ap.parse_args(argv)
+    try:
+        data = load_and_merge(args.values)
+    except InputError as e:
+        print(f"deploykf-convert: {e}", file=stderr)
+        return 1
+    values, items = convert(data)
+    if validator == "auto":
+        validator = jsonschema_validator()
+    errors = validator(values) if validator else None
+    text = render(values, items, [pathlib.Path(p).name for p in args.values], bool(errors))
+    if args.output:
+        try:
+            pathlib.Path(args.output).write_text(text)
+        except OSError as e:
+            print(f"deploykf-convert: cannot write {args.output}: {e.strerror}", file=stderr)
+            return 1
+    else:
+        sys.stdout.write(text)
+    for i in items:
+        print(i, file=stderr)
+    if errors is None:
+        target = args.output or "<output>"
+        print(f"not validated: jsonschema is not installed; run: helm template keelson charts/keelson -f {target}", file=stderr)
+    elif errors:
+        for e in errors:
+            print(f"invalid: {e}", file=stderr)
+        return 2
+    else:
+        print("validated: values.schema.json", file=stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

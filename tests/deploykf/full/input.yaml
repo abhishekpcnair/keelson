@@ -1,0 +1,77 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# full: a typical deployKF install with a custom domain, an external MySQL and an external S3 store.
+deploykf_core:
+  deploykf_istio_gateway:
+    gateway:
+      hostname: Kubeflow.Example.com
+      ports:
+        http: 80
+        https: 443
+      tls:
+        redirect: true
+    gatewayService:
+      type: LoadBalancer
+  deploykf_auth:
+    dex:
+      staticPasswords:
+        - email: admin@example.com
+          password:
+            existingSecret: dex-static-admin
+            existingSecretKey: password-hash
+      connectors:
+        - type: oidc
+          id: corp-sso
+          name: Corp SSO
+          configExistingSecret: dex-corp-sso
+          configExistingSecretKey: config
+  deploykf_profiles_generator:
+    users:
+      - id: alice
+        email: alice@example.com
+    profiles:
+      - name: team-1
+        members:
+          - user: alice
+            access:
+              role: edit
+deploykf_opt:
+  deploykf_mysql:
+    enabled: false
+  deploykf_minio:
+    enabled: false
+kubeflow_tools:
+  pipelines:
+    mysqlDatabases:
+      cacheDatabase: cachedb
+      metadataDatabase: metadb
+      pipelinesDatabase: kfp_pipelines
+    mysql:
+      useExternal: true
+      host: mysql.db.example.com
+      port: 3306
+      auth:
+        existingSecret: kfp-mysql
+        existingSecretUsernameKey: user
+        existingSecretPasswordKey: password
+    bucket:
+      name: kfp-artifacts
+      region: ""
+    objectStore:
+      useExternal: true
+      host: s3.example.com
+      port: ""
+      useSSL: true
+      auth:
+        existingSecret: kfp-object-store
+        existingSecretAccessKeyKey: AWS_ACCESS_KEY_ID
+        existingSecretSecretKeyKey: AWS_SECRET_ACCESS_KEY
+  katib:
+    mysqlDatabase: katib
+    mysql:
+      useExternal: true
+      host: mysql.db.example.com
+  notebooks:
+    enabled: true
+argo-cd:
+  namespace: argocd
