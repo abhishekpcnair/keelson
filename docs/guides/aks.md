@@ -125,6 +125,9 @@ tls:
 Create a `kubernetes.io/tls` Secret with that name in `istio-system` first. Keelson does not
 create it, and `secretRef` takes a name only. Never put certificate data in values.
 
+For `letsencrypt`, Workload Identity is the recommended login for cert-manager.
+See [Workload identity](../configuration/domain-and-tls.md#workload-identity).
+
 All three modes make login cookies secure, so a browser login over plain HTTP will not stick.
 
 Point your DNS name at whatever serves the front end (section 5).

@@ -1,0 +1,16 @@
+# expect: invalid propertyName 'clientSecretRef'
+# Workload identity and a service principal are two logins. Azure DNS takes one.
+domain: kubeflow.example.com
+tls:
+  issuer: letsencrypt
+  acme:
+    email: platform-team@example.com
+    dns01:
+      azureDNS:
+        subscriptionID: 00000000-0000-0000-0000-000000000000
+        resourceGroupName: dns-zones
+        hostedZoneName: example.com
+        workloadIdentity: { clientID: 22222222-2222-2222-2222-222222222222 }
+        clientID: 33333333-3333-3333-3333-333333333333
+        tenantID: 44444444-4444-4444-4444-444444444444
+        clientSecretRef: { name: azuredns-sp }
