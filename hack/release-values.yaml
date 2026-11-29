@@ -9,8 +9,10 @@
 # keelson-profiles and keelson-tls are Keelson-owned components (ADR 0004). They render
 # no upstream workload and no image, so they need no profiles or tls values here.
 #
-# Not covered: `platform: kind` (the oauth2-proxy Kind overlay adds a kubectl image).
-# Kind is for local evaluation only.
+# Excluded: `platform: kind`. Its oauth2-proxy overlay (m2m-dex-and-kind) adds
+# docker.io/bitnamisecure/kubectl:latest, an unpinned upstream tag, so a digest of it
+# at release time would mean little. Kind is for local evaluation only. These values
+# use the default, `platform: generic`.
 #
 # Usage: hack/list_images.py --out dist --values hack/release-values.yaml
 workspaces:

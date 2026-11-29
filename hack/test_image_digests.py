@@ -6,8 +6,10 @@ fake `get` stands in for the HTTP calls.
 import hashlib
 import json
 import pathlib
+import http.client
 import sys
 import unittest
+import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import image_digests as d  # noqa: E402
@@ -131,13 +133,22 @@ class Challenge(unittest.TestCase):
 class FakeRegistry:
     """Answers 401 with a challenge until the request carries the token."""
 
-    def __init__(self, body=DOCKER_LIST, content_type="application/vnd.docker.distribution.manifest.list.v2+json"):
+    def __init__(self, body=DOCKER_LIST, content_type="application/vnd.docker.distribution.manifest.list.v2+json",
+                 failures=(), token_body=None):
         self.body, self.content_type, self.calls = body, content_type, []
+        # Answers (or exceptions) given before the normal ones, one per request.
+        self.failures = list(failures)
+        self.token_body = json.dumps({"token": "t0k"}).encode() if token_body is None else token_body
 
     def __call__(self, url, headers):
         self.calls.append((url, dict(headers)))
+        if self.failures:
+            f = self.failures.pop(0)
+            if isinstance(f, Exception):
+                raise f
+            return f
         if url.startswith("https://auth.docker.io/token"):
-            return 200, {}, json.dumps({"token": "t0k"}).encode()
+            return 200, {}, self.token_body
         if headers.get("Authorization") != "Bearer t0k":
             return 401, {"WWW-Authenticate": CHALLENGE}, b""
         return 200, {"Content-Type": self.content_type}, self.body
@@ -167,6 +178,61 @@ class Resolve(unittest.TestCase):
         self.assertEqual(digests, {"ghcr.io/x/ok:1": AMD64})
         self.assertEqual(len(errors), 1)
         self.assertIn("ghcr.io/bad/b:2", errors[0])
+
+    def test_non_json_token_response(self):
+        get = FakeRegistry(token_body=b"<html>busy</html>")
+        with self.assertRaisesRegex(d.ResolveError, r"^mysql:8.4: bad token response$"):
+            d.resolve("mysql:8.4", get)
+
+    def test_resolve_all_collects_http_exceptions(self):
+        def get(url, headers):
+            if "/cut/" in url:
+                raise http.client.IncompleteRead(b"")
+            return 200, {"Content-Type": "application/vnd.oci.image.index.v1+json"}, OCI_INDEX
+
+        digests, errors = d.resolve_all(["ghcr.io/cut/a:1", "ghcr.io/x/ok:1"], get)
+        self.assertEqual(digests, {"ghcr.io/x/ok:1": AMD64})
+        self.assertEqual(len(errors), 1)
+
+
+class Retry(unittest.TestCase):
+    def test_503_then_200(self):
+        sleeps = []
+        reg = FakeRegistry(failures=[(503, {}, b"")])
+        self.assertEqual(d.resolve("mysql:8.4", d.with_retry(reg, sleep=sleeps.append)), AMD64)
+        self.assertEqual(sleeps, [2])
+        self.assertEqual(len(reg.calls), 4)
+
+    def test_429_honours_retry_after(self):
+        sleeps = []
+        reg = FakeRegistry(failures=[(429, {"Retry-After": "5"}, b"")])
+        self.assertEqual(d.resolve("mysql:8.4", d.with_retry(reg, sleep=sleeps.append)), AMD64)
+        self.assertEqual(sleeps, [5])
+
+    def test_network_error_then_200(self):
+        sleeps = []
+        reg = FakeRegistry(failures=[urllib.error.URLError("timed out"), TimeoutError()])
+        self.assertEqual(d.resolve("mysql:8.4", d.with_retry(reg, sleep=sleeps.append)), AMD64)
+        self.assertEqual(sleeps, [2, 4])
+
+    def test_gives_up_after_three_retries(self):
+        sleeps = []
+        get = d.with_retry(lambda url, headers: (502, {}, b""), sleep=sleeps.append)
+        with self.assertRaisesRegex(d.ResolveError, r"returned HTTP 502"):
+            d.resolve("ghcr.io/x/a:1", get)
+        self.assertEqual(sleeps, [2, 4, 8])
+
+    def test_no_retry_on_404(self):
+        sleeps = []
+        get = d.with_retry(lambda url, headers: (404, {}, b""), sleep=sleeps.append)
+        with self.assertRaises(d.ResolveError):
+            d.resolve("ghcr.io/x/a:1", get)
+        self.assertEqual(sleeps, [])
+
+    def test_retry_after_is_capped_and_ignores_dates(self):
+        self.assertEqual(d.retry_after({"Retry-After": "3600"}, 2), d.MAX_RETRY_AFTER)
+        self.assertEqual(d.retry_after({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, 4), 4)
+        self.assertEqual(d.retry_after({}, 8), 8)
 
 
 if __name__ == "__main__":

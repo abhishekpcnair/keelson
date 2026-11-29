@@ -2,7 +2,7 @@
 # Make one CycloneDX SBOM for each upstream image in images.json (from hack/list_images.py).
 # It scans each image by its linux/amd64 digest: `repo@digest` from the images.json
 # `digests` map, or the image as it is when upstream already pins it by digest (#141).
-# A tag with no digest fails before any scan.
+# A tag with no digest, or with a value that is not a sha256 digest, fails before any scan.
 #
 # Usage: hack/sbom.sh <images.json> <out-dir> [parallel]
 # Writes <out-dir>/<module>/<image-name>.cdx.json. An image that several modules use is
@@ -25,13 +25,19 @@ name_of() { local n=$1; n=${n//\//_}; n=${n//:/_}; echo "${n//@/_}"; }
 jq -r '(.digests // {}) as $d | (.modules // {}) | to_entries[] | .key as $m | .value[]
   | . as $i
   | (if test("@sha256:") then $i
-     elif $d[$i] then ($i | sub(":[^:/]+$"; "")) + "@" + $d[$i]
+     elif ($d[$i] | type) == "string" and ($d[$i] | test("^sha256:[0-9a-f]{64}$"))
+       then ($i | sub(":[^:/]+$"; "")) + "@" + $d[$i]
+     elif $d[$i] then "BAD"
      else "MISSING" end) as $ref
   | "\($m) \($i) \($ref)"' "$json" | sort -u > "$work/pairs"
 [ -s "$work/pairs" ] || { echo "sbom: $json lists no images" >&2; exit 1; }
 if missing=$(awk '$3 == "MISSING" {print $2}' "$work/pairs" | sort -u) && [ -n "$missing" ]; then
   echo "sbom: no digest in $json for: $(tr "\n" " " <<< "$missing")" >&2
   echo "sbom: run hack/list_images.py with --resolve-digests" >&2
+  exit 1
+fi
+if bad=$(awk '$3 == "BAD" {print $2}' "$work/pairs" | sort -u) && [ -n "$bad" ]; then
+  echo "sbom: digest in $json is not sha256:<64 hex> for: $(tr "\n" " " <<< "$bad")" >&2
   exit 1
 fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"

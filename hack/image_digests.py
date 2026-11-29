@@ -13,11 +13,17 @@ adds no tool to the release runner.
   body. Its platform is not checked here; syft's `--platform linux/amd64` checks it.
 - An image already pinned by digest (`...@sha256:...`) is used as it is and never asked for.
 
+Each request is retried 3 times (after 2s, 4s and 8s, or the registry's Retry-After) on
+HTTP 429, on a 5xx status, and on a network error or timeout. One rate limit or one
+registry hiccup then does not fail the release.
+
 amd64 only: ARM64 is a non-goal (design doc).
 """
 import hashlib
+import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -102,7 +108,14 @@ def pick_digest(media_type: str, body: bytes, header_digest: str = "", platform=
     raise ResolveError(f"unexpected manifest media type {media_type!r}")
 
 
-def http_get(url: str, headers: dict):
+RETRY_DELAYS = (2, 4, 8)
+MAX_RETRY_AFTER = 60
+# Network errors worth a retry: URLError, timeouts and resets are OSErrors; a cut-off
+# body (IncompleteRead) is an http.client.HTTPException.
+TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
+
+
+def get_once(url: str, headers: dict):
     """(status, headers, body). Raises nothing for HTTP error statuses."""
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -110,6 +123,40 @@ def http_get(url: str, headers: dict):
             return r.status, r.headers, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers, e.read()
+
+
+def retryable(status: int) -> bool:
+    return status == 429 or status >= 500
+
+
+def retry_after(headers, default: float) -> float:
+    """The Retry-After seconds, capped; `default` when the header is absent or a date."""
+    value = (headers or {}).get("Retry-After", "")
+    try:
+        return min(max(float(value), 0), MAX_RETRY_AFTER)
+    except (TypeError, ValueError):
+        return default
+
+
+def with_retry(get, sleep=time.sleep, delays=RETRY_DELAYS):
+    """`get` with a retry on HTTP 429, on a 5xx status and on a transient network error.
+    The last attempt's status is returned, or its error is raised."""
+    def retrying(url: str, headers: dict):
+        for delay in (*delays, None):
+            try:
+                status, h, body = get(url, headers)
+            except TRANSIENT_ERRORS:
+                if delay is None:
+                    raise
+                sleep(delay)
+                continue
+            if delay is None or not retryable(status):
+                return status, h, body
+            sleep(retry_after(h, delay))
+    return retrying
+
+
+http_get = with_retry(get_once)
 
 
 def resolve(image: str, get=http_get) -> str:
@@ -123,8 +170,11 @@ def resolve(image: str, get=http_get) -> str:
         s, _, tbody = get(token_url(challenge, repo), {})
         if s != 200:
             raise ResolveError(f"{image}: token request returned HTTP {s}")
-        t = json.loads(tbody)
-        token = t.get("token") or t.get("access_token")
+        try:
+            t = json.loads(tbody)
+        except ValueError:
+            raise ResolveError(f"{image}: bad token response") from None
+        token = (t.get("token") or t.get("access_token")) if isinstance(t, dict) else None
         if not token:
             raise ResolveError(f"{image}: token response has no token")
         status, h, body = get(url, {**headers, "Authorization": f"Bearer {token}"})
@@ -144,6 +194,6 @@ def resolve_all(images, get=http_get):
             continue
         try:
             digests[image] = resolve(image, get)
-        except (ResolveError, OSError) as e:
+        except (ResolveError, *TRANSIENT_ERRORS) as e:
             errors.append(str(e))
     return digests, errors

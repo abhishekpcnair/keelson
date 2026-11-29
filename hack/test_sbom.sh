@@ -42,6 +42,12 @@ if err=$(hack/sbom.sh "$tmp/images.json" "$tmp/out4" 2 2>&1 >/dev/null); then ec
 echo "$err" | grep -q 'no digest .*ghcr.io/x/nodigest:1' || { echo "FAIL: missing-digest error text: $err"; exit 1; }
 [ ! -e "$tmp/bin/scanned" ] || { echo "FAIL: scanned before the digest check"; exit 1; }
 
+# A damaged digest value fails before any scan, and names the image.
+echo '{"modules": {"a": ["ghcr.io/x/ok:1", "ghcr.io/x/broken:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'", "ghcr.io/x/broken:1": "sha256:xyz"}}' > "$tmp/images.json"
+if err=$(hack/sbom.sh "$tmp/images.json" "$tmp/out5" 2 2>&1 >/dev/null); then echo "FAIL: a bad digest should fail"; exit 1; fi
+echo "$err" | grep -q 'not sha256:<64 hex> for: ghcr.io/x/broken:1' || { echo "FAIL: bad-digest error text: $err"; exit 1; }
+[ ! -e "$tmp/bin/scanned" ] || { echo "FAIL: scanned before the digest check"; exit 1; }
+
 echo '{"modules": {"a": ["ghcr.io/x/ok:1", "ghcr.io/x/bad:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'", "ghcr.io/x/bad:1": "'"$d2"'"}}' > "$tmp/images.json"
 if err=$(hack/sbom.sh "$tmp/images.json" "$tmp/out2" 2 2>&1 >/dev/null); then echo "FAIL: a bad image should fail"; exit 1; fi
 echo "$err" | grep -q "FAIL sbom: ghcr.io/x/bad:1 (ghcr.io/x/bad@$d2)" || { echo "FAIL: error does not name the image"; exit 1; }
