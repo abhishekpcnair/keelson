@@ -45,6 +45,8 @@ RESERVED_IDS = ("oidc-client", "passwords")
 MULTI_TENANT = ("common", "consumers", "organizations")
 EXTRA = "Keelson has no field for it (extraConfig is unsupported; docs/configuration/authentication.md)"
 ROLES = {"owner": 3, "edit": 2, "view": 1}
+# Namespaces the chart rejects as profile names (_translate_profiles.tpl), with argocd.namespace's default.
+SYSTEM_NAMESPACES = ("kubeflow", "istio-system", "auth", "oauth2-proxy", "cert-manager", "argocd")
 is_bool = lambda v: isinstance(v, bool)  # noqa: E731
 
 DEFAULT_SECRET = "kfp-db"
@@ -227,6 +229,10 @@ def connector_oidc(cfg, p, rep, out, cid):
         return False
     out["issuer"] = cfg["issuer"]
     copy_keys(cfg, p, rep, out, [("scopes", str_list, "not a list of scopes; Keelson uses openid, profile, email, groups")])
+    if "scopes" not in cfg:
+        out["scopes"] = ["openid", "profile", "email"]  # Dex's default; Keelson's adds groups
+    if cfg.get("insecureEnableGroups") is not True:
+        rep.not_converted(f"{p}.insecureEnableGroups", "false or not set; Keelson always enables groups from the ID token")
     cm = cfg.get("claimMapping")
     for k in cm if isinstance(cm, dict) else []:
         if k == "groups" and isinstance(cm[k], str) and cm[k]:
@@ -235,7 +241,7 @@ def connector_oidc(cfg, p, rep, out, cid):
             rep.not_converted(key_path(f"{p}.claimMapping", k), EXTRA)
     if cm is not None and not isinstance(cm, dict):
         rep.not_converted(f"{p}.claimMapping", "not a map")
-    return {"issuer", "scopes", "claimMapping"}
+    return {"issuer", "scopes", "claimMapping", "insecureEnableGroups"}
 
 
 def connector_microsoft(cfg, p, rep, out, cid):
@@ -256,6 +262,7 @@ def connector_microsoft(cfg, p, rep, out, cid):
         ("groupNameFormat", lambda v: v in ("name", "id"), "not name or id"),
         ("emailToLowercase", is_bool, "not true or false"),
     ])
+    out.setdefault("emailToLowercase", False)  # Dex's default; Keelson's is true
     return {"tenant", "groups", "useGroupsAsWhitelist", "onlySecurityGroups", "groupNameFormat", "emailToLowercase"}
 
 
@@ -278,6 +285,7 @@ def connector_github(cfg, p, rep, out, cid):
         ("teamNameField", lambda v: v in ("name", "slug", "both"), "not name, slug or both"),
         ("useLoginAsID", is_bool, "not true or false"),
     ])
+    out.setdefault("teamNameField", "name")  # Dex's default; Keelson's is slug
     ent = {}
     copy_keys(cfg, p, rep, ent, [("hostName", lambda v: isinstance(v, str) and len(v) <= 259 and GHE_HOST_RE.fullmatch(v),
                                   "not a lowercase host name without scheme or path")])
@@ -305,7 +313,7 @@ def convert_connector(c, p, rep):
         return None
     report_extra(rep, p, c, CONNECTOR_KEYS)
     ctype, cid, cfg = c.get("type"), c.get("id"), c.get("config")
-    if ctype not in TYPE_CONVERTERS:
+    if not (isinstance(ctype, str) and ctype in TYPE_CONVERTERS):
         rep.not_converted(f"{p}.type", "Keelson has oidc, microsoft and github connectors only; write this one by hand")
         return None
     if not (isinstance(cid, str) and ID_RE.fullmatch(cid)):
@@ -359,8 +367,8 @@ def convert_connectors(src, rep, out):
     out["auth"] = {"dex": {"connectors": result}}
     if "domain" not in out:
         rep.todo("set domain: the output does not render until it is set, because connectors need it")
-    rep.todo("for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef "
-             "(docs/configuration/authentication.md)")
+    rep.todo("for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef, "
+             "and auth.staticUsers.enabled: false (docs/configuration/authentication.md)")
 
 
 def as_list(v, path, rep):
@@ -384,10 +392,16 @@ def profile_users(src, rep):
                 rep.not_converted(p, "an entry without an id")
                 continue
             report_extra(rep, p, u, ("id", field))
+            if u["id"] in found[key]:
+                rep.not_converted(f"{p}.id", "already used by an earlier entry; this entry is skipped")
+                continue
             v = u.get(field)
             if key == "users" and isinstance(v, str) and EMAIL_RE.fullmatch(v):
                 found[key][u["id"]] = v
             elif key == "groups" and isinstance(v, list):
+                for j, x in enumerate(v):
+                    if not isinstance(x, str):
+                        rep.not_converted(f"{p}.users[{j}]", "not a user id; skipped")
                 found[key][u["id"]] = [x for x in v if isinstance(x, str)]
             else:
                 rep.not_converted(f"{p}.{field}", f"missing or not a valid {'email' if key == 'users' else 'list'}; skipped")
@@ -412,7 +426,12 @@ def member_emails(m, mp, users, groups, rep):
     return emails
 
 
-def convert_profile(pr, pp, owner, users, groups, rep):
+def binding_key(email):
+    """The email part of KFAM's binding name (keelson.profiles.bindingName): runs of non-alphanumerics -> -, lowercased."""
+    return re.sub(r"[^a-zA-Z0-9]+", "-", email).lower().strip("-")
+
+
+def convert_profile(pr, pp, owner, users, groups, rep, taken):
     if not isinstance(pr, dict):
         rep.not_converted(pp, "not a map")
         return None
@@ -421,6 +440,13 @@ def convert_profile(pr, pp, owner, users, groups, rep):
     if not (isinstance(name, str) and LABEL_RE.fullmatch(name)):
         rep.not_converted(f"{pp}.name", "not a valid Keelson profile name (DNS label, at most 63); the profile is skipped")
         return None
+    if name in SYSTEM_NAMESPACES or name.startswith("kube-"):
+        rep.not_converted(f"{pp}.name", f"{name} is a system namespace; the profile is skipped")
+        return None
+    if name in taken:
+        rep.not_converted(f"{pp}.name", f"{name} is already used by another profile; the profile is skipped")
+        return None
+    taken.add(name)
     if "owner" in pr:
         rep.not_converted(f"{pp}.owner", "Keelson takes the owner from --owner")
     for k in ("plugins", "tools", "resourceQuota"):
@@ -433,7 +459,10 @@ def convert_profile(pr, pp, owner, users, groups, rep):
             rep.not_converted(mp, "not a map")
             continue
         report_extra(rep, mp, m, ("user", "group", "access"))
-        access = m.get("access") if isinstance(m.get("access"), dict) else {}
+        if m.get("access") is not None and not isinstance(m["access"], dict):
+            rep.not_converted(f"{mp}.access", "not a map; the member is skipped")
+            continue
+        access = m.get("access") or {}
         report_extra(rep, f"{mp}.access", access, ("role", "notebooksAccess"))
         role = access.get("role")
         if role is None:
@@ -449,6 +478,15 @@ def convert_profile(pr, pp, owner, users, groups, rep):
             if had[1] is not None:
                 rep.add(f"not converted: {mp}: {had[0]} is listed more than once; kept {max(had[1], role, key=ROLES.get)}")
             had[1] = max(had[1] or role, role, key=ROLES.get)
+    bindings = {}  # (binding key, role) -> email; the chart rejects two emails with one KFAM binding name
+    for key in list(people):
+        email, role = people[key]
+        if role != "owner" and (binding_key(email), role) in bindings:
+            rep.not_converted(pp, f"{email} gives the same KFAM binding name as {bindings[binding_key(email), role]}; "
+                              "it is skipped")
+            del people[key]
+        elif role != "owner":
+            bindings[binding_key(email), role] = email
     prof = {"name": name, "owner": owner}
     for role, key in (("edit", "contributors"), ("view", "viewers")):
         if any(r == role for _, r in people.values()):
@@ -469,7 +507,9 @@ def convert_profiles(src, rep, out, owner):
     path = f"{PROFILES}.profiles"
     items = as_list(src.get(path), path, rep)
     stand_in = owner or "owner@example.com"  # without --owner, find out whether a profile converts
-    result = [x for i, pr in enumerate(items) if (x := convert_profile(pr, f"{path}[{i}]", stand_in, users, groups, rep))]
+    taken = set()
+    result = [x for i, pr in enumerate(items)
+              if (x := convert_profile(pr, f"{path}[{i}]", stand_in, users, groups, rep, taken))]
     if result and owner is None:
         return True
     if result:
@@ -615,6 +655,16 @@ def report_unread(node, src, rep, prefix=""):
             rep.add(f"not read: {path}")
 
 
+def lower_case_todo(rep, out):
+    """Dex lowercases microsoft emails when emailToLowercase is true; Kubeflow compares emails case-sensitively."""
+    if not any(c["type"] == "microsoft" and c.get("emailToLowercase") for c in out.get("auth", {}).get("dex", {}).get("connectors", [])):
+        return
+    emails = [e for p in out.get("profiles", []) for e in [p["owner"]] + p.get("contributors", []) + p.get("viewers", [])]
+    if any(e != e.lower() for e in emails):
+        rep.todo("a microsoft connector sets emailToLowercase: true, but some profile emails have capital letters. "
+                 "Write them in lowercase, or those people lose access")
+
+
 def convert(data, owner=None):
     src, rep, out = Source(data), Report(), {}
     convert_domain(src, rep, out)
@@ -622,6 +672,7 @@ def convert(data, owner=None):
     convert_auth(src, rep)
     if convert_profiles(src, rep, out, owner):
         raise InputError("--owner is required: the input has profiles. Pass the email of a real admin")
+    lower_case_todo(rep, out)
     convert_database(src, rep, out)
     convert_katib(src, rep)
     convert_object_store(src, rep)

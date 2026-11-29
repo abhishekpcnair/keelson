@@ -249,6 +249,42 @@ class Cli(unittest.TestCase):
         self.assertEqual(yaml.safe_load(out)["profiles"], [{"name": "t", "owner": "boss@example.com", "contributors": ["A@example.com"]}])
         self.assertEqual(len([l for l in rep if "is listed more than once" in l]), 2)
 
+    def test_non_scalar_connector_type(self):
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_auth:\n    dex:\n      connectors:\n"
+                       "        - {type: {a: 1}, id: x, config: {}}\n        - {type: [oidc], id: y, config: {}}\n")
+        code, out, rep = run(["-f", p], validator=ok)
+        self.assertEqual(code, 0)
+        self.assertNotIn("auth", yaml.safe_load(out) or {})
+        self.assertEqual(len([l for l in rep if l.endswith("].type: Keelson has oidc, microsoft and github connectors only; "
+                                                         "write this one by hand")]), 2)
+
+    def test_dex_defaults_are_written(self):
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_auth:\n    dex:\n      connectors:\n"
+                       "        - {type: oidc, id: o, config: {issuer: 'https://idp.example.com', insecureEnableGroups: true}}\n"
+                       "        - {type: microsoft, id: m, config: {tenant: corp.example}}\n"
+                       "        - {type: github, id: g, config: {orgs: [{name: ml}]}}\n")
+        _, out, rep = run(["-f", p], validator=ok)
+        c = {x["id"]: x for x in yaml.safe_load(out)["auth"]["dex"]["connectors"]}
+        self.assertEqual(c["o"]["scopes"], ["openid", "profile", "email"])
+        self.assertIs(c["m"]["emailToLowercase"], False)
+        self.assertEqual(c["g"]["teamNameField"], "name")
+        self.assertFalse(any("insecureEnableGroups" in l for l in rep))
+
+    def test_lowercase_todo_for_capital_profile_emails(self):
+        base = ("deploykf_core:\n  deploykf_auth:\n    dex:\n      connectors:\n"
+                "        - {type: microsoft, id: m, config: {tenant: corp.example, emailToLowercase: %s}}\n"
+                "  deploykf_profiles_generator:\n    users: [{id: a, email: Ann@example.com}]\n"
+                "    profiles: [{name: t, members: [{user: a, access: {role: edit}}]}]\n")
+        todo = "a microsoft connector sets emailToLowercase: true"
+        for flag, want in (("true", True), ("false", False)):
+            _, _, rep = run(["-f", self.write("in.yaml", base % flag), "--owner", OWNER], validator=ok)
+            self.assertEqual(any(todo in l for l in rep), want, flag)
+
+    def test_binding_key_matches_chart(self):
+        self.assertEqual(dc.binding_key("A.b@Example.com"), dc.binding_key("a-b@example.com"))
+        self.assertEqual(dc.binding_key("-a@x.com"), dc.binding_key("a@x.com"))
+        self.assertNotEqual(dc.binding_key("ab@x.com"), dc.binding_key("a.b@x.com"))
+
     def test_host_missing_keeps_bundled(self):
         p = self.write("in.yaml", "kubeflow_tools:\n  pipelines:\n    mysql: {useExternal: true}\n")
         _, out, rep = run(["-f", p], validator=ok)

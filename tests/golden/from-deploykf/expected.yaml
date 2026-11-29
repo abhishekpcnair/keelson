@@ -298,7 +298,6 @@ spec:
                   - openid
                   - profile
                   - email
-                  - groups
                 id: corp-sso
                 name: Corp SSO
                 type: oidc
@@ -310,7 +309,7 @@ spec:
                     teams:
                     - ml-platform
                   redirectURI: http://kubeflow.example.com/dex/callback
-                  teamNameField: slug
+                  teamNameField: name
                   useLoginAsID: false
                 id: github
                 name: GitHub
@@ -355,7 +354,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/dex-config: "12477bed9dca83f1b8d9895aaf52d772cd42a52967fd6cfc1c323490194951bd"
+                  keelson.io/dex-config: "da89a0b7043600f9cb58e5ee0dc43fa5d62dd35507701ccb6bf29c1bb12754ef"
               spec:
                 containers:
                   - name: dex

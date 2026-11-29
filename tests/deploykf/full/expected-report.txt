@@ -2,10 +2,11 @@ todo: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose t
 todo: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
 not converted: deploykf_core.deploykf_istio_gateway.gateway.tls: set tls.issuer instead (docs/configuration/domain-and-tls.md)
 not converted: deploykf_core.deploykf_istio_gateway.gatewayService: Keelson does not change the Istio ingress gateway Service
+not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.insecureEnableGroups: false or not set; Keelson always enables groups from the ID token
 not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.redirectURI: Keelson sets it from domain
 todo: kubectl -n auth create secret generic dex-corp-sso --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
 todo: kubectl -n auth create secret generic dex-github --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
-todo: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef (docs/configuration/authentication.md)
+todo: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef, and auth.staticUsers.enabled: false (docs/configuration/authentication.md)
 not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user admin@example.com: Keelson has only upstream's user@example.com (Kind and dev)
 todo: the owner of every profile is user@example.com (from --owner), with admin access to the profile
 todo: create Secret kfp-mysql in namespace kubeflow on the new cluster, with the MySQL user name and password

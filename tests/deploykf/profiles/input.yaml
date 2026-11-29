@@ -24,9 +24,15 @@ deploykf_core:
       - id: bad
         email: not-an-email
       - email: no-id@example.com
+      - id: bob
+        email: bob2@example.com
+      - id: dot
+        email: a.b@example.com
+      - id: dash
+        email: a-b@example.com
     groups:
       - id: readers
-        users: [bob, carol, ghost]
+        users: [bob, carol, ghost, 7]
       - id: empty
         users: []
       - id: admins
@@ -88,3 +94,19 @@ deploykf_core:
             access:
               role: edit
       - name: team-c
+        members:
+          - user: bob
+            access: edit
+          - user: dot
+            access:
+              role: edit
+          - user: dash
+            access:
+              role: edit
+          - user: dash
+            access:
+              role: view
+      - name: kubeflow
+      - name: team-c
+      - name: kube-foo
+      - name: argocd

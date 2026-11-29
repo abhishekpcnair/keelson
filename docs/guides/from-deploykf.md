@@ -171,6 +171,8 @@ deploykf_core:
           name: Corp SSO
           config:
             issuer: https://idp.example.com/realms/corp
+            scopes: [openid, profile, email, groups]
+            insecureEnableGroups: true
             clientSecret: "..."
 ```
 
@@ -184,6 +186,7 @@ auth:
         id: corp-sso
         name: Corp SSO
         issuer: https://idp.example.com/realms/corp
+        scopes: [openid, profile, email, groups]
         secretRef:
           name: dex-corp-sso
 ```
@@ -193,6 +196,11 @@ The converter never copies `clientID` or `clientSecret`. Each connector gets a S
 in namespace `auth` (not `deploykf-auth`). The report gives the `kubectl` command to make it.
 For the ids `oidc-client` and `passwords`, the Secret is `dex-connector-<id>`, because
 `dex-oidc-client` and `dex-passwords` are upstream's own Secrets. The id itself is not changed.
+
+**Dex defaults are kept.** When a key is not set, deployKF used Dex's default. Keelson's own default
+can differ, so the converter writes Dex's default: oidc `scopes: [openid, profile, email]`,
+microsoft `emailToLowercase: false` and github `teamNameField: name`. If you turn on
+`emailToLowercase`, write profile emails in lowercase: Kubeflow compares emails with case.
 
 `redirectURI` is not copied: Keelson sets it from `domain`. If your hostname did not convert,
 the report says to set `domain`, because connectors need it.
@@ -204,13 +212,17 @@ These are reported and not converted:
 - An id that is not lowercase letters, digits and `-`. The converter does not rename it.
 - A microsoft `tenant` of `common`, `consumers` or `organizations`. Keelson rejects these: any account could log in.
 - A github connector without `orgs`. Keelson requires orgs.
-- Any other `config` key, such as `insecureEnableGroups`. Keelson has no field for it.
+- Any other `config` key, such as `getUserInfo`. Keelson has no field for it.
+- An oidc `insecureEnableGroups` that is `false` or not set. Keelson always takes groups from the ID token.
 - A github `rootCA` (a file path). The report asks you to make a CA Secret and set `enterprise.rootCASecretRef`.
 
 The converter does not set `environment`. For production, also set `environment: production`,
-`auth.oidcClient.secretRef` and `auth.cookie.secretRef`. See [Authentication](../configuration/authentication.md).
+`auth.oidcClient.secretRef` and `auth.cookie.secretRef`, and turn off the static user
+with `auth.staticUsers.enabled: false`. See [Authentication](../configuration/authentication.md).
 
 ## 8. Profiles
+
+> **Not yet verified end to end.** The converted profiles have not yet run on a cluster.
 
 The converter reads `deploykf_core.deploykf_profiles_generator` and writes `profiles`.
 deployKF groups here are lists of users in your values, not groups from your identity provider.
@@ -261,6 +273,9 @@ owner, then edit, then view. Each merge is reported.
 - `notebooksAccess: false`. Keelson has no equivalent: the person gets the role's full access.
 - `plugins`, `tools`, `resourceQuota` and every `profileDefaults` key.
 - An unknown user or group id, an empty group, or an email or profile name Keelson would reject (skipped).
+  Keelson rejects system namespaces (such as `kubeflow`, `auth`, `argocd` and `kube-*`) and a name used twice.
+- A second email that gives the same KFAM binding name as the first, such as `a.b@example.com`
+  and `a-b@example.com` with one role (skipped).
 
 If your identity provider sends groups, you can give a whole group access with `profiles[].groups`.
 The converter does not do this for you. See [Profiles](../configuration/profiles.md).

@@ -78,3 +78,6 @@ deploykf_core:
           config:
             issuer: idp.example.com
           extra: true
+        - type: [oidc]
+          id: list-type
+          config: {}
