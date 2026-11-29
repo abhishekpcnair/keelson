@@ -47,8 +47,25 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
+| `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. CI does not run this scope; run it locally (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
+
+### Katib (`MODULES=katib`)
+
+Not yet verified end to end. Run these on a machine with Docker and about 16 GB of RAM:
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=katib                       # helm install
+tests/e2e/pss.sh                             # profile namespace still baseline with Katib on
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=katib  # wave order: katib (40) after dashboard
+make kind-down
+```
+
+Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull. Upstream's script waits only 60 seconds for the Experiment to run and for the trials to be created. If that wait fails, report it on #158; don't change the script.
 
 ## Extra checks
 

@@ -83,6 +83,7 @@ The AppProject is at wave `-1000`. Modules follow these bands (design §6):
 | 10 | profiles (planned) |
 | 20 | pipelines, workspaces (planned) |
 | 30+ | v0.2 modules |
+| 40 | katib (opt-in) |
 
 A module's wave must be higher than the wave of every module in its `dependsOn`. Rendering fails otherwise:
 
