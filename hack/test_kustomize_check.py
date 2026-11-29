@@ -144,3 +144,41 @@ class KindServiceAccountIssuers(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class CheckedAppsSkipCharts(unittest.TestCase):
+    """A Helm chart source has no path to build: skipped, with a NOTE for a third-party chart (#161)."""
+
+    def test_chart_sources_skipped(self):
+        import contextlib
+        import io
+        import tempfile
+        apps = """
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: mlflow-team-a}
+spec:
+  source: {repoURL: ghcr.io/mlflow/charts, chart: mlflow, targetRevision: 3.18.0, helm: {valuesObject: {}}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: keelson-profiles}
+spec:
+  source: {repoURL: ghcr.io/abhishekpcnair/charts, chart: keelson, targetRevision: 0.1.0}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: dex}
+spec:
+  source: {repoURL: https://github.com/kubeflow/manifests, path: common/dex, targetRevision: 26.10.0,
+           kustomize: {patches: [{patch: x}]}}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            f = pathlib.Path(d) / "s.yaml"
+            f.write_text(apps)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                got = [w for w, *_ in kc.checked_apps(f)]
+        self.assertEqual(got, ["s.yaml:dex"])
+        self.assertIn("NOTE s.yaml:mlflow-team-a: chart source ghcr.io/mlflow/charts/mlflow skipped", out.getvalue())
+        self.assertNotIn("keelson-profiles", out.getvalue())
