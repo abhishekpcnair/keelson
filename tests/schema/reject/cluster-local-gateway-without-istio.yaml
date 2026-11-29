@@ -1,0 +1,6 @@
+# expect: module cluster-local-gateway depends on istio, which is disabled
+# An opt-in module (ADR 0008) still has its dependencies checked. Modules are checked in name order,
+# and every other module that needs istio is off, so the error names cluster-local-gateway.
+modules:
+  cluster-local-gateway: {enabled: true}
+  istio: {enabled: false}
