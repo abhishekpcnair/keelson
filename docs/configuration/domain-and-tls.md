@@ -190,8 +190,67 @@ The identity that cert-manager uses must be allowed to change the DNS zone.
    ```
 3. Set `managedIdentity.clientID` to the `clientId`.
 
-Workload identity also needs the label `azure.workload.identity/use: "true"` on the cert-manager pods.
-Keelson doesn't set it yet, so use the kubelet identity or a service principal.
+#### Workload identity
+
+Workload identity is the recommended login. Only cert-manager can use the identity, not every pod on the nodes.
+It needs the AKS Workload Identity webhook. Without it, the pod label does nothing and the login fails.
+
+1. Turn on the OIDC issuer and Workload Identity on the cluster:
+
+   ```sh
+   az aks update -g <cluster-resource-group> -n <cluster> --enable-oidc-issuer --enable-workload-identity
+   ```
+2. Create a user-assigned identity and let it change the zone:
+
+   ```sh
+   az identity create -g <cluster-resource-group> -n cert-manager-dns
+   client_id="$(az identity show -g <cluster-resource-group> -n cert-manager-dns --query clientId -o tsv)"
+   principal_id="$(az identity show -g <cluster-resource-group> -n cert-manager-dns --query principalId -o tsv)"
+   zone_id="$(az network dns zone show -g <dns-zone-resource-group> -n example.com --query id -o tsv)"
+   az role assignment create --role "DNS Zone Contributor" --assignee-object-id "$principal_id" \
+     --assignee-principal-type ServicePrincipal --scope "$zone_id"
+   ```
+3. Trust the cert-manager ServiceAccount:
+
+   ```sh
+   az identity federated-credential create -g <cluster-resource-group> --identity-name cert-manager-dns \
+     --name cert-manager --subject system:serviceaccount:cert-manager:cert-manager \
+     --issuer "$(az aks show -g <cluster-resource-group> -n <cluster> --query oidcIssuerProfile.issuerUrl -o tsv)"
+   ```
+4. Set `workloadIdentity.clientID` to `$client_id`, instead of `managedIdentity`:
+
+   ```yaml
+   tls:
+     issuer: letsencrypt
+     acme:
+       email: platform-team@example.com
+       dns01:
+         azureDNS:
+           subscriptionID: "<subscription-id>"
+           resourceGroupName: "<dns-zone-resource-group>"
+           hostedZoneName: example.com
+           workloadIdentity:
+             clientID: "<client-id of the user-assigned identity>"
+   ```
+
+Keelson patches upstream's cert-manager. The controller pod gets the label
+`azure.workload.identity/use: "true"`, and the ServiceAccount `cert-manager` gets the annotation
+`azure.workload.identity/client-id`. The ClusterIssuer sets `managedIdentity.clientID` to the same ID.
+If you disable the `cert-manager` module and run your own, label its controller pod yourself.
+
+Check that the webhook gave the controller its token:
+
+```sh
+kubectl -n cert-manager get pod -l app.kubernetes.io/component=controller \
+  -o jsonpath='{.items[0].spec.containers[0].env[*].name}' | tr ' ' '\n' | grep AZURE_FEDERATED_TOKEN_FILE
+```
+
+If nothing prints, check the cluster flags in step 1 and `kubectl -n cert-manager logs deploy/cert-manager`.
+
+The cert-manager steps follow the current cert-manager website page ("Managed Identity Using AAD Workload Identity"),
+not a page for cert-manager v1.21. This login is not yet verified end to end.
+
+#### Service principal
 
 With a service principal, set `clientID`, `tenantID` and `clientSecretRef` instead of `managedIdentity`.
 Create the Secret in the `cert-manager` namespace. The default key is `client-secret`:

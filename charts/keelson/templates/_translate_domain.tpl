@@ -53,6 +53,12 @@ domain is empty. skip is true only for keelson-tls when there is nothing to issu
 {{- $patches = append $patches (dict "patch" $p "target" (dict "group" "networking.istio.io" "version" "v1alpha3" "kind" "Gateway" "name" "kubeflow-gateway")) -}}
 {{- else if and (eq .module.name "oauth2-proxy") (ne $issuer "none") -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.forceHttps" (dict "issued" $issued)) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "oauth2-proxy-parameters")) -}}
+{{- else if and (eq .module.name "cert-manager") (eq $issuer "letsencrypt") -}}
+{{- /* Azure Workload Identity (#150): the same condition under which keelson-tls renders the ClusterIssuer. */ -}}
+{{- with ((($v.tls.acme).dns01).azureDNS).workloadIdentity -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWIPod" .) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "cert-manager")) -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWISA" .) "target" (dict "version" "v1" "kind" "ServiceAccount" "name" "cert-manager")) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- dict "patches" $patches "skip" $skip | toYaml -}}
@@ -95,4 +101,41 @@ domain is empty. skip is true only for keelson-tls when there is nothing to issu
 - op: replace
   path: /data/FORCE_HTTPS
   value: "true"
+{{- end -}}
+
+{{/*
+keelson.translate.domain.certManagerWIPod: label the cert-manager controller
+pod template so the AKS Workload Identity webhook injects the federated token.
+Call with tls.acme.dns01.azureDNS.workloadIdentity.
+*/}}
+{{- define "keelson.translate.domain.certManagerWIPod" -}}
+# purpose: label the cert-manager controller pod so the Azure Workload Identity webhook gives it a federated token for Azure DNS
+# upstream: none
+# remove-when: never (Keelson intent: tls.acme.dns01.azureDNS.workloadIdentity)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cert-manager
+spec:
+  template:
+    metadata:
+      labels:
+        azure.workload.identity/use: "true"
+{{- end -}}
+
+{{/*
+keelson.translate.domain.certManagerWISA: annotate the cert-manager
+ServiceAccount with the client ID of the Azure identity it maps to.
+Call with tls.acme.dns01.azureDNS.workloadIdentity.
+*/}}
+{{- define "keelson.translate.domain.certManagerWISA" -}}
+# purpose: name the Azure identity that the cert-manager ServiceAccount maps to (Azure Workload Identity)
+# upstream: none
+# remove-when: never (Keelson intent: tls.acme.dns01.azureDNS.workloadIdentity)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cert-manager
+  annotations:
+    azure.workload.identity/client-id: {{ .clientID | quote }}
 {{- end -}}
