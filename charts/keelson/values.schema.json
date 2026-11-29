@@ -489,6 +489,27 @@
       },
       "additionalProperties": { "type": "string", "maxLength": 63, "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" }
     },
+    "hub": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kubeflow Hub modules (model-catalog, model-registry). Both are off by default.",
+      "properties": {
+        "modelRegistry": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The one Model Registry instance.",
+          "properties": {
+            "profile": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "default": "",
+              "description": "The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise."
+            }
+          }
+        }
+      }
+    },
     "modules": {
       "type": "object",
       "propertyNames": { "pattern": "^[a-z0-9-]+$" },

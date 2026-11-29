@@ -33,6 +33,7 @@ The default is `generic`.
   Keelson components (`keelson-profiles`, `keelson-tls`) use this chart instead; see below.
 - A sync wave from the module file.
 - Automated sync with prune and self-heal, `ServerSideApply`, `CreateNamespace`, and retries with backoff.
+  `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
 - The AppProject `argocd.project`. It allows only `upstream.manifestsRepo` plus `argocd.extraSourceRepos`,
   and only the namespaces that enabled modules write to.
 
@@ -147,4 +148,4 @@ smokeTest: tests/e2e/auth-redirect.sh
    List every namespace the path writes to in `namespaces`. Use `make namespaces` to check.
 3. Add or update a golden scenario, a smoke test, and a docs page.
 
-Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md).
+Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md).

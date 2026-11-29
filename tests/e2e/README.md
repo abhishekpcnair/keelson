@@ -48,6 +48,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
+| `hub` | `tests/golden/hub/values.yaml`: `core` plus the opt-in `model-catalog` and `model-registry` modules (#162), with the registry in profile `ml-team`. Like `profiles`, it serves the chart under test from the in-cluster registry. `profiles.py` and `model-registry.sh` use `ml-team`. Run it alone on a fresh cluster: the registry UI requests 2Gi of memory. A re-run also needs a fresh cluster: upstream's test 2 creates the model `test-model`, and a second run may fail on that name. CI does not run this scope; run it locally. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ## Extra checks
