@@ -110,6 +110,14 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `global` | object | — | — | Helm global values. Allowed so parent charts and --set global.* keep working. |
 
+## `hub`
+
+| Key | Type | Default | Allowed | Description |
+|---|---|---|---|---|
+| `hub` | object | — | — | Kubeflow Hub modules (model-catalog, model-registry). Both are off by default. |
+| `hub.modelRegistry` | object | — | — | The one Model Registry instance. |
+| `hub.modelRegistry.profile` | string | "" | max length 63; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise. |
+
 ## `keelson`
 
 | Key | Type | Default | Allowed | Description |

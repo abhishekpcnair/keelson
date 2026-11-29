@@ -143,7 +143,9 @@ is off fails the render.
 keelson.enabledModules: enabled modules, sorted by wave then Application name.
 A module with instances (ADR 0009) becomes one entry per instance, with
 `instance` (the profile name), `appName` (<module>-<profile>) and
-`destNamespace` (the profile name) set.
+`destNamespace` (the profile name) set. When a translation returns
+`namespace`, the entry's `namespace` and `namespaces` become that namespace, and
+`kustomizeNamespace` is set (keelson.defaultAppSpec renders source.kustomize.namespace).
 */}}
 {{- define "keelson.enabledModules" -}}
 {{- $byKey := dict -}}
@@ -157,7 +159,10 @@ A module with instances (ADR 0009) becomes one entry per instance, with
 {{- end -}}
 {{- end -}}
 {{- range $e := $entries -}}
-{{- if not (include "keelson.translations" (dict "root" $ "module" $e) | fromYaml).skip -}}
+{{- $t := include "keelson.translations" (dict "root" $ "module" $e) | fromYaml -}}
+{{- if not $t.skip -}}
+{{- /* A translated namespace (#162) moves the whole module: destination, AppProject and kustomize.namespace. */ -}}
+{{- with $t.namespace -}}{{- $e = merge (dict "namespace" . "namespaces" (list .) "kustomizeNamespace" .) $e -}}{{- end -}}
 {{- /* Sort key "<wave+100000 zero-padded>-<app name>": string sort == numeric wave order, then name. Valid for waves > -100000. */ -}}
 {{- $_ := set $byKey (printf "%06d-%s" (add (int $e.wave) 100000) ($e.appName | default $e.name)) $e -}}
 {{- end -}}
@@ -201,10 +206,13 @@ Returns YAML `{patches: [...], values: {...}, skip: bool}`. A helper returns
 example workspaces.kinds: []). `values` is for helm modules (merged into
 helm.valuesObject). For an instance (ADR 0009), the helper also gets
 `instance`: the profiles[] item of that instance.
+A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
+module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "mlflow" "mlflowRoutes" -}}
+{{- $ns := "" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" -}}
 {{- $patches := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}
@@ -220,8 +228,18 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 {{- $patches = concat $patches ($out.patches | default list) -}}
 {{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
+{{- with $out.namespace -}}
+{{- $m := $.module -}}
+{{- if not (and (eq $m.source.type "kustomize") (eq (toJson ($m.namespaces | default list)) (toJson (list $m.namespace)))) -}}
+{{- fail (printf "module %s: a translation may set the namespace only for a kustomize module whose namespaces is exactly [namespace]" $m.name) -}}
 {{- end -}}
-{{- dict "patches" $patches "values" $values "skip" $skip | toYaml -}}
+{{- if and $ns (ne $ns .) -}}{{- fail (printf "module %s: translations set two namespaces: %s and %s" $m.name $ns .) -}}{{- end -}}
+{{- $ns = . -}}
+{{- end -}}
+{{- end -}}
+{{- $res := dict "patches" $patches "values" $values "skip" $skip -}}
+{{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
+{{- $res | toYaml -}}
 {{- end -}}
 
 {{/*
@@ -295,10 +313,16 @@ source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
   path: {{ .module.resolvedPath }}
-  {{- with include "keelson.translations" . | fromYaml | dig "patches" list }}
+  {{- $patches := include "keelson.translations" . | fromYaml | dig "patches" list }}
+  {{- if or $patches .module.kustomizeNamespace }}
   kustomize:
+    {{- with .module.kustomizeNamespace }}
+    namespace: {{ . }}
+    {{- end }}
+    {{- with $patches }}
     patches:
       {{- toYaml . | nindent 6 }}
+    {{- end }}
   {{- end }}
 {{- end }}
 syncPolicy:
@@ -312,6 +336,9 @@ syncPolicy:
     - SkipDryRunOnMissingResource=true
     {{- else if .module.instance }}
     {{- /* ADR 0009 point 4: the profile controller owns an instance's namespace. */}}
+    {{- else if .module.kustomizeNamespace }}
+    {{- /* A translated namespace is a profile namespace: the profile controller owns it (#162). */}}
+    - CreateNamespace=false
     {{- else }}
     - CreateNamespace=true
     {{- end }}

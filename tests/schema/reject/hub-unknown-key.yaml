@@ -1,0 +1,5 @@
+# hub.modelRegistry takes only profile: the namespace comes from the profile (#162).
+# expect: additional properties 'namespace' not allowed
+hub:
+  modelRegistry:
+    namespace: x

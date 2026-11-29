@@ -61,6 +61,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_release_notes.py
 	hack/test_sbom.sh
 	python3 -m unittest hack/test_kustomize_check.py
+	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates

@@ -156,7 +156,9 @@ advanced:
 | — | notebooks-v1 | not offered (Q5) | ✗ |
 | 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
 | 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
-| 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 40 | katib, trainer, spark | see `example/kustomization.yaml` | v0.2+ |
+| 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
+| 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 
@@ -184,6 +186,8 @@ smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
 upstreamHelmChart: applications/pipeline/helm  # tracked; switch when not Draft
 ```
+
+A translation helper may also return `namespace` (#162). The engine then moves the whole module there: destination, AppProject destinations, `source.kustomize.namespace`, and `CreateNamespace=false`. Only a `kustomize` module whose `namespaces` is exactly `[<namespace>]` may use it. Hub's `model-registry` is the only user.
 
 A module is accepted only if it has a golden test scenario, a smoke test (or a documented reason it has none), and a docs page.
 
