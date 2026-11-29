@@ -2,20 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Convert deployKF values into Keelson values, and list what can't be converted.
 
-Usage:
-  hack/deploykf-convert -f deploykf-values.yaml [-f more.yaml] [-o keelson-values.yaml]
-
-Several -f files are deep-merged in order: maps merge, lists and scalars replace.
-The output (default stdout) starts with a header and one "# TODO:" comment per report item.
-The report goes to stderr.
-
-Exit codes: 0 output written, 1 bad input or usage, 2 output written but it fails validation.
-
-deployKF key names follow deployKF's public docs (github.com/deployKF/website at 0c48542).
-No deployKF code or sample values are used. The converter writes only keys on a fixed list.
-It never copies a secret value, and the report never prints the value of a key it does not
-write (except the object store host, bucket and Secret name, and static user emails).
-This version converts the domain and an external MySQL. Dex connectors and profiles: #171.
+Usage: hack/deploykf-convert -f deploykf-values.yaml [-f more.yaml] [-o keelson-values.yaml]
+See docs/guides/from-deploykf.md. Key names follow deployKF's public docs
+(github.com/deployKF/website at 0c48542); no deployKF code or sample values are used.
 """
 import argparse
 import pathlib
@@ -37,12 +26,14 @@ PROFILES = "deploykf_core.deploykf_profiles_generator"
 KFP = "kubeflow_tools.pipelines"
 KATIB = "kubeflow_tools.katib"
 
-DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")
-HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
-SECRET_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$")
-KEY_RE = re.compile(r"^[-._a-zA-Z0-9]+$")
-DBNAME_RE = re.compile(r"^[A-Za-z0-9_]+$")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Always use fullmatch: in Python, "$" also matches before a trailing newline.
+DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+HOST_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+SECRET_RE = re.compile(r"[a-z0-9]([-a-z0-9.]*[a-z0-9])?")
+KEY_RE = re.compile(r"[-._a-zA-Z0-9]+")
+DBNAME_RE = re.compile(r"[A-Za-z0-9_]+")
+EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 
 DEFAULT_SECRET = "kfp-db"
 # deployKF key -> (Keelson key, upstream name at 26.10.0)
@@ -57,6 +48,15 @@ class InputError(Exception):
     pass
 
 
+def one_line(text):
+    """Escape control characters, so a report item stays on one comment line."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in str(text))
+
+
+def valid_secret_name(v):
+    return isinstance(v, str) and len(v) <= 253 and SECRET_RE.fullmatch(v) is not None
+
+
 class Report:
     """Report items in a fixed order. Each path is reported once."""
 
@@ -65,6 +65,7 @@ class Report:
         self.explained = set()
 
     def add(self, line):
+        line = one_line(line)
         if line not in self.items:
             self.items.append(line)
 
@@ -151,7 +152,7 @@ def convert_domain(src, rep, out):
     host = src.get(f"{GW}.gateway.hostname")
     if host is None:
         return
-    if isinstance(host, str) and DOMAIN_RE.match(host.lower()) and len(host) <= 253:
+    if isinstance(host, str) and DOMAIN_RE.fullmatch(host.lower()) and len(host) <= 253:
         out["domain"] = host.lower()
         rep.todo(
             "deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer "
@@ -175,18 +176,18 @@ def convert_domain(src, rep, out):
 
 
 def convert_auth(src, rep):
-    if src.has(f"{AUTH}.dex.connectors"):
-        src.use(f"{AUTH}.dex.connectors")
+    connectors = src.get(f"{AUTH}.dex.connectors")
+    if connectors is not None and connectors != []:
         rep.later(f"{AUTH}.dex.connectors", LATER)
     users = src.get(f"{AUTH}.dex.staticPasswords")
-    if users is None:
+    if users is None or users == []:
         return
     path = f"{AUTH}.dex.staticPasswords"
     rep.explained.add(path)
     entries = users if isinstance(users, list) else []
     for u in entries:
         email = u.get("email") if isinstance(u, dict) else None
-        if isinstance(email, str) and EMAIL_RE.match(email):
+        if isinstance(email, str) and EMAIL_RE.fullmatch(email):
             rep.add(f"not converted: {path}: static user {email}: Keelson has only upstream's user@example.com (Kind and dev)")
         else:
             rep.add(f"not converted: {path}: an entry without a valid email")
@@ -203,10 +204,15 @@ def convert_profiles(src, rep):
 def convert_database(src, rep, out):
     m = f"{KFP}.mysql"
     if not is_true(src.get(f"{m}.useExternal")):
+        if src.get(f"{KFP}.enabled", use=False) is not False:
+            rep.todo(
+                "if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: "
+                "Pipelines runs and experiments are not moved"
+            )
         return
     src.use("deploykf_opt.deploykf_mysql.enabled")
     host = src.get(f"{m}.host")
-    if not (isinstance(host, str) and HOST_RE.match(host) and len(host) <= 253):
+    if not (isinstance(host, str) and HOST_RE.fullmatch(host) and len(host) <= 253):
         rep.not_converted(f"{m}.host", "missing or not a valid host name; database.mode stays bundled")
         rep.todo("set database.mode: external and database.external.host by hand")
         return
@@ -229,7 +235,7 @@ def convert_database(src, rep, out):
         rep.not_converted(f"{a}.existingSecret", "the name mysql-secret is upstream's Secret with public literals")
         ref["name"] = DEFAULT_SECRET
         rep.todo(f"copy your Secret mysql-secret to a Secret named {DEFAULT_SECRET} in namespace kubeflow")
-    elif isinstance(secret, str) and SECRET_RE.match(secret) and len(secret) <= 253:
+    elif valid_secret_name(secret):
         ref["name"] = secret
         rep.todo(f"create Secret {secret} in namespace kubeflow on the new cluster, with the MySQL user name and password")
     else:
@@ -240,13 +246,13 @@ def convert_database(src, rep, out):
             f"kubectl -n kubeflow create secret generic {DEFAULT_SECRET} "
             "--from-literal=username=<user> --from-literal=password=<password>"
         )
-    keep_keys = isinstance(secret, str) and (secret == "mysql-secret" or SECRET_RE.match(secret))
+    keep_keys = valid_secret_name(secret)
     for dk, kk, std in (("existingSecretUsernameKey", "usernameKey", "username"),
                         ("existingSecretPasswordKey", "passwordKey", "password")):
         v = src.get(f"{a}.{dk}")
         if v is None or v == std or not keep_keys:
             continue
-        if isinstance(v, str) and KEY_RE.match(v):
+        if isinstance(v, str) and KEY_RE.fullmatch(v):
             ref[kk] = v
         else:
             rep.not_converted(f"{a}.{dk}", f"not a valid Secret key; Keelson uses {std}")
@@ -256,9 +262,11 @@ def convert_database(src, rep, out):
     for dk, kk, std in DATABASES:
         path = f"{KFP}.mysqlDatabases.{dk}"
         v = src.get(path)
+        if isinstance(v, int) and not isinstance(v, bool):
+            v = str(v)
         if v is None:
             rep.todo(f"{path} is not set, so deployKF used its own default name. Set database.external.databases.{kk} to the real name")
-        elif not (isinstance(v, str) and DBNAME_RE.match(v)):
+        elif not (isinstance(v, str) and DBNAME_RE.fullmatch(v)):
             rep.not_converted(path, "not a valid database name")
         elif v != std:
             dbs[kk] = v
@@ -285,6 +293,11 @@ def convert_object_store(src, rep):
     """Report only. storage.remoteSync (#38) copies the bundled store; it does not replace it."""
     os_path, b_path = f"{KFP}.objectStore", f"{KFP}.bucket"
     if not is_true(src.get(f"{os_path}.useExternal")):
+        if src.get(f"{KFP}.enabled", use=False) is not False:
+            rep.todo(
+                "if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: "
+                "Pipelines artifacts are not moved"
+            )
         return
     src.use(os_path)
     src.use(b_path)
@@ -293,11 +306,11 @@ def convert_object_store(src, rep):
     bucket = src.get(f"{b_path}.name")
     secret = src.get(f"{os_path}.auth.existingSecret")
     parts = []
-    if isinstance(host, str) and HOST_RE.match(host):
+    if isinstance(host, str) and HOST_RE.fullmatch(host):
         parts.append(f"host {host}")
-    if isinstance(bucket, str) and re.match(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", bucket):
+    if isinstance(bucket, str) and BUCKET_RE.fullmatch(bucket):
         parts.append(f"bucket {bucket}")
-    if isinstance(secret, str) and SECRET_RE.match(secret):
+    if valid_secret_name(secret):
         parts.append(f"Secret {secret}")
     detail = (": " + ", ".join(parts)) if parts else ""
     rep.explained.add(os_path)
@@ -314,6 +327,9 @@ def report_unread(node, src, rep, prefix=""):
         return
     for k in node:
         path = f"{prefix}{k}"
+        if not str(k).isprintable():
+            rep.add(f"not read: {prefix}<key with control characters>")
+            continue
         if path in src.used or path in rep.explained:
             continue
         if any(u.startswith(path + ".") for u in src.used | rep.explained):
@@ -357,9 +373,9 @@ def render(values, items, names, invalid):
     lines = []
     if invalid:
         lines.append("# INVALID: these values fail charts/keelson/values.schema.json. See the report.")
-    lines.append(f"# Keelson values converted by hack/deploykf-convert from: {', '.join(names)}")
+    lines.append(f"# Keelson values converted by hack/deploykf-convert from: {one_line(', '.join(names))}")
     lines.append("# Review before use. Each TODO is a report item: something to do by hand or not converted.")
-    lines += [f"# TODO: {i[len('todo: '):] if i.startswith('todo: ') else i}" for i in items]
+    lines += [f"# TODO: {one_line(i[len('todo: '):] if i.startswith('todo: ') else i)}" for i in items]
     body = yaml.safe_dump(values, sort_keys=False, default_flow_style=False) if values else "{}\n"
     return "\n".join(lines) + "\n" + body
 
@@ -388,7 +404,11 @@ def main(argv=None, validator="auto", stderr=None):
     errors = validator(values) if validator else None
     text = render(values, items, [pathlib.Path(p).name for p in args.values], bool(errors))
     if args.output:
-        pathlib.Path(args.output).write_text(text)
+        try:
+            pathlib.Path(args.output).write_text(text)
+        except OSError as e:
+            print(f"deploykf-convert: cannot write {args.output}: {e.strerror}", file=stderr)
+            return 1
     else:
         sys.stdout.write(text)
     for i in items:

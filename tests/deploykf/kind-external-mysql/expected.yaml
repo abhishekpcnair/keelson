@@ -2,6 +2,7 @@
 # Review before use. Each TODO is a report item: something to do by hand or not converted.
 # TODO: create Secret kfp-db in namespace kubeflow on the new cluster, with the MySQL user name and password
 # TODO: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+# TODO: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved
 database:
   mode: external
   external:

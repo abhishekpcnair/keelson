@@ -39,10 +39,11 @@ The report goes to your terminal. The same items are `# TODO:` comments at the t
 | `not convertible yet (#38): <key>` | Keelson can't do this yet. |
 | `not read: <key>` | The converter does not read this key. Check it yourself. |
 
-The converter never copies a password, key or other secret. It prints only key names,
-and the values it writes to the output.
+The converter never copies a password, key or other secret. It prints key names and the values
+it writes to the output. It also prints four values it does not write: the object store host,
+bucket and Secret name, and the emails of static users.
 
-Exit codes: `0` the file is written, `1` bad input, `2` the file is written but fails the schema.
+Exit codes: `0` the file is written, `1` bad input or usage, `2` the file is written but fails the schema.
 
 ## 3. Check the output
 
@@ -136,6 +137,10 @@ It adds a todo. Look up the real names on your MySQL server.
 Katib's MySQL (`kubeflow_tools.katib.mysql`) is reported. Keelson's Katib module uses upstream's
 bundled database ([#167](https://github.com/abhishekpcnair/keelson/issues/167)).
 
+**Embedded database and store.** If deployKF used its embedded MySQL or MinIO, the converter
+can't move that data. Keelson starts with an empty bundled database and an empty SeaweedFS.
+Your old runs, experiments and artifacts stay in deployKF. The converter adds a todo for each.
+
 **Artifacts.** An external S3 store (`kubeflow_tools.pipelines.objectStore`) is reported with its host,
 bucket and Secret name. Keelson keeps artifacts in its bundled SeaweedFS until
 [#38](https://github.com/abhishekpcnair/keelson/issues/38). Old run artifacts stay in your S3 bucket.
@@ -145,6 +150,3 @@ bucket and Secret name. Keelson keeps artifacts in its bundled SeaweedFS until
 Not converted yet ([#171](https://github.com/abhishekpcnair/keelson/issues/171)).
 Until then, write them by hand. See [Authentication](../configuration/authentication.md)
 and [Profiles](../configuration/profiles.md).
-
-Two things to know when you write profiles. deployKF's default profile owner, `admin@example.com`,
-is not a person. In Keelson the owner is a real login, and it gets admin access to the profile.

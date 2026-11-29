@@ -11,6 +11,7 @@
 # TODO: kubeflow_tools.pipelines.mysqlDatabases.cacheDatabase is not set, so deployKF used its own default name. Set database.external.databases.cache to the real name
 # TODO: kubeflow_tools.pipelines.mysqlDatabases.metadataDatabase is not set, so deployKF used its own default name. Set database.external.databases.metadata to the real name
 # TODO: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+# TODO: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved
 # TODO: not read: kubeflow_tools.pipelines.kfpV2
 database:
   mode: external

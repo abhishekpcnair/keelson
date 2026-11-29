@@ -86,7 +86,9 @@ class NoLeak(unittest.TestCase):
         dex = data["deploykf_core"]["deploykf_auth"]["dex"]
         secrets = []
         for c in dex["connectors"]:
-            secrets += leaves(c["config"])  # every config value, not only known secret keys
+            # Every config value for now. #171 writes allowlisted keys (e.g. the oidc issuer): narrow
+            # this to config keys off the allowlist then, and keep the "leak" check below.
+            secrets += leaves(c["config"])
         for u in dex["staticPasswords"]:
             secrets += leaves(u["password"])
         kt = data["kubeflow_tools"]
@@ -159,6 +161,43 @@ class Cli(unittest.TestCase):
     def test_safe_load_only(self):
         p = self.write("tag.yaml", "a: !!python/object/apply:os.system ['true']\n")
         self.assertEqual(run(["-f", p], validator=ok)[0], 1)
+
+    def test_newlines_cannot_inject_yaml(self):
+        p = self.write("in.yaml", yaml.safe_dump({
+            "x\ninjected: true": 1,
+            "deploykf_core": {"deploykf_istio_gateway": {"gateway": {"hostname": "x.example.com\n"}}},
+            "kubeflow_tools": {"pipelines": {
+                "mysql": {"useExternal": True, "host": "db.example.com\n"},
+                "objectStore": {"useExternal": True, "host": "s3.example.com"}, "bucket": {"name": "bkt\n"}}},
+        }))
+        code, out, rep = run(["-f", p], validator=ok)
+        self.assertEqual(code, 0)
+        self.assertEqual(yaml.safe_load(out), {})
+        self.assertTrue(all(l.startswith("# ") for l in out.splitlines()[:-1]))
+        self.assertIn("not read: <key with control characters>", rep)
+        self.assertFalse([l for l in rep if "bkt" in l or "injected" in l])
+
+    def test_embedded_store_todos_and_empty_lists(self):
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_auth:\n    dex: {connectors: [], staticPasswords: []}\n")
+        _, _, rep = run(["-f", p], validator=ok)
+        self.assertTrue(any("embedded MySQL" in l for l in rep))
+        self.assertTrue(any("embedded MinIO" in l for l in rep))
+        self.assertFalse([l for l in rep if "dex" in l])
+
+    def test_int_database_name_and_long_secret(self):
+        p = self.write("in.yaml", "kubeflow_tools:\n  pipelines:\n    mysqlDatabases: {cacheDatabase: 5}\n"
+                       "    mysql:\n      useExternal: true\n      host: db.example.com\n"
+                       f"      auth: {{existingSecret: {'a' * 254}, existingSecretUsernameKey: user}}\n")
+        _, out, _ = run(["-f", p], validator=ok)
+        ext = yaml.safe_load(out)["database"]["external"]
+        self.assertEqual(ext["databases"], {"cache": "5"})
+        self.assertEqual(ext["secretRef"], {"name": "kfp-db"})
+
+    def test_unwritable_output_exit_1(self):
+        a = self.write("in.yaml", "a: 1\n")
+        code, _, rep = run(["-f", a, "-o", str(self.tmp / "no" / "out.yaml")], validator=ok)
+        self.assertEqual(code, 1)
+        self.assertTrue(rep[-1].startswith("deploykf-convert: cannot write"))
 
     def test_host_missing_keeps_bundled(self):
         p = self.write("in.yaml", "kubeflow_tools:\n  pipelines:\n    mysql: {useExternal: true}\n")
