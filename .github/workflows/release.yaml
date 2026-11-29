@@ -15,6 +15,8 @@ on:
     paths:
       - .github/workflows/release.yaml
       - hack/list_images.py
+      - hack/image_digests.py
+      - hack/release-values.yaml
       - hack/release_notes.py
       - charts/keelson/Chart.yaml
 permissions:
@@ -60,7 +62,9 @@ jobs:
           mkdir -p dist
           python3 hack/release_notes.py "${GITHUB_REF_NAME}" CHANGELOG.md | tee dist/notes.md
       - name: List the referenced upstream images
-        run: python3 hack/list_images.py --out dist
+        # Every module and every WorkspaceKind, not the defaults. Each tag is resolved to its
+        # linux/amd64 digest now, and the map goes into images.json (#141).
+        run: python3 hack/list_images.py --out dist --values hack/release-values.yaml --resolve-digests
       - uses: actions/upload-artifact@v7
         with: { name: images-json, path: dist/images.json }
       - name: Check the self-source default matches the push target
@@ -142,7 +146,7 @@ jobs:
       (github.event_name == 'push' && !contains(github.ref_name, '-')) ||
       (github.event_name == 'workflow_dispatch' && inputs.sbom)
     runs-on: ubuntu-latest
-    timeout-minutes: 60   # many images, some of them large; the step summary records the time
+    timeout-minutes: 120   # every module's images (about 40), some large; the step summary records the time (#141)
     defaults:
       run:
         shell: bash   # bash -eo pipefail: a failed hack/sbom.sh fails a step that pipes it to tee
@@ -168,7 +172,8 @@ jobs:
           echo "9c077a7d43029b3b13e98a8db720661e700c4d58db6352153a06395ae4a2a704  $A" | sha256sum -c
           tar xzf "$A" syft && sudo mv syft /usr/local/bin/
       - name: Make a CycloneDX SBOM for each image
-        run: hack/sbom.sh dist/images.json sbom 4 | tee -a "$GITHUB_STEP_SUMMARY"
+        # Scans repo@digest from images.json, 6 at a time.
+        run: hack/sbom.sh dist/images.json sbom 6 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Pack the SBOMs
         run: tar czf sbom.tar.gz sbom
       - name: Attest each SBOM to the chart digest (keyless) and attach the archive
@@ -182,7 +187,8 @@ jobs:
           while read -r f; do
             cosign attest --yes --type cyclonedx --predicate "sbom/$f" "$REF"
           done < sbom/unique.txt
-          gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz
+          # --clobber: a re-run of this job after a failure replaces the archive (#141).
+          gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz --clobber
       - name: Dry run only, attest with a throwaway key to a local registry
         if: env.DRY_RUN == 'true'
         env:

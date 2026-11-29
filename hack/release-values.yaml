@@ -1,0 +1,34 @@
+# Values for the release image list and SBOMs (#141). The SBOM set is every image the
+# released chart can reference, not only the defaults. So this file turns on every
+# module in charts/keelson/modules/ and every workspaces.kinds entry.
+#
+# When you add a module, add it here too. hack/test_list_images.py fails when a module
+# file has no entry, or when a workspaces.kinds option is missing. Later milestones
+# (v0.2, v0.3) add their modules here in the same PR as the module.
+#
+# keelson-profiles and keelson-tls are Keelson-owned components (ADR 0004). They render
+# no upstream workload and no image, so they need no profiles or tls values here.
+#
+# Not covered: `platform: kind` (the oauth2-proxy Kind overlay adds a kubectl image).
+# Kind is for local evaluation only.
+#
+# Usage: hack/list_images.py --out dist --values hack/release-values.yaml
+workspaces:
+  kinds: [codeserver, jupyterlab, rstudio]
+modules:
+  cert-manager: { enabled: true }
+  cert-manager-kubeflow: { enabled: true }
+  dashboard: { enabled: true }
+  dex: { enabled: true }
+  istio: { enabled: true }
+  istio-crds: { enabled: true }
+  istio-namespace: { enabled: true }
+  keelson-profiles: { enabled: true }
+  keelson-tls: { enabled: true }
+  kubeflow-istio-resources: { enabled: true }
+  kubeflow-namespace: { enabled: true }
+  kubeflow-roles: { enabled: true }
+  oauth2-proxy: { enabled: true }
+  pipelines: { enabled: true }
+  workspace-kinds: { enabled: true }
+  workspaces: { enabled: true }

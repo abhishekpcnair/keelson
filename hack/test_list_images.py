@@ -1,7 +1,10 @@
 """Unit tests for hack/list_images.py. Run: python3 -m unittest hack/test_list_images.py"""
+import json
 import pathlib
 import sys
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import list_images  # noqa: E402
@@ -69,6 +72,46 @@ class ImagesIn(unittest.TestCase):
     def test_ignores_containers_without_a_string_image(self):
         manifests = "kind: Pod\nspec:\n  containers:\n    - {name: a}\n    - {name: b, image: 5}\n"
         self.assertEqual(list_images.images_in(manifests), set())
+
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+class ReleaseValues(unittest.TestCase):
+    """hack/release-values.yaml must turn on every module and every WorkspaceKind (#141)."""
+
+    values = yaml.safe_load((ROOT / "hack/release-values.yaml").read_text())
+
+    def test_every_module_file_has_an_enabled_entry(self):
+        modules = {yaml.safe_load(f.read_text())["name"] for f in (ROOT / "charts/keelson/modules").glob("*.yaml")}
+        listed = self.values.get("modules") or {}
+        self.assertEqual(sorted(modules - set(listed)), [], "modules missing from hack/release-values.yaml")
+        self.assertEqual(sorted(set(listed) - modules), [], "hack/release-values.yaml names unknown modules")
+        for name, settings in listed.items():
+            self.assertIs((settings or {}).get("enabled"), True, f"{name} is not enabled")
+
+    def test_every_workspace_kind_is_listed(self):
+        schema = json.loads((ROOT / "charts/keelson/values.schema.json").read_text())
+        options = schema["properties"]["workspaces"]["properties"]["kinds"]["items"]["enum"]
+        self.assertEqual(sorted(self.values["workspaces"]["kinds"]), sorted(options))
+
+
+class UpstreamSource(unittest.TestCase):
+    def test_kustomize_source_is_returned(self):
+        src = {"repoURL": "https://github.com/kubeflow/manifests", "path": "common/dex/base", "targetRevision": "26.10.0"}
+        self.assertEqual(list_images.upstream_source({"spec": {"source": src}}), src)
+
+    def test_keelson_chart_component_is_skipped(self):
+        src = {"repoURL": "ghcr.io/o/charts", "chart": "keelson", "targetRevision": "0.1.0"}
+        self.assertIsNone(list_images.upstream_source({"spec": {"source": src}}))
+
+
+class ImagesDocument(unittest.TestCase):
+    def test_modules_and_digests_are_sorted(self):
+        doc = list_images.images_document({"b": ["x:1"], "a": ["y:2"]}, {"y:2": "sha256:" + "2" * 64, "x:1": "sha256:" + "1" * 64})
+        self.assertEqual(list(doc), ["modules", "digests"])
+        self.assertEqual(list(doc["modules"]), ["a", "b"])
+        self.assertEqual(list(doc["digests"]), ["x:1", "y:2"])
 
 
 if __name__ == "__main__":

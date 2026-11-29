@@ -1,0 +1,173 @@
+"""Unit tests for hack/image_digests.py. Run: python3 -m unittest hack/test_image_digests.py
+
+Offline: the fixtures below have the shape of real registry responses (trimmed), and a
+fake `get` stands in for the HTTP calls.
+"""
+import hashlib
+import json
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import image_digests as d  # noqa: E402
+
+AMD64 = "sha256:" + "a" * 64
+ARM64 = "sha256:" + "b" * 64
+ATTEST = "sha256:" + "c" * 64
+
+# An OCI index as ghcr.io returns it for a multi-arch tag, with a BuildKit attestation entry.
+OCI_INDEX = json.dumps({
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "manifests": [
+        {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": ARM64, "size": 1,
+         "platform": {"architecture": "arm64", "os": "linux", "variant": "v8"}},
+        {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": AMD64, "size": 1,
+         "platform": {"architecture": "amd64", "os": "linux"}},
+        {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": ATTEST, "size": 1,
+         "platform": {"architecture": "unknown", "os": "unknown"},
+         "annotations": {"vnd.docker.reference.type": "attestation-manifest"}},
+    ],
+}).encode()
+
+# A Docker manifest list as Docker Hub returns it.
+DOCKER_LIST = json.dumps({
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.docker.distribution.manifest.list.v2+json",
+    "manifests": [
+        {"digest": ARM64, "platform": {"architecture": "arm64", "os": "linux"}},
+        {"digest": AMD64, "platform": {"architecture": "amd64", "os": "linux"}},
+    ],
+}).encode()
+
+# A single-platform manifest.
+SINGLE = json.dumps({
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
+    "config": {"digest": "sha256:" + "d" * 64},
+    "layers": [],
+}).encode()
+
+CHALLENGE = 'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:library/mysql:pull"'
+
+
+class ParseRef(unittest.TestCase):
+    def test_docker_hub_official_image(self):
+        self.assertEqual(d.parse_ref("mysql:8.4"), ("registry-1.docker.io", "library/mysql", "8.4"))
+
+    def test_docker_hub_with_explicit_host(self):
+        self.assertEqual(d.parse_ref("docker.io/istio/pilot:1.31.3"), ("registry-1.docker.io", "istio/pilot", "1.31.3"))
+
+    def test_other_registry_with_nested_repo(self):
+        self.assertEqual(
+            d.parse_ref("ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.9.2"),
+            ("ghcr.io", "kubeflow/kubeflow/notebook-servers/jupyter-scipy", "v1.9.2"),
+        )
+
+    def test_registry_with_port(self):
+        self.assertEqual(d.parse_ref("localhost:5000/x/y:1"), ("localhost:5000", "x/y", "1"))
+
+    def test_no_tag_is_an_error(self):
+        for image in ("ghcr.io/x/y", "localhost:5000/x/y"):
+            with self.assertRaises(d.ResolveError):
+                d.parse_ref(image)
+
+
+class RepositoryOf(unittest.TestCase):
+    def test_drops_only_the_tag(self):
+        self.assertEqual(d.repository_of("localhost:5000/x/y:1"), "localhost:5000/x/y")
+        self.assertEqual(d.repository_of("mysql:8.4"), "mysql")
+
+
+class PickDigest(unittest.TestCase):
+    def test_oci_index_picks_linux_amd64(self):
+        self.assertEqual(d.pick_digest("application/vnd.oci.image.index.v1+json", OCI_INDEX), AMD64)
+
+    def test_docker_manifest_list_picks_linux_amd64(self):
+        self.assertEqual(
+            d.pick_digest("application/vnd.docker.distribution.manifest.list.v2+json; charset=utf-8", DOCKER_LIST), AMD64)
+
+    def test_media_type_from_the_body_when_the_header_is_missing(self):
+        self.assertEqual(d.pick_digest("", OCI_INDEX), AMD64)
+
+    def test_index_without_amd64_is_an_error(self):
+        body = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",
+                           "manifests": [{"digest": ARM64, "platform": {"os": "linux", "architecture": "arm64"}}]}).encode()
+        with self.assertRaisesRegex(d.ResolveError, "linux/amd64"):
+            d.pick_digest("", body)
+
+    def test_single_manifest_uses_the_header_digest(self):
+        header = "sha256:" + "e" * 64
+        self.assertEqual(d.pick_digest("application/vnd.docker.distribution.manifest.v2+json", SINGLE, header), header)
+
+    def test_single_manifest_without_header_hashes_the_body(self):
+        self.assertEqual(d.pick_digest("application/vnd.docker.distribution.manifest.v2+json", SINGLE),
+                         "sha256:" + hashlib.sha256(SINGLE).hexdigest())
+
+    def test_unknown_media_type_is_an_error(self):
+        with self.assertRaises(d.ResolveError):
+            d.pick_digest("application/vnd.docker.distribution.manifest.v1+prettyjws", b"{}")
+
+
+class Challenge(unittest.TestCase):
+    def test_parses_bearer_parameters(self):
+        self.assertEqual(d.parse_challenge(CHALLENGE), {
+            "realm": "https://auth.docker.io/token", "service": "registry.docker.io",
+            "scope": "repository:library/mysql:pull"})
+
+    def test_token_url(self):
+        self.assertEqual(d.token_url(d.parse_challenge(CHALLENGE), "library/mysql"),
+                         "https://auth.docker.io/token?scope=repository%3Alibrary%2Fmysql%3Apull&service=registry.docker.io")
+
+    def test_token_url_without_scope_asks_for_pull(self):
+        self.assertIn("scope=repository%3Ax%2Fy%3Apull", d.token_url({"realm": "https://r/token"}, "x/y"))
+
+    def test_basic_auth_is_not_supported(self):
+        with self.assertRaises(d.ResolveError):
+            d.parse_challenge('Basic realm="x"')
+
+
+class FakeRegistry:
+    """Answers 401 with a challenge until the request carries the token."""
+
+    def __init__(self, body=DOCKER_LIST, content_type="application/vnd.docker.distribution.manifest.list.v2+json"):
+        self.body, self.content_type, self.calls = body, content_type, []
+
+    def __call__(self, url, headers):
+        self.calls.append((url, dict(headers)))
+        if url.startswith("https://auth.docker.io/token"):
+            return 200, {}, json.dumps({"token": "t0k"}).encode()
+        if headers.get("Authorization") != "Bearer t0k":
+            return 401, {"WWW-Authenticate": CHALLENGE}, b""
+        return 200, {"Content-Type": self.content_type}, self.body
+
+
+class Resolve(unittest.TestCase):
+    def test_anonymous_token_flow(self):
+        get = FakeRegistry()
+        self.assertEqual(d.resolve("mysql:8.4", get), AMD64)
+        self.assertEqual(get.calls[0][0], "https://registry-1.docker.io/v2/library/mysql/manifests/8.4")
+        self.assertIn("application/vnd.oci.image.index.v1+json", get.calls[0][1]["Accept"])
+        self.assertEqual(len(get.calls), 3)
+
+    def test_http_error_names_the_image(self):
+        with self.assertRaisesRegex(d.ResolveError, r"ghcr.io/x/gone:1: manifest request returned HTTP 404"):
+            d.resolve("ghcr.io/x/gone:1", lambda url, headers: (404, {}, b""))
+
+    def test_resolve_all_skips_pinned_and_collects_errors(self):
+        pinned = "ghcr.io/x/p:1@sha256:" + "f" * 64
+
+        def get(url, headers):
+            if "/bad/" in url:
+                return 404, {}, b""
+            return 200, {"Content-Type": "application/vnd.oci.image.index.v1+json"}, OCI_INDEX
+
+        digests, errors = d.resolve_all([pinned, "ghcr.io/x/ok:1", "ghcr.io/x/ok:1", "ghcr.io/bad/b:2"], get)
+        self.assertEqual(digests, {"ghcr.io/x/ok:1": AMD64})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ghcr.io/bad/b:2", errors[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
