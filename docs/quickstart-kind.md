@@ -27,6 +27,8 @@ Plan for RAM. This install needs about 16 GB for Docker: Pipelines alone needs a
 CI runs it on a runner with 16 GB RAM and 4 CPUs.
 On Linux, `make kind-up` warns when the inotify limits are low.
 
+On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
+
 ## 1. Get the code
 
 ```sh
@@ -43,6 +45,7 @@ make kind-up
 This creates a Kind cluster named `keelson` with 1 control-plane node and 2 workers.
 It installs ArgoCD `v3.6.2`, metrics-server, and the ArgoCD health checks that Keelson needs.
 The kubectl context is `kind-keelson`.
+If a rollout fails, `make kind-up` prints what went wrong and saves it to `.cache/e2e/diagnostics/kind-up/`.
 When the cluster already exists, `make kind-up` does not switch the context. Switch it yourself, so that the next steps use this cluster:
 
 ```sh
@@ -53,14 +56,66 @@ The first run fetches the upstream Kubeflow manifests into `.cache/upstream/`. Y
 
 ## 3. Install Keelson
 
+Install through a root Application. A root Application is one ArgoCD Application that renders the Keelson chart.
+ArgoCD then creates the module Applications in sync-wave order, so Istio is ready before the Kubeflow pods start
+([ArgoCD setup](argocd.md#install-with-a-root-application-recommended)).
+
+ArgoCD reads the chart from GitHub, not from your folder. Choose the Keelson commit it reads. This takes the commit you cloned:
+
+```sh
+REV="$(git rev-parse HEAD)"   # the commit SHA of your clone
+```
+
+The commit must be on GitHub in this repository. A local commit or a fork's commit does not resolve.
+`git branch -r --contains "$REV"` prints a remote branch when it is there.
+You can choose another commit SHA or a release tag, but never a branch: a branch moves, and the install then changes
+without you. This page describes the chart on `main`; an older release can have fewer modules.
+Local changes in your folder are not used. To try them, use [`make e2e`](#run-the-checks-in-one-command).
+
+Apply the root Application:
+
+```sh
+kubectl apply -f - <<EOF
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/abhishekpcnair/keelson
+    path: charts/keelson
+    targetRevision: $REV
+    helm:
+      valuesObject:
+        platform: kind
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+EOF
+```
+
+`platform: kind` selects the Kind overlays of the upstream manifests. Every other value has its default.
+ArgoCD then installs Kubeflow from the pinned upstream release.
+
+This install with a git source is not yet verified end to end. CI tests an equivalent root Application with the chart
+from a registry inside the cluster (`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)).
+
+### Alternative: plain Helm
+
+You can also install the chart straight from your folder:
+
 ```sh
 helm upgrade --install keelson charts/keelson -n argocd -f tests/golden/kind-core/values.yaml
 ```
 
-The values file sets `platform: kind`. This selects the Kind overlays of the upstream manifests.
-Every other value has its default.
-
-This creates the ArgoCD Applications. ArgoCD then installs Kubeflow from the pinned upstream release.
+The kind-core values also add an e2e test label to profile namespaces.
+Helm then creates every Application at once, and the sync waves do not order them.
+Some Pipelines pods can start before Istio is ready, and `/pipeline` then returns `503`.
+The fix is a restart of those Deployments, see [Istio sidecar](modules/pipelines.md#istio-sidecar).
 
 ## 4. Wait until the Applications are Healthy
 
@@ -69,11 +124,13 @@ kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keel
 ```
 
 Run it again every minute. Wait until all 14 Applications show `Synced` and `Healthy`.
+With the root Application they appear wave by wave, so the list is shorter at first.
+The root Application `keelson` itself has no `part-of` label and is not in this list. It shows `Healthy` when all 14 are Healthy (this needs the health check from `make kind-up`, see [ArgoCD setup](argocd.md#apply-the-health-checks)).
 Use the full name `applications.argoproj.io`: Pipelines installs a second `Application` kind (`applications.app.k8s.io`), and plain `applications` can pick that one.
 The core modules are in [`docs/modules/core.md`](modules/core.md). The dashboard is in [`docs/modules/dashboard.md`](modules/dashboard.md), Workspaces in [`docs/modules/workspaces.md`](modules/workspaces.md) and Pipelines in [`docs/modules/pipelines.md`](modules/pipelines.md).
 
 `istio` can show `Degraded` for a short time while it starts. This is normal.
-If `/pipeline` later returns `503`, some pods started before Istio was ready. See [Istio sidecar](modules/pipelines.md#istio-sidecar).
+After a plain Helm install, `/pipeline` can return `503` later. See [Istio sidecar](modules/pipelines.md#istio-sidecar).
 
 ## 5. Open the dashboard
 
@@ -167,9 +224,15 @@ Steps 3, 4 and 6 to 8 have a shortcut. This command installs Keelson, waits for 
 make e2e MODULES=core
 ```
 
-It runs the same commands as steps 3 and 4, then the smoke test of each module, which includes steps 6, 7 and 8.
+It installs your local folder with the plain Helm alternative of step 3, and restarts any Pipelines Deployment
+that started without the Istio sidecar. Then it runs step 4 and the smoke test of each module, which includes steps 6, 7 and 8.
+To install through a root Application instead, as CI does on `main`, run `E2E_INSTALL=root-app make e2e MODULES=core`.
+That mode serves your local chart from a registry inside the cluster, so it tests your local changes too.
 It forwards the gateway to port 8080 for its smoke tests, and several of them need port 8080 (they use upstream's tests).
 Stop the port-forward from step 5 first (press Ctrl-C), or the command fails with "port-forward exited".
+
+Run it instead of steps 3 to 8, not after them. Its Helm install cannot take over the Applications that the root
+Application from step 3 made. If you already did step 3, run `make kind-down` and `make kind-up` first.
 
 Add `KEEP=1` to keep the gateway port-forward open after the checks pass:
 

@@ -1,0 +1,15 @@
+name: kserve-ui
+# Wave 45: after kserve (40). The dashboard menu links to /kserve-endpoints/.
+wave: 45
+source:
+  type: kustomize
+  path: applications/kserve/kserve-ui
+namespace: kserve
+# The build ships no Namespace; the kserve module makes it.
+namespaces: [kserve]
+dependsOn: [kserve, dashboard]
+# Add-on module: opt-in (ADR 0008).
+defaultEnabled: false
+translations: []
+smokeTest: none  # covered by tests/e2e/kserve.sh (upstream test 3, the models web app API)
+upstreamHelmChart: applications/kserve/kserve-ui/helm   # Draft; ADR 0002

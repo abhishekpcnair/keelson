@@ -1,0 +1,9 @@
+# expect: module katib depends on dashboard, which is disabled
+# Katib needs the dashboard module (Profile CRD and profile controller). The other modules that
+# need the dashboard are off too, so the error names katib.
+modules:
+  katib: {enabled: true}
+  dashboard: {enabled: false}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}

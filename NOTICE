@@ -14,6 +14,7 @@ following Apache-2.0 licensed projects:
 
 hack/argocd/argocd-cm-health.yaml contains the argoproj.io/Application health
 check from the Argo CD documentation (docs/operator-manual/health.md, v3.6.2),
+modified by Keelson (a running sync operation reports Progressing, #163),
 Copyright The Argo Authors, licensed under the Apache License, Version 2.0
 (https://github.com/argoproj/argo-cd).
 

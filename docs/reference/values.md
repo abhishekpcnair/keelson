@@ -39,7 +39,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].enterprise.hostName` | string, required | — | max length 259; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$` | Host name of the server, lowercase. No scheme and no path. A :port is allowed (not range-checked). |
 | `auth.dex.connectors[].enterprise.rootCASecretRef` | object | — | — | Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.key` | string | "ca.crt" | pattern `^[-._a-zA-Z0-9]+$` | Key of the PEM CA certificate in the Secret. |
-| `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` | Secret in namespace auth. A name only. |
+| `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
 | `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key` | Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only. |
 | `auth.dex.connectors[].groupNameFormat` | string | "name" | one of `name`, `id` | microsoft: return groups as names or as object IDs. |
 | `auth.dex.connectors[].groupsClaim` | string | "groups" | min length 1 | oidc: claim that Dex reads groups from. |
@@ -54,7 +54,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].secretRef` | object, required | — | — | Secret in namespace auth with the client ID and client secret. Keelson never creates it. Put no secret values in values. |
 | `auth.dex.connectors[].secretRef.clientIDKey` | string | "clientID" | min length 1 | Key of the client ID in the Secret. |
 | `auth.dex.connectors[].secretRef.clientSecretKey` | string | "clientSecret" | min length 1 | Key of the client secret in the Secret. |
-| `auth.dex.connectors[].secretRef.name` | string, required | — | min length 1 | Secret in namespace auth. A name only. |
+| `auth.dex.connectors[].secretRef.name` | string, required | — | min length 1; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
 | `auth.dex.connectors[].teamNameField` | string | "slug" | one of `name`, `slug`, `both` | github: how teams appear in groups: team name, team slug or both. Keelson default: slug. |
 | `auth.dex.connectors[].tenant` | string | — | pattern `^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)$`; not matching `(?i)^(common\|consumers\|organizations)$` | microsoft: tenant ID or verified domain. A domain is lowercase only. Multi-tenant values accept any account and drop groups. |
 | `auth.dex.connectors[].type` | string, required | — | one of `oidc`, `microsoft`, `github` | Connector type: oidc (any OpenID Connect provider), microsoft (Entra ID) or github. |
@@ -133,12 +133,6 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `platform` | string | "generic" | one of `generic`, `kind` | Cluster type. Selects platform-specific upstream overlays (source.platformPaths). |
 
-## `policy`
-
-| Key | Type | Default | Allowed | Description |
-|---|---|---|---|---|
-| `policy` | object | — | — | Placeholder; defined by #67 |
-
 ## `profileNamespaceLabels`
 
 | Key | Type | Default | Allowed | Description |
@@ -171,7 +165,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `tls` | object | — | — | Where HTTPS ends. See docs/configuration/domain-and-tls.md. |
 | `tls.acme` | object | — | — | Let's Encrypt settings for issuer letsencrypt. See docs/configuration/domain-and-tls.md. |
 | `tls.acme.dns01` | object | — | — | DNS-01 solver. v0.1 supports Azure DNS only. Required for letsencrypt. |
-| `tls.acme.dns01.azureDNS` | object | — | — | Azure DNS zone that holds domain. Set exactly one of managedIdentity or clientSecretRef. |
+| `tls.acme.dns01.azureDNS` | object | — | — | Azure DNS zone that holds domain. Set exactly one of managedIdentity, workloadIdentity or clientSecretRef. |
 | `tls.acme.dns01.azureDNS.clientID` | string | — | min length 1 | Service principal: application (client) ID. Needs clientSecretRef. |
 | `tls.acme.dns01.azureDNS.clientSecretRef` | object | — | — | Service principal: the Secret in the cert-manager namespace that holds the client secret. A name only. |
 | `tls.acme.dns01.azureDNS.clientSecretRef.key` | string | — | min length 1 | Key in the Secret. Empty: client-secret. |
@@ -182,6 +176,8 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `tls.acme.dns01.azureDNS.resourceGroupName` | string, required | — | min length 1 | Resource group of the DNS zone. |
 | `tls.acme.dns01.azureDNS.subscriptionID` | string, required | — | min length 1 | Azure subscription ID of the DNS zone. |
 | `tls.acme.dns01.azureDNS.tenantID` | string | — | min length 1 | Service principal: Microsoft Entra tenant ID. Needs clientSecretRef. |
+| `tls.acme.dns01.azureDNS.workloadIdentity` | object | — | — | Log in with Azure Workload Identity. Keelson labels the cert-manager controller pod and annotates its ServiceAccount. No Secret. |
+| `tls.acme.dns01.azureDNS.workloadIdentity.clientID` | string, required | — | min length 1 | Client ID of the user-assigned managed identity with a federated credential for system:serviceaccount:cert-manager:cert-manager. |
 | `tls.acme.email` | string | — | pattern `^$\|^[^@\s]+@[^@\s]+\.[^@\s]+$` | Contact email of the ACME account. Let's Encrypt sends expiry notices to it. Required for letsencrypt. |
 | `tls.acme.server` | string | "staging" | one of `staging`, `production` | staging: Let's Encrypt staging, not trusted by browsers, high rate limits. production: trusted certificates. Test with staging first. |
 | `tls.issuer` | string | "none" | one of `none`, `existing`, `external`, `selfsigned`, `letsencrypt` | none: HTTP. existing: Istio terminates TLS with secretRef. external: TLS ends in front of the cluster; cookies are secure. selfsigned: Keelson issues a self-signed certificate (Secret keelson-tls). letsencrypt: Keelson issues a Let's Encrypt certificate with acme (Secret keelson-tls). |
@@ -215,9 +211,10 @@ The chart fails to render when one of these rules is broken.
 - If `tls.issuer` is `external`, then `domain` is not empty.
 - If `tls.issuer` is `selfsigned`, then `domain` is not empty.
 - If `tls.issuer` is `letsencrypt`, then `domain` is not empty; `tls.acme.dns01.azureDNS` is set; `tls.acme.email` is not empty.
-- If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
-- If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `clientID`, `tenantID`, `clientSecretRef`.
-- If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
+- If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `workloadIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
+- If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `workloadIdentity`, `clientID`, `tenantID`, `clientSecretRef`.
+- If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `workloadIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
+- If `tls.acme.dns01.azureDNS.workloadIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientID`, `tenantID`, `clientSecretRef`.
 - If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].issuer` is set.
 - If `auth.dex.connectors[].type` is `microsoft`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(tenant\|groups\|useGroupsAsWhitelist)$`; `auth.dex.connectors[].tenant` is set.
 - If `auth.dex.connectors[].type` is `github`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(orgs?\|hostName\|rootCA)$`; `auth.dex.connectors[].orgs` is set.

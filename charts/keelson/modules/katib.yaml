@@ -1,0 +1,20 @@
+name: katib
+wave: 40
+source:
+  type: kustomize
+  path: applications/katib/upstream/installs/katib-with-kubeflow   # bundled MySQL (not for production)
+namespace: kubeflow
+namespaces: [kubeflow]
+# dashboard: Profile CRD and controller (profile namespaces, metrics-collector label) and the /katib/ menu link.
+# Its own dependsOn covers istio, kubeflow-istio-resources, kubeflow-namespace, kubeflow-roles and oauth2-proxy.
+dependsOn: [dashboard, cert-manager-kubeflow]
+defaultEnabled: false   # add-on modules are opt-in (Advisor decision #73 item 9)
+translations: []        # database.mode does not apply (follow-up: installs/katib-external-db)
+smokeTest: tests/e2e/katib.sh
+upstreamHelmChart: applications/katib/helm   # Draft; ADR 0002
+# No entry for the katib.kubeflow.org webhooks: upstream omits caBundle (cainjector fills it), and ArgoCD
+# does not compare fields the desired manifest omits. tests/e2e/katib.sh step 5 checks this.
+# Aggregated ClusterRole: upstream ships `rules: []` and the RBAC controller fills .rules at runtime.
+# The only aggregated role in the built overlay; -edit and -view have static rules.
+ignoreDifferences:
+  - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-katib-admin, jsonPointers: [/rules]}

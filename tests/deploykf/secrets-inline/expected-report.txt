@@ -1,0 +1,15 @@
+not converted yet (#171): deploykf_core.deploykf_auth.dex.connectors
+not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user plain@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user hash@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+not converted: kubeflow_tools.pipelines.mysql.auth.username: inline credentials are never copied
+not converted: kubeflow_tools.pipelines.mysql.auth.password: inline credentials are never copied
+todo: kubectl -n kubeflow create secret generic kfp-db --from-literal=username=<user> --from-literal=password=<password>
+todo: kubeflow_tools.pipelines.mysqlDatabases.pipelinesDatabase is not set, so deployKF used its own default name. Set database.external.databases.pipeline to the real name
+todo: kubeflow_tools.pipelines.mysqlDatabases.cacheDatabase is not set, so deployKF used its own default name. Set database.external.databases.cache to the real name
+todo: kubeflow_tools.pipelines.mysqlDatabases.metadataDatabase is not set, so deployKF used its own default name. Set database.external.databases.metadata to the real name
+todo: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
+not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host minio.example.com, bucket kfp-bucket
+not converted: kubeflow_tools.pipelines.objectStore.auth.accessKey: inline credentials are never copied
+not converted: kubeflow_tools.pipelines.objectStore.auth.secretKey: inline credentials are never copied
+todo: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38

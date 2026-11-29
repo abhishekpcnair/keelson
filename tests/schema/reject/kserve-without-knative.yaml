@@ -1,0 +1,4 @@
+# expect: module kserve depends on knative-serving, which is disabled
+# kserve alone fails at render: the default deployment mode is Serverless, which needs Knative.
+modules:
+  kserve: {enabled: true}

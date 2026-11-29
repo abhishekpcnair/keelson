@@ -82,6 +82,11 @@ k() { kubectl --context "$CONTEXT" "$@"; }
 # Quick checks only: each call gives up after 5s. rollout status and apply use k(), which has no limit.
 kq_timeout=5
 kq() { k --request-timeout="${kq_timeout}s" "$@"; }
+# A failed rollout prints and writes describe pod and recent events (#145). CI uploads this dir.
+KIND_UP_DIAG="$ROOT/.cache/e2e/diagnostics/kind-up"
+# shellcheck source=hack/lib/rollout_diagnostics.sh
+source "$ROOT/hack/lib/rollout_diagnostics.sh"
+rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
 # 2. Cluster.
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
@@ -159,7 +164,7 @@ got="$(sha256 "$argocd_tmp")"
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
-  k -n argocd rollout status "$r" --timeout=600s
+  rollout_or_diagnose argocd "$r" 600s
 done
 
 # 4b. metrics-server, pinned (dev/CI only, ADR 0003). The istio HPAs need it; without it the
@@ -186,7 +191,7 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].args}')" != *'--kubelet-inse
   k -n kube-system patch deployment metrics-server --type=json \
     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null
 fi
-k -n kube-system rollout status deployment/metrics-server --timeout=300s
+rollout_or_diagnose kube-system deployment/metrics-server 300s
 k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=300s
 
 # 5. Health customisations from #2, if present.
@@ -199,12 +204,15 @@ else
   log "No hack/argocd/argocd-cm-health.yaml found; skipping health customisations"
 fi
 
-# 6. Next steps. Keep the install command in step with tests/e2e/run.sh and docs/quickstart-kind.md step 3.
+# 6. Next steps. Keep the install command in step with tests/e2e/run.sh and the plain Helm alternative
+# in docs/quickstart-kind.md step 3.
 cat <<EOF
 
 Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-server $METRICS_SERVER_VERSION.
   kubectl context:  $CONTEXT
-  install Keelson:  helm upgrade --install keelson charts/keelson -n argocd --kube-context $CONTEXT -f tests/golden/kind-core/values.yaml
+  install Keelson:  docs/quickstart-kind.md step 3 (root Application)
+  plain Helm (no wave order, see step 3):
+                    helm upgrade --install keelson charts/keelson -n argocd --kube-context $CONTEXT -f tests/golden/kind-core/values.yaml
   e2e smoke tests:  make e2e MODULES=core
   delete cluster:   make kind-down
 EOF
