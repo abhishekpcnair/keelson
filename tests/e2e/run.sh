@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|external-mysql|tls|knative|kserve|katib|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|external-mysql|tls|knative|kserve|katib|trainer|all> [extra helm args...]
 #
 # docs/quickstart-kind.md documents the helm install below (the plain Helm alternative in its step 3)
 # and step 4 (wait) with the same commands. If you change them here, change the page too.
@@ -40,11 +40,13 @@ case "$MODULES" in
   kserve) SCENARIO="$E2E_ROOT/tests/golden/kserve/values.yaml" ;;
   # katib: core plus the opt-in katib module, pipelines and workspaces off (one add-on per Kind run, #158).
   katib) SCENARIO="$E2E_ROOT/tests/golden/katib/values.yaml" ;;
+  # trainer: kind-core plus the opt-in trainer module (#159).
+  trainer) SCENARIO="$E2E_ROOT/tests/golden/trainer/values.yaml" ;;
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls, knative, kserve, katib or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls, knative, kserve, katib, trainer or all)" ;;
 esac
 
 to_seconds() {

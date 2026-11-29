@@ -1,0 +1,7 @@
+# trainer: kind-core plus the opt-in trainer module. This is what `make e2e MODULES=trainer` installs.
+# All other module defaults stay as they are.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  trainer: {enabled: true}

@@ -154,7 +154,8 @@ advanced:
 | 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
 | 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
-| 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
+| 40 | katib, spark, hub | see `example/kustomization.yaml` | v0.2+ |
 | 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.

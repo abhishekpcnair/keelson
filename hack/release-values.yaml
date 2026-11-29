@@ -37,5 +37,6 @@ modules:
   kubeflow-roles: { enabled: true }
   oauth2-proxy: { enabled: true }
   pipelines: { enabled: true }
+  trainer: { enabled: true }
   workspace-kinds: { enabled: true }
   workspaces: { enabled: true }
