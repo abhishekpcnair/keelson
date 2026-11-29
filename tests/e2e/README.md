@@ -47,8 +47,24 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
+| `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. CI does not run this scope; run it locally (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
+
+### Trainer (`MODULES=trainer`)
+
+Not yet verified end to end. Run these on a machine with Docker and about 20 GB of RAM:
+
+```sh
+make upstream-cache
+make kind-up
+make e2e MODULES=trainer                       # helm install
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=trainer  # wave order: trainer (40) after kubeflow-namespace
+make kind-down
+```
+
+`trainer.sh` first pulls the `torch-distributed` runtime image (several GB) on every worker node. It waits up to `TRAINER_PULL_TIMEOUT` (default `20m`). Upstream's script then waits only 300 seconds for the TrainJob. If that wait fails, report it on #159; don't change the script.
 
 ## Extra checks
 

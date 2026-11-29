@@ -156,7 +156,8 @@ advanced:
 | — | notebooks-v1 | not offered (Q5) | ✗ |
 | 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
 | 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
-| 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 40 | trainer (opt-in; bundled JobSet) | `applications/trainer/overlays` | v0.2 |
+| 40 | katib, spark, hub | see `example/kustomization.yaml` | v0.2+ |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 
