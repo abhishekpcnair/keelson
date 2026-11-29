@@ -1,6 +1,8 @@
-"""Unit tests for the tool-pin check in hack/upstream_watch.py. Run: python3 -m unittest hack/test_upstream_watch.py"""
+"""Unit tests for the tool-pin and chart checks in hack/upstream_watch.py. Run: python3 -m unittest hack/test_upstream_watch.py"""
 import contextlib
 import io
+import json
+import os
 import pathlib
 import sys
 import tempfile
@@ -73,6 +75,98 @@ class PinsOutput(unittest.TestCase):
             table = (root / "pins.md").read_text()
             self.assertIn("| `ARGOCD_VERSION` | `v3.6.2` | `v3.7.0` (newer) |", table)
             self.assertIn("| `METRICS_SERVER_VERSION` | `v0.9.1` | `v0.9.1` |", table)
+
+
+DIGEST = "sha256:" + "1" * 64
+OCI_TAGS = ["0.1.0", "3.17.2", "3.18.0", "3.19.0-rc.1", "3.19.0+1", "artifacthub.io"]
+
+
+def fake_http(tags, index=None):
+    """Mock registry: anonymous token, tags/list, manifest HEAD, and an https index.yaml."""
+    calls = []
+
+    def get(url, headers=None, method="GET"):
+        calls.append((method, url, dict(headers or {})))
+        if url.endswith("/index.yaml"):
+            return index.encode(), {}
+        if "/token?scope=" in url:
+            return b'{"token": "anon"}', {}
+        if url.endswith("/tags/list"):
+            return json.dumps({"name": "mlflow/charts/mlflow", "tags": tags}).encode(), {}
+        if "/manifests/" in url:
+            return b"", {"Docker-Content-Digest": DIGEST}
+        raise AssertionError(url)
+    return get, calls
+
+
+class CheckCharts(unittest.TestCase):
+    def run_check(self, version, tags=OCI_TAGS, repo="ghcr.io/mlflow/charts", index=None, extra=""):
+        get, calls = fake_http(tags, index)
+        with tempfile.TemporaryDirectory() as d:
+            mods = pathlib.Path(d)
+            (mods / "mlflow.yaml").write_text(
+                f"name: mlflow\nsource: {{type: helm, helm: {{repo: {repo}, chart: mlflow, version: {version}}}}}\n")
+            (mods / "dashboard.yaml").write_text("name: dashboard\nsource: {type: kustomize, path: x}\n" + extra)
+            with mock.patch.object(upstream_watch, "http_get", side_effect=get), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                rows, newer = upstream_watch.check_charts(mods)
+        return rows, newer, calls
+
+    def test_newer_ignores_rc_build_and_other_tags(self):
+        rows, newer, calls = self.run_check("3.17.2")
+        self.assertEqual(rows, [("mlflow", "ghcr.io/mlflow/charts/mlflow", "3.17.2", "3.18.0", True, DIGEST)])
+        self.assertTrue(newer)
+        urls = [c[1] for c in calls]
+        self.assertIn("https://ghcr.io/token?scope=repository:mlflow/charts/mlflow:pull", urls)
+        self.assertIn("https://ghcr.io/v2/mlflow/charts/mlflow/tags/list", urls)
+        self.assertIn(("HEAD", "https://ghcr.io/v2/mlflow/charts/mlflow/manifests/3.18.0"), [c[:2] for c in calls])
+
+    def test_same_version_is_not_newer(self):
+        rows, newer, calls = self.run_check("3.18.0")
+        self.assertEqual(rows[0][3:], ("3.18.0", False, None))
+        self.assertFalse(newer)
+        self.assertFalse(any("/manifests/" in c[1] for c in calls))
+
+    def test_numeric_not_string_order(self):
+        rows, _, _ = self.run_check("0.1.0", tags=["0.1.0", "3.18.0", "10.0.0-rc.1"])
+        self.assertEqual(rows[0][3], "3.18.0")
+
+    def test_https_repo_reads_index(self):
+        index = "entries:\n  mlflow:\n    - {version: 3.18.0}\n    - {version: 3.17.0}\n    - {version: 4.0.0-rc.1}\n"
+        rows, newer, calls = self.run_check("3.17.0", repo="https://charts.example.com", index=index)
+        self.assertEqual(rows[0][3:], ("3.18.0", True, None))
+        self.assertEqual(calls[0][1], "https://charts.example.com/index.yaml")
+
+    def test_non_exact_current_fails_clearly(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.run_check("3.18")
+        self.assertIn("expected X.Y.Z", str(cm.exception.code))
+
+
+class ChartsOutput(unittest.TestCase):
+    def test_github_output_and_table(self):
+        get, _ = fake_http(OCI_TAGS)
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "m").mkdir()
+            (root / "m" / "mlflow.yaml").write_text(
+                "name: mlflow\nsource: {type: helm, helm: {repo: ghcr.io/mlflow/charts, chart: mlflow, version: 3.17.2}}\n")
+            gh_out = root / "gh_output"
+            args = mock.Mock(charts=str(root / "m"), github_output=True)
+            out = io.StringIO()
+            cwd = pathlib.Path.cwd()
+            os.chdir(root)
+            try:
+                with mock.patch.object(upstream_watch, "http_get", side_effect=get), \
+                        mock.patch.dict("os.environ", {"GITHUB_OUTPUT": str(gh_out)}), \
+                        contextlib.redirect_stdout(out):
+                    upstream_watch.charts_main(args)
+            finally:
+                os.chdir(cwd)
+            self.assertIn(f"chart mlflow current=3.17.2 latest=3.18.0 newer=true digest={DIGEST}", out.getvalue())
+            self.assertEqual(gh_out.read_text().strip(), "charts_newer=true")
+            self.assertIn(f"| `mlflow` | `ghcr.io/mlflow/charts/mlflow` | `3.17.2` | `3.18.0` (newer) | `{DIGEST}` |",
+                          (root / "charts.md").read_text())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import os  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import check_app, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
 
 FAILS = {
     "json6902 replace image (issue #24)":
@@ -201,6 +201,79 @@ class CheckAppTest(unittest.TestCase):
     def test_image_in_values_object_fails_r5(self):
         errors = self.run_app(helm={"valuesObject": {"a": {"image": "x"}}})
         self.assertTrue(any("R5" in e and "helm.valuesObject sets an image" in e for e in errors), errors)
+
+
+class ThirdPartyChartTest(unittest.TestCase):
+    """R1, R2 and R5 for a third-party chart source (ADR 0005, #161)."""
+
+    ALLOWED = ["ghcr.io/abhishekpcnair/charts", *sorted(CHART_REPOS)]
+
+    def run_app(self, **source):
+        src = {"chart": "mlflow", "repoURL": "ghcr.io/mlflow/charts", "targetRevision": "3.18.0",
+               "helm": {"valuesObject": {"fullnameOverride": "mlflow", "server": {"staticPrefix": "/mlflow/a"}}}}
+        src.update(source)
+        app = {"metadata": {"name": "mlflow-a", "annotations": {"argocd.argoproj.io/sync-wave": "50"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, self.ALLOWED, errors)
+        return errors
+
+    def assertRule(self, errors, rule, text):
+        self.assertTrue(any(e.startswith(rule) and text in e for e in errors), errors)
+
+    def test_allowlisted_chart_passes(self):
+        self.assertEqual(self.run_app(), [])
+
+    def test_repo_not_allowlisted_fails_r1(self):
+        errors = self.run_app(repoURL="ghcr.io/evil/charts")
+        self.assertRule(errors, "R1", "repo not allowed")
+        self.assertRule(errors, "R1", "is not in CHART_REPOS")
+
+    def test_repo_allowed_by_flag_still_needs_chart_repos(self):
+        errors = []
+        app = {"metadata": {"name": "x", "annotations": {"argocd.argoproj.io/sync-wave": "1"}},
+               "spec": {"source": {"chart": "other", "repoURL": "ghcr.io/extra/charts", "targetRevision": "1.0.0"}}}
+        check_app("f", app, ["ghcr.io/extra/charts"], errors)
+        self.assertRule(errors, "R1", "ghcr.io/extra/charts/other is not in CHART_REPOS")
+
+    def test_chart_name_not_allowed_fails_r1(self):
+        self.assertRule(self.run_app(chart="keelson-evil"), "R1", "ghcr.io/mlflow/charts/keelson-evil is not in CHART_REPOS")
+
+    def test_keelson_chart_name_in_a_third_party_repo_is_checked(self):
+        self.assertRule(self.run_app(chart="keelson"), "R1", "is not in CHART_REPOS")
+
+    def test_oci_scheme_fails_r1(self):
+        self.assertRule(self.run_app(repoURL="oci://ghcr.io/mlflow/charts"), "R1", "must be Helm OCI form")
+
+    def test_prerelease_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="3.18.0-rc.1"), "R2", "not a stable X.Y.Z version")
+
+    def test_build_metadata_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="3.18.0+1"), "R2", "not a stable X.Y.Z version")
+
+    def test_range_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="~3.18"), "R2", "is not an exact SemVer version")
+
+    def test_image_tag_fails_r5(self):
+        errors = self.run_app(helm={"valuesObject": {"image": {"tag": "v9"}}})
+        self.assertRule(errors, "R5", "helm.valuesObject sets an image")
+
+    def test_forbidden_keys_fail_r5(self):
+        for key in sorted(THIRD_PARTY_FORBIDDEN):
+            with self.subTest(key):
+                errors = self.run_app(helm={"valuesObject": {"server": {key: []}}})
+                self.assertRule(errors, "R5", f"sets '{key}'")
+
+    def test_self_source_prerelease_still_passes(self):
+        errors = self.run_app(chart="keelson", repoURL="ghcr.io/abhishekpcnair/charts",
+                              targetRevision="0.1.0-alpha.1", helm={"valuesObject": {"component": "profiles"}})
+        self.assertEqual(errors, [])
+
+    def test_self_source_may_use_forbidden_names(self):
+        # Component values are Keelson's own (profiles[].groups, ...); only third-party charts are limited.
+        errors = self.run_app(chart="keelson", repoURL="ghcr.io/abhishekpcnair/charts",
+                              helm={"valuesObject": {"podLabels": {}}})
+        self.assertEqual(errors, [])
 
 
 class CheckResourceTest(unittest.TestCase):

@@ -37,7 +37,8 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 
    | Repo | Chart | First use |
    |---|---|---|
-   | `https://kyverno.github.io/kyverno` | `kyverno` | #67 |
+   | `https://kyverno.github.io/kyverno` | `kyverno` | #67 (not used: no Kyverno through v0.3, advisor decision 2026-11-29 item 2) |
+   | `ghcr.io/mlflow/charts` | `mlflow` | #161 |
 5. **No image changes.** `helm.valuesObject` may hold no `image` key. `check_rules.py` R5 must fail on any `image` key in it, so Keelson cannot change a registry, a repository or a tag (hard rule 2).
 6. **Version tracking.** `/upstream-bump` does not see these charts, because they are not in `kubeflow/manifests`. The first PR that adds a `helm` module also extends `hack/upstream_watch.py` to report a newer stable chart version for each `helm` module. No `helm` module merges without it. #62 does the same for the pins in `hack/kind-up.sh`.
 7. **No copy.** Keelson wraps the chart. It does not copy chart templates (hard rule 1). A `helm` module needs no `NOTICE` entry for the chart.
@@ -58,3 +59,21 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 - A Kubeflow bump does not change `helm` modules. A chart bump is a normal change to the module file, found by `hack/upstream_watch.py`.
 - The Kyverno chart versions in CI follow #67: `3.9.2` and `3.10.0`.
 - A later non-Kubeflow chart needs one new row in the table in point 4, and a reason in its issue.
+
+## Amendment 2026-11-29 (#161): MLflow, OCI charts
+Decided by the Advisor under the owner's delegation (advisor decision 2026-11-29, item 10).
+
+- **Kyverno is not used.** Keelson installs no Kyverno through v0.3 (#67 closed), so the Kyverno row is not used and `CHART_REPOS` does not list it. The first chart in use is MLflow.
+- **Point 1.** `kubeflow/manifests` 26.10.0 ships no MLflow server, so MLflow's own chart is a non-Kubeflow upstream chart. If a later Kubeflow release ships an MLflow server, MLflow moves to Kustomize (ADR 0002).
+- **Point 2, OCI form.** An OCI chart is written without the `oci://` scheme, as in ADR 0004 point 7. The engine renders `repo` as `repoURL`:
+  ```yaml
+  source:
+    type: helm
+    helm: { repo: ghcr.io/mlflow/charts, chart: mlflow, version: 3.18.0, digest: "sha256:…" }
+  ```
+  `digest` is the OCI manifest digest of that version. The engine checks its form and does not render it (ArgoCD has no digest field for a Helm source). `make chart-cache` pulls the chart and fails if the digest differs, because an OCI tag can move.
+- **Point 3.** The stable-only rule applies. `check_rules.py` R2 needs `X.Y.Z` for every third-party chart source.
+- **Point 4.** `CHART_REPOS` in `hack/check_rules.py` is the constant list. R1 fails on a third-party chart that is not in it.
+- **Point 5.** R5 also rejects these keys anywhere in a third-party `valuesObject`: `extraContainers`, `extraInitContainers`, `imagePullSecrets`, `podAnnotations`, `podLabels`, `cluster_rbac`, `namespace_rbac`, `ingress` and `extraVolumes`. They are other ways to run another image, drop the Istio sidecar or widen access. `make helm-check` renders each chart Application offline and checks that the only image is the chart's default.
+- **Point 6.** Done: `hack/upstream_watch.py --charts charts/keelson/modules` reports a newer stable version, with its digest, and the `upstream-watch` workflow opens an issue.
+- Per-profile instances of a chart module are ADR 0009.
