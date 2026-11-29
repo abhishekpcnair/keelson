@@ -1,0 +1,11 @@
+# kserve: the knative scenario plus the opt-in kserve and kserve-ui modules (#157, ADR 0008).
+# make e2e MODULES=kserve installs this file.
+platform: kind
+# The same labels as kind-core; tests/e2e/pss.sh checks the label on the profile namespace.
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}
