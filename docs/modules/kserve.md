@@ -65,7 +65,7 @@ What this allows depends on the gateway:
 ## URLs
 
 - Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`.
-- Host-based: `<name>.<namespace>.example.com`. KServe's `ingressDomain` keeps upstream's `example.com`. It does not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
+- Host-based, Serverless mode: `<name>.<namespace>.example.com`. Standard mode uses `<name>-<namespace>.example.com`. KServe's `ingressDomain` keeps upstream's `example.com`. It does not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
 
 ## Deployment modes
 
@@ -73,7 +73,7 @@ The default mode is Serverless (Knative). Standard mode (a plain Deployment, no 
 
 ## First install
 
-On the first sync, the 15 ClusterServingRuntimes fail the KServe validating webhook. The webhook works only once the controller is running and its certificate is issued. ArgoCD retries the sync with backoff, so the `kserve` Application can show a failed sync for a few minutes before it turns Synced. Upstream's own install script applies twice for the same reason.
+On the first sync, the 15 ClusterServingRuntimes can fail the KServe validating webhook if the webhook configuration is applied before the controller is ready. The webhook works only once the controller is running and its certificate is issued. ArgoCD's retry then applies them, so the `kserve` Application can show a failed sync for a few minutes before it turns Synced. Upstream's own install script applies twice for the same reason. Which case happens is not yet verified end to end.
 
 Three KServe CRDs are close to 1 MB. They need server-side apply, which Keelson always uses.
 

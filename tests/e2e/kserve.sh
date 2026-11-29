@@ -64,12 +64,16 @@ eps="$(kubectl -n istio-system get endpoints knative-local-gateway -o jsonpath='
 [[ -n "$eps" ]] || fail "istio-system/knative-local-gateway has no endpoints"
 ok "Knative Deployments and cluster-local-gateway Available"
 
-# 2. The ClusterServingRuntimes fail the KServe webhook on the first sync. Seeing all 15 proves that
-# the ArgoCD retry applied them.
+# 2. The ClusterServingRuntimes can fail the KServe webhook on the first sync, if the webhook
+# configuration is applied before the controller is ready; ArgoCD's retry then applies them. All of
+# upstream's runtimes exist, so the sync (with any retries) applied them. The expected count comes
+# from the pinned upstream build, so an upstream bump that adds or removes a runtime does not fail here.
+want="$(kubectl kustomize "$UP/applications/kserve/kserve" | grep -c '^kind: ClusterServingRuntime$')" \
+  || fail "could not count ClusterServingRuntimes in $UP/applications/kserve/kserve"
 n="$(kubectl get clusterservingruntimes.serving.kserve.io -o name | wc -l)" \
   || fail "could not list ClusterServingRuntimes"
-(( n == 15 )) || fail "expected 15 ClusterServingRuntimes, found $n (did the kserve sync retry finish?)"
-ok "15 ClusterServingRuntimes"
+(( n == want )) || fail "expected $want ClusterServingRuntimes, found $n (did the kserve sync retry finish?)"
+ok "$want ClusterServingRuntimes"
 
 # 3. The test profile namespace with its default-editor ServiceAccount (the profile controller makes it).
 if ! kubectl get namespace "$PROFILE" >/dev/null 2>&1; then
@@ -87,10 +91,12 @@ sleep 60
 
 # 5. A venv with the pins first on PATH, so the upstream script's pip and python are the venv's.
 PY="$(command -v python3.12 || command -v python3)" || fail "no python3 on PATH"
-"$PY" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 1)' \
-  || fail "$PY is $("$PY" -V 2>&1); the kserve SDK needs Python 3.10 to 3.13"
+py_ok() { "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 1)'; }
+py_ok "$PY" || fail "$PY is $("$PY" -V 2>&1); the kserve SDK needs Python 3.10 to 3.13"
 VENV="$E2E_CACHE/kserve-venv"
 mkdir -p "$E2E_CACHE"
+# Recreate a cached venv whose interpreter is missing or outside the supported range.
+if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python" 2>/dev/null; then rm -rf "$VENV"; fi
 [[ -x "$VENV/bin/python" ]] || "$PY" -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --disable-pip-version-check "${KSERVE_PIP_PINS[@]}" \
   || fail "pip install of ${KSERVE_PIP_PINS[*]} failed"
@@ -108,7 +114,12 @@ on_exit 'kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-
 on_exit 'kubectl delete namespace attacker-namespace --ignore-not-found --wait=false >/dev/null 2>&1'
 on_exit 'rm -f /tmp/kserve_xcrf.txt'
 
-# 7. Upstream's test, unchanged. stdout and stderr go to separate files (kept for diagnosis).
+# 7. Fixtures from an earlier run may still be terminating; let them go before upstream applies them again.
+kubectl -n "$PROFILE" wait --for=delete inferenceservices.serving.kserve.io/isvc-sklearn \
+  inferenceservices.serving.kserve.io/sklearn-iris inferenceservices.serving.kserve.io/isvc-sklearn-raw \
+  --timeout=60s >/dev/null 2>&1 || true
+
+# 8. Upstream's test, unchanged. stdout and stderr go to separate files (kept for diagnosis).
 OUT="$E2E_CACHE/kserve-smoke.stdout"
 ERR="$E2E_CACHE/kserve-smoke.stderr"
 rc=0
@@ -116,15 +127,17 @@ PATH="$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
 sed 's/^/  stdout: /' "$OUT"
 tail -n 100 "$ERR" | sed 's/^/  stderr: /'
 log "Full stderr trace: $ERR"
-log "Python packages used:"
-"$VENV/bin/pip" freeze --disable-pip-version-check | grep -iE '^(kserve|kubernetes|pytest|requests)==' | sed 's/^/  /' || true
+FREEZE="$E2E_CACHE/kserve-pip-freeze.txt"
+"$VENV/bin/pip" freeze --disable-pip-version-check >"$FREEZE" || true
+log "Python packages used (full list for a reproducible run: $FREEZE):"
+grep -iE '^(kserve|kubernetes|pytest|requests)==' "$FREEZE" | sed 's/^/  /' || true
 
 if (( rc == 0 )); then
   ok "upstream kserve_test.sh passed (tests 1 to 7)"
   exit 0
 fi
 
-# 8. A non-zero exit passes only for test 5 getting 200 (base gateway, no JWT check), judged on whole
+# 9. A non-zero exit passes only for test 5 getting 200 (base gateway, no JWT check), judged on whole
 # stdout lines: the one FAIL line is the accepted one, tests 3 and 4 printed their results, test 5
 # got 200 without a token, and tests 6 and 7 did not start.
 accepted_failure() {

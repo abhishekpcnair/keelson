@@ -15,9 +15,10 @@ defaultEnabled: false
 translations: []
 smokeTest: tests/e2e/kserve.sh
 upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002
-# First sync: the 15 ClusterServingRuntimes hit the clusterservingruntime.serving.kserve.io webhook
-# (failurePolicy: Fail), which works only once the controller and its certificate are ready. The
-# engine's sync retry applies them later; upstream's tests/kserve_install.sh also applies twice.
+# First sync: the 15 ClusterServingRuntimes can hit the clusterservingruntime.serving.kserve.io webhook
+# (failurePolicy: Fail) if the webhook configuration is applied before the controller and its
+# certificate are ready; the engine's sync retry then applies them. Not yet verified end to end.
+# Upstream's tests/kserve_install.sh applies twice for this reason.
 # Three CRDs are up to ~955 KB, so they need ServerSideApply, which the engine sets for every Application.
 # Shared CRDs: inferencepools (two groups) and two llm-d.ai CRDs. A future llm-d module must not own them too.
 # Aggregated ClusterRole: the RBAC controller fills in .rules at runtime. It is the only aggregated role
