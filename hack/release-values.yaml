@@ -15,6 +15,13 @@
 # use the default, `platform: generic`.
 #
 # Usage: hack/list_images.py --out dist --values hack/release-values.yaml
+# model-registry (#162) renders one instance in the profile named by hub.modelRegistry.profile,
+# so the release render needs one profile. Its images do not depend on the profile name.
+profiles:
+  - { name: release-images, owner: release@example.com }
+hub:
+  modelRegistry:
+    profile: release-images
 workspaces:
   kinds: [codeserver, jupyterlab, rstudio]
 modules:
@@ -30,6 +37,8 @@ modules:
   kubeflow-istio-resources: { enabled: true }
   kubeflow-namespace: { enabled: true }
   kubeflow-roles: { enabled: true }
+  model-catalog: { enabled: true }
+  model-registry: { enabled: true }
   oauth2-proxy: { enabled: true }
   pipelines: { enabled: true }
   workspace-kinds: { enabled: true }
