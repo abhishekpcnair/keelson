@@ -1,6 +1,6 @@
 # ADR 0007: External object store for Pipelines
 
-- Status: proposed (decision for the maintainer)
+- Status: accepted (2026-11-29, accepted by the Advisor under the owner's delegation; amended)
 - Date: 2026-11-29
 - Issues: #38 (external object store), #67 (Kyverno: object-store secret copy), #42 (AKS guide, part 3)
 
@@ -52,22 +52,33 @@ So no values or env settings can point upstream's Pipelines at an external HTTPS
    `remote.mount.buckets` (documented upstream). The gateway is an upstream feature but not an upstream
    Kubeflow default, so Keelson's e2e must cover it (MinIO or a second SeaweedFS as the "remote" on Kind).
 
-## Proposed decision
-- Do **1** now (owner files the upstream proposal).
-- Ship **5** for v0.1.0, behind `storage.objectStore: external`. It reaches AWS S3, Azure Blob and GCS
-  with upstream's own SeaweedFS feature and image, and it changes nothing in Pipelines, so it is the closest
-  to "wrap, don't copy". It also needs no per-namespace Secret copy, so #67's secret-copy part is not needed for it.
-- Keep **2** as the fallback if the gateway proves unreliable in e2e. It is a bounded deviation from
-  "wrap, don't copy" (three ConfigMaps, drift-guarded) and needs #67 for the Secret copy.
+## Decision
+Accepted on 2026-11-29 by the Advisor, under the owner's delegation, with option 5 and three amendments.
+
+- Do **1**: the owner files the upstream proposal. No session files upstream issues.
+- Ship **5**, amended:
+  1. **A sidecar patch, not a new Deployment and Job.** Upstream's `seaweedfs` NetworkPolicy lets
+     same-namespace pods reach port 8333 only, so a separate pod can't reach the filer or master.
+     ADR 0004 also forbids Keelson-authored workloads. One container is added to upstream's `seaweedfs`
+     Deployment by patch (rule-4 header). It runs `remote.configure` and then the sync, over localhost.
+  2. **A narrow R5 exception.** A patch may carry an `image:` only when the string is byte-identical to
+     an image in the unpatched build of the same module. `check_rules.py` and `make kustomize-check`
+     enforce it. No other patch gets this. Hard rule 2 is unchanged: no new image.
+  3. **An honest name.** The local SeaweedFS volume stays the primary copy, so this is not an external
+     store. The values key is `storage.remoteSync`. `storage.objectStore` keeps one value, `bundled`.
+- **Delivery:** the implementation is in v0.2 (#38), behind a proof gate that runs the pinned `weed`
+  binary locally. The gate could not run in the session, so v0.1.0 ships bundled object storage only.
+  Whether `remote.mount` plus `filer.remote.sync` works on a bucket that already exists, survives a
+  restart, and how a local delete reaches the remote store are **unproven** until that gate passes.
+- Reject **2**: it deletes an upstream controller and re-states its logic, the larger bend of
+  "wrap, don't copy". It is not kept as a fallback.
 - Reject 3 (new image) and 4 (no real value over bundled).
-- Azure (design Q4): with option 5, Azure Blob works directly (SeaweedFS `-type=azure`). The AKS guide
-  (#42, part 3) documents it and links this ADR.
+- Azure (design Q4): with option 5, Azure Blob works directly (SeaweedFS `-type=azure`), unproven until
+  the gate and the AKS manual checklist pass. The AKS guide (#42, part 3) documents it in v0.2.
 
 ## Consequences
-- #38 gets a new plan for option 5: values, the gateway Deployment and the configure Job (as a component,
-  ADR 0004, or as patches on the pipelines module), an e2e with a second in-cluster store as the remote,
-  and docs on the local volume and the restore. It needs `plan-approved` again.
-- #67: the optional Kyverno install stays useful for #114. Its object-store secret copy is not needed with option 5.
-- Upgrades: the gateway uses the SeaweedFS image and `weed` commands at the pinned tag. A bump that changes
-  the SeaweedFS image or its README's commands is caught by the e2e.
-- Design §18 Q4 is resolved by this ADR once accepted.
+- #38 has a new plan for option 5 (on the issue) and needs an Advisor confirmation after the gate.
+- #67 is closed as not planned. Kyverno is not installed through v0.3 (ADR 0006).
+- Upgrades: the sidecar uses the SeaweedFS image and `weed` commands at the pinned tag. A bump that
+  changes the SeaweedFS image or its README's commands is caught by the e2e (`MODULES=remote-sync`).
+- Design §18 Q4 is resolved by this ADR; delivery is in v0.2.

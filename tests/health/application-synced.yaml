@@ -1,0 +1,12 @@
+# expected: Healthy
+# The same child after its sync operation ended (#163).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-profiles
+  namespace: argocd
+status:
+  health:
+    status: Healthy
+  operationState:
+    phase: Succeeded

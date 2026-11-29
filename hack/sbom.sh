@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Make one CycloneDX SBOM for each upstream image in images.json (from hack/list_images.py).
+# It scans each image by its linux/amd64 digest: `repo@digest` from the images.json
+# `digests` map, or the image as it is when upstream already pins it by digest (#141).
+# A tag with no digest, or with a value that is not a sha256 digest, fails before any scan.
 #
 # Usage: hack/sbom.sh <images.json> <out-dir> [parallel]
 # Writes <out-dir>/<module>/<image-name>.cdx.json. An image that several modules use is
@@ -17,29 +20,46 @@ trap 'rm -rf "$work"' EXIT
 
 name_of() { local n=$1; n=${n//\//_}; n=${n//:/_}; echo "${n//@/_}"; }
 
-# "<module> <image>" pairs. The first module of an image does the scan.
-jq -r 'to_entries[] | .key as $m | .value[] | "\($m) \(.)"' "$json" | sort -u > "$work/pairs"
+# "<module> <image> <ref>" lines; <ref> is what syft scans. The first module of an image
+# does the scan. The SBOM file is named after the image as upstream writes it.
+jq -r '(.digests // {}) as $d | (.modules // {}) | to_entries[] | .key as $m | .value[]
+  | . as $i
+  | (if test("@sha256:") then $i
+     elif ($d[$i] | type) == "string" and ($d[$i] | test("^sha256:[0-9a-f]{64}$"))
+       then ($i | sub(":[^:/]+$"; "")) + "@" + $d[$i]
+     elif $d[$i] then "BAD"
+     else "MISSING" end) as $ref
+  | "\($m) \($i) \($ref)"' "$json" | sort -u > "$work/pairs"
 [ -s "$work/pairs" ] || { echo "sbom: $json lists no images" >&2; exit 1; }
+if missing=$(awk '$3 == "MISSING" {print $2}' "$work/pairs" | sort -u) && [ -n "$missing" ]; then
+  echo "sbom: no digest in $json for: $(tr "\n" " " <<< "$missing")" >&2
+  echo "sbom: run hack/list_images.py with --resolve-digests" >&2
+  exit 1
+fi
+if bad=$(awk '$3 == "BAD" {print $2}' "$work/pairs" | sort -u) && [ -n "$bad" ]; then
+  echo "sbom: digest in $json is not sha256:<64 hex> for: $(tr "\n" " " <<< "$bad")" >&2
+  exit 1
+fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"
 
-scan() {   # scan <module> <image>
+scan() {   # scan <module> <out-dir> <image> <ref>
   local dir="$2/$1" file
   mkdir -p "$dir"
   file="$dir/$(name_of "$3").cdx.json"
-  if syft "registry:$3" --platform linux/amd64 -o cyclonedx-json="$file" -q; then
-    echo "sbom: $3"
+  if syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q; then
+    echo "sbom: $3 ($4)"
   else
-    echo "FAIL sbom: $3" >&2; rm -f "$file"; return 1
+    echo "FAIL sbom: $3 ($4)" >&2; rm -f "$file"; return 1
   fi
 }
 export -f scan name_of
 
 # Time is the risk (#61): log it, so the release notes can record it.
 start=$SECONDS
-xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1"' < "$work/scans" || { echo "sbom: some images failed" >&2; exit 1; }
+xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || { echo "sbom: some images failed" >&2; exit 1; }
 
 # Copy each SBOM to the other modules that use the same image.
-while read -r module image; do
+while read -r module image _; do
   dest="$out/$module/$(name_of "$image").cdx.json"
   [ -f "$dest" ] && continue
   src=$(find "$out" -name "$(name_of "$image").cdx.json" | head -n1)
@@ -47,6 +67,6 @@ while read -r module image; do
 done < "$work/pairs"
 
 # One file for each unique image.
-while read -r module image; do echo "$module/$(name_of "$image").cdx.json"; done < "$work/scans" | sort > "$out/unique.txt"
+while read -r module image _; do echo "$module/$(name_of "$image").cdx.json"; done < "$work/scans" | sort > "$out/unique.txt"
 
 echo "sbom: $(wc -l < "$work/scans" | tr -d ' ') image(s) scanned in $((SECONDS - start))s"

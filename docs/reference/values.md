@@ -39,7 +39,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].enterprise.hostName` | string, required | — | max length 259; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$` | Host name of the server, lowercase. No scheme and no path. A :port is allowed (not range-checked). |
 | `auth.dex.connectors[].enterprise.rootCASecretRef` | object | — | — | Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.key` | string | "ca.crt" | pattern `^[-._a-zA-Z0-9]+$` | Key of the PEM CA certificate in the Secret. |
-| `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` | Secret in namespace auth. A name only. |
+| `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
 | `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key` | Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only. |
 | `auth.dex.connectors[].groupNameFormat` | string | "name" | one of `name`, `id` | microsoft: return groups as names or as object IDs. |
 | `auth.dex.connectors[].groupsClaim` | string | "groups" | min length 1 | oidc: claim that Dex reads groups from. |
@@ -54,7 +54,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].secretRef` | object, required | — | — | Secret in namespace auth with the client ID and client secret. Keelson never creates it. Put no secret values in values. |
 | `auth.dex.connectors[].secretRef.clientIDKey` | string | "clientID" | min length 1 | Key of the client ID in the Secret. |
 | `auth.dex.connectors[].secretRef.clientSecretKey` | string | "clientSecret" | min length 1 | Key of the client secret in the Secret. |
-| `auth.dex.connectors[].secretRef.name` | string, required | — | min length 1 | Secret in namespace auth. A name only. |
+| `auth.dex.connectors[].secretRef.name` | string, required | — | min length 1; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
 | `auth.dex.connectors[].teamNameField` | string | "slug" | one of `name`, `slug`, `both` | github: how teams appear in groups: team name, team slug or both. Keelson default: slug. |
 | `auth.dex.connectors[].tenant` | string | — | pattern `^([0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\|[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+)$`; not matching `(?i)^(common\|consumers\|organizations)$` | microsoft: tenant ID or verified domain. A domain is lowercase only. Multi-tenant values accept any account and drop groups. |
 | `auth.dex.connectors[].type` | string, required | — | one of `oidc`, `microsoft`, `github` | Connector type: oidc (any OpenID Connect provider), microsoft (Entra ID) or github. |
@@ -140,12 +140,6 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `platform` | string | "generic" | one of `generic`, `kind` | Cluster type. Selects platform-specific upstream overlays (source.platformPaths). |
-
-## `policy`
-
-| Key | Type | Default | Allowed | Description |
-|---|---|---|---|---|
-| `policy` | object | — | — | Placeholder; defined by #67 |
 
 ## `profileNamespaceLabels`
 

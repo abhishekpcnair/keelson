@@ -19,7 +19,7 @@
           "required": ["name"],
           "description": "Secret in namespace auth with the client ID and client secret. Keelson never creates it. Put no secret values in values.",
           "properties": {
-            "name": { "type": "string", "minLength": 1, "description": "Secret in namespace auth. A name only." },
+            "name": { "type": "string", "minLength": 1, "not": { "pattern": "^(dex-oidc-client|dex-passwords)$" }, "description": "Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets." },
             "clientIDKey": { "type": "string", "minLength": 1, "default": "clientID", "description": "Key of the client ID in the Secret." },
             "clientSecretKey": { "type": "string", "minLength": 1, "default": "clientSecret", "description": "Key of the client secret in the Secret." }
           }
@@ -66,7 +66,7 @@
               "required": ["name"],
               "description": "Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start.",
               "properties": {
-                "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "description": "Secret in namespace auth. A name only." },
+                "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "not": { "pattern": "^(dex-oidc-client|dex-passwords)$" }, "description": "Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets." },
                 "key": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "ca.crt", "description": "Key of the PEM CA certificate in the Secret." }
               }
             }
@@ -224,7 +224,6 @@
         }
       }
     },
-    "policy": { "type": "object", "description": "Placeholder; defined by #67" },
     "upstream": {
       "type": "object",
       "required": ["manifestsRepo", "manifestsRef"],

@@ -1,0 +1,10 @@
+# expect: /auth/dex/connectors/0/secretRef/name
+# Upstream's Dex base ships Secret dex-oidc-client in namespace auth. A connector Secret with that name collides with it (#148).
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+      - type: oidc
+        id: corp
+        issuer: https://idp.example.com
+        secretRef: { name: dex-oidc-client }
