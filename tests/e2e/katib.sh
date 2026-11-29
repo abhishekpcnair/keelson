@@ -11,15 +11,21 @@
 #      default-editor ServiceAccount and the metrics-collector label, and the four Katib Deployments
 #      are Available.
 #   1. Upstream's tests/katib_test.sh passes.
-#   2. A default-editor token can list Experiments in the profile.
-#   3. A token from a namespace that is not a profile is refused with Forbidden.
-#   4. An unauthenticated GET /katib/ reaches oauth2-proxy (the UI is behind the login).
+#   2. The profile's default-editor ServiceAccount may list Experiments (kubectl auth can-i).
+#   3. A ServiceAccount from a namespace that is not a profile is refused with Forbidden.
+#      Steps 2 and 3 use impersonation (--as, --as-group). Kind's kubeconfig signs in with a client
+#      certificate, and the API server uses it before any --token, so a token would not change the
+#      identity. No tokens are created.
+#   4. The katib-ui VirtualService routes /katib/ on kubeflow/kubeflow-gateway, the UI answers 200
+#      on /katib/ over a port-forward to deployment/katib-ui (no gateway, no login), and an
+#      unauthenticated GET /katib/ on the gateway reaches oauth2-proxy.
 #   5. After a forced sync of the katib Application, every katib.kubeflow.org webhook still has a
 #      caBundle, and the Application is Synced and Healthy (no ignoreDifferences needed).
 #
 # It keeps the Profile (pss.sh runs next on the same cluster). It deletes Experiment grid and the
-# unauthorized namespace on exit. Tokens are never printed.
-# Environment: KEELSON_ARGOCD_NAMESPACE (argocd), KEELSON_SYNC_TIMEOUT (300s).
+# unauthorized namespace on exit.
+# Environment: KEELSON_ARGOCD_NAMESPACE (argocd), KEELSON_SYNC_TIMEOUT (300s),
+#   KATIB_UI_PORT (8082, the local end of the katib-ui port-forward).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -30,6 +36,7 @@ UNAUTH_NS="keelson-e2e-unauthorized"
 ARGOCD_NS="${KEELSON_ARGOCD_NAMESPACE:-argocd}"
 SYNC_TIMEOUT="${KEELSON_SYNC_TIMEOUT:-300}"
 WEBHOOK=katib.kubeflow.org
+KATIB_UI_PORT="${KATIB_UI_PORT:-8082}"
 
 [[ -x "$UPSTREAM/tests/katib_test.sh" && -f "$UPSTREAM/tests/katib_test.yaml" ]] \
   || fail "$UPSTREAM/tests/katib_test.sh not found; run 'make upstream-cache'"
@@ -45,7 +52,10 @@ cleanup() {
       echo "---- katib.sh failed (rc=$rc)"
       kubectl -n kubeflow get pods -o wide 2>&1 || true
       kubectl -n "$KF_PROFILE" get pods -o wide 2>&1 || true
-      kubectl -n "$KF_PROFILE" get experiments.kubeflow.org,trials.kubeflow.org -o yaml 2>&1 | tail -n 200 || true
+      echo "Experiment grid conditions:"
+      kubectl -n "$KF_PROFILE" get experiments.kubeflow.org grid -o jsonpath='{.status.conditions}{"\n"}' 2>&1 || true
+      kubectl -n "$KF_PROFILE" get experiments.kubeflow.org,trials.kubeflow.org -o wide 2>&1 || true
+      kubectl -n "$KF_PROFILE" get trials.kubeflow.org -o yaml 2>&1 | tail -n 150 || true
       kubectl -n "$KF_PROFILE" get events --sort-by=.lastTimestamp 2>&1 | tail -n 30 || true
       kubectl -n kubeflow logs deployment/katib-controller --tail=100 2>&1 || true
       kubectl -n kubeflow logs deployment/katib-db-manager --tail=50 2>&1 || true
@@ -88,35 +98,59 @@ for d in katib-controller katib-db-manager katib-mysql katib-ui; do
 done
 
 log "1. upstream tests/katib_test.sh in $KF_PROFILE"
+# A quick re-run can find the last run's Experiment still terminating (cleanup does not wait).
+kubectl -n "$KF_PROFILE" wait --for=delete experiments.kubeflow.org/grid --timeout=120s >/dev/null 2>&1 || true
 # The script uses tests/katib_test.yaml relative to the upstream repo root.
 (cd "$UPSTREAM" && ./tests/katib_test.sh "$KF_PROFILE")
 
-log "2. default-editor can list Experiments"
-TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
-kubectl get experiments.kubeflow.org -n "$KF_PROFILE" --token="$TOKEN" >/dev/null 2>&1 \
-  || fail "default-editor could not list experiments.kubeflow.org in $KF_PROFILE"
-unset TOKEN
+log "2. default-editor may list Experiments"
+SA_GROUPS=(--as-group=system:serviceaccounts --as-group=system:authenticated)
+answer="$(kubectl auth can-i list experiments.kubeflow.org -n "$KF_PROFILE" \
+  --as="system:serviceaccount:$KF_PROFILE:default-editor" \
+  --as-group="system:serviceaccounts:$KF_PROFILE" "${SA_GROUPS[@]}" 2>&1)" || true
+[[ "$answer" == yes ]] \
+  || fail "default-editor may not list experiments.kubeflow.org in $KF_PROFILE (can-i: $answer)"
 
-log "3. a token from a namespace that is not a profile is refused"
+log "3. a ServiceAccount from a namespace that is not a profile is refused"
 kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
 err="$(mktemp)"
 on_exit "rm -f '$err'"
-if kubectl get experiments.kubeflow.org -n "$KF_PROFILE" --token="$UNAUTH_TOKEN" >/dev/null 2>"$err"; then
+if kubectl get experiments.kubeflow.org -n "$KF_PROFILE" \
+     --as="system:serviceaccount:$UNAUTH_NS:test-unauthorized" \
+     --as-group="system:serviceaccounts:$UNAUTH_NS" "${SA_GROUPS[@]}" >/dev/null 2>"$err"; then
   fail "test-unauthorized could list experiments.kubeflow.org in $KF_PROFILE"
 fi
-unset UNAUTH_TOKEN
-# A network error or a bad token is not a pass: the API server must answer Forbidden.
+# A network error is not a pass: the API server must answer Forbidden.
 grep -q Forbidden "$err" \
-  || fail "the unauthorized request failed, but not with Forbidden: $(redact <"$err" | head -n 3)"
+  || fail "the unauthorized request failed, but not with Forbidden: $(head -n 3 "$err")"
 
-log "4. GET /katib/ without a login reaches oauth2-proxy"
+log "4. the /katib/ route and the UI"
+vs="$(kubectl -n kubeflow get virtualservice katib-ui -o jsonpath='{.spec.gateways[0]} {.spec.http[0].match[0].uri.prefix}')" \
+  || fail "no VirtualService katib-ui in kubeflow"
+[[ "$vs" == "kubeflow/kubeflow-gateway /katib/" ]] \
+  || fail "VirtualService katib-ui: expected gateway kubeflow/kubeflow-gateway and prefix /katib/, got '$vs'"
+# Straight to the app: no gateway, no AuthorizationPolicy, no login.
+mkdir -p "$E2E_CACHE"
+kubectl -n kubeflow port-forward deployment/katib-ui "$KATIB_UI_PORT:8080" >"$E2E_CACHE/katib-ui-port-forward.log" 2>&1 &
+E2E_KATIB_PF=$!
+# shellcheck disable=SC2016  # expanded at exit, on purpose
+on_exit 'kill "${E2E_KATIB_PF:-}" 2>/dev/null'
+code=none
+for _ in $(seq 1 20); do
+  code="$(curl -s -o /dev/null --max-time 10 -w '%{http_code}' "http://localhost:$KATIB_UI_PORT/katib/")" || code=none
+  [[ "$code" == 200 ]] && break
+  kill -0 "$E2E_KATIB_PF" 2>/dev/null || fail "katib-ui port-forward exited: $(cat "$E2E_CACHE/katib-ui-port-forward.log")"
+  sleep 3
+done
+log "katib-ui GET /katib/ -> $code"
+[[ "$code" == 200 ]] || fail "katib-ui did not answer 200 on /katib/ over a port-forward (got '$code')"
+# Through the gateway, without a login, oauth2-proxy must answer.
 port_forward_gateway
 body="$E2E_CACHE/katib-ui.body"
 : > "$body"
 read -r code loc <<<"$(curl -s -o "$body" --max-time 15 -w '%{http_code} %{redirect_url}' "http://localhost:$GATEWAY_PORT/katib/")" || true
-log "GET /katib/ -> ${code:-none} ${loc:-}"
+log "gateway GET /katib/ -> ${code:-none} ${loc:-}"
 case "${code:-none}" in
   302) [[ "$loc" == */oauth2/start* ]] || fail "GET /katib/ redirected to '$loc', expected /oauth2/start" ;;
   401|403) grep -q 'action="/oauth2/start"' "$body" \
@@ -137,7 +171,7 @@ while (( SECONDS - start < SYNC_TIMEOUT )); do
 done
 [[ "$phase" == Succeeded ]] || fail "forced sync of katib: ${phase:-timeout after ${SYNC_TIMEOUT}s}"
 # Three webhooks in all: two mutating (experiment defaulter, pod mutator), one validating.
-counts="$(python3 - <(kubectl get mutatingwebhookconfiguration "$WEBHOOK" -o json) <(kubectl get validatingwebhookconfiguration "$WEBHOOK" -o json) <<'EOF'
+counts="$(py - <(kubectl get mutatingwebhookconfiguration "$WEBHOOK" -o json) <(kubectl get validatingwebhookconfiguration "$WEBHOOK" -o json) <<'EOF'
 import json, sys
 hooks = [w for f in sys.argv[1:] for w in json.load(open(f)).get("webhooks", [])]
 print(len(hooks), sum(1 for w in hooks if not w.get("clientConfig", {}).get("caBundle")))

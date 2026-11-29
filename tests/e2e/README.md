@@ -53,7 +53,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 
 ### Katib (`MODULES=katib`)
 
-Not yet verified end to end. Run these on a machine with Docker and about 16 GB of RAM:
+Not yet verified end to end. Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
 
 ```sh
 make kind-up
@@ -64,6 +64,8 @@ make kind-down && make kind-up
 E2E_INSTALL=root-app make e2e MODULES=katib  # wave order: katib (40) after dashboard
 make kind-down
 ```
+
+CI's `e2e` job runs only `core` and `profiles`, so a green CI check does not test Katib. For a PR that changes Katib, this local run is the e2e gate: hold the merge until it passes.
 
 Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull. Upstream's script waits only 60 seconds for the Experiment to run and for the trials to be created. If that wait fails, report it on #158; don't change the script.
 

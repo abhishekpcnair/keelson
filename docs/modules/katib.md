@@ -84,9 +84,13 @@ and Trial in every profile.** Deleting the `katib-mysql` PVC deletes the history
 1. The four Katib Deployments are Available, and the test profile has the metrics-collector label.
 2. Upstream's own `tests/katib_test.sh` passes, unchanged: Experiment `grid` runs two batch `Job` trials
    to `Succeeded`.
-3. The profile's `default-editor` can list Experiments.
-4. A token from a namespace that is not a profile gets `Forbidden`.
-5. `/katib/` without a login reaches oauth2-proxy.
+3. The profile's `default-editor` ServiceAccount may list Experiments.
+4. A ServiceAccount from a namespace that is not a profile gets `Forbidden`. Steps 3 and 4
+   impersonate the ServiceAccount (`--as`). A `--token` would not work on Kind: its kubeconfig signs
+   in with a client certificate, which the API server uses first.
+5. The `katib-ui` VirtualService routes `/katib/` on `kubeflow/kubeflow-gateway`, and the UI answers
+   `200` on `/katib/` over a port-forward. Through the gateway, `/katib/` without a login reaches
+   oauth2-proxy.
 6. After a forced sync, all three `katib.kubeflow.org` webhooks still have a `caBundle`, and the
    Application is `Synced` and `Healthy`.
 
