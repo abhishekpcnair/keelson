@@ -10,10 +10,22 @@ domain: ""
 tls:
   # none: HTTP, as upstream. existing: Istio terminates TLS with your Secret.
   # external: TLS ends in front of the cluster (cloud LB, App Gateway).
+  # selfsigned: Keelson issues a self-signed certificate into the Secret keelson-tls.
+  # letsencrypt: Keelson issues a Let's Encrypt certificate (DNS-01) into keelson-tls.
   issuer: none
   # issuer=existing: a kubernetes.io/tls Secret in istio-system. Name only.
   secretRef:
     name: ""
+  # issuer=letsencrypt. See docs/configuration/domain-and-tls.md.
+  acme:
+    email: ""          # required: the ACME account contact
+    server: staging    # staging | production. Switch to production once staging works.
+    # dns01:           # required. v0.1: Azure DNS only
+    #   azureDNS:
+    #     subscriptionID: "<subscription-id>"
+    #     resourceGroupName: "<dns-zone-resource-group>"
+    #     hostedZoneName: example.com
+    #     managedIdentity: { clientID: "<client-id>" }   # or clientID + tenantID + clientSecretRef
 # dev | production. production rejects static users and needs a Dex connector.
 environment: dev
 auth:
@@ -27,6 +39,12 @@ auth:
     #   issuer: https://idp.example.com
     #   secretRef: { name: dex-corp }   # keys clientID, clientSecret, in namespace auth
     connectors: []
+  # Service-account token issuers that profile namespaces with groups accept (m2m tokens).
+  # Empty: the two Kind issuers on platform kind. Required on platform generic when a
+  # profile has groups. See docs/configuration/profiles.md.
+  # - issuer: https://kubernetes.default.svc.cluster.local
+  #   jwksUri: https://...   # the jwks_uri; istiod must fetch it without credentials
+  serviceAccountIssuers: []
   # Production secrets. Empty names keep upstream's public literals (Kind and dev only).
   # With environment=production both names are required. Make the Secrets yourself:
   # docs/configuration/authentication.md.
@@ -55,6 +73,8 @@ argocd:
 #     owner: alice@example.com
 #     contributors: [bob@example.com]   # edit access
 #     viewers: [carol@example.com]      # view access
+#     groups:                           # IdP groups: RBAC, Workspaces, workload access
+#       - { name: ml-vision, role: edit }   # role: edit (default) | view
 profiles: []
 # Where component Applications (keelson-profiles, ...) pull this chart from
 # (ADR 0004). The default works only for a published release. Set it for a
@@ -70,6 +90,15 @@ component: ""
 # labels (including the Pod Security baseline) always stay. "" removes a label.
 # See docs/configuration/profile-namespaces.md.
 profileNamespaceLabels: {}
+# Pipelines database. bundled: upstream's single MySQL pod with public credentials
+# (evaluation only). external: your MySQL server. See docs/modules/pipelines.md.
+database:
+  mode: bundled
+  # external:
+  #   host: mysql.example.internal
+  #   port: 3306
+  #   secretRef: { name: kfp-db }   # in namespace kubeflow; keys username, password
+  #   databases: {}                 # optional: pipeline, cache, metadata
 # Turn modules on or off by name: `modules.<name>.enabled`. Defaults come from
 # charts/keelson/modules/<name>.yaml (defaultEnabled). See docs/modules/README.md.
 modules: {}

@@ -3,7 +3,7 @@
 ## Prereleases (alpha, beta)
 
 Before the tag:
-- [ ] `main` CI green: verify, and the nightly e2e
+- [ ] `main` CI green: verify, and the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`)
 - [ ] The `release` workflow dry run is green on the latest commit that touched it (it runs on pull requests, and with `gh workflow run release.yaml --ref main`)
 - [ ] Support matrix is current (`docs/support-matrix.md`)
 
@@ -25,11 +25,13 @@ After the release:
 - [ ] `cosign verify-attestation --type cyclonedx` on the chart passes (see the README). The count of attestations is the number of unique images in `images.json`
 
 Other checks:
-- [ ] `main` CI green: verify, e2e (nightly), upstream-watch shows no pending bump older than four weeks
+- [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
+- [ ] Groups on Kind, by hand (CI does not run it): `make e2e MODULES=profiles && tests/e2e/groups.sh` passes. Check its `comma-caveat` line against `docs/configuration/profiles.md`
 - [ ] AKS manual test with the `aks-entra-external` scenario:
   - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` from the release candidate
-  - [ ] Log in with Entra ID; group → profile mapping works (applies once #28 settles how groups map to profiles)
+  - [ ] Groups (#66): add a profile with `groups` and `auth.serviceAccountIssuers` from the AKS OIDC issuer (`docs/guides/aks.md` section 8). Log in with Entra ID as a member of that group and open Workspaces in the namespace
   - [ ] Create a workspace; run the sample pipeline; artifacts land in the external object store
   - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps
+  - [ ] Let's Encrypt staging issuance (#23): `tls.issuer: letsencrypt`, `acme.server: staging`, Azure DNS. The `Certificate` `keelson-tls` gets Ready, and `curl -k https://<domain>/` shows a certificate from the staging CA. CI can't test this: it has no public DNS
 - [ ] Support matrix updated (`docs/support-matrix.md`)
 - [ ] Release notes: upstream version, breaking changes, migration notes

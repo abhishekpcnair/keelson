@@ -15,8 +15,18 @@ Dex drift guard: when a patch replaces the Dex config.yaml, every key except
 DEX_MANAGED (and staticPasswords, when kept) must equal upstream's at the tag, so an upstream
 bump that changes them fails here instead of being silently overwritten.
 
+Kind issuer guard: the namespace RequestAuthentication for profiles with groups (#66)
+lists keelson.profiles.kindServiceAccountIssuers. Their issuer and jwksUri must equal the
+jwtRules of RequestAuthentication m2m-token-issuer in upstream's m2m-dex-and-kind overlay.
+
 Also checks every restated upstream file (charts/keelson/restated/, see
 RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
+
+External MySQL guard (#39): with database.mode external, the patched pipelines build must have
+no bundled MySQL object and no reference to upstream's mysql-secret.
+
+Upstream names guard: every upstream object that a Keelson template refers to by name
+(see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
 Usage:
   hack/kustomize_check.py --rendered <file-or-dir> [--cache .cache/upstream]
@@ -66,6 +76,28 @@ RESTATED = {
 }
 
 
+# Upstream objects that Keelson templates name: (upstream dir, kind, name) -> the template that uses it.
+UPSTREAM_REFS = {
+    ("common/cert-manager/overlays/kubeflow", "ClusterIssuer", "kubeflow-self-signing-issuer"):
+        "templates/components/tls.yaml",
+}
+
+
+def check_upstream_refs(upstream: pathlib.Path):
+    """Errors for each UPSTREAM_REFS object that is not in its upstream directory at the pinned tag."""
+    errors = []
+    for (path, kind, name), user in UPSTREAM_REFS.items():
+        d = upstream / path
+        found = False
+        for f in sorted(d.glob("*.yaml")) if d.is_dir() else []:
+            for doc in yaml.safe_load_all(f.read_text()):
+                if isinstance(doc, dict) and doc.get("kind") == kind and (doc.get("metadata") or {}).get("name") == name:
+                    found = True
+        if not found:
+            errors.append(f"{user}: uses upstream {kind}/{name}, which is not in {path} at {upstream.name}")
+    return errors
+
+
 def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
     """Errors for each restated file that differs from upstream at the pinned tag."""
     errors = []
@@ -80,6 +112,37 @@ def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
             diff = sorted(set((a or {}).items()) ^ set((b or {}).items()))
             errors.append(f"{chart / ours}: drift from upstream {theirs} at {upstream.name}: {diff}")
     return errors
+
+
+PROFILES_TEMPLATE = SCHEMA.parent / "templates/_translate_profiles.tpl"
+KIND_M2M_OVERLAY = "common/oauth2-proxy/overlays/m2m-dex-and-kind"
+
+
+def kind_sa_issuers(text: str):
+    """The (issuer, jwksUri) pairs in the keelson.profiles.kindServiceAccountIssuers define."""
+    m = re.search(r'define "keelson\.profiles\.kindServiceAccountIssuers" -}}\n(.*?)\{\{- end', text, re.S)
+    return [(r.get("issuer"), r.get("jwksUri")) for r in (yaml.safe_load(m.group(1)) or [])] if m else []
+
+
+def m2m_issuers(built: str):
+    """The (issuer, jwksUri) pairs of RequestAuthentication m2m-token-issuer in a build."""
+    for d in yaml.safe_load_all(built):
+        if isinstance(d, dict) and d.get("kind") == "RequestAuthentication" \
+                and d.get("metadata", {}).get("name") == "m2m-token-issuer":
+            return [(r.get("issuer"), r.get("jwksUri")) for r in d.get("spec", {}).get("jwtRules") or []]
+    return None
+
+
+def check_kind_sa_issuers(ours, built: str):
+    theirs = m2m_issuers(built)
+    if theirs is None:
+        return [f"{KIND_M2M_OVERLAY}: no RequestAuthentication m2m-token-issuer (update keelson.profiles.kindServiceAccountIssuers)"]
+    if not ours:
+        return [f"{PROFILES_TEMPLATE.name}: no keelson.profiles.kindServiceAccountIssuers define"]
+    if ours != theirs:
+        return [f"{PROFILES_TEMPLATE.name}: kindServiceAccountIssuers {ours} differ from upstream "
+                f"{KIND_M2M_OVERLAY} m2m-token-issuer jwtRules {theirs}"]
+    return []
 
 
 def checked_apps(rendered: pathlib.Path):
@@ -165,6 +228,43 @@ class VersionError(Exception):
     """The kustomize version check failed. The message has no prefix; each caller adds its own."""
 
 
+BUNDLED_DB = {"Deployment/mysql", "Service/mysql", "ServiceAccount/mysql", "PersistentVolumeClaim/mysql-pv-claim",
+              "Secret/mysql-secret", "AuthorizationPolicy/mysql", "DestinationRule/ml-pipeline-mysql"}
+
+
+def external_db(patches):
+    """True when the patches include the database.mode external delete patch for bundled MySQL (#39).
+
+    Keyed on the delete patch, not on pipeline-install-config: other translations (#38) may patch
+    that ConfigMap while bundled MySQL stays."""
+    return any("mysql-secret" in str((p.get("target") or {}).get("name", "")) and "$patch: delete" in p.get("patch", "")
+               for p in patches)
+
+
+def _ids(text: str):
+    return {f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
+            for d in yaml.safe_load_all(text) if isinstance(d, dict)}
+
+
+def check_external_db(where, base: str, patched: str, errors):
+    """External MySQL guard (#39): exactly the bundled MySQL objects are gone, and nothing reads
+    upstream's mysql-secret.
+
+    A new upstream consumer of mysql-secret, or a new bundled object, at a bump fails here."""
+    removed = _ids(base) - _ids(patched)
+    if removed != BUNDLED_DB:
+        errors.append(f"{where}: database.mode external must remove exactly {sorted(BUNDLED_DB)}; "
+                      f"missing {sorted(BUNDLED_DB - removed)}, unexpected {sorted(removed - BUNDLED_DB)}")
+    for d in yaml.safe_load_all(patched):
+        if isinstance(d, dict) and d.get("kind") != "Secret" and "mysql-secret" in yaml.safe_dump(d):
+            errors.append(f"{where}: {d.get('kind')}/{(d.get('metadata') or {}).get('name')} still reads mysql-secret "
+                          f"after the database.mode external patches")
+    left = sorted(f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" for d in yaml.safe_load_all(patched)
+                  if isinstance(d, dict) and f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" in BUNDLED_DB)
+    if left:
+        errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
+
+
 def check_version(upstream: pathlib.Path):
     m = re.search(r'KUSTOMIZE_VERSION="(v[0-9.]+)"', (upstream / "tests/kustomize_install.sh").read_text())
     if not m:
@@ -186,6 +286,16 @@ def main():
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
     errors += check_restated(a.chart, a.cache / tag)
+    errors += check_upstream_refs(a.cache / tag)
+    try:
+        check_version(a.cache / tag)
+    except VersionError as e:
+        sys.exit(f"kustomize_check: {e}")
+    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KIND_M2M_OVERLAY)], capture_output=True, text=True)
+    if r.returncode:
+        errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
+    else:
+        errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
     with tempfile.TemporaryDirectory() as tmp:
         for where, src, patches, ignore in checked_apps(a.rendered):
             tag = str(src["targetRevision"])
@@ -233,6 +343,8 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
+                if where.split(":")[-1] == "pipelines" and external_db(patches):
+                    check_external_db(where, base, out, errors)
             checked += 1
     for e in errors:
         print(f"FAIL {e}")

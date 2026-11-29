@@ -69,5 +69,78 @@ class IgnoreDifferences(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class ExternalDb(unittest.TestCase):
+    BASE = "\n---\n".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}"
+                          for k in sorted(kc.BUNDLED_DB)) + "\n---\n" + """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cache-server}
+spec: {template: {spec: {containers: [{name: server, env: [{name: DBCONFIG_USER, valueFrom: {secretKeyRef: {name: mysql-secret, key: username}}}]}]}}}
+"""
+    CLEAN = """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: cache-server}
+spec: {template: {spec: {containers: [{name: server, env: [{name: DBCONFIG_USER, valueFrom: {secretKeyRef: {name: kfp-db, key: username}}}]}]}}}
+"""
+
+    def test_clean_build_passes(self):
+        errors = []
+        kc.check_external_db("pipelines", self.BASE, self.CLEAN, errors)
+        self.assertEqual(errors, [])
+
+    def test_bundled_object_left_fails(self):
+        errors = []
+        kc.check_external_db("pipelines", self.BASE, self.CLEAN + "---\napiVersion: v1\nkind: Service\nmetadata: {name: mysql}\n", errors)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("Service/mysql", errors[0])
+
+    def test_new_consumer_of_mysql_secret_fails(self):
+        errors = []
+        kc.check_external_db("pipelines", self.BASE, self.CLEAN.replace("kfp-db", "mysql-secret"), errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still reads mysql-secret", errors[0])
+
+    def test_new_bundled_object_removed_unexpectedly_fails(self):
+        errors = []
+        base = self.BASE + "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: mysql-config}\n"
+        kc.check_external_db("pipelines", base, self.CLEAN, errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ConfigMap/mysql-config", errors[0])
+
+    def test_only_with_the_delete_patch(self):
+        delete = {"target": {"name": "^(mysql|mysql-pv-claim|mysql-secret|ml-pipeline-mysql)$"}, "patch": "$patch: delete\n"}
+        self.assertTrue(kc.external_db([delete]))
+        self.assertFalse(kc.external_db([{"target": {"name": "pipeline-install-config"}, "patch": "data: {}"}]))
+
+
+M2M = """
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata: {name: m2m-token-issuer, namespace: istio-system}
+spec:
+  jwtRules:
+  - {issuer: https://a, jwksUri: http://j/a}
+  - {issuer: https://b, jwksUri: http://j/b}
+"""
+
+
+class KindServiceAccountIssuers(unittest.TestCase):
+    def test_template_pairs_match_the_chart(self):
+        ours = kc.kind_sa_issuers(kc.PROFILES_TEMPLATE.read_text())
+        self.assertEqual(len(ours), 2)
+        self.assertTrue(all(i and j for i, j in ours))
+
+    def test_equal_passes(self):
+        self.assertEqual(kc.check_kind_sa_issuers([("https://a", "http://j/a"), ("https://b", "http://j/b")], M2M), [])
+
+    def test_changed_jwks_uri_fails(self):
+        self.assertIn("differ", kc.check_kind_sa_issuers([("https://a", "http://j/a"), ("https://b", "http://x")], M2M)[0])
+
+    def test_missing_request_authentication_fails(self):
+        self.assertIn("no RequestAuthentication", kc.check_kind_sa_issuers([("https://a", "http://j/a")], "kind: ConfigMap\nmetadata: {name: x}\n")[0])
+
+
 if __name__ == "__main__":
     unittest.main()
+

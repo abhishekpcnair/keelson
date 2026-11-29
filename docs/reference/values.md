@@ -30,11 +30,16 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth` | object | — | — | Login settings: the static user and the Dex connectors. See docs/configuration/authentication.md. |
 | `auth.cookie` | object | — | — | The oauth2-proxy session cookie secret. |
 | `auth.cookie.secretRef` | object | — | — | Secret in namespace oauth2-proxy with key cookie-secret. Keelson never creates it. Required with environment production. |
-| `auth.cookie.secretRef.name` | string | — | not matching `^(oauth2-proxy\|dex-oidc-client)$` | Secret name. Not oauth2-proxy and not dex-oidc-client: those names are upstream's generated Secrets. |
+| `auth.cookie.secretRef.name` | string | — | not matching `^(oauth2-proxy\|dex-oidc-client\|dex-passwords)$` | Secret name. Not oauth2-proxy, dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
 | `auth.dex` | object | — | — | Dex settings. |
 | `auth.dex.connectors` | array | — | — | Identity providers for Dex. Each connector needs domain. Static users off, or environment production, needs at least one. |
 | `auth.dex.connectors[].allowedGroups` | array | — | — | microsoft: only members may log in. |
 | `auth.dex.connectors[].emailToLowercase` | boolean | true | — | microsoft: Kubeflow compares user emails case-sensitively. |
+| `auth.dex.connectors[].enterprise` | object | — | — | github: GitHub Enterprise Server. Without it, the connector uses github.com. |
+| `auth.dex.connectors[].enterprise.hostName` | string, required | — | max length 259; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$` | Host name of the server, lowercase. No scheme and no path. A :port is allowed (not range-checked). |
+| `auth.dex.connectors[].enterprise.rootCASecretRef` | object | — | — | Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start. |
+| `auth.dex.connectors[].enterprise.rootCASecretRef.key` | string | "ca.crt" | pattern `^[-._a-zA-Z0-9]+$` | Key of the PEM CA certificate in the Secret. |
+| `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` | Secret in namespace auth. A name only. |
 | `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key` | Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only. |
 | `auth.dex.connectors[].groupNameFormat` | string | "name" | one of `name`, `id` | microsoft: return groups as names or as object IDs. |
 | `auth.dex.connectors[].groupsClaim` | string | "groups" | min length 1 | oidc: claim that Dex reads groups from. |
@@ -56,7 +61,10 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].useLoginAsID` | boolean | false | — | github: use the GitHub login as the user ID, not the numeric ID. |
 | `auth.oidcClient` | object | — | — | The OIDC client that oauth2-proxy uses to log in with Dex. Both components must read the same client ID and secret. |
 | `auth.oidcClient.secretRef` | object | — | — | Secret with keys client-id and client-secret. Create it in both namespaces auth and oauth2-proxy. Keelson never creates it. Required with environment production. |
-| `auth.oidcClient.secretRef.name` | string | — | not matching `^(oauth2-proxy\|dex-oidc-client)$` | Secret name. Not oauth2-proxy and not dex-oidc-client: those names are upstream's generated Secrets. |
+| `auth.oidcClient.secretRef.name` | string | — | not matching `^(oauth2-proxy\|dex-oidc-client\|dex-passwords)$` | Secret name. Not oauth2-proxy, dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
+| `auth.serviceAccountIssuers` | array | — | unique items | Kubernetes service-account token issuers that profile namespaces with groups accept, so m2m tokens don't get 401. Empty on platform kind means the two Kind issuers. Required on platform generic when a profile has groups (checked at render time). See docs/configuration/profiles.md. |
+| `auth.serviceAccountIssuers[].issuer` | string, required | — | format `uri`; pattern `^https?://[^\s]+$` | The iss claim of the cluster's service-account tokens (kubectl get --raw /.well-known/openid-configuration). |
+| `auth.serviceAccountIssuers[].jwksUri` | string | — | format `uri`; pattern `^https?://[^\s]+$` | Where istiod fetches the signing keys, without authentication. Omit it to use the jwks_uri from the issuer's OIDC discovery, which istiod must also reach without authentication. |
 | `auth.staticUsers` | object | — | — | Static user settings. |
 | `auth.staticUsers.enabled` | boolean | — | — | Upstream static user user@example.com. Kind and dev only. |
 
@@ -64,13 +72,25 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `component` | string | — | one of ``, `profiles` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
+| `component` | string | — | one of ``, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
 
 ## `database`
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `database` | object | — | — | Placeholder; defined by #12 and #39 |
+| `database` | object | — | — | Pipelines database. bundled: upstream's single MySQL pod (not for production). external: your MySQL server (#39). |
+| `database.external` | object | — | — | Your MySQL server. Used only with mode external. |
+| `database.external.databases` | object | — | — | Optional database names. Empty: upstream's names (mlpipeline, cachedb, metadb). |
+| `database.external.databases.cache` | string | — | pattern `^[A-Za-z0-9_]+$` | Cache database. Upstream: cachedb. |
+| `database.external.databases.metadata` | string | — | pattern `^[A-Za-z0-9_]+$` | ML Metadata database. Upstream: metadb. |
+| `database.external.databases.pipeline` | string | — | pattern `^[A-Za-z0-9_]+$` | Pipelines database. Upstream: mlpipeline. |
+| `database.external.host` | string | — | max length 253; pattern `^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$` | Host name or IPv4 address of the MySQL server, reachable from namespace kubeflow. No scheme, port or path. |
+| `database.external.port` | integer | 3306 | 1 to 65535 | MySQL port. |
+| `database.external.secretRef` | object | — | — | Secret in namespace kubeflow with the MySQL user name and password. Keelson never creates it. |
+| `database.external.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^mysql-secret$` | Secret name. Not mysql-secret: that is upstream's Secret with public literals. |
+| `database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
+| `database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
+| `database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. PostgreSQL is not supported (#40). |
 
 ## `domain`
 
@@ -131,7 +151,9 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `profiles` | array | — | — | Kubeflow profiles as code. Names must be unique (checked at render time). |
 | `profiles[].contributors` | array | — | — | Emails with edit access (ClusterRole kubeflow-edit), as the dashboard's Manage contributors adds them. |
-| `profiles[].groups` |  | — | — | Not supported yet. Rejected at render time; see issue #28. |
+| `profiles[].groups` | array | — | — | IdP groups with access to this namespace: Kubernetes RBAC, Workspaces and workload network access. Not the dashboard namespace list or Pipelines. Names must be unique in the profile (checked at render time). See docs/configuration/profiles.md. |
+| `profiles[].groups[].name` | string, required | — | max length 256; min length 1; pattern `^[^*].*[^*]$\|^[^*]$` | Group name exactly as the IdP emits it in the groups claim. Can't start or end with *: Istio reads that as a wildcard. |
+| `profiles[].groups[].role` | string | "edit" | one of `edit`, `view` | edit (ClusterRole kubeflow-edit) or view (ClusterRole kubeflow-view). |
 | `profiles[].name` | string, required | — | max length 63; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Profile and namespace name (DNS-1123 label). |
 | `profiles[].owner` | string, required | — | pattern `^[^@\s]+@[^@\s]+\.[^@\s]+$` | Owner email: the kubeflow-userid header value. |
 | `profiles[].viewers` | array | — | — | Emails with view access (ClusterRole kubeflow-view). |
@@ -147,9 +169,24 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `tls` | object | — | — | Where HTTPS ends. See docs/configuration/domain-and-tls.md. |
-| `tls.issuer` | string | "none" | one of `none`, `existing`, `external` | none: HTTP. existing: Istio terminates TLS with secretRef. external: TLS ends in front of the cluster; cookies are secure. |
+| `tls.acme` | object | — | — | Let's Encrypt settings for issuer letsencrypt. See docs/configuration/domain-and-tls.md. |
+| `tls.acme.dns01` | object | — | — | DNS-01 solver. v0.1 supports Azure DNS only. Required for letsencrypt. |
+| `tls.acme.dns01.azureDNS` | object | — | — | Azure DNS zone that holds domain. Set exactly one of managedIdentity or clientSecretRef. |
+| `tls.acme.dns01.azureDNS.clientID` | string | — | min length 1 | Service principal: application (client) ID. Needs clientSecretRef. |
+| `tls.acme.dns01.azureDNS.clientSecretRef` | object | — | — | Service principal: the Secret in the cert-manager namespace that holds the client secret. A name only. |
+| `tls.acme.dns01.azureDNS.clientSecretRef.key` | string | — | min length 1 | Key in the Secret. Empty: client-secret. |
+| `tls.acme.dns01.azureDNS.clientSecretRef.name` | string, required | — | min length 1 | Secret name in the cert-manager namespace. |
+| `tls.acme.dns01.azureDNS.hostedZoneName` | string, required | — | min length 1 | Name of the DNS zone, for example example.com. |
+| `tls.acme.dns01.azureDNS.managedIdentity` | object | — | — | Log in with a managed identity. No Secret. |
+| `tls.acme.dns01.azureDNS.managedIdentity.clientID` | string, required | — | min length 1 | Client ID of the managed identity that may change the DNS zone. |
+| `tls.acme.dns01.azureDNS.resourceGroupName` | string, required | — | min length 1 | Resource group of the DNS zone. |
+| `tls.acme.dns01.azureDNS.subscriptionID` | string, required | — | min length 1 | Azure subscription ID of the DNS zone. |
+| `tls.acme.dns01.azureDNS.tenantID` | string | — | min length 1 | Service principal: Microsoft Entra tenant ID. Needs clientSecretRef. |
+| `tls.acme.email` | string | — | pattern `^$\|^[^@\s]+@[^@\s]+\.[^@\s]+$` | Contact email of the ACME account. Let's Encrypt sends expiry notices to it. Required for letsencrypt. |
+| `tls.acme.server` | string | "staging" | one of `staging`, `production` | staging: Let's Encrypt staging, not trusted by browsers, high rate limits. production: trusted certificates. Test with staging first. |
+| `tls.issuer` | string | "none" | one of `none`, `existing`, `external`, `selfsigned`, `letsencrypt` | none: HTTP. existing: Istio terminates TLS with secretRef. external: TLS ends in front of the cluster; cookies are secure. selfsigned: Keelson issues a self-signed certificate (Secret keelson-tls). letsencrypt: Keelson issues a Let's Encrypt certificate with acme (Secret keelson-tls). |
 | `tls.secretRef` | object | — | — | TLS Secret for issuer existing. A name only. |
-| `tls.secretRef.name` | string | — | — | kubernetes.io/tls Secret in istio-system (issuer=existing). A name only, never key material. |
+| `tls.secretRef.name` | string | — | — | kubernetes.io/tls Secret in istio-system (issuer=existing). A name only, never key material. Not keelson-tls: Keelson owns that name. |
 
 ## `upstream`
 
@@ -173,8 +210,14 @@ The chart fails to render when one of these rules is broken.
 - If `environment` is `production`, then `auth.cookie.secretRef.name` is not empty; `auth.dex.connectors` has at least 1 item; `auth.oidcClient.secretRef.name` is not empty; `auth.staticUsers.enabled` is `false`.
 - If `auth.staticUsers.enabled` is `false`, then `auth.dex.connectors` has at least 1 item.
 - If `auth.dex.connectors` has at least 1 item, then `domain` is not empty.
-- If `tls.issuer` is `existing`, then `domain` is not empty; `tls.secretRef.name` is not empty.
+- If `database.mode` is `external`, then `database.external.host` is set; `database.external.secretRef` is set.
+- If `tls.issuer` is `existing`, then `domain` is not empty; `tls.secretRef.name` is not empty and is not `keelson-tls`.
 - If `tls.issuer` is `external`, then `domain` is not empty.
-- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`; `auth.dex.connectors[].issuer` is set.
-- If `auth.dex.connectors[].type` is `microsoft`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `orgs`, `teamNameField`, `useLoginAsID`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(tenant\|groups\|useGroupsAsWhitelist)$`; `auth.dex.connectors[].tenant` is set.
+- If `tls.issuer` is `selfsigned`, then `domain` is not empty.
+- If `tls.issuer` is `letsencrypt`, then `domain` is not empty; `tls.acme.dns01.azureDNS` is set; `tls.acme.email` is not empty.
+- If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
+- If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `clientID`, `tenantID`, `clientSecretRef`.
+- If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
+- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].issuer` is set.
+- If `auth.dex.connectors[].type` is `microsoft`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(tenant\|groups\|useGroupsAsWhitelist)$`; `auth.dex.connectors[].tenant` is set.
 - If `auth.dex.connectors[].type` is `github`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(orgs?\|hostName\|rootCA)$`; `auth.dex.connectors[].orgs` is set.

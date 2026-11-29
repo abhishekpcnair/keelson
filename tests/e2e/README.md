@@ -46,6 +46,8 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 |---|---|
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
+| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
+| `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ## Extra checks
@@ -53,6 +55,31 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 `auth_oidc.sh` runs after `make e2e MODULES=core`, on the same cluster (CI runs it as the next step). It upgrades the release with `tests/e2e/scenarios/auth-oidc/values.yaml`: one OIDC connector whose issuer is the Kind API server. The script applies upstream's own `unauthenticated-oidc-viewer` binding (from the upstream cache), so that Dex can read the issuer documents. It waits until Dex runs the new config (the `keelson.io/dex-config` hash) and the `dex` Application is Synced and Healthy, then checks the log of those pods for a `config connector` line and no `Failed to open connector` line. On failure it writes the Dex log, the Deployment, the Application and the events to `.cache/e2e/diagnostics/auth-oidc/`. A Ready Dex pod is not enough: Dex starts even when a connector fails to open. It deletes the test objects and upgrades the release back to the core values at the end.
 
 Set `AUTH_OIDC_ISSUER` to try another issuer. A bad URL makes the script fail at step 5. You can run the script again, because step 3 waits for the pods of the new config hash.
+
+`tls_selfsigned.sh` also runs after `make e2e` (`MODULES=core` or `MODULES=tls`), on the same cluster (CI runs it after `auth_oidc.sh` on pull requests). It upgrades the release with `tests/e2e/scenarios/tls-selfsigned/values.yaml`: `domain: kubeflow.test` and `tls.issuer: selfsigned`. The `keelson-tls` component Application pulls the chart under test, so the script pushes it to the in-cluster registry first, unless the release already sets `keelson.selfSource`. It checks three things:
+1. The `keelson-tls` Application is Synced and Healthy, and the `Certificate` `keelson-tls` is Ready.
+2. `curl -k --resolve kubeflow.test:8443:127.0.0.1` over a port-forward to the gateway's port 443 gets oauth2-proxy's sign-in page (or a redirect to `/oauth2/start`). Kind has no load balancer IP.
+3. `openssl s_client` shows the SAN `DNS:kubeflow.test`.
+
+On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At the end it upgrades the release back to the values it had before, and deletes the `Certificate` and the Secret. Set `TLS_PORT` to use another local port.
+
+### Groups (`groups.sh`, #66)
+
+`groups.sh` runs after `make e2e MODULES=profiles`, on the same cluster. It needs the `keelson.selfSource` override that `run.sh` sets for that scope.
+1. `idp-keycloak.sh` starts upstream's test Keycloak from `.cache/upstream/<tag>/tests/keycloak` (`keycloak.yaml` and `realm.json` only). It adds a throwaway admin with a random password, and uses the admin API to allow the Dex callback and turn off PKCE for the client.
+2. The release is upgraded with `tests/e2e/scenarios/groups/values.yaml`: a Dex `oidc` connector to Keycloak, and a profile `keelson-e2e-groups` with `groups: [kubeflow-users]` and another owner.
+3. `kubectl auth can-i create pods` is `yes` for `user@example.com` with the group, and `no` without it.
+4. m2m: a pod in the namespace (the registry image from `registry.yaml`, pinned by digest) calls itself through its Service. A malformed token must get `401`. A service-account token must not.
+5. `groups.py` logs in through Dex and Keycloak. The Workspaces API gives `200`, and the dashboard does not list the namespace (the documented caveat).
+6. It adds a second group to the user and logs in again. It prints the Workspaces status for the comma-joined groups header (#28) as a `comma-caveat` JSON line. This step records the result. It does not fail on it.
+
+`groups.py` resolves `kubeflow.example.com` and the Keycloak host to `127.0.0.1` itself, so you don't need to change `/etc/hosts`. On failure it writes diagnostics to `.cache/e2e/diagnostics/groups/`. At the end it deletes the test objects and the test profile, and upgrades the release back to the values it had before.
+
+```sh
+make e2e MODULES=profiles && tests/e2e/groups.sh
+```
+
+CI does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. Run it by hand for each release (`docs/release-checklist.md`) and for any PR that changes group access.
 
 ## When it fails
 
@@ -80,4 +107,4 @@ A component Application (`keelson-profiles`) pulls this chart from `keelson.self
 
 The override exists only in the harness. No chart default or golden scenario sets `keelson.selfSource`, and `check_rules.py` is unchanged.
 
-CI runs `profiles` on `main`, nightly, on manual runs, and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.
+CI runs `profiles` on `main`, nightly (only when the repository variable `NIGHTLY_E2E` is `true`), on manual runs, and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.
