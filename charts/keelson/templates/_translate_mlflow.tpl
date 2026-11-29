@@ -71,3 +71,63 @@ keelson.translate.mlflow: chart values for one MLflow instance. Call with
 {{- with $env -}}{{- $_ := set $values "env" . -}}{{- end -}}
 {{- dict "values" $values | toYaml -}}
 {{- end -}}
+
+{{/*
+keelson.mlflow.enabledProfiles: the names of the profiles with mlflow.enabled
+true, in profiles[] order. Returns a YAML list. Call with the root context.
+*/}}
+{{- define "keelson.mlflow.enabledProfiles" -}}
+{{- $out := list -}}
+{{- range .Values.profiles -}}{{- if eq (dig "mlflow" "enabled" false .) true -}}{{- $out = append $out .name -}}{{- end -}}{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
+{{/*
+keelson.translate.mlflowRoutes: skip the keelson-mlflow component unless a
+profile has mlflow.enabled. Call with (dict "root" $ "module" $m). Returns
+YAML `{skip: bool}`.
+*/}}
+{{- define "keelson.translate.mlflowRoutes" -}}
+{{- dict "skip" (not (include "keelson.mlflow.enabledProfiles" .root | fromYamlArray)) | toYaml -}}
+{{- end -}}
+
+{{/*
+keelson.mlflow.routes: component mlflow (ADR 0004). One VirtualService
+`mlflow` in each opted-in profile namespace, on kubeflow/kubeflow-gateway.
+`/mlflow/<p>` redirects to `/mlflow/<p>/`; `/mlflow/<p>/` goes to the MLflow
+Service with no rewrite, because MLflow serves under that prefix itself
+(--static-prefix). oauth2-proxy at the gateway and the profile's
+AuthorizationPolicies decide access; Keelson adds no auth layer.
+*/}}
+{{- define "keelson.mlflow.routes" -}}
+{{- range include "keelson.mlflow.enabledProfiles" . | fromYamlArray }}
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: mlflow
+  namespace: {{ . }}
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  gateways:
+    - kubeflow/kubeflow-gateway
+  hosts:
+    - "*"
+  http:
+    - match:
+        - uri:
+            exact: /mlflow/{{ . }}
+      redirect:
+        uri: /mlflow/{{ . }}/
+    - match:
+        - uri:
+            prefix: /mlflow/{{ . }}/
+      route:
+        - destination:
+            host: mlflow.{{ . }}.svc.cluster.local
+            port:
+              number: 5000
+{{- end }}
+{{- end -}}

@@ -72,7 +72,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `component` | string | — | one of ``, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
+| `component` | string | — | one of ``, `mlflow`, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
 
 ## `database`
 

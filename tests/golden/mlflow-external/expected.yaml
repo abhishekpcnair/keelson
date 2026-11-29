@@ -859,3 +859,55 @@ spec:
       limit: 10
     syncOptions:
     - ServerSideApply=true
+
+---
+# Source: keelson/templates/applications.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-mlflow
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "55"
+spec:
+  destination:
+    namespace: kubeflow
+    server: https://kubernetes.default.svc
+  project: keelson
+  source:
+    chart: keelson
+    helm:
+      valuesObject:
+        component: mlflow
+        profiles:
+        - mlflow:
+            artifacts:
+              destination: s3://team-a-mlflow/artifacts
+              s3:
+                endpointURL: https://s3.example.com
+                secretRef:
+                  name: mlflow-s3
+            backendStore:
+              secretRef:
+                name: mlflow-db
+            enabled: true
+          name: team-a
+          owner: alice@example.com
+    repoURL: ghcr.io/abhishekpcnair/charts
+    targetRevision: 0.1.0-alpha.1
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+      limit: 10
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true

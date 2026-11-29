@@ -1,0 +1,59 @@
+---
+# Source: keelson/templates/components/mlflow.yaml
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: mlflow
+  namespace: kubeflow-user-example-com
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  gateways:
+    - kubeflow/kubeflow-gateway
+  hosts:
+    - "*"
+  http:
+    - match:
+        - uri:
+            exact: /mlflow/kubeflow-user-example-com
+      redirect:
+        uri: /mlflow/kubeflow-user-example-com/
+    - match:
+        - uri:
+            prefix: /mlflow/kubeflow-user-example-com/
+      route:
+        - destination:
+            host: mlflow.kubeflow-user-example-com.svc.cluster.local
+            port:
+              number: 5000
+
+---
+# Source: keelson/templates/components/mlflow.yaml
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: mlflow
+  namespace: team-b
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  gateways:
+    - kubeflow/kubeflow-gateway
+  hosts:
+    - "*"
+  http:
+    - match:
+        - uri:
+            exact: /mlflow/team-b
+      redirect:
+        uri: /mlflow/team-b/
+    - match:
+        - uri:
+            prefix: /mlflow/team-b/
+      route:
+        - destination:
+            host: mlflow.team-b.svc.cluster.local
+            port:
+              number: 5000
