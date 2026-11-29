@@ -27,6 +27,8 @@ Plan for RAM. This install needs about 16 GB for Docker: Pipelines alone needs a
 CI runs it on a runner with 16 GB RAM and 4 CPUs.
 On Linux, `make kind-up` warns when the inotify limits are low.
 
+On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
+
 ## 1. Get the code
 
 ```sh
