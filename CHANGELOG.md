@@ -6,8 +6,8 @@
 
 - module registry engine. The chart renders an `AppProject` and one ArgoCD `Application` per enabled module in `charts/keelson/modules/`. Ships the 10 core dependency modules (cert-manager, Istio, oauth2-proxy, Dex, Kubeflow namespace, roles and Istio resources) and adds the `platform`, `argocd.destinationServer`, `argocd.extraSourceRepos`, `modules.<name>.enabled` and `advanced.modules.<name>.appSpecOverride` values. `appSpecOverride` is an allow-list (`syncPolicy`, `ignoreDifferences`, `info`, `revisionHistoryLimit`, `source.path`, and a small `source.kustomize` subset with image-free inline patches), so it can't change the pinned source, project or destination. (#1)
 - ArgoCD health checks for sync waves. `hack/argocd/argocd-cm-health.yaml` adds `Application` and `Workspace` health checks that you apply to `argocd-cm` yourself (the chart never writes it), tested offline by `make health-check`. The engine now fails if a module's wave isn't higher than its dependencies' waves. See `docs/argocd.md`. (#2)
-- `make kind-up` creates a Kind cluster in upstream's CI shape and installs a pinned ArgoCD (v3.6.2); `make kind-down` deletes it (#3)
-- `make e2e MODULES=core` installs Keelson on a Kind cluster with ArgoCD, waits until every Application is Synced and Healthy, and runs module smoke tests (an auth redirect check through Istio, oauth2-proxy and Dex) (#4)
+- `make kind-up` creates a Kind cluster in upstream's CI shape and installs a pinned ArgoCD (v3.6.2); `make kind-down` deletes it. (#3)
+- `make e2e MODULES=core` installs Keelson on a Kind cluster with ArgoCD, waits until every Application is Synced and Healthy, and runs module smoke tests (an auth redirect check through Istio, oauth2-proxy and Dex). (#4)
 - `domain` and `tls.issuer` (`none` | `existing` | `external`). The Kubeflow Gateway serves only on `domain`; `existing` adds HTTPS on :443 with your `tls.secretRef` Secret and an HTTP redirect; `existing` and `external` turn on secure oauth2-proxy cookies. Adds the module `translations` hook and `make kustomize-check`, which builds patched modules against the pinned upstream offline. (#5)
 - Dex connectors and static users. New `environment` (`dev` | `production`), `auth.staticUsers.enabled` and `auth.dex.connectors[]` with the `oidc` type. Client IDs and secrets come only from a `secretRef` Secret in `auth`. `production` needs static users off and at least one connector. `make kustomize-check` fails if the Dex config drifts from upstream. (#6)
 - `dashboard` module (central dashboard, PodDefaults webhook, profile controller with KFAM) from `applications/dashboard/overlays/istio`, on by default at wave 0. Modules can now declare `ignoreDifferences`; the dashboard uses it so ArgoCD doesn't reset the cert-manager-injected webhook `caBundle`. (#7)
@@ -15,7 +15,7 @@
 - `profileNamespaceLabels` adds labels to every profile namespace through the profile controller's labels ConfigMap. Pod Security stays upstream's baseline (Pod Security Admission, no Kyverno), and Pod Security keys are rejected. `make verify` checks the restated upstream labels for drift. (#11)
 - `pipelines` module (wave 20): multi-user Kubeflow Pipelines from `applications/pipeline/overlays`, with bundled SeaweedFS and MySQL (not for production). Smoke test runs upstream's pipeline and SeaweedFS isolation tests. (#12)
 - `workspaces` module (Notebooks v2) from `applications/workspaces/overlays/istio`, and a `workspace-kinds` module that installs the upstream sample WorkspaceKinds chosen in `workspaces.kinds` (default `[jupyterlab]`). notebooks-v1 is not offered (design §18, Q5). (#14)
-- the release workflow takes notes from `CHANGELOG.md`, marks `-alpha`/`-beta` versions as prereleases, attaches an image list attested with cosign, and has a dry run that runs on pull requests; adds `docs/support-matrix.md` and a prerelease checklist (#15)
+- the release workflow takes notes from `CHANGELOG.md`, marks `-alpha`/`-beta` versions as prereleases, attaches an image list attested with cosign, and has a dry run that runs on pull requests; adds `docs/support-matrix.md` and a prerelease checklist. (#15)
 - `make verify` checks each module's `namespaces:` list against the upstream `kubectl kustomize` output (#18)
 - the values schema rejects unknown top-level keys, so a typo such as `platfrom: kind` fails instead of using the default. Placeholders declare the keys that later issues add. Before upgrading, remove any stray top-level keys from your values.yaml. (#19)
 - e2e root-Application mode on main and nightly installs through an in-cluster OCI registry and asserts that sync waves order the install (#22)
@@ -32,7 +32,6 @@
 
 ### Fixes
 
-- the nightly e2e run is opt-in: it runs only when the repository variable `NIGHTLY_E2E` is `true`. Push, PR and manual runs are unchanged. (#147)
 - rule R5 finds image changes in JSON and JSON6902 patches, and in `*.json` patch files (#24)
 - ignore a `.cache` symlink, not only a directory, and add rule R6 that rejects tracked symlinks in `make verify` (#25)
 - e2e starts one run per PR event and cancels superseded runs (#30)
@@ -61,11 +60,10 @@
 
 ### Docs
 
-- Keelson has a logo: `docs/assets/logo.svg` and light and dark wordmarks, shown in the README. (#149)
 - Kind quickstart (`docs/quickstart-kind.md`): create the cluster, install core, wait for the Applications, look at the login, clean up. The README links to it. (#16)
 - ADR 0004 (proposed) ships Keelson-owned resources through the chart's component mode (#21)
 - design goal 7 is MySQL only in v0.1; PostgreSQL waits for an upstream cert-manager overlay (#40)
-- AKS production guide: existing ArgoCD, production values, domain and TLS, Entra ID login, exposing the gateway and upgrades. It is marked "not yet tested on AKS" (#42)
+- AKS production guide: existing ArgoCD, production values, domain and TLS, Entra ID login, exposing the gateway and upgrades. It is marked "not yet tested on AKS". (#42)
 - ADR 0004 selfSource overrides pin an exact chart version, not a digest (#57)
 - CLAUDE.md lesson and `make rules` check T1: a helper doc comment in the chart templates comes directly before its own `define` (#80)
 - the Kind quickstart covers the dashboard login, a profile namespace, a workspace and a sample pipeline run. (#111)
