@@ -1,0 +1,25 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# unsupported: values the converter must report and not write.
+deploykf_core:
+  deploykf_istio_gateway:
+    gateway:
+      hostname: https://bad_host.example.com
+      ports:
+        http: 8080
+        https: 8443
+kubeflow_tools:
+  pipelines:
+    mysqlDatabases:
+      pipelinesDatabase: kfp-pipelines
+    mysql:
+      useExternal: "true"
+      host: mysql.example.com
+      port: 70000
+      auth:
+        existingSecret: mysql-secret
+        existingSecretUsernameKey: "bad key!"
+    objectStore:
+      useExternal: false
+    kfpV2:
+      launcherImage: ghcr.io/example/launcher:1

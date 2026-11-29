@@ -1,0 +1,12 @@
+not converted: deploykf_core.deploykf_istio_gateway.gateway.hostname: not a valid Keelson domain (lowercase hostname, no scheme)
+not converted: deploykf_core.deploykf_istio_gateway.gateway.ports.http: Keelson serves on the Istio ingress gateway's port 80
+not converted: deploykf_core.deploykf_istio_gateway.gateway.ports.https: Keelson serves on the Istio ingress gateway's port 443
+not converted: kubeflow_tools.pipelines.mysql.port: not a valid port; Keelson uses 3306
+not converted: kubeflow_tools.pipelines.mysql.auth.existingSecret: the name mysql-secret is upstream's Secret with public literals
+todo: copy your Secret mysql-secret to a Secret named kfp-db in namespace kubeflow
+not converted: kubeflow_tools.pipelines.mysql.auth.existingSecretUsernameKey: not a valid Secret key; Keelson uses username
+not converted: kubeflow_tools.pipelines.mysqlDatabases.pipelinesDatabase: not a valid database name
+todo: kubeflow_tools.pipelines.mysqlDatabases.cacheDatabase is not set, so deployKF used its own default name. Set database.external.databases.cache to the real name
+todo: kubeflow_tools.pipelines.mysqlDatabases.metadataDatabase is not set, so deployKF used its own default name. Set database.external.databases.metadata to the real name
+todo: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+not read: kubeflow_tools.pipelines.kfpV2

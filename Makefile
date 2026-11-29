@@ -48,6 +48,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_upstream_watch.py
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_release_notes.py
+	python3 -m unittest hack/test_deploykf_convert.py
 	hack/test_sbom.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
