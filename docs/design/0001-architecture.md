@@ -197,7 +197,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 
 - **Pod Security baseline:** no policy engine. Upstream's `kubeflow-pss` overlay (dashboard module) labels every profile namespace `pod-security.kubernetes.io/enforce: baseline`, and Kubernetes Pod Security Admission enforces it. `tests/e2e/pss.sh` proves it. The CI `kind` job runs it after the core smoke tests. Values can't lower it.
 - **Default labels:** upstream's profile controller sets them. `profileNamespaceLabels` adds labels through a patch on its `profiles-namespace-labels-data` ConfigMap (#11).
-- **Secret copy:** none. KFP's profile controller creates each per-namespace object-store Secret through the store's IAM API. An external store without one is handled by ADR 0007 (proposed), not by a policy engine. The user makes both copies of the Dex client Secret (ADR 0006).
+- **Secret copy:** none. KFP's profile controller creates each per-namespace object-store Secret through the store's IAM API. A remote copy of the bundled store is ADR 0007; it uses no policy engine. The user makes both copies of the Dex client Secret (ADR 0006).
 - **No Kyverno in v0.1 to v0.3.** Keelson does not install Kyverno and has no `policy` values key; the schema rejects it. A new use after v0.3 needs a new plan (ADR 0006).
 
 ## 10. Storage and database

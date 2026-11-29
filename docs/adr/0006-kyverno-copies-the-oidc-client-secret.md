@@ -32,7 +32,7 @@
    4. A test on Kind shows that Kyverno can clone and synchronize with only these rights. If it needs more (for example, a cluster-wide `list` or `watch` on Secrets), this ADR is not valid for option C, and a new decision is needed.
    5. The docs state the new access in plain words, and state that the user can still use options A and B.
 3. This ADR does not change design §9 or §14. The implementation PR changes them when option C ships.
-4. Kyverno is not installed by Keelson through v0.3; option C needs a new plan after that.
+4. Kyverno is not installed by Keelson through v0.3; option C needs a new plan after that. Decision 4 supersedes 2.1 and the #114 consequence below.
 
 ## Consequences (including the effect on upstream bumps)
 - **v0.1:** no change in the chart. The login can still fail with `invalid_client` if the user makes unequal copies. The docs name that symptom.
