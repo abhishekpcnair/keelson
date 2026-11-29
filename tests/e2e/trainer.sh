@@ -16,12 +16,18 @@
 #      300s TrainJob wait does not include a multi-GB pull. The image is read from the
 #      ClusterTrainingRuntime; this script holds no image name.
 #   3. Upstream's tests/trainer_test.sh passes, in a venv with the Kubeflow SDK pinned.
-#   4. A default-editor token can list TrainJobs in the profile, and default-editor may create them.
+#   4. A default-editor token can list TrainJobs in the profile, and may create them.
 #   5. A token from a namespace that is not a profile is refused with Forbidden.
 #
-# It keeps the Profile. It deletes the pre-pull and unauthorized namespaces on exit.
+# Checks 4 and 5 send the token from an empty kubeconfig (--kubeconfig=/dev/null). Kind's
+# kubeconfig holds a client certificate; client-go would send it with --token, the API server
+# would accept the certificate first, and both requests would run as kubernetes-admin.
+#
+# It keeps the Profile. It deletes the pre-pull and unauthorized namespaces on exit, and waits
+# for a namespace left Terminating by an earlier run before it creates it again.
 # Tokens are never printed.
-# Environment: TRAINER_PULL_TIMEOUT (20m), TRAINER_CA_TIMEOUT (180s).
+# Environment: TRAINER_PULL_TIMEOUT (1200 seconds), TRAINER_CA_TIMEOUT (180 seconds).
+# Upstream bump: re-check SDK_PINS, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -30,8 +36,8 @@ UPSTREAM="$(upstream_dir)"
 KF_PROFILE=kubeflow-user-example-com   # the name in upstream's common/user-namespace/base
 NS=kubeflow-system
 PREPULL_NS="keelson-e2e-prepull"
-UNAUTH_NS="keelson-e2e-unauthorized"
-PULL_TIMEOUT="${TRAINER_PULL_TIMEOUT:-20m}"
+UNAUTH_NS="keelson-e2e-trainer-unauth"   # not pipelines.sh's namespace
+PULL_TIMEOUT="${TRAINER_PULL_TIMEOUT:-1200}"
 CA_TIMEOUT="${TRAINER_CA_TIMEOUT:-180}"
 TRAINER_VENV="$E2E_CACHE/trainer-venv"
 # upstream tests/trainer_test.sh runs `pip install kubeflow kubeflow-trainer-api==2.4.0`, with the
@@ -81,6 +87,38 @@ cleanup() {
   kubectl delete namespace "$PREPULL_NS" "$UNAUTH_NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }
 on_exit cleanup
+
+# fresh_namespace <name>: wait until an earlier run's copy is gone, then create it.
+fresh_namespace() {
+  kubectl wait --for=delete "namespace/$1" --timeout=120s >/dev/null 2>&1 || true
+  kubectl get namespace "$1" >/dev/null 2>&1 && fail "namespace $1 is still there after 120s (Terminating?)"
+  kubectl create namespace "$1" >/dev/null
+}
+
+# api_init: read the API server URL and CA from the current kubeconfig, for as_token.
+api_init() {
+  local ca_file
+  API_SERVER="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
+  [[ -n "$API_SERVER" ]] || fail "could not read the API server URL from the kubeconfig"
+  API_CA="$(mktemp)"
+  on_exit "rm -f '$API_CA'"
+  ca_file="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority}')"
+  if [[ -n "$ca_file" ]]; then
+    cp "$ca_file" "$API_CA"
+  else
+    kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
+      | base64 -d >"$API_CA"
+  fi
+  [[ -s "$API_CA" ]] || fail "could not read the API server CA from the kubeconfig"
+}
+
+# as_token <token> <kubectl args...>: run kubectl as the token's identity only. The empty
+# kubeconfig carries no client certificate, so the API server must use the token.
+as_token() {
+  local t="$1"
+  shift
+  kubectl --kubeconfig=/dev/null --server="$API_SERVER" --certificate-authority="$API_CA" --token="$t" "$@"
+}
 
 # wait_for <seconds> <what> <command...>: retry the command until it succeeds.
 wait_for() {
@@ -133,11 +171,11 @@ for n in json.load(sys.stdin)["items"]:
 ')
 (( ${#nodes[@]} > 0 )) || fail "no schedulable node found"
 log "image $image on ${#nodes[@]} node(s): ${nodes[*]}"
-kubectl create namespace "$PREPULL_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+fresh_namespace "$PREPULL_NS"
 i=0
 for node in "${nodes[@]}"; do
   i=$((i + 1))
-  kubectl -n "$PREPULL_NS" apply -f - >/dev/null <<EOF
+  kubectl -n "$PREPULL_NS" create -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
@@ -160,9 +198,20 @@ spec:
         capabilities: {drop: [ALL]}
 EOF
 done
+# Poll the phase, so a Pod that ends Failed stops the test at once instead of after the timeout.
+deadline=$((SECONDS + PULL_TIMEOUT))
 for (( j=1; j<=i; j++ )); do
-  kubectl -n "$PREPULL_NS" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/prepull-$j" --timeout="$PULL_TIMEOUT" >/dev/null \
-    || fail "pod prepull-$j (node ${nodes[$((j - 1))]}) did not finish pulling $image within $PULL_TIMEOUT"
+  while :; do
+    phase="$(kubectl -n "$PREPULL_NS" get "pod/prepull-$j" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    case "$phase" in
+      Succeeded) break ;;
+      Failed) fail "pod prepull-$j (node ${nodes[$((j - 1))]}) failed: $(kubectl -n "$PREPULL_NS" get "pod/prepull-$j" \
+                 -o jsonpath='{.status.containerStatuses[0].state.terminated.reason}' 2>/dev/null)" ;;
+    esac
+    (( SECONDS < deadline )) \
+      || fail "pod prepull-$j (node ${nodes[$((j - 1))]}) did not finish pulling $image within ${PULL_TIMEOUT}s (phase ${phase:-unknown})"
+    sleep 5
+  done
 done
 
 log "3. upstream tests/trainer_test.sh in $KF_PROFILE (SDK ${SDK_PINS[*]})"
@@ -175,21 +224,24 @@ fi
 (cd "$UPSTREAM" && PATH="$TRAINER_VENV/bin:$PATH" ./tests/trainer_test.sh "$KF_PROFILE")
 
 log "4. default-editor can list and create TrainJobs"
-TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
-kubectl get trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" --token="$TOKEN" >/dev/null 2>&1 \
+api_init
+TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor --duration=10m)"
+whoami="$(as_token "$TOKEN" auth whoami -o jsonpath='{.status.userInfo.username}' 2>/dev/null || true)"
+[[ "$whoami" == "system:serviceaccount:$KF_PROFILE:default-editor" ]] \
+  || fail "the token request ran as '${whoami:-unknown}', not default-editor"
+as_token "$TOKEN" get trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" >/dev/null 2>&1 \
   || fail "default-editor could not list trainjobs.trainer.kubeflow.org in $KF_PROFILE"
-unset TOKEN
-[[ "$(kubectl auth can-i create trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" \
-      --as="system:serviceaccount:$KF_PROFILE:default-editor")" == yes ]] \
+[[ "$(as_token "$TOKEN" auth can-i create trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" 2>/dev/null)" == yes ]] \
   || fail "default-editor may not create trainjobs.trainer.kubeflow.org in $KF_PROFILE (kubeflow-edit aggregation)"
+unset TOKEN
 
 log "5. a token from a namespace that is not a profile is refused"
-kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
+fresh_namespace "$UNAUTH_NS"
+kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized >/dev/null
+UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized --duration=10m)"
 err="$(mktemp)"
 on_exit "rm -f '$err'"
-if kubectl get trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" --token="$UNAUTH_TOKEN" >/dev/null 2>"$err"; then
+if as_token "$UNAUTH_TOKEN" get trainjobs.trainer.kubeflow.org -n "$KF_PROFILE" >/dev/null 2>"$err"; then
   fail "test-unauthorized could list trainjobs.trainer.kubeflow.org in $KF_PROFILE"
 fi
 unset UNAUTH_TOKEN

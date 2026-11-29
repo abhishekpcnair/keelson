@@ -8,7 +8,8 @@ Not yet verified end to end.
 
 ## What it installs
 
-Everything goes into the `kubeflow-system` namespace, at sync wave `40`:
+It syncs at wave `40`. Namespaced objects go into `kubeflow-system`. The CRDs, runtimes,
+ClusterRoles and webhook configurations are cluster-wide.
 
 - `kubeflow-trainer-controller-manager` (image `ghcr.io/kubeflow/trainer/trainer-controller-manager:v2.4.0`)
 - `jobset-controller-manager`: the bundled JobSet v0.13.0 controller (image `registry.k8s.io/jobset/jobset:v0.13.0`)
@@ -29,11 +30,38 @@ modules:
 ```
 
 Trainer needs the `kubeflow-namespace` module, which makes `kubeflow-system`. That module is on by
-default. Rendering fails without it:
+default. Rendering fails without it, with an error like this one:
 
 ```
-module trainer depends on kubeflow-namespace, which is disabled
+module dashboard depends on kubeflow-namespace, which is disabled
 ```
+
+The error names the first enabled module that needs `kubeflow-namespace`, which is often not
+`trainer`.
+
+## Needs Istio
+
+The Trainer webhook needs the Istio sidecar on clusters that enforce NetworkPolicy.
+
+The `kubeflow-namespace` module ships two policies in `kubeflow-system`. One allows traffic from
+the same namespace only. The other, `trainer-webhook`, opens port 9443 only for pods labelled
+`service.istio.io/canonical-name: trainer`. Only the Istio sidecar injector sets that label. So
+without the sidecar, the API server cannot reach the Trainer webhook, and every TrainJob create
+is rejected. JobSet is not affected.
+
+This happens in two cases:
+
+- The `istio` module is off.
+- The trainer pod started before `kubeflow-system` had its `istio-injection` label. This can
+  happen with `helm install`, because Applications are not ordered by wave outside root-app mode.
+
+After a late label, restart the controller so it gets a sidecar:
+
+```sh
+kubectl -n kubeflow-system rollout restart deployment/kubeflow-trainer-controller-manager
+```
+
+Not yet verified end to end.
 
 ## Who can run TrainJobs
 
@@ -42,10 +70,11 @@ module. The `kubeflow-edit` role comes from the `kubeflow-roles` module, and it 
 `kubeflow-trainer-edit`. Both modules are on by default. Every signed-in user can read the
 ClusterTrainingRuntimes.
 
-## The cluster must reach github.com
+## The cluster must reach GitHub
 
 Upstream's overlay downloads the JobSet release manifest from GitHub at a pinned tag. The ArgoCD
-repo-server must reach `github.com` to build the overlay.
+repo-server must reach `github.com` to build the overlay. GitHub redirects release downloads to
+its release-asset host, so an egress allow-list needs GitHub's release download hosts too.
 
 ## JobSet is bundled
 
