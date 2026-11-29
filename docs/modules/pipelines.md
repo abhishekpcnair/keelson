@@ -57,13 +57,13 @@ Keelson does not offer TLS between Pipelines and MySQL. A server that requires T
 Azure Database for MySQL with `require_secure_transport=ON`) can't be used with `database.mode: external`.
 Do not turn TLS off on a production server to work around it.
 
-The reason is one of the three consumers:
+Two of the three consumers could use TLS. ML Metadata can't:
 
 - The API server and the cache server could use TLS. Their Go MySQL driver checks the certificate and the host name.
 - ML Metadata `1.14.0` (image `gcr.io/tfx-oss-public/ml_metadata_store_server:1.14.0` at `26.10.0`)
   can't. Its MySQL client is MariaDB Connector/C `v3.0.8`, built on BoringSSL. That client passes a
   host-name length of 0 to `X509_check_host`, so the host-name check fails for every server certificate.
-- Without the host-name check, the same client falls back to plain text, without a word, when the
+- With `verify_server_cert` off, the same client falls back to plain text, without a word, when the
   server does not offer TLS. That is not a secure connection.
 
 This comes from reading the source at the pinned versions. It has not been run.

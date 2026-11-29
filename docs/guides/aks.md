@@ -268,8 +268,8 @@ ML Metadata `1.14.0`, which Pipelines uses at `26.10.0`, can't make a checked TL
 The details are in [Pipelines: TLS limit](../modules/pipelines.md#tls-limit). This waits for upstream
 ([#146](https://github.com/abhishekpcnair/keelson/issues/146)).
 Don't turn `require_secure_transport` off to work around it. That is not a production path.
-Until upstream fixes this, external MySQL on AKS means a server that accepts plain TCP. Run it inside the
-cluster's mesh, where Istio mTLS protects the connection, and keep it off any network that other systems
+Until upstream fixes this, external MySQL on AKS means a MySQL server you run yourself that accepts
+plain TCP (not Azure Database for MySQL with TLS turned off). Run it inside the cluster's mesh, where Istio mTLS protects the connection, and keep it off any network that other systems
 share. Otherwise stay on the bundled database for evaluation.
 
 Switching an existing install from bundled to external deletes the bundled data. Read the warning in
