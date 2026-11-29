@@ -10,3 +10,4 @@ status:
     status: Healthy
   operationState:
     phase: Running
+    message: "Retrying attempt #1"
