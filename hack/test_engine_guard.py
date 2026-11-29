@@ -34,5 +34,24 @@ class EngineGuard(unittest.TestCase):
         self.assertIn("module model-registry: " + GUARD, r.stderr)
 
 
+class DuplicateAppName(unittest.TestCase):
+    """ADR 0009: a module named mlflow-mlflow-other collides with the instance of profile mlflow-other,
+    even in another wave."""
+
+    def test_colliding_name_fails(self):
+        values = ROOT / "tests/golden/mlflow-profiles/values.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = pathlib.Path(tmp) / "keelson"
+            shutil.copytree(ROOT / "charts/keelson", chart)
+            old = chart / "modules/keelson-mlflow.yaml"
+            (chart / "modules/mlflow-mlflow-other.yaml").write_text(
+                old.read_text().replace("name: keelson-mlflow", "name: mlflow-mlflow-other"))
+            old.unlink()
+            r = subprocess.run(["helm", "template", "keelson", str(chart), "-f", str(values)],
+                               capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("Application name mlflow-mlflow-other is produced twice", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

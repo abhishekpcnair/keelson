@@ -20,6 +20,8 @@ This gives `team-a` an MLflow server at `https://<domain>/mlflow/team-a/`. Profi
 
 By default, MLflow keeps its runs in SQLite and its artifacts in `/mlflow/artifacts`, both on a 10Gi PVC named `mlflow`. That is fine for a trial. It is **not for production**: one pod, one disk, no backups. With `environment: production`, the render fails unless the profile sets both a backend store and an artifact store.
 
+The chart runs 4 server workers by default. With SQLite they share one file, so many writes at once can fail with `database is locked`. Use a database (below) for real work.
+
 Change the size or the storage class:
 
 ```yaml
@@ -110,10 +112,18 @@ kubectl -n istio-system port-forward svc/istio-ingressgateway 8080:80
 
 ## Turning it off keeps the data
 
-Remove `mlflow.enabled` (or set it to `false`), and ArgoCD deletes the Application `mlflow-<profile>`. The Deployment, the Service and the PVC stay, with the data (ADR 0009 point 7). To remove them:
+Remove `mlflow.enabled` (or set it to `false`), and ArgoCD deletes the Application `mlflow-<profile>`. The Deployment, the Service and the PVC stay, with the data (ADR 0009 point 7).
+
+The route depends on the other profiles:
+
+- If another profile still has MLflow on, `keelson-mlflow` stays and deletes this profile's VirtualService `mlflow`. The old server is no longer reachable from outside.
+- If this was the **last** profile with MLflow, the Application `keelson-mlflow` is deleted too. Its VirtualService `mlflow` stays, so the old server is **still reachable** at `/mlflow/<profile>/`.
+
+To remove everything:
 
 ```bash
 kubectl -n team-a delete deployment,service,serviceaccount,pvc -l app.kubernetes.io/name=mlflow
+kubectl -n team-a delete virtualservice mlflow
 ```
 
 If you keep the PVC and turn MLflow on again, the new server uses the same PVC name, so it should find the old data. This is **not yet verified end to end**.

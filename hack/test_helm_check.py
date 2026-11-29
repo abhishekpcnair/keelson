@@ -68,6 +68,10 @@ class CheckOutput(unittest.TestCase):
         text = GOOD + "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: mlflow}\n"
         self.assertRule(errors_for(text), "H4")
 
+    def test_unknown_kind_fails_h4(self):
+        text = GOOD + "---\napiVersion: example.com/v1\nkind: ClusterThing\nmetadata: {name: x}\n"
+        self.assertRule(errors_for(text), "H4")
+
     def test_sidecar_opt_out_fails_h5(self):
         text = GOOD.replace("labels: {app.kubernetes.io/name: mlflow}",
                             "labels: {app.kubernetes.io/name: mlflow}\n      annotations: {sidecar.istio.io/inject: \"false\"}")
@@ -163,9 +167,9 @@ class Pull(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def module(self, digest=DIGEST):
+    def module(self, digest=DIGEST, repo="ghcr.io/mlflow/charts"):
         (self.root / "modules" / "mlflow.yaml").write_text(
-            "name: mlflow\nsource:\n  type: helm\n  helm: {repo: ghcr.io/mlflow/charts, chart: mlflow, "
+            f"name: mlflow\nsource:\n  type: helm\n  helm: {{repo: {repo}, chart: mlflow, "
             f"version: 3.18.0, digest: \"{digest}\"}}\n")
         (self.root / "modules" / "dashboard.yaml").write_text("name: dashboard\nsource: {type: kustomize, path: x}\n")
 
@@ -192,6 +196,21 @@ class Pull(unittest.TestCase):
     def test_moved_tag_fails_and_deletes_the_chart(self):
         self.module()
         errors = self.run_pull("sha256:" + "b" * 64)
+        self.assertTrue(errors and "the module pins" in errors[0], errors)
+        self.assertFalse((self.root / "out" / "mlflow-3.18.0.tgz").exists())
+
+    def test_https_repo_pins_the_archive_sha256(self):
+        # The stub writes an empty archive; its sha256 is the pin, not the printed digest.
+        empty = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        self.module(digest=empty, repo="https://charts.example.com")
+        self.assertEqual(self.run_pull(DIGEST), [])
+        self.assertIn("pull mlflow --repo https://charts.example.com --version 3.18.0",
+                      (self.root / "args").read_text())
+        self.assertTrue((self.root / "out" / "mlflow-3.18.0.tgz").exists())
+
+    def test_https_repo_with_other_archive_fails(self):
+        self.module(repo="https://charts.example.com")
+        errors = self.run_pull(DIGEST)
         self.assertTrue(errors and "the module pins" in errors[0], errors)
         self.assertFalse((self.root / "out" / "mlflow-3.18.0.tgz").exists())
 

@@ -5,9 +5,11 @@ Two commands:
 
   hack/helm_check.py pull --modules charts/keelson/modules [--out .cache/charts]
       For each `source.type: helm` module, `helm pull oci://<repo>/<chart> --version <v>`
-      into --out (gitignored, never committed). The digest that helm prints must equal
-      the module's `source.helm.digest`: an OCI tag can move, the digest can't. On a
-      mismatch the file is deleted and the command fails.
+      (or `helm pull <chart> --repo <repo>` for an https:// repo) into --out (gitignored,
+      never committed). The digest must equal the module's `source.helm.digest`: an OCI tag
+      can move, the digest can't. OCI: the manifest digest helm prints. https://: the
+      sha256 of the archive (the index.yaml `digest`). On a mismatch the file is deleted
+      and the command fails.
 
   hack/helm_check.py check --rendered .cache/render [--cache .cache/charts]
       For each Application whose source is a chart in check_rules.CHART_REPOS, render the
@@ -17,7 +19,7 @@ Two commands:
         H1  every container image is the chart's own default image (CHART_EXPECT)
         H2  the chart-specific args are present (MLflow: --static-prefix=/mlflow/<namespace>)
         H3  the expected Service and port exist (MLflow: Service mlflow, port 5000)
-        H4  no cluster-scoped object is rendered
+        H4  no cluster-scoped object is rendered, and every kind is in NAMESPACED
         H5  no object carries sidecar.istio.io/inject: "false" (the profile's
             AuthorizationPolicies only work with the Istio sidecar)
       A missing cache file prints `SKIP helm-check: ...` and passes, except with CI=true,
@@ -25,6 +27,7 @@ Two commands:
 $HELM and $KUBECONFORM override the tool names.
 """
 import argparse
+import hashlib
 import os
 import pathlib
 import re
@@ -54,6 +57,13 @@ CLUSTER_SCOPED = {
     "PersistentVolume", "PriorityClass", "RuntimeClass", "StorageClass", "ValidatingAdmissionPolicy",
     "ValidatingAdmissionPolicyBinding", "ValidatingWebhookConfiguration", "VolumeSnapshotClass",
 }
+# H4 also fails on any kind outside this list, so a cluster-scoped CRD kind can't slip through.
+# Add a kind here only after checking that it is namespaced.
+NAMESPACED = {
+    "ConfigMap", "CronJob", "Deployment", "HorizontalPodAutoscaler", "Ingress", "Job", "NetworkPolicy",
+    "PersistentVolumeClaim", "PodDisruptionBudget", "Role", "RoleBinding", "Secret", "Service",
+    "ServiceAccount", "StatefulSet",
+}
 
 
 def helm_modules(modules_dir: pathlib.Path):
@@ -78,17 +88,24 @@ def pull(modules_dir: pathlib.Path, out: pathlib.Path) -> list:
         dest = cache_file(out, chart, version)
         if dest.exists():
             dest.unlink()  # always re-pull, so the digest is checked every time
-        r = subprocess.run([HELM, "pull", f"oci://{repo}/{chart}", "--version", version, "--destination", str(out)],
+        https = repo.startswith("https://")
+        where = [chart, "--repo", repo] if https else [f"oci://{repo}/{chart}"]
+        r = subprocess.run([HELM, "pull", *where, "--version", version, "--destination", str(out)],
                            capture_output=True, text=True)
         text = r.stdout + r.stderr
         if r.returncode:
-            errors.append(f"{f}: helm pull oci://{repo}/{chart} {version} failed: {text.strip()}")
+            errors.append(f"{f}: helm pull {' '.join(where)} {version} failed: {text.strip()}")
             continue
-        got = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", text)
-        if not got or got.group(1) != want:
+        if https:
+            # An https:// Helm repo has no manifest digest: the pin is the archive's sha256,
+            # the same value as the `digest` of that version in the repo's index.yaml.
+            got = "sha256:" + hashlib.sha256(dest.read_bytes()).hexdigest() if dest.exists() else None
+        else:
+            m = re.search(r"Digest:\s*(sha256:[0-9a-f]{64})", text)
+            got = m.group(1) if m else None
+        if got != want:
             dest.unlink(missing_ok=True)
-            errors.append(f"{f}: {repo}/{chart} {version} has digest {got.group(1) if got else '<none>'}, "
-                          f"the module pins {want}")
+            errors.append(f"{f}: {repo}/{chart} {version} has digest {got or '<none>'}, the module pins {want}")
             continue
         print(f"chart-cache: {repo}/{chart} {version} {want} -> {dest}")
     return errors
@@ -167,8 +184,11 @@ def check_output(where: str, manifests: str, expect: dict, version: str, namespa
         if not ok:
             errors.append(f"H3 {where}: no Service {name} with port {port}")
     for d in docs:
-        if d.get("kind") in CLUSTER_SCOPED:
-            errors.append(f"H4 {where}: renders cluster-scoped {d['kind']}/{(d.get('metadata') or {}).get('name')}")
+        kind, name = d.get("kind"), (d.get("metadata") or {}).get("name")
+        if kind in CLUSTER_SCOPED:
+            errors.append(f"H4 {where}: renders cluster-scoped {kind}/{name}")
+        elif kind not in NAMESPACED:
+            errors.append(f"H4 {where}: renders {kind}/{name}, a kind not in helm_check.NAMESPACED")
     for k, v in labels_and_annotations(docs):
         if k == "sidecar.istio.io/inject" and str(v).lower() == "false":
             errors.append(f"H5 {where}: an object sets sidecar.istio.io/inject: \"false\"")

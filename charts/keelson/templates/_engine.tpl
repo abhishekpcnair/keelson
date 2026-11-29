@@ -146,9 +146,11 @@ A module with instances (ADR 0009) becomes one entry per instance, with
 `destNamespace` (the profile name) set. When a translation returns
 `namespace`, the entry's `namespace` and `namespaces` become that namespace, and
 `kustomizeNamespace` is set (keelson.defaultAppSpec renders source.kustomize.namespace).
+Two entries with the same Application name fail the render.
 */}}
 {{- define "keelson.enabledModules" -}}
 {{- $byKey := dict -}}
+{{- $seen := dict -}}
 {{- range $m := (include "keelson.modules" . | fromYaml).modules -}}
 {{- if $m.enabled -}}
 {{- $entries := list $m -}}
@@ -164,7 +166,10 @@ A module with instances (ADR 0009) becomes one entry per instance, with
 {{- /* A translated namespace (#162) moves the whole module: destination, AppProject and kustomize.namespace. */ -}}
 {{- with $t.namespace -}}{{- $e = merge (dict "namespace" . "namespaces" (list .) "kustomizeNamespace" .) $e -}}{{- end -}}
 {{- /* Sort key "<wave+100000 zero-padded>-<app name>": string sort == numeric wave order, then name. Valid for waves > -100000. */ -}}
-{{- $_ := set $byKey (printf "%06d-%s" (add (int $e.wave) 100000) ($e.appName | default $e.name)) $e -}}
+{{- $app := $e.appName | default $e.name -}}
+{{- if hasKey $seen $app -}}{{- fail (printf "Application name %s is produced twice (a module named <module>-<profile> collides with an instance, ADR 0009)" $app) -}}{{- end -}}
+{{- $_ := set $seen $app true -}}
+{{- $_ := set $byKey (printf "%06d-%s" (add (int $e.wave) 100000) $app) $e -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -5,6 +5,8 @@ source:
   component: mlflow        # templates/components/mlflow.yaml: one VirtualService per opted-in profile
   values: [profiles]       # values keys copied into helm.valuesObject
   namespacesFrom: profiles # each VirtualService lives in its profile namespace
+# The module contract needs namespace and namespaces. Nothing is written into kubeflow:
+# the VirtualServices go into the profile namespaces (namespacesFrom).
 namespace: kubeflow
 namespaces: [kubeflow]
 # After the MLflow instances (wave 50) and the Gateway kubeflow/kubeflow-gateway.

@@ -159,6 +159,8 @@ advanced:
 | 40 | katib, trainer, spark | see `example/kustomization.yaml` | v0.2+ |
 | 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
 | 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |
+| 50 | mlflow (opt-in per profile) | not in `kubeflow/manifests`: MLflow's own chart `ghcr.io/mlflow/charts/mlflow` `3.18.0` (ADR 0005); one Application `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009) | v0.3 |
+| 55 | keelson-mlflow (Keelson-generated) | one VirtualService `mlflow` per opted-in profile, on `kubeflow/kubeflow-gateway` | v0.3 |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 

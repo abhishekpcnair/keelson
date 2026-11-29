@@ -28,7 +28,8 @@ keelson.translate.mlflow: chart values for one MLflow instance. Call with
 - Backend: SQLite on the PVC unless backendStore.secretRef.name is set; then
   the URI comes from that Secret (backendStoreUriFrom). Never an inline URI.
 - Artifacts: /mlflow/artifacts on the PVC unless artifacts.destination is set
-  (s3://...); S3 keys come from a Secret through env secretKeyRef.
+  (s3://...); S3 keys come from a Secret through env secretKeyRef. Setting
+  artifacts.s3 without a destination fails, so S3 settings are never dropped.
 - The PVC is on unless both the backend and the artifacts are external.
 - environment: production needs both external (dev defaults are not for production).
 */}}
@@ -38,6 +39,9 @@ keelson.translate.mlflow: chart values for one MLflow instance. Call with
 {{- $m := $p.mlflow | default dict -}}
 {{- $backend := dig "backendStore" "secretRef" "name" "" $m -}}
 {{- $dest := dig "artifacts" "destination" "" $m -}}
+{{- if and (not $dest) (dig "artifacts" "s3" nil $m) -}}
+{{- fail (printf "profiles[%s].mlflow.artifacts.s3 needs artifacts.destination (s3://...); without it the artifacts go to the PVC" $p.name) -}}
+{{- end -}}
 {{- if and (eq ($v.environment | default "dev") "production") (not (and $backend $dest)) -}}
 {{- fail (printf "profiles[%s].mlflow: environment production needs backendStore.secretRef.name and artifacts.destination; the SQLite and PVC defaults are not for production" $p.name) -}}
 {{- end -}}

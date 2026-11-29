@@ -115,8 +115,16 @@ def chart_tags(repo, chart):
         return {str(e.get("version")) for e in entries.get(chart) or []}
     registry, name = oci_parts(repo, chart)
     token = oci_token(registry, name)
-    body, _ = http_get(f"https://{registry}/v2/{name}/tags/list", {"Authorization": f"Bearer {token}"})
-    return set(json.loads(body).get("tags") or [])
+    tags, url = set(), f"https://{registry}/v2/{name}/tags/list?n=1000"
+    for _ in range(100):  # follow the registry's Link pagination, so a busy chart can't hide its newest tag
+        body, headers = http_get(url, {"Authorization": f"Bearer {token}"})
+        tags |= set(json.loads(body).get("tags") or [])
+        link = {k.lower(): v for k, v in (headers or {}).items()}.get("link", "")
+        nxt = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', link)
+        if not nxt:
+            return tags
+        url = urllib.parse.urljoin(f"https://{registry}/", nxt.group(1))
+    raise RuntimeError(f"{registry}/{name}: more than 100 pages of tags")
 
 
 def chart_digest(repo, chart, version):

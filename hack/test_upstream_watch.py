@@ -81,7 +81,7 @@ DIGEST = "sha256:" + "1" * 64
 OCI_TAGS = ["0.1.0", "3.17.2", "3.18.0", "3.19.0-rc.1", "3.19.0+1", "artifacthub.io"]
 
 
-def fake_http(tags, index=None):
+def fake_http(tags, index=None, pages=None):
     """Mock registry: anonymous token, tags/list, manifest HEAD, and an https index.yaml."""
     calls = []
 
@@ -91,8 +91,13 @@ def fake_http(tags, index=None):
             return index.encode(), {}
         if "/token?scope=" in url:
             return b'{"token": "anon"}', {}
-        if url.endswith("/tags/list"):
+        if url.endswith("/tags/list?n=1000"):
+            if pages:  # first page here, the rest behind a Link header (registry pagination)
+                return (json.dumps({"tags": tags}).encode(),
+                        {"Link": '</v2/mlflow/charts/mlflow/tags/list?last=x&n=1000>; rel="next"'})
             return json.dumps({"name": "mlflow/charts/mlflow", "tags": tags}).encode(), {}
+        if url.endswith("/tags/list?last=x&n=1000"):
+            return json.dumps({"tags": pages}).encode(), {}
         if "/manifests/" in url:
             return b"", {"Docker-Content-Digest": DIGEST}
         raise AssertionError(url)
@@ -100,8 +105,8 @@ def fake_http(tags, index=None):
 
 
 class CheckCharts(unittest.TestCase):
-    def run_check(self, version, tags=OCI_TAGS, repo="ghcr.io/mlflow/charts", index=None, extra=""):
-        get, calls = fake_http(tags, index)
+    def run_check(self, version, tags=OCI_TAGS, repo="ghcr.io/mlflow/charts", index=None, extra="", pages=None):
+        get, calls = fake_http(tags, index, pages)
         with tempfile.TemporaryDirectory() as d:
             mods = pathlib.Path(d)
             (mods / "mlflow.yaml").write_text(
@@ -118,8 +123,13 @@ class CheckCharts(unittest.TestCase):
         self.assertTrue(newer)
         urls = [c[1] for c in calls]
         self.assertIn("https://ghcr.io/token?scope=repository:mlflow/charts/mlflow:pull", urls)
-        self.assertIn("https://ghcr.io/v2/mlflow/charts/mlflow/tags/list", urls)
+        self.assertIn("https://ghcr.io/v2/mlflow/charts/mlflow/tags/list?n=1000", urls)
         self.assertIn(("HEAD", "https://ghcr.io/v2/mlflow/charts/mlflow/manifests/3.18.0"), [c[:2] for c in calls])
+
+    def test_follows_tag_pagination(self):
+        rows, _, calls = self.run_check("3.17.2", tags=["3.17.2"], pages=["3.18.0"])
+        self.assertEqual(rows[0][3], "3.18.0")
+        self.assertIn("https://ghcr.io/v2/mlflow/charts/mlflow/tags/list?last=x&n=1000", [c[1] for c in calls])
 
     def test_same_version_is_not_newer(self):
         rows, newer, calls = self.run_check("3.18.0")
