@@ -204,7 +204,7 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "mlflow" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "mlflow" "mlflowRoutes" -}}
 {{- $patches := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}

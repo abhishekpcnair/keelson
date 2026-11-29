@@ -503,7 +503,9 @@ spec:
         component: profiles
         platform: kind
         profiles:
-        - mlflow:
+        - contributors:
+          - bob@example.com
+          mlflow:
             enabled: true
           name: kubeflow-user-example-com
           owner: user@example.com
@@ -854,3 +856,54 @@ spec:
       limit: 10
     syncOptions:
     - ServerSideApply=true
+
+---
+# Source: keelson/templates/applications.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-mlflow
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+  annotations:
+    argocd.argoproj.io/sync-wave: "55"
+spec:
+  destination:
+    namespace: kubeflow
+    server: https://kubernetes.default.svc
+  project: keelson
+  source:
+    chart: keelson
+    helm:
+      valuesObject:
+        component: mlflow
+        profiles:
+        - contributors:
+          - bob@example.com
+          mlflow:
+            enabled: true
+          name: kubeflow-user-example-com
+          owner: user@example.com
+        - mlflow:
+            enabled: true
+          name: mlflow-other
+          owner: other@example.com
+        - name: no-mlflow
+          owner: nobody@example.com
+    repoURL: ghcr.io/abhishekpcnair/charts
+    targetRevision: 0.1.0-alpha.1
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+      limit: 10
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true

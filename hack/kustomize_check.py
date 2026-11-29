@@ -80,6 +80,8 @@ RESTATED = {
 UPSTREAM_REFS = {
     ("common/cert-manager/overlays/kubeflow", "ClusterIssuer", "kubeflow-self-signing-issuer"):
         "templates/components/tls.yaml",
+    ("common/istio/kubeflow-istio-resources/base", "Gateway", "kubeflow-gateway"):
+        "templates/components/mlflow.yaml",
 }
 
 

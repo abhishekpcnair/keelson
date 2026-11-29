@@ -536,7 +536,7 @@
     },
     "component": {
       "type": "string",
-      "enum": ["", "profiles", "tls"],
+      "enum": ["", "mlflow", "profiles", "tls"],
       "description": "Internal. Only the engine sets it, in component Applications (ADR 0004)."
     },
     "profileNamespaceLabels": {

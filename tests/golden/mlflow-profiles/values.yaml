@@ -7,6 +7,7 @@ domain: ""
 profiles:
   - name: kubeflow-user-example-com
     owner: user@example.com
+    contributors: [bob@example.com]   # tests/e2e/profiles.py runs in this scenario too
     mlflow:
       enabled: true
   - name: mlflow-other
