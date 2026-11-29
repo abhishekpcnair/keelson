@@ -199,7 +199,8 @@ else
   log "No hack/argocd/argocd-cm-health.yaml found; skipping health customisations"
 fi
 
-# 6. Next steps. Keep the install command in step with tests/e2e/run.sh and docs/quickstart-kind.md step 3.
+# 6. Next steps. Keep the install command in step with tests/e2e/run.sh and the plain Helm alternative
+# in docs/quickstart-kind.md step 3.
 cat <<EOF
 
 Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-server $METRICS_SERVER_VERSION.
