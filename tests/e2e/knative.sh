@@ -11,7 +11,7 @@
 # does not check JWTs. So this wrapper accepts exactly one failure: the 403 check that got 200.
 # By then the script has already routed the fixture body with a token, so routing is proven.
 #
-# Environment: KEELSON_KNATIVE_TIMEOUT (300s), the wait for each Deployment.
+# Environment: KEELSON_KNATIVE_TIMEOUT (seconds, number only; default 300), the wait for each Deployment.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir
@@ -20,7 +20,9 @@ UP="$(upstream_dir)"
 PROFILE="kubeflow-user-example-com"
 FIXTURE="knative-helm-routing"   # the fixture name in the upstream script
 SMOKE="$UP/tests/knative_serving_helm_smoke_test.sh"
-TIMEOUT="${KEELSON_KNATIVE_TIMEOUT:-300}s"
+TIMEOUT="${KEELSON_KNATIVE_TIMEOUT:-300}"
+[[ $TIMEOUT =~ ^[0-9]+$ ]] || fail "KEELSON_KNATIVE_TIMEOUT must be a number of seconds, got '$TIMEOUT'"
+TIMEOUT="${TIMEOUT}s"
 [[ -f "$SMOKE" ]] || fail "$SMOKE not found; run 'make upstream-cache'"
 
 ok() { echo "ok   $*"; }
@@ -36,8 +38,14 @@ kubectl -n istio-system wait --for=condition=Available deployment/cluster-local-
 ok "cluster-local-gateway Available"
 
 # 2. Runtime guard: the Knative local gateway Service selects cluster-local-gateway pods.
-eps="$(kubectl -n istio-system get endpoints knative-local-gateway -o jsonpath='{.subsets[*].addresses[*].ip}')" \
-  || fail "no Endpoints istio-system/knative-local-gateway"
+# Poll: the EndpointSlice controller can lag the Deployment's Available condition.
+eps=""
+for _ in $(seq 15); do
+  eps="$(kubectl -n istio-system get endpointslices -l kubernetes.io/service-name=knative-local-gateway \
+    -o jsonpath='{.items[*].endpoints[?(@.conditions.ready==true)].addresses[*]}' 2>/dev/null || true)"
+  [[ -n "$eps" ]] && break
+  sleep 2
+done
 [[ -n "$eps" ]] || fail "istio-system/knative-local-gateway has no endpoints; turn on the cluster-local-gateway module"
 ok "knative-local-gateway has endpoints"
 

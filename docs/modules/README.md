@@ -82,7 +82,7 @@ source:
 
 ## Add-on modules (opt-in)
 
-Modules added after v0.1 are off by default ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
+Add-on modules (modules added after v0.1 that upstream's example enables) are off by default ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 Turn one on with `modules.<name>.enabled: true`, and turn on the modules it needs too.
 
 | Module | Wave | Needs | Page |

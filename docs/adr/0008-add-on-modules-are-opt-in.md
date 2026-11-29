@@ -15,9 +15,9 @@ If these modules were on by default:
 
 ## Decision
 This ADR covers modules added after v0.1 that upstream's example enables.
-Today these are the six from item 9:
+Today these are the six modules the Advisor scoped for v0.2 (#73, item 9):
 
-| Module | Wave |
+| Module | Wave (planned; set by each module's issue) |
 |---|---|
 | `cluster-local-gateway` | 29 |
 | `knative-serving` | 30 |
@@ -44,3 +44,4 @@ modules:
 - Users write a few lines of values per add-on.
 - Upstream bumps: `make namespaces` builds every module file, enabled or not. `make kustomize-check` covers add-ons through their golden scenarios.
 - Known gap: the release image list (`hack/list_images.py`) and the SBOM render the default modules only, so they leave out add-on images. Follow-up: #165.
+- Opt-in modules can keep upstream defaults that ignore Keelson intent until a translation exists, for example Knative `config-domain` (#164).
