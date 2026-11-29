@@ -117,6 +117,7 @@ kubectl -n auth create secret generic dex-corp \
 
 External Secrets or the Azure Key Vault CSI driver work too, as long as the Secret ends up in `auth`.
 Use `secretRef.clientIDKey` and `secretRef.clientSecretKey` if your keys have other names.
+Don't name it `dex-oidc-client` or `dex-passwords`, and don't use those names for `rootCASecretRef` either. Upstream ships Secrets with those names in `auth`, and the render rejects them.
 
 ### Groups
 
