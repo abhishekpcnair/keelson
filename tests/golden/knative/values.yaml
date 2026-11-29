@@ -1,0 +1,9 @@
+# knative: kind-core plus the opt-in knative-serving and cluster-local-gateway modules (#156, ADR 0008).
+# make e2e MODULES=knative installs this file.
+platform: kind
+# The same labels as kind-core; tests/e2e/pss.sh checks the label on the profile namespace.
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}

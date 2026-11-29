@@ -47,8 +47,29 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
+| `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. CI does not run this scope; run it locally (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
+| `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
+| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 200 instead of 403, because the `base` local gateway does not check JWTs. Then upstream tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172)). CI does not run this scope yet; run it locally. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
+
+### Katib (`MODULES=katib`)
+
+Not yet verified end to end. Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=katib                       # helm install
+tests/e2e/pss.sh                             # profile namespace still baseline with Katib on
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=katib  # wave order: katib (40) after dashboard
+make kind-down
+```
+
+CI's `e2e` job runs only `core` and `profiles`, so a green CI check does not test Katib. For a PR that changes Katib, this local run is the e2e gate: hold the merge until it passes.
+
+Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull. Upstream's script waits only 60 seconds for the Experiment to run and for the trials to be created. If that wait fails, report it on #158; don't change the script.
 
 ## Extra checks
 
@@ -81,9 +102,15 @@ make e2e MODULES=profiles && tests/e2e/groups.sh
 
 CI does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. Run it by hand for each release (`docs/release-checklist.md`) and for any PR that changes group access.
 
+### Knative (`knative.sh`, #156)
+
+`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
+
 ## When it fails
 
 `run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact.
+
+`make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 
 `dashboard.py` retries `GET /api/workgroup/env-info` up to 5 times, 5 seconds apart, but only for `403 RBAC: access denied`. A retry is never silent: it prints a `WARN` line and a GitHub `::warning` annotation, and the final JSON line has `env-info-tries`. If the warning shows in 3 or more runs, open a product issue (see #139); the retry is not the fix. Unit test: `tests/e2e/test_dashboard_retry.py` (run by `make rules`).
 

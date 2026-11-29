@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.1.0
+
+### Features
+
+- `tls.issuer: selfsigned` and `tls.issuer: letsencrypt` issue a cert-manager `Certificate` for `domain` in a new `keelson-tls` component Application (wave -55, just before the Gateway): self-signed by upstream's issuer, or from Let's Encrypt (staging by default) with a DNS-01 Azure DNS solver. The Gateway serves it with an HTTP to HTTPS redirect and secure cookies. (#23)
+- `database.mode: external` points Kubeflow Pipelines at your MySQL server, with credentials from a Secret in `kubeflow`, and removes bundled MySQL. `make kustomize-check` fails if any upstream consumer still reads `mysql-secret`. (#39)
+- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. (#46)
+- profiles[].groups grant an IdP group Kubernetes RBAC, Workspaces and workload access in a profile namespace; auth.serviceAccountIssuers keeps m2m tokens working (#66)
+
+### Fixes
+
+- the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
+- the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
+- the release SBOMs cover every module and WorkspaceKind on `platform: generic` (`hack/release-values.yaml`). Each image is scanned by its linux/amd64 digest, and `images.json` is now `{"modules", "digests"}`; alpha.1 consumers read a flat `{module: [images]}` map. Digest lookups retry on rate limits and registry errors. The `sbom` job gets 120 minutes, 6 parallel scans and an upload with `--clobber`. (#141)
+- the Kind quickstart installs through a root Application, so sync waves order the install and Pipelines pods get the Istio sidecar; plain Helm stays as an alternative. (#143)
+- when a rollout fails, `make kind-up` prints and saves `describe` output and recent events to `.cache/e2e/diagnostics/kind-up/`, so CI uploads them. (#145)
+- the nightly e2e run is opt-in: it runs only when the repository variable `NIGHTLY_E2E` is `true`. Push, PR and manual runs are unchanged. (#147)
+- the schema rejects `dex-oidc-client` and `dex-passwords` as Dex connector `secretRef.name` and `enterprise.rootCASecretRef.name`: those are upstream Secrets in `auth`. (#148)
+- the `Application` health check reports Progressing while a child's sync operation is still running, so sync waves wait for it. Re-apply `hack/argocd/argocd-cm-health.yaml`. (#163)
+
+### Docs
+
+- docs/argocd.md explains why there is no Profile health check. (#33)
+- `docs/argocd.md` names the first release `v0.1.0-alpha.1` and says `platform: kind` is for Kind only. (#140)
+- Keelson has a logo: `docs/assets/logo.svg` and light and dark wordmarks, shown in the README. (#149)
+
 ## v0.1.0-alpha.1
 
 ### Features

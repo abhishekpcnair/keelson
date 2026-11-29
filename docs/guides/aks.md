@@ -22,9 +22,8 @@ You need:
 A full Kubeflow install needs about 16 GB of RAM in total ([ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md)).
 Keelson has not tested an AKS node size.
 
-Which Keelson version to install: the first pre-release, `v0.1.0-alpha.1`, is not published yet
-([#63](https://github.com/abhishekpcnair/keelson/issues/63)).
-Until it is, pin a commit SHA, as [ArgoCD setup](../argocd.md) says. Never use a branch.
+Which Keelson version to install: `v0.1.0`, once the maintainer has tagged it.
+Until it is published, pin a commit SHA, as [ArgoCD setup](../argocd.md) says. Never use a branch.
 
 ## 1. Use your existing ArgoCD
 
@@ -125,6 +124,9 @@ tls:
 
 Create a `kubernetes.io/tls` Secret with that name in `istio-system` first. Keelson does not
 create it, and `secretRef` takes a name only. Never put certificate data in values.
+
+For `letsencrypt`, Workload Identity is the recommended login for cert-manager.
+See [Workload identity](../configuration/domain-and-tls.md#workload-identity).
 
 All three modes make login cookies secure, so a browser login over plain HTTP will not stick.
 

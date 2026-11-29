@@ -32,9 +32,9 @@ Keelson combines the engine from the third project, the phasing from the second 
 2. The config surface is one `values.yaml`, validated by `values.schema.json`.
 3. Identity uses Dex and oauth2-proxy, with connectors for Entra ID, generic OIDC, GitHub and static test users. Group claims map to profiles. v0.1 caveat: groups grant Kubernetes RBAC, Workspaces and workload network access. The dashboard namespace list and Pipelines still need per-user bindings.
 4. Profiles, and who belongs to them, are declared in values.
-5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. Kyverno is optional and, if needed, handles secret distribution only (decided after the #12 external-storage spike).
+5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. No Kyverno in v0.1 to v0.3 (§9, ADR 0006).
 6. Core modules: dashboard and profiles, Pipelines, Workspaces (Notebooks v2), plus their dependencies (cert-manager, Istio, Knative only if needed).
-7. Storage and database can be bundled (upstream defaults) or bring-your-own (S3-compatible storage, MySQL). MySQL in v0.1. PostgreSQL when upstream ships a cert-manager overlay (#40).
+7. Storage and database can be bundled (upstream defaults) or bring-your-own (MySQL in v0.1). Object storage stays bundled SeaweedFS: v0.2 adds a copy to a remote store (`storage.remoteSync`, ADR 0007); a true external store waits for upstream (ADR 0007, option 1). PostgreSQL when upstream ships a cert-manager overlay (#40).
 8. Every upstream release triggers an automated bump PR with a rendered diff and an e2e run.
 
 ### Non-goals (v0.1)
@@ -53,7 +53,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 3. **Pinned everything.** No `HEAD`, `master` or floating tags. CI fails on unpinned sources.
 4. **Every patch has a reason.** Each patch file starts with a comment giving its purpose, the upstream issue link (if any) and the removal condition.
 5. **Users configure intent, not mechanics.** Users set `domain`, `auth.connectors` and `profiles`. The chart translates these into patches. A per-module override is available for advanced users and marked as unsupported.
-6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise.
+6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise (for example ADR 0008).
 7. **Upgrades are routine.** Any feature that makes an upgrade harder needs an ADR.
 
 ## 5. Architecture
@@ -86,7 +86,7 @@ Helpers in `templates/_translate_*.tpl` turn intent into inline `spec.source.kus
 - `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). The Dex issuer stays in-cluster (#5).
 - `auth.connectors[]` → Dex `config.yaml` connectors
 - `profiles[]` → `Profile` resources plus contributor RoleBindings (rendered into a `keelson-profiles` Application)
-- `storage.external.s3` → Pipelines object-store config and the secret reference
+- `storage.remoteSync` → a sidecar on upstream's SeaweedFS that copies objects to a remote store (v0.2, ADR 0007)
 
 Translation logic is the only real code in the project. It is covered by golden tests (§12).
 
@@ -117,12 +117,10 @@ profiles:
     viewers: [ carol@example.com ]
     groups: [ { name: ml-vision, role: edit } ]   # RBAC, Workspaces, workload access (#66)
 storage:
-  objectStore: bundled               # bundled | external
-  external: { endpoint: "", bucket: "", secretRef: {} }
+  objectStore: bundled               # only value; remoteSync (v0.2, ADR 0007) copies to a remote store
+  remoteSync: { enabled: false, type: s3, bucket: "", secretRef: {} }   # v0.2 (#38)
 database:
   mode: bundled                      # bundled | external
-policy:                              # Kyverno only if #67 needs it
-  kyverno: { enabled: true, install: false }   # install=false → use an existing Kyverno
 argocd:
   namespace: argocd
   project: keelson
@@ -147,16 +145,17 @@ advanced:
 | -60 | dex | `common/dex/overlays/oauth2-proxy` | ✓ |
 | -55 | keelson-tls (Keelson-generated) | a cert-manager `Certificate` for `domain`, rendered from `tls.issuer` (ADR 0004); needs `cert-manager-kubeflow` and `istio-namespace`, and comes just before the Gateway | ✓ |
 | -50 | kubeflow-roles, kubeflow-istio-resources | `common/kubeflow-roles/base`, `common/istio/kubeflow-istio-resources/base` | ✓ |
-| -40 | kyverno policies (optional) | Keelson-owned policies | ✓ |
 | 0 | dashboard (central dashboard, profile controller, PodDefaults) | `applications/dashboard/overlays/istio` | ✓ |
 | 10 | profiles (Keelson-generated) | rendered from `profiles[]` | ✓ |
 | 20 | pipelines | `applications/pipeline/overlays` | ✓ |
 | 20 | workspaces | `applications/workspaces/overlays/istio` | ✓ |
 | 25 | workspace-kinds | `applications/workspaces/upstream/controller/samples` (delete patches keep the kinds in `workspaces.kinds`) | ✓ |
 | — | notebooks-v1 | not offered (Q5) | ✗ |
-| 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
-| 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
+| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
+| 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
+| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
 | 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 
@@ -196,15 +195,17 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. The issuer stays in-cluster.
 - A user-management GUI (Keycloak/Authentik) is an **optional future module** that sits behind Dex as one more connector. It is never the default.
 
-## 9. Policy (Kyverno)
+## 9. Policy (no Kyverno in v0.1 to v0.3)
 
 - **Pod Security baseline:** no policy engine. Upstream's `kubeflow-pss` overlay (dashboard module) labels every profile namespace `pod-security.kubernetes.io/enforce: baseline`, and Kubernetes Pod Security Admission enforces it. `tests/e2e/pss.sh` proves it. The CI `kind` job runs it after the core smoke tests. Values can't lower it.
 - **Default labels:** upstream's profile controller sets them. `profileNamespaceLabels` adds labels through a patch on its `profiles-namespace-labels-data` ConfigMap (#11).
-- **Secret copy:** KFP's profile controller already creates a per-namespace object-store Secret through the store's IAM API. Kyverno is needed only for external stores without an IAM API, if at all. That is decided after the #12 external-storage spike. If Kyverno is kept, it is optional, can use an existing install (`policy.kyverno.install: false`), and CI tests two current minor versions.
+- **Secret copy:** none. KFP's profile controller creates each per-namespace object-store Secret through the store's IAM API. A remote copy of the bundled store is ADR 0007; it uses no policy engine. The user makes both copies of the Dex client Secret (ADR 0006).
+- **No Kyverno in v0.1 to v0.3.** Keelson does not install Kyverno and has no `policy` values key; the schema rejects it. A new use after v0.3 needs a new plan (ADR 0006).
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
-- **External:** any S3-compatible object store and an external MySQL (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL, Azure Workload Identity, and object storage reachable through an S3-compatible endpoint. The exact Azure object-store option must be validated before the AKS guide is published (open question Q4).
+- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL.
+- **Object storage:** bundled SeaweedFS only in v0.1. From v0.2, `storage.remoteSync` copies it to AWS S3 or Azure Blob (ADR 0007); the local volume stays the primary copy.
 
 ## 11. Upgrades and tracking upstream
 - `upstream.manifestsRef` is the single knob. Changing it should be the whole upgrade for users.
@@ -229,7 +230,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - Published as an OCI artifact to `ghcr.io/<org>/charts/keelson`, signed with cosign (keyless, GitHub OIDC).
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
-  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each referenced upstream image, attests each to the chart digest and attaches `sbom.tar.gz` (#61).
+  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141).
 - A support policy: the current and previous upstream release, documented in `docs/support-matrix.md`.
 
 ## 14. Security
@@ -243,7 +244,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `docs/guides/from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
 
 ## 16. Roadmap
-- **v0.1:** core + auth + profiles (+ Kyverno only if #67 needs it) + Pipelines + Workspaces, Kind + AKS docs
+- **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
 - **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy), Hub/Model Registry
 - **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
@@ -261,7 +262,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **Q1** Final project name (check GitHub org, domain, ArtifactHub and trademarks).
 - ~~**Q2** ArgoCD: should v0.1 ship a bootstrap script that installs ArgoCD, or only document "bring your own ArgoCD"?~~ **Resolved:** a bootstrap script installs ArgoCD for Kind, dev and CI only; everywhere else is bring-your-own ArgoCD. See [ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md).
 - ~~**Q3** Kyverno vs `ValidatingAdmissionPolicy` for the Pod Security baseline.~~ **Resolved for v0.1:** neither. Pod Security Admission, through upstream's labels (#11).
-- **Q4** Production object store on Azure (which S3-compatible option to document).
+- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob); delivered in v0.2.
 - **Q5** *(resolved, #14)* Do not offer notebooks-v1 in v0.1, not even opt-in. Upstream removes it in Kubeflow 27.03 (`example/kustomization.yaml` at 26.10.0). Workspaces is the default.
 
 ## 19. Attribution

@@ -1,0 +1,4 @@
+# expect: module kserve-ui depends on kserve, which is disabled
+# kserve-ui alone fails at render: the models web app lists InferenceServices.
+modules:
+  kserve-ui: {enabled: true}

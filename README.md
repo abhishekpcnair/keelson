@@ -20,18 +20,18 @@
 
 ## Install
 
-> Not released yet. The first pre-release, `v0.1.0-alpha.1`, is tracked in #63. The commands below work once it's published.
+> The commands below work once the maintainer has tagged and published `v0.1.0`. Until then, use the pre-release `0.1.0-alpha.1`.
 
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.1.0-alpha.1
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.1.0
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.1.0-alpha.1 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.1.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```

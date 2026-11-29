@@ -13,5 +13,5 @@ Please include:
 You'll get an acknowledgement within 7 days. We'll agree a disclosure date with you once a fix is ready.
 
 ## Scope
-- **In scope:** what Keelson renders: ArgoCD Applications, AppProject, patches, translation helpers and Kyverno policies.
+- **In scope:** what Keelson renders: ArgoCD Applications, AppProject, patches and translation helpers.
 - **Upstream components:** vulnerabilities in Kubeflow images or manifests belong to the [Kubeflow project](https://github.com/kubeflow/manifests/security). Report them there. We'll pick up the fix through a pinned upstream bump.

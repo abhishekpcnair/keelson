@@ -1,0 +1,15 @@
+name: cluster-local-gateway
+# Wave 29: knative-serving (wave 30) depends on it. The Knative local gateway selects these pods.
+wave: 29
+source:
+  type: kustomize
+  # upstream's example/kustomization.yaml installs base. It allows requests without a JWT.
+  path: common/istio/cluster-local-gateway/base
+namespace: istio-system
+namespaces: [istio-system]
+dependsOn: [istio]
+# Add-on module: opt-in (ADR 0008).
+defaultEnabled: false
+translations: []
+smokeTest: none  # covered by tests/e2e/knative.sh
+upstreamHelmChart: common/istio/helm

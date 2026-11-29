@@ -19,7 +19,7 @@
           "required": ["name"],
           "description": "Secret in namespace auth with the client ID and client secret. Keelson never creates it. Put no secret values in values.",
           "properties": {
-            "name": { "type": "string", "minLength": 1, "description": "Secret in namespace auth. A name only." },
+            "name": { "type": "string", "minLength": 1, "not": { "pattern": "^(dex-oidc-client|dex-passwords)$" }, "description": "Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets." },
             "clientIDKey": { "type": "string", "minLength": 1, "default": "clientID", "description": "Key of the client ID in the Secret." },
             "clientSecretKey": { "type": "string", "minLength": 1, "default": "clientSecret", "description": "Key of the client secret in the Secret." }
           }
@@ -66,7 +66,7 @@
               "required": ["name"],
               "description": "Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start.",
               "properties": {
-                "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "description": "Secret in namespace auth. A name only." },
+                "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "not": { "pattern": "^(dex-oidc-client|dex-passwords)$" }, "description": "Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets." },
                 "key": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "ca.crt", "description": "Key of the PEM CA certificate in the Secret." }
               }
             }
@@ -169,18 +169,23 @@
       }
     },
     {
-      "$comment": "Azure DNS needs a login: managedIdentity, or a service principal.",
-      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "clientSecretRef"] } } } } } } } } } } },
+      "$comment": "Azure DNS needs a login: managedIdentity, workloadIdentity, or a service principal.",
+      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "workloadIdentity", "clientSecretRef"] } } } } } } } } } } },
       "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["managedIdentity"] } } } } } } } } }
     },
     {
       "$comment": "A managed identity takes no service principal fields; the template would drop them.",
       "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["managedIdentity"] } } } } } } } } },
-      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["workloadIdentity", "clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
     },
     {
       "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["clientSecretRef"] } } } } } } } } },
-      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["clientID", "tenantID"], "propertyNames": { "not": { "enum": ["managedIdentity"] } } } } } } } } } } }
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["clientID", "tenantID"], "propertyNames": { "not": { "enum": ["managedIdentity", "workloadIdentity"] } } } } } } } } } } }
+    },
+    {
+      "$comment": "Workload identity takes no other login: no managedIdentity, no service principal fields.",
+      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["workloadIdentity"] } } } } } } } } },
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
     }
   ],
   "properties": {
@@ -224,7 +229,6 @@
         }
       }
     },
-    "policy": { "type": "object", "description": "Placeholder; defined by #67" },
     "upstream": {
       "type": "object",
       "required": ["manifestsRepo", "manifestsRef"],
@@ -363,8 +367,8 @@
                   "type": "object",
                   "required": ["subscriptionID", "resourceGroupName", "hostedZoneName"],
                   "additionalProperties": false,
-                  "description": "Azure DNS zone that holds domain. Set exactly one of managedIdentity or clientSecretRef.",
-                  "$comment": "Exactly one login: managedIdentity alone, or clientSecretRef with clientID and tenantID. The root allOf rules check it.",
+                  "description": "Azure DNS zone that holds domain. Set exactly one of managedIdentity, workloadIdentity or clientSecretRef.",
+                  "$comment": "Exactly one login: managedIdentity alone, workloadIdentity alone, or clientSecretRef with clientID and tenantID. The root allOf rules check it.",
                   "properties": {
                     "subscriptionID": { "type": "string", "minLength": 1, "description": "Azure subscription ID of the DNS zone." },
                     "resourceGroupName": { "type": "string", "minLength": 1, "description": "Resource group of the DNS zone." },
@@ -376,6 +380,15 @@
                       "description": "Log in with a managed identity. No Secret.",
                       "properties": {
                         "clientID": { "type": "string", "minLength": 1, "description": "Client ID of the managed identity that may change the DNS zone." }
+                      }
+                    },
+                    "workloadIdentity": {
+                      "type": "object",
+                      "required": ["clientID"],
+                      "additionalProperties": false,
+                      "description": "Log in with Azure Workload Identity. Keelson labels the cert-manager controller pod and annotates its ServiceAccount. No Secret.",
+                      "properties": {
+                        "clientID": { "type": "string", "minLength": 1, "description": "Client ID of the user-assigned managed identity with a federated credential for system:serviceaccount:cert-manager:cert-manager." }
                       }
                     },
                     "clientID": { "type": "string", "minLength": 1, "description": "Service principal: application (client) ID. Needs clientSecretRef." },

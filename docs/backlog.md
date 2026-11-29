@@ -12,8 +12,15 @@ Each issue goes through the factory: `/triage` → `/plan` → approve → `/imp
 | 6 | Translation: Dex connectors (Entra ID, OIDC, GitHub, static-for-Kind) | M | `secretRef` only; schema forbids static users in production |
 | 7 | Dashboard module (central dashboard, profile controller, PodDefaults) | S | `applications/dashboard/overlays/istio` |
 | 8 | Profiles as code + group → profile RoleBindings | M | Keelson-generated `keelson-profiles` Application |
-| 9 | Kyverno policies: secret copy, PSS baseline, namespace labels | M | Tested on two Kyverno minor versions |
+| 9 | ~~Kyverno policies: secret copy, PSS baseline, namespace labels~~ | — | Not planned. No Kyverno in v0.1 to v0.3 (#114, [ADR 0006](adr/0006-kyverno-copies-the-oidc-client-secret.md)). Upstream's labels give the PSS baseline and namespace labels (#11). |
 | 10 | Pipelines module + bundled/external storage and database | L | Split if over 400 lines |
 | 11 | Workspaces module (Notebooks v2) | M | Decide open question Q5 for notebooks-v1 |
 | 12 | Docs: Kind quickstart, AKS guide, values reference generated from the schema | M | |
 | 13 | Release v0.1.0-alpha | S | `/release 0.1.0-alpha.1` |
+
+## Check at each upstream bump
+
+| Item | Reopen when |
+|---|---|
+| [#33](https://github.com/abhishekpcnair/keelson/issues/33) Profile health check | Upstream's profile controller persists Profile conditions (writes them through the status subresource) and sets `ProfileSucceed`. Check this at each upstream bump. |
+| [#141](https://github.com/abhishekpcnair/keelson/issues/141) Kind-only image outside the SBOM set | Upstream pins `docker.io/bitnamisecure/kubectl` in `common/oauth2-proxy/components/cluster-jwks-proxy` (today `newTag: latest`). Then add a `platform: kind` render to the release image list. Check this at each upstream bump. |
