@@ -75,6 +75,10 @@ argocd:
 #     viewers: [carol@example.com]      # view access
 #     groups:                           # IdP groups: RBAC, Workspaces, workload access
 #       - { name: ml-vision, role: edit }   # role: edit (default) | view
+#     mlflow:                           # an MLflow server at /mlflow/team-vision/ (docs/modules/mlflow.md)
+#       enabled: true                   # default false; SQLite and a PVC (not for production)
+#       backendStore: { secretRef: { name: mlflow-db } }        # Secret key `uri`: postgresql://...
+#       artifacts: { destination: s3://bucket/team-vision }     # S3 keys: artifacts.s3.secretRef
 profiles: []
 # Where component Applications (keelson-profiles, ...) pull this chart from
 # (ADR 0004). The default works only for a published release. Set it for a

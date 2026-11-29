@@ -51,6 +51,7 @@ jobs:
           echo "029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d  $A" | sha256sum -c
           tar xzf "$A" && sudo mv kustomize /usr/local/bin/
       - run: make upstream-cache
+      - run: make chart-cache   # third-party Helm charts (ADR 0005), for list_images.py
       - name: Check tag matches Chart.yaml
         if: env.DRY_RUN == 'false'
         run: |

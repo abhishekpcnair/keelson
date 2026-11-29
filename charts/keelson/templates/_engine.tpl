@@ -7,10 +7,14 @@ Module files live in modules/*.yaml and hold data only (contract: §7).
 keelson.modules: every registry module with `enabled` and `resolvedPath` set.
 Returns YAML `{modules: [...]}`; use with fromYaml. Fails on unknown module
 names, unmet dependsOn, a wave not above its dependencies' waves,
-non-kustomize sources, and a bad appSpecOverride (checked for every module in
+unsupported sources, and a bad appSpecOverride (checked for every module in
 advanced.modules, also a disabled one).
 A `keelson` component with only empty values, or whose translation returns
 skip, is never enabled.
+A module with `instances` (ADR 0009) also gets `instanceNames`: the names of the
+profiles whose `enabledBy` path is true. It is enabled only when its switch is
+on and it has at least one instance. A profile that opts in while the switch
+is off fails the render.
 */}}
 {{- define "keelson.modules" -}}
 {{- $registry := dict -}}
@@ -19,8 +23,14 @@ skip, is never enabled.
 {{- if hasKey $m "Error" -}}
 {{- fail (printf "%s: invalid YAML: %s" $path $m.Error) -}}
 {{- end -}}
-{{- range $f := list "name" "wave" "namespace" "source" -}}
+{{- range $f := list "name" "wave" "source" -}}
 {{- if not (hasKey $m $f) -}}{{- fail (printf "%s: missing required field %q" $path $f) -}}{{- end -}}
+{{- end -}}
+{{- /* ADR 0009: an instance's namespace is its profile's name, so such a module has no `namespace`. */ -}}
+{{- if hasKey $m "instances" -}}
+{{- include "keelson.checkInstances" (dict "path" $path "module" $m) -}}
+{{- else if not (hasKey $m "namespace") -}}
+{{- fail (printf "%s: missing required field \"namespace\"" $path) -}}
 {{- end -}}
 {{- if not (or (kindIs "float64" $m.wave) (kindIs "int64" $m.wave)) -}}
 {{- fail (printf "%s: wave must be a number" $path) -}}
@@ -28,7 +38,7 @@ skip, is never enabled.
 {{- if ne (float64 $m.wave) (floor $m.wave) -}}
 {{- fail (printf "%s: wave must be an integer" $path) -}}
 {{- end -}}
-{{- if not (and (kindIs "string" $m.namespace) $m.namespace) -}}
+{{- if and (hasKey $m "namespace") (not (and (kindIs "string" $m.namespace) $m.namespace)) -}}
 {{- fail (printf "%s: namespace must be a non-empty string" $path) -}}
 {{- end -}}
 {{- if not (kindIs "map" $m.source) -}}
@@ -49,8 +59,10 @@ skip, is never enabled.
 {{- if hasKey $m.source "path" -}}{{- fail (printf "%s: source.path is not allowed for source.type keelson" $path) -}}{{- end -}}
 {{- if and (hasKey $m.source "context") (not (kindIs "slice" $m.source.context)) -}}{{- fail (printf "%s: source.context must be a list" $path) -}}{{- end -}}
 {{- range $m.source.context -}}{{- if not (and (kindIs "string" .) .) -}}{{- fail (printf "%s: source.context items must be non-empty strings (values keys, dotted paths allowed)" $path) -}}{{- end -}}{{- end -}}
+{{- else if eq $m.source.type "helm" -}}
+{{- include "keelson.checkHelmSource" (dict "path" $path "source" $m.source) -}}
 {{- else -}}
-{{- fail (printf "%s: source.type %q is not supported (kustomize: ADR 0002, keelson: ADR 0004)" $path $m.source.type) -}}
+{{- fail (printf "%s: source.type %q is not supported (kustomize: ADR 0002, keelson: ADR 0004, helm: ADR 0005)" $path $m.source.type) -}}
 {{- end -}}
 {{- if ne (printf "modules/%s.yaml" $m.name) $path -}}
 {{- fail (printf "%s: name %q must match the file name" $path $m.name) -}}
@@ -88,7 +100,16 @@ skip, is never enabled.
 {{- $p := $m.source.path | default "" -}}
 {{- $pp := $m.source.platformPaths | default dict -}}
 {{- if hasKey $pp $.Values.platform -}}{{- $p = get $pp $.Values.platform -}}{{- end -}}
-{{- $out = append $out (merge (dict "enabled" $enabled "resolvedPath" $p) $m) -}}
+{{- $extra := dict -}}
+{{- if hasKey $m "instances" -}}
+{{- $inst := include "keelson.instanceNames" (dict "root" $ "module" $m) | fromYamlArray -}}
+{{- if and $inst (not $enabled) -}}
+{{- fail (printf "profiles: %s set %s: true, but modules.%s.enabled is false. Turn the module on, or remove the opt-in (ADR 0009)" (join ", " $inst) $m.instances.enabledBy $name) -}}
+{{- end -}}
+{{- $_ := set $extra "instanceNames" $inst -}}
+{{- $enabled = and $enabled (gt (len $inst) 0) -}}
+{{- end -}}
+{{- $out = append $out (merge (dict "enabled" $enabled "resolvedPath" $p) $extra $m) -}}
 {{- end -}}
 {{- $on := dict -}}
 {{- range $out -}}{{- if .enabled -}}{{- $_ := set $on .name true -}}{{- end -}}{{- end -}}
@@ -119,20 +140,38 @@ skip, is never enabled.
 {{- end -}}
 
 {{/*
-keelson.enabledModules: enabled modules, sorted by wave then name. When a translation returns
-`namespace`, the module's `namespace` and `namespaces` become that namespace, and
+keelson.enabledModules: enabled modules, sorted by wave then Application name.
+A module with instances (ADR 0009) becomes one entry per instance, with
+`instance` (the profile name), `appName` (<module>-<profile>) and
+`destNamespace` (the profile name) set. When a translation returns
+`namespace`, the entry's `namespace` and `namespaces` become that namespace, and
 `kustomizeNamespace` is set (keelson.defaultAppSpec renders source.kustomize.namespace).
+Two entries with the same Application name fail the render.
 */}}
 {{- define "keelson.enabledModules" -}}
 {{- $byKey := dict -}}
+{{- $seen := dict -}}
 {{- range $m := (include "keelson.modules" . | fromYaml).modules -}}
-{{- $t := dict -}}
-{{- if $m.enabled -}}{{- $t = include "keelson.translations" (dict "root" $ "module" $m) | fromYaml -}}{{- end -}}
-{{- if and $m.enabled (not $t.skip) -}}
+{{- if $m.enabled -}}
+{{- $entries := list $m -}}
+{{- if hasKey $m "instances" -}}
+{{- $entries = list -}}
+{{- range $m.instanceNames -}}
+{{- $entries = append $entries (merge (dict "instance" . "appName" (printf "%s-%s" $m.name .) "destNamespace" .) (deepCopy $m)) -}}
+{{- end -}}
+{{- end -}}
+{{- range $e := $entries -}}
+{{- $t := include "keelson.translations" (dict "root" $ "module" $e) | fromYaml -}}
+{{- if not $t.skip -}}
 {{- /* A translated namespace (#162) moves the whole module: destination, AppProject and kustomize.namespace. */ -}}
-{{- with $t.namespace -}}{{- $m = merge (dict "namespace" . "namespaces" (list .) "kustomizeNamespace" .) $m -}}{{- end -}}
-{{- /* Sort key "<wave+100000 zero-padded>-<name>": string sort == numeric wave order, then name. Valid for waves > -100000. */ -}}
-{{- $_ := set $byKey (printf "%06d-%s" (add (int $m.wave) 100000) $m.name) $m -}}
+{{- with $t.namespace -}}{{- $e = merge (dict "namespace" . "namespaces" (list .) "kustomizeNamespace" .) $e -}}{{- end -}}
+{{- /* Sort key "<wave+100000 zero-padded>-<app name>": string sort == numeric wave order, then name. Valid for waves > -100000. */ -}}
+{{- $app := $e.appName | default $e.name -}}
+{{- if hasKey $seen $app -}}{{- fail (printf "Application name %s is produced twice (a module named <module>-<profile> collides with an instance, ADR 0009)" $app) -}}{{- end -}}
+{{- $_ := set $seen $app true -}}
+{{- $_ := set $byKey (printf "%06d-%s" (add (int $e.wave) 100000) $app) $e -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $out := list -}}
@@ -146,6 +185,7 @@ keelson.enabledModules: enabled modules, sorted by wave then name. When a transl
 {{- range .Values.argocd.extraSourceRepos -}}{{- $repos = append $repos . -}}{{- end -}}
 {{- range (include "keelson.enabledModules" . | fromYaml).modules -}}
 {{- if eq .source.type "keelson" -}}{{- $repos = append $repos (include "keelson.selfSource" $ | fromYaml).repoURL -}}{{- end -}}
+{{- if eq .source.type "helm" -}}{{- $repos = append $repos .source.helm.repo -}}{{- end -}}
 {{- end -}}
 {{- uniq $repos | toYaml -}}
 {{- end -}}
@@ -154,7 +194,7 @@ keelson.enabledModules: enabled modules, sorted by wave then name. When a transl
 {{- define "keelson.destinationNamespaces" -}}
 {{- $ns := list -}}
 {{- range (include "keelson.enabledModules" . | fromYaml).modules -}}
-{{- $ns = append $ns .namespace -}}
+{{- $ns = append $ns (.destNamespace | default .namespace) -}}
 {{- range .namespaces -}}{{- $ns = append $ns . -}}{{- end -}}
 {{- /* keelson components: namespaces named by a values list (e.g. profiles[].name). */ -}}
 {{- with (.source).namespacesFrom -}}{{- range (get $.Values .) -}}{{- $ns = append $ns .name -}}{{- end -}}{{- end -}}
@@ -164,24 +204,34 @@ keelson.enabledModules: enabled modules, sorted by wave then name. When a transl
 
 {{/*
 keelson.translations: run every helper in the module's `translations` list
-(design 0001 §5.2) and collect its patches. Each name maps to a
+(design 0001 §5.2) and collect its patches and values. Each name maps to a
 `keelson.translate.<name>` helper. Call with (dict "root" $ "module" $m).
-Returns YAML `{patches: [...], skip: bool}`. A helper returns `skip: true` when its
-intent leaves the module with nothing to install (for example workspaces.kinds: []).
+Returns YAML `{patches: [...], values: {...}, skip: bool}`. A helper returns
+`skip: true` when its intent leaves the module with nothing to install (for
+example workspaces.kinds: []). `values` is for helm modules (merged into
+helm.valuesObject). For an instance (ADR 0009), the helper also gets
+`instance`: the profiles[] item of that instance.
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" -}}
 {{- $patches := list -}}
+{{- $values := dict -}}
+{{- $ctx := dict "root" .root "module" .module -}}
+{{- with .module.instance -}}
+{{- $name := . -}}
+{{- range $.root.Values.profiles -}}{{- if eq .name $name -}}{{- $_ := set $ctx "instance" . -}}{{- end -}}{{- end -}}
+{{- end -}}
 {{- range .module.translations -}}
 {{- if not (has . $known) -}}
 {{- fail (printf "module %s: unknown translation %q (known: %s)" $.module.name . (join ", " $known)) -}}
 {{- end -}}
-{{- $out := include (printf "keelson.translate.%s" .) $ | fromYaml -}}
+{{- $out := include (printf "keelson.translate.%s" .) $ctx | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
+{{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
 {{- with $out.namespace -}}
 {{- $m := $.module -}}
@@ -192,7 +242,7 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- $ns = . -}}
 {{- end -}}
 {{- end -}}
-{{- $res := dict "patches" $patches "skip" $skip -}}
+{{- $res := dict "patches" $patches "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
 {{- $res | toYaml -}}
 {{- end -}}
@@ -243,13 +293,26 @@ Call with (dict "root" $ "module" $m).
 project: {{ $v.argocd.project }}
 destination:
   server: {{ $v.argocd.destinationServer }}
-  namespace: {{ .module.namespace }}
+  namespace: {{ .module.destNamespace | default .module.namespace }}
 {{- if eq .module.source.type "keelson" }}
 source:
   {{- include "keelson.selfSource" .root | nindent 2 }}
   helm:
     valuesObject:
       {{- include "keelson.componentValues" . | nindent 6 }}
+{{- else if eq .module.source.type "helm" }}
+{{- $h := .module.source.helm }}
+{{- /* ADR 0005: static module values, then the translation's values on top. digest is checked by chart-cache, not rendered. */}}
+{{- $vals := mustMergeOverwrite (deepCopy (.module.source.values | default dict)) (include "keelson.translations" . | fromYaml | dig "values" dict) }}
+source:
+  repoURL: {{ $h.repo }}
+  chart: {{ $h.chart }}
+  targetRevision: {{ $h.version | toString | quote }}
+  {{- with $vals }}
+  helm:
+    valuesObject:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
 {{- else }}
 source:
   repoURL: {{ $v.upstream.manifestsRepo }}
@@ -276,6 +339,8 @@ syncPolicy:
     {{- if eq .module.source.type "keelson" }}
     {{- /* No CreateNamespace: components write into namespaces that other modules or controllers own. */}}
     - SkipDryRunOnMissingResource=true
+    {{- else if .module.instance }}
+    {{- /* ADR 0009 point 4: the profile controller owns an instance's namespace. */}}
     {{- else if .module.kustomizeNamespace }}
     {{- /* A translated namespace is a profile namespace: the profile controller owns it (#162). */}}
     - CreateNamespace=false
@@ -298,6 +363,69 @@ ignoreDifferences:
 {{- end }}
 {{- end -}}
 
+
+{{/*
+keelson.checkHelmSource: a `source.type: helm` module (ADR 0005). source.helm
+needs repo (no scheme, or https://), chart, an exact stable version (X.Y.Z)
+and digest (sha256:<64 hex>, checked by `make chart-cache`, not rendered).
+Optional source.values is a map. No path or component.
+Call with (dict "path" $path "source" $m.source).
+*/}}
+{{- define "keelson.checkHelmSource" -}}
+{{- $p := .path -}}
+{{- $h := .source.helm -}}
+{{- range $k := list "path" "component" "platformPaths" -}}
+{{- if hasKey $.source $k -}}{{- fail (printf "%s: source.%s is not allowed for source.type helm" $p $k) -}}{{- end -}}
+{{- end -}}
+{{- if not (kindIs "map" $h) -}}{{- fail (printf "%s: source.helm must be a map with repo, chart, version and digest" $p) -}}{{- end -}}
+{{- range $k := list "repo" "chart" "version" "digest" -}}
+{{- if not (and (kindIs "string" (get $h $k)) (get $h $k)) -}}{{- fail (printf "%s: source.helm.%s must be a non-empty string" $p $k) -}}{{- end -}}
+{{- end -}}
+{{- if not (regexMatch `^(https://)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9._-]+)*$` $h.repo) -}}
+{{- fail (printf "%s: source.helm.repo %q must be an OCI repo without a scheme (ghcr.io/x/charts) or an https:// Helm repo" $p $h.repo) -}}
+{{- end -}}
+{{- if not (regexMatch `^[0-9]+\.[0-9]+\.[0-9]+$` $h.version) -}}
+{{- fail (printf "%s: source.helm.version %q must be an exact stable version X.Y.Z (ADR 0005 point 3)" $p $h.version) -}}
+{{- end -}}
+{{- if not (regexMatch `^sha256:[0-9a-f]{64}$` $h.digest) -}}
+{{- fail (printf "%s: source.helm.digest must be sha256:<64 hex>" $p) -}}
+{{- end -}}
+{{- if and (hasKey .source "values") (not (kindIs "map" .source.values)) -}}
+{{- fail (printf "%s: source.values must be a map for source.type helm" $p) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+keelson.checkInstances: a module's `instances` (ADR 0009): `from: profiles`
+(the only source in v0.3) and `enabledBy`, a dotted path inside each item
+that must be a bool. Call with (dict "path" $path "module" $m).
+*/}}
+{{- define "keelson.checkInstances" -}}
+{{- $i := .module.instances -}}
+{{- if not (kindIs "map" $i) -}}{{- fail (printf "%s: instances must be a map with from and enabledBy" .path) -}}{{- end -}}
+{{- if ne (toString $i.from) "profiles" -}}{{- fail (printf "%s: instances.from must be profiles (ADR 0009)" .path) -}}{{- end -}}
+{{- if not (and (kindIs "string" $i.enabledBy) (regexMatch `^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$` $i.enabledBy)) -}}
+{{- fail (printf "%s: instances.enabledBy must be a dotted path, for example mlflow.enabled" .path) -}}
+{{- end -}}
+{{- if hasKey .module "namespace" -}}{{- fail (printf "%s: namespace is not allowed with instances; each instance uses its profile name (ADR 0009)" .path) -}}{{- end -}}
+{{- if hasKey .module "namespaces" -}}{{- fail (printf "%s: namespaces is not allowed with instances (ADR 0009)" .path) -}}{{- end -}}
+{{- end -}}
+
+{{/*
+keelson.instanceNames: the profile names whose `instances.enabledBy` path is
+true, in profiles[] order. Returns a YAML list. Call with (dict "root" $
+"module" $m).
+*/}}
+{{- define "keelson.instanceNames" -}}
+{{- $out := list -}}
+{{- $parts := splitList "." .module.instances.enabledBy -}}
+{{- range .root.Values.profiles -}}
+{{- $v := . -}}
+{{- range $parts -}}{{- if kindIs "map" $v -}}{{- $v = get $v . -}}{{- else -}}{{- $v = false -}}{{- end -}}{{- end -}}
+{{- if and (kindIs "bool" $v) $v -}}{{- $out = append $out .name -}}{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
 
 {{/*
 keelson.mergeSyncOptions: merge syncOptions by key (the text before the first "=").
@@ -361,7 +489,7 @@ rejected by default and sources stay pinned (hard rule 3).
   source:           path, kustomize
   source.kustomize: patches, commonLabels, commonAnnotations, namePrefix, nameSuffix, replicas
   each patch:       patch (string, required), target, options
-A `keelson` component may not override source at all.
+A `keelson` component or a `helm` module may not override source at all.
 Allowed keys may not be null. A patch may not touch an image (hard rule 2).
 Call with (dict "module" $name "override" $o "sourceType" $type).
 */}}
@@ -369,6 +497,9 @@ Call with (dict "module" $name "override" $o "sourceType" $type).
 {{- $where := printf "advanced.modules.%s.appSpecOverride" .module -}}
 {{- if and (eq .sourceType "keelson") (hasKey .override "source") -}}
 {{- fail (printf "%s.source: not allowed for a Keelson component (ADR 0004); its source is keelson.selfSource" $where) -}}
+{{- end -}}
+{{- if and (eq .sourceType "helm") (hasKey .override "source") -}}
+{{- fail (printf "%s.source: not allowed for a helm module (ADR 0005); its chart and values come from the module and its translation" $where) -}}
 {{- end -}}
 {{- include "keelson.checkKeys" (dict "where" $where "obj" .override "allowed" (list "syncPolicy" "ignoreDifferences" "info" "revisionHistoryLimit" "source")) -}}
 {{- if and (hasKey .override "ignoreDifferences") (not (kindIs "slice" .override.ignoreDifferences)) -}}

@@ -17,6 +17,9 @@ Backstop for hard rule 2 (no forked images): the build WITH Keelson's patches ma
 contain an image that the build WITHOUT them lacks. R5 already stops patches from
 setting images; this checks the built result.
 
+A third-party Helm chart Application (ADR 0005) is rendered from --charts with its
+valuesObject instead; its images must be the chart's defaults (hack/helm_check.py).
+
 Scope: `image:` fields in container specs of the built manifests, and the image options of
 a WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`). Images that a
 controller reads from its own ConfigMap or env at run time are not listed. hack/sbom.sh
@@ -31,7 +34,7 @@ Applications that pull the Keelson chart itself (`source.chart`, component mode,
 are skipped: they hold Keelson-owned resources and no upstream image.
 
 Usage:
-  hack/list_images.py --out dist [--values FILE] [--cache .cache/upstream] [--resolve-digests]
+  hack/list_images.py --out dist [--values FILE] [--cache .cache/upstream] [--charts .cache/charts] [--resolve-digests]
 The kustomize binary ($KUSTOMIZE, default `kustomize`) must match upstream's pin
 (see hack/kustomize_check.py).
 """
@@ -104,6 +107,33 @@ def images_document(by_module: dict, digests: dict) -> dict:
     return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items()))}
 
 
+def chart_images(app, cache: pathlib.Path):
+    """Images of a Helm chart Application: (sorted images, None), (None, error) or (None, None).
+
+    This chart's own components (ADR 0004) render no image (R5), so they are skipped. A
+    third-party chart (ADR 0005) is rendered from the chart cache (`make chart-cache`), and
+    every image must be one of the chart's defaults in helm_check.CHART_EXPECT.
+    """
+    import helm_check  # lazy: helm_check imports this module too
+    src = app["spec"]["source"]
+    repo, chart, version = src["repoURL"].rstrip("/"), src["chart"], str(src["targetRevision"])
+    if chart not in helm_check.CHART_REPOS.get(repo, set()):
+        return None, None
+    tgz = helm_check.cache_file(cache, chart, version)
+    if not tgz.exists():
+        return None, f"{tgz} missing; run 'make chart-cache'"
+    helm = src.get("helm") or {}
+    rc, out = helm_check.render_chart(tgz, helm.get("releaseName") or app["metadata"]["name"],
+                                      app["spec"]["destination"]["namespace"], helm.get("valuesObject") or {})
+    if rc:
+        return None, f"helm template fails: {out.strip()}"
+    want = {i.format(version=version) for i in helm_check.CHART_EXPECT.get((repo, chart), {}).get("images", [])}
+    images = images_in(out)
+    if extra := sorted(images - want):
+        return None, f"images {extra} are not the chart's defaults (rule 2: no forked images)"
+    return sorted(images), None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=pathlib.Path, required=True)
@@ -112,6 +142,8 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--resolve-digests", action="store_true",
                     help="ask each registry for the linux/amd64 digest of each tag (network)")
+    ap.add_argument("--charts", type=pathlib.Path, default=pathlib.Path(".cache/charts"),
+                    help="chart cache for helm modules (make chart-cache)")
     a = ap.parse_args()
 
     by_module, errors, trees = {}, [], {}
@@ -120,7 +152,13 @@ def main():
             name = app["metadata"]["name"]
             src = upstream_source(app)
             if src is None:
-                print(f"list_images: {name}: Keelson chart component, no upstream images")
+                images, err = chart_images(app, a.charts) if app["spec"]["source"].get("chart") else (None, None)
+                if err:
+                    errors.append(f"{name}: {err}")
+                elif images is not None:
+                    by_module[name] = images
+                else:
+                    print(f"list_images: {name}: Keelson chart component, no upstream images")
                 continue
             tag = str(src["targetRevision"])
             if tag not in trees:

@@ -30,7 +30,8 @@ The default is `generic`.
 ## What every Application gets
 
 - The pinned source: `upstream.manifestsRepo` at `upstream.manifestsRef`.
-  Keelson components (`keelson-profiles`, `keelson-tls`) use this chart instead; see below.
+  Keelson components (`keelson-profiles`, `keelson-tls`, `keelson-mlflow`) use this chart instead,
+  and third-party chart modules (`mlflow`) their pinned chart; see below.
 - A sync wave from the module file.
 - Automated sync with prune and self-heal, `ServerSideApply`, `CreateNamespace`, and retries with backoff.
   `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
@@ -80,6 +81,18 @@ source:
 |---|---|---|---|
 | `keelson-tls` | -55 | with `tls.issuer: selfsigned` or `letsencrypt`: a cert-manager `Certificate` for `domain`, plus an ACME `ClusterIssuer` for `letsencrypt` ([domain-and-tls.md](../configuration/domain-and-tls.md)) | `cert-manager-kubeflow`, `istio-namespace` |
 | `keelson-profiles` | 10 | a `Profile` per `profiles[]` entry ([profiles.md](../configuration/profiles.md)) | `dashboard` |
+| `keelson-mlflow` | 55 | an Istio `VirtualService` per profile with `mlflow.enabled` ([mlflow.md](mlflow.md)) | `mlflow`, `kubeflow-istio-resources` |
+
+## Third-party charts
+
+A few modules install software that `kubeflow/manifests` does not ship, from that project's own Helm chart (ADR 0005). The chart and its version are pinned in the module file, and the Application uses the chart's default images. Keelson sets values through a translation; you can't pass chart values yourself.
+
+| Module | Chart | Applications |
+|---|---|---|
+| `mlflow` | `ghcr.io/mlflow/charts/mlflow` `3.18.0` | one `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009, [mlflow.md](mlflow.md)) |
+
+- `appSpecOverride.source` is rejected for a chart module.
+- A per-profile module gets no `CreateNamespace`: the profile controller owns the namespace.
 
 ## Turning a module off leaves its resources running
 

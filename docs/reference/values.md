@@ -72,7 +72,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `component` | string | — | one of ``, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
+| `component` | string | — | one of ``, `mlflow`, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
 
 ## `database`
 
@@ -156,6 +156,23 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `profiles[].groups` | array | — | — | IdP groups with access to this namespace: Kubernetes RBAC, Workspaces and workload network access. Not the dashboard namespace list or Pipelines. Names must be unique in the profile (checked at render time). See docs/configuration/profiles.md. |
 | `profiles[].groups[].name` | string, required | — | max length 256; min length 1; pattern `^[^*].*[^*]$\|^[^*]$` | Group name exactly as the IdP emits it in the groups claim. Can't start or end with *: Istio reads that as a wildcard. |
 | `profiles[].groups[].role` | string | "edit" | one of `edit`, `view` | edit (ClusterRole kubeflow-edit) or view (ClusterRole kubeflow-view). |
+| `profiles[].mlflow` | object | — | — | An MLflow tracking server for this profile, from MLflow's own chart, served at /mlflow/<name>/ (#161, ADR 0009). See docs/modules/mlflow.md. |
+| `profiles[].mlflow.artifacts` | object | — | — | Where MLflow stores artifacts. Empty destination: /mlflow/artifacts on the PVC. |
+| `profiles[].mlflow.artifacts.destination` | string | "" | pattern `^$\|^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[^@\s]*)?$` | An s3://bucket/prefix URI. No credentials (no @): keys come from s3.secretRef. |
+| `profiles[].mlflow.artifacts.s3` | object | — | — | S3 settings for an s3:// destination. |
+| `profiles[].mlflow.artifacts.s3.endpointURL` | string | "" | pattern `^$\|^https?://[^@\s]+$` | Endpoint of an S3-compatible store (MLFLOW_S3_ENDPOINT_URL). No credentials (no @). Empty: AWS S3. |
+| `profiles[].mlflow.artifacts.s3.secretRef` | object | — | — | A Secret in the profile namespace with the S3 keys. Not set: ambient credentials (for example workload identity). |
+| `profiles[].mlflow.artifacts.s3.secretRef.accessKeyKey` | string | "accesskey" | pattern `^[-._a-zA-Z0-9]+$` | Key that holds the access key ID (AWS_ACCESS_KEY_ID). |
+| `profiles[].mlflow.artifacts.s3.secretRef.name` | string, required | — | max length 253; min length 1; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Secret name. |
+| `profiles[].mlflow.artifacts.s3.secretRef.secretKeyKey` | string | "secretkey" | pattern `^[-._a-zA-Z0-9]+$` | Key that holds the secret access key (AWS_SECRET_ACCESS_KEY). |
+| `profiles[].mlflow.backendStore` | object | — | — | Where MLflow keeps runs and metadata. Empty: SQLite on the PVC (not for production). |
+| `profiles[].mlflow.backendStore.secretRef` | object | — | — | A Secret in the profile namespace whose key holds the backend store URI (for example postgresql://...). A name only: the URI never goes in values. |
+| `profiles[].mlflow.backendStore.secretRef.key` | string | "uri" | pattern `^[-._a-zA-Z0-9]+$` | Key in the Secret that holds the URI. |
+| `profiles[].mlflow.backendStore.secretRef.name` | string | "" | max length 253; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Secret name. Empty: SQLite on the PVC. |
+| `profiles[].mlflow.enabled` | boolean | false | — | Run an MLflow tracking server in this profile's namespace (Application mlflow-<name>). |
+| `profiles[].mlflow.storage` | object | — | — | The PVC for SQLite and local artifacts. Not made when both the backend store and the artifacts are external. |
+| `profiles[].mlflow.storage.size` | string | "10Gi" | pattern `^[0-9]+(\.[0-9]+)?(Ki\|Mi\|Gi\|Ti\|Pi\|Ei\|k\|M\|G\|T\|P\|E)?$` | PVC size, a Kubernetes quantity such as 10Gi. |
+| `profiles[].mlflow.storage.storageClassName` | string | "" | — | PVC storage class. Empty: the cluster default. |
 | `profiles[].name` | string, required | — | max length 63; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Profile and namespace name (DNS-1123 label). |
 | `profiles[].owner` | string, required | — | pattern `^[^@\s]+@[^@\s]+\.[^@\s]+$` | Owner email: the kubeflow-userid header value. |
 | `profiles[].viewers` | array | — | — | Emails with view access (ClusterRole kubeflow-view). |

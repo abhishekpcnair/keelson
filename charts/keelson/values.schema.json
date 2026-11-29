@@ -451,6 +451,66 @@
                 "role": { "type": "string", "enum": ["edit", "view"], "default": "edit", "description": "edit (ClusterRole kubeflow-edit) or view (ClusterRole kubeflow-view)." }
               }
             }
+          },
+          "mlflow": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "An MLflow tracking server for this profile, from MLflow's own chart, served at /mlflow/<name>/ (#161, ADR 0009). See docs/modules/mlflow.md.",
+            "properties": {
+              "enabled": { "type": "boolean", "default": false, "description": "Run an MLflow tracking server in this profile's namespace (Application mlflow-<name>)." },
+              "storage": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "The PVC for SQLite and local artifacts. Not made when both the backend store and the artifacts are external.",
+                "properties": {
+                  "size": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$", "default": "10Gi", "description": "PVC size, a Kubernetes quantity such as 10Gi." },
+                  "storageClassName": { "type": "string", "default": "", "description": "PVC storage class. Empty: the cluster default." }
+                }
+              },
+              "backendStore": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where MLflow keeps runs and metadata. Empty: SQLite on the PVC (not for production).",
+                "properties": {
+                  "secretRef": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "A Secret in the profile namespace whose key holds the backend store URI (for example postgresql://...). A name only: the URI never goes in values.",
+                    "properties": {
+                      "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "default": "", "description": "Secret name. Empty: SQLite on the PVC." },
+                      "key": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "uri", "description": "Key in the Secret that holds the URI." }
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where MLflow stores artifacts. Empty destination: /mlflow/artifacts on the PVC.",
+                "properties": {
+                  "destination": { "type": "string", "pattern": "^$|^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[^@\\s]*)?$", "default": "", "description": "An s3://bucket/prefix URI. No credentials (no @): keys come from s3.secretRef." },
+                  "s3": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "S3 settings for an s3:// destination.",
+                    "properties": {
+                      "endpointURL": { "type": "string", "pattern": "^$|^https?://[^@\\s]+$", "default": "", "description": "Endpoint of an S3-compatible store (MLFLOW_S3_ENDPOINT_URL). No credentials (no @). Empty: AWS S3." },
+                      "secretRef": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name"],
+                        "description": "A Secret in the profile namespace with the S3 keys. Not set: ambient credentials (for example workload identity).",
+                        "properties": {
+                          "name": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "description": "Secret name." },
+                          "accessKeyKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "accesskey", "description": "Key that holds the access key ID (AWS_ACCESS_KEY_ID)." },
+                          "secretKeyKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "secretkey", "description": "Key that holds the secret access key (AWS_SECRET_ACCESS_KEY)." }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -475,7 +535,7 @@
     },
     "component": {
       "type": "string",
-      "enum": ["", "profiles", "tls"],
+      "enum": ["", "mlflow", "profiles", "tls"],
       "description": "Internal. Only the engine sets it, in component Applications (ADR 0004)."
     },
     "profileNamespaceLabels": {

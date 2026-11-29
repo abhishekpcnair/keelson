@@ -66,3 +66,26 @@ jobs:
           else
             echo "Issue already open."
           fi
+      - id: c
+        # Helm chart modules (ADR 0005 point 6). Run also when the steps above fail.
+        if: ${{ !cancelled() }}
+        run: python3 hack/upstream_watch.py --charts charts/keelson/modules --github-output
+      - name: Open chart bump issue
+        if: ${{ !cancelled() && steps.c.outputs.charts_newer == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="chore: helm chart modules have newer releases"
+          if gh issue list --state open --label type/upstream-bump --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
+            {
+              echo "These \`source.type: helm\` modules have a newer stable chart version:"
+              echo
+              cat charts.md
+              echo
+              echo "When you bump a chart, also update \`source.helm.digest\` in the module file, and check the chart's values against the module's translation (\`make chart-cache helm-check\`)."
+              echo "Goes through the factory: \`/triage\` → \`/plan\` → \`plan-approved\` → \`/implement\` → \`/review\`."
+            } > charts-body.md
+            gh issue create --title "$title" --label type/upstream-bump --body-file charts-body.md
+          else
+            echo "Issue already open."
+          fi

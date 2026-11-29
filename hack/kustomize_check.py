@@ -95,6 +95,8 @@ RESTATED = {
 UPSTREAM_REFS = {
     ("common/cert-manager/overlays/kubeflow", "ClusterIssuer", "kubeflow-self-signing-issuer"):
         "templates/components/tls.yaml",
+    ("common/istio/kubeflow-istio-resources/base", "Gateway", "kubeflow-gateway"):
+        "templates/components/mlflow.yaml",
 }
 
 
@@ -171,6 +173,12 @@ def checked_apps(rendered: pathlib.Path):
             ignore = doc.get("spec", {}).get("ignoreDifferences") or []
             ns = (src.get("kustomize") or {}).get("namespace")
             # Only kustomize paths can be built. A Helm chart source has no `path`.
+            if src.get("chart") and not src.get("path"):
+                if src.get("chart") != "keelson":
+                    # A third-party chart (ADR 0005): `make helm-check` renders it instead.
+                    print(f"NOTE {f.name}:{doc['metadata']['name']}: chart source {src.get('repoURL')}/{src['chart']} "
+                          "skipped (make helm-check renders it)")
+                continue
             if (patches or ignore or ns) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 

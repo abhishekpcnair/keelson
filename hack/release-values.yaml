@@ -18,7 +18,7 @@
 # model-registry (#162) renders one instance in the profile named by hub.modelRegistry.profile,
 # so the release render needs one profile. Its images do not depend on the profile name.
 profiles:
-  - { name: release-images, owner: release@example.com }
+  - { name: release-images, owner: release@example.com, mlflow: { enabled: true } }   # mlflow (#161) renders one instance per opted-in profile
 hub:
   modelRegistry:
     profile: release-images
@@ -32,11 +32,13 @@ modules:
   istio: { enabled: true }
   istio-crds: { enabled: true }
   istio-namespace: { enabled: true }
+  keelson-mlflow: { enabled: true }
   keelson-profiles: { enabled: true }
   keelson-tls: { enabled: true }
   kubeflow-istio-resources: { enabled: true }
   kubeflow-namespace: { enabled: true }
   kubeflow-roles: { enabled: true }
+  mlflow: { enabled: true }
   model-catalog: { enabled: true }
   model-registry: { enabled: true }
   oauth2-proxy: { enabled: true }
