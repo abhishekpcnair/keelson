@@ -85,6 +85,8 @@ E2E_INSTALL=root-app make e2e MODULES=trainer  # wave order: trainer (40) after 
 make kind-down
 ```
 
+The helm-install run can stop at step 0b: the Trainer pod may start before `istiod` is ready and get no sidecar. `trainer.sh` does not restart it. Run the restart command it prints, then run `tests/e2e/trainer.sh` again.
+
 `trainer.sh` first pulls the `torch-distributed` runtime image (several GB) on every worker node. It waits up to `TRAINER_PULL_TIMEOUT` seconds (default `1200`), and stops at once if a pull Pod fails. Upstream's script then waits only 300 seconds for the TrainJob. If that wait fails, report it on #159; don't change the script.
 
 ## Extra checks

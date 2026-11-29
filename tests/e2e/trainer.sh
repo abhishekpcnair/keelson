@@ -30,7 +30,7 @@
 # for a namespace left Terminating by an earlier run before it creates it again.
 # Tokens are never printed.
 # Environment: TRAINER_PULL_TIMEOUT (1200 seconds), TRAINER_CA_TIMEOUT (180 seconds).
-# Upstream bump: re-check SDK_PINS, TRAINER_SELECTOR, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md).
+# Upstream bump: re-check SDK_PINS, TRAINER_SELECTOR, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md, step 5d).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -153,14 +153,15 @@ log "0b. the Trainer controller pod has the Istio label its webhook NetworkPolic
 # Upstream's trainer-webhook NetworkPolicy (common/kubeflow-namespace/base/kubeflow-system)
 # opens port 9443 only to pods with service.istio.io/canonical-name=trainer, and only the Istio
 # injector sets it. A pod without it means every TrainJob create is rejected. No restart here.
-pods="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" -o name)"
-[[ -n "$pods" ]] || fail "no Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
-unlabelled="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}' \
-  | awk '$2 != "trainer" { print $1 }')"
+# Running pods only: a pod still Terminating from an earlier rollout does not count.
+pod_labels="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" --field-selector=status.phase=Running \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}')"
+[[ -n "$pod_labels" ]] || fail "no running Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
+unlabelled="$(awk '$2 != "trainer" { print $1 }' <<<"$pod_labels")"
 [[ -z "$unlabelled" ]] || fail "Trainer pod(s) without label service.istio.io/canonical-name=trainer: $unlabelled.
   The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods.
-  The pod probably started before $NS had its istio-injection label. Restart it with:
+  The pod probably started before $NS had its istio-injection label, or before istiod was ready.
+  Restart it with:
   kubectl -n $NS rollout restart deployment/kubeflow-trainer-controller-manager"
 
 log "1. every webhook in the four configurations has a caBundle"

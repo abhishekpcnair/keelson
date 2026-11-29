@@ -17,7 +17,7 @@ ClusterRoles and webhook configurations are cluster-wide.
   (`trainer.kubeflow.org`), and `jobsets` (`jobset.x-k8s.io`)
 - 8 ClusterTrainingRuntimes, such as `torch-distributed`
 - the Trainer and JobSet admission webhooks
-- the ClusterRoles `kubeflow-trainer-admin`, `-edit` and `-view`
+- the ClusterRoles `kubeflow-trainer-admin`, `-edit`, `-view` and `-view-cluster-runtimes`, among others
 
 All images are upstream's. Keelson adds no patch.
 
@@ -58,11 +58,12 @@ module trainer depends on istio, which is disabled
 
 As above, the error may name another module that needs `istio`, such as `dashboard`.
 
-The sidecar can still be missing in one case. The trainer pod started before `kubeflow-system` had
-its `istio-injection` label. This can happen with `helm install`, because Applications are not
-ordered by wave outside root-app mode. `dependsOn` does not fix this case.
+The sidecar can still be missing in two cases. The trainer pod started before `kubeflow-system` had
+its `istio-injection` label, or before `istiod` was ready. A pod that starts then never gets a
+sidecar. Both can happen with `helm install`, because Applications are not ordered by wave outside
+root-app mode. `dependsOn` does not fix these cases.
 
-After a late label, restart the controller so it gets a sidecar:
+In either case, restart the controller so it gets a sidecar:
 
 ```sh
 kubectl -n kubeflow-system rollout restart deployment/kubeflow-trainer-controller-manager
