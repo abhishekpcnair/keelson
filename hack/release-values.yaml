@@ -27,21 +27,27 @@ workspaces:
 modules:
   cert-manager: { enabled: true }
   cert-manager-kubeflow: { enabled: true }
+  cluster-local-gateway: { enabled: true }
   dashboard: { enabled: true }
   dex: { enabled: true }
   istio: { enabled: true }
   istio-crds: { enabled: true }
   istio-namespace: { enabled: true }
+  katib: { enabled: true }
   keelson-mlflow: { enabled: true }
   keelson-profiles: { enabled: true }
   keelson-tls: { enabled: true }
   kubeflow-istio-resources: { enabled: true }
   kubeflow-namespace: { enabled: true }
+  knative-serving: { enabled: true }
+  kserve: { enabled: true }
+  kserve-ui: { enabled: true }
   kubeflow-roles: { enabled: true }
   mlflow: { enabled: true }
   model-catalog: { enabled: true }
   model-registry: { enabled: true }
   oauth2-proxy: { enabled: true }
   pipelines: { enabled: true }
+  trainer: { enabled: true }
   workspace-kinds: { enabled: true }
   workspaces: { enabled: true }

@@ -22,7 +22,7 @@ You need:
 A full Kubeflow install needs about 16 GB of RAM in total ([ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md)).
 Keelson has not tested an AKS node size.
 
-Which Keelson version to install: `v0.1.0`, once the maintainer has tagged it.
+Which Keelson version to install: `v0.2.0`, once the maintainer has tagged it.
 Until it is published, pin a commit SHA, as [ArgoCD setup](../argocd.md) says. Never use a branch.
 
 ## 1. Use your existing ArgoCD
@@ -124,6 +124,9 @@ tls:
 
 Create a `kubernetes.io/tls` Secret with that name in `istio-system` first. Keelson does not
 create it, and `secretRef` takes a name only. Never put certificate data in values.
+
+For `letsencrypt`, Workload Identity is the recommended login for cert-manager.
+See [Workload identity](../configuration/domain-and-tls.md#workload-identity).
 
 All three modes make login cookies secure, so a browser login over plain HTTP will not stick.
 
@@ -259,12 +262,14 @@ database:
     secretRef: { name: kfp-db }   # in namespace kubeflow; keys username and password
 ```
 
-**Azure Database for MySQL is not supported yet.** Its flexible server requires TLS by default
-([`require_secure_transport`](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/how-to-connect-tls-ssl)),
-and at `26.10.0` the upstream manifests have no setting for a TLS connection to MySQL. This is tracked in
-[#146](https://github.com/abhishekpcnair/keelson/issues/146). Don't turn TLS off on a production server to work around it.
-Until #146 is done, external MySQL on AKS means a server that accepts plain TCP. Run it inside the
-cluster's mesh, where Istio mTLS protects the connection, and keep it off any network that other systems
+**Azure Database for MySQL is not supported.** Its flexible server requires TLS by default
+([`require_secure_transport`](https://learn.microsoft.com/en-us/azure/mysql/flexible-server/how-to-connect-tls-ssl)).
+ML Metadata `1.14.0`, which Pipelines uses at `26.10.0`, can't make a checked TLS connection to MySQL.
+The details are in [Pipelines: TLS limit](../modules/pipelines.md#tls-limit). This waits for upstream
+([#146](https://github.com/abhishekpcnair/keelson/issues/146)).
+Don't turn `require_secure_transport` off to work around it. That is not a production path.
+Until upstream fixes this, external MySQL on AKS means a MySQL server you run yourself that accepts
+plain TCP (not Azure Database for MySQL with TLS turned off). Run it inside the cluster's mesh, where Istio mTLS protects the connection, and keep it off any network that other systems
 share. Otherwise stay on the bundled database for evaluation.
 
 Switching an existing install from bundled to external deletes the bundled data. Read the warning in
@@ -316,7 +321,7 @@ These parts are added when the feature they describe is released:
 |---|---|
 | Auth secrets | Done. See [Secrets for oauth2-proxy and Dex](../configuration/authentication.md#secrets-for-oauth2-proxy-and-dex), linked from section 2. |
 | Object store | Waits for [#38](https://github.com/abhishekpcnair/keelson/issues/38). |
-| Azure Database for MySQL | External MySQL is done (section 7). Azure's TLS requirement waits for [#146](https://github.com/abhishekpcnair/keelson/issues/146). |
+| Azure Database for MySQL | Not supported. Pipelines can't use TLS to MySQL ([TLS limit](../modules/pipelines.md#tls-limit)). Waits for upstream ([#146](https://github.com/abhishekpcnair/keelson/issues/146)). External MySQL over plain TCP is done (section 7). |
 | Groups to profiles | Done (section 8). |
 
 Progress is tracked in [#42](https://github.com/abhishekpcnair/keelson/issues/42).

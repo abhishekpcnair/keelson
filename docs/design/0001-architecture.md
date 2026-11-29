@@ -53,7 +53,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 3. **Pinned everything.** No `HEAD`, `master` or floating tags. CI fails on unpinned sources.
 4. **Every patch has a reason.** Each patch file starts with a comment giving its purpose, the upstream issue link (if any) and the removal condition.
 5. **Users configure intent, not mechanics.** Users set `domain`, `auth.connectors` and `profiles`. The chart translates these into patches. A per-module override is available for advanced users and marked as unsupported.
-6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise.
+6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise (for example ADR 0008).
 7. **Upgrades are routine.** Any feature that makes an upgrade harder needs an ADR.
 
 ## 5. Architecture
@@ -151,9 +151,12 @@ advanced:
 | 20 | workspaces | `applications/workspaces/overlays/istio` | ✓ |
 | 25 | workspace-kinds | `applications/workspaces/upstream/controller/samples` (delete patches keep the kinds in `workspaces.kinds`) | ✓ |
 | — | notebooks-v1 | not offered (Q5) | ✗ |
-| 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
-| 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
-| 40 | katib, trainer, spark | see `example/kustomization.yaml` | v0.2+ |
+| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
+| 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
+| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
+| 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
+| 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
+| 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
 | 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
 | 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |
 | 50 | mlflow (opt-in per profile) | not in `kubeflow/manifests`: MLflow's own chart `ghcr.io/mlflow/charts/mlflow` `3.18.0` (ADR 0005); one Application `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009) | v0.3 |
@@ -210,7 +213,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
-- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL.
+- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). TLS to MySQL waits for upstream: ML Metadata `1.14.0` can't check the server's host name (#146). Until then, Azure Database for MySQL is not a supported AKS path.
 - **Object storage:** bundled SeaweedFS only in v0.1. From v0.2, `storage.remoteSync` copies it to AWS S3 or Azure Blob (ADR 0007); the local volume stays the primary copy.
 
 ## 11. Upgrades and tracking upstream
@@ -246,8 +249,8 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `SECURITY.md` with a private reporting route.
 
 ## 15. Migration from deployKF
-- `hack/deploykf-convert` (v0.1 stretch goal, required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL/S3) into Keelson values, and lists what can't be converted.
-- `docs/migrating-from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
+- `hack/deploykf-convert` (required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL) into Keelson values, and lists what can't be converted. An external S3 store is reported, not converted, until #38.
+- `docs/guides/from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
 
 ## 16. Roadmap
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs

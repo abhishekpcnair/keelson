@@ -1,0 +1,6 @@
+# expect: module cluster-local-gateway depends on istio, which is disabled
+# An opt-in module (ADR 0008) still has its dependencies checked.
+# Modules are checked in name order; cluster-local-gateway is the first enabled module that needs istio.
+modules:
+  cluster-local-gateway: {enabled: true}
+  istio: {enabled: false}

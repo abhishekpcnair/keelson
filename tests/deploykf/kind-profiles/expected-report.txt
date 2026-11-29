@@ -1,0 +1,3 @@
+todo: the owner of every profile is user@example.com (from --owner), with admin access to the profile
+todo: if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: Pipelines runs and experiments are not moved
+todo: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved

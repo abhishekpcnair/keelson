@@ -94,6 +94,18 @@ A few modules install software that `kubeflow/manifests` does not ship, from tha
 - `appSpecOverride.source` is rejected for a chart module.
 - A per-profile module gets no `CreateNamespace`: the profile controller owns the namespace.
 
+## Add-on modules (opt-in)
+
+Add-on modules (modules added after v0.1 that upstream's example enables) are off by default ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
+Turn one on with `modules.<name>.enabled: true`, and turn on the modules it needs too.
+
+| Module | Wave | Needs | Page |
+|---|---|---|---|
+| `cluster-local-gateway` | 29 | `istio` | [knative.md](knative.md) |
+| `knative-serving` | 30 | `istio`, `cert-manager-kubeflow`, `kubeflow-istio-resources`, `cluster-local-gateway` | [knative.md](knative.md) |
+| `kserve` | 40 | `knative-serving`, `cluster-local-gateway`, `cert-manager-kubeflow` | [kserve.md](kserve.md) |
+| `kserve-ui` | 45 | `kserve`, `dashboard` | [kserve.md](kserve.md) |
+
 ## Turning a module off leaves its resources running
 
 Applications have no `resources-finalizer.argocd.argoproj.io`. When you disable a module,
@@ -161,4 +173,4 @@ smokeTest: tests/e2e/auth-redirect.sh
    List every namespace the path writes to in `namespaces`. Use `make namespaces` to check.
 3. Add or update a golden scenario, a smoke test, and a docs page.
 
-Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md).
+Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). Knative Serving is described in [knative.md](knative.md). KServe is described in [kserve.md](kserve.md). Katib is described in [katib.md](katib.md). Trainer is described in [trainer.md](trainer.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md). MLflow is described in [mlflow.md](mlflow.md).
