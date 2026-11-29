@@ -9,6 +9,9 @@
 # Checks:
 #   0. The profile namespace kubeflow-user-example-com (upstream's common/user-namespace/base) has a
 #      default-editor ServiceAccount, and both controllers in kubeflow-system are Available.
+#  0b. The Trainer controller pod has the label service.istio.io/canonical-name=trainer, which the
+#      Istio injector sets and upstream's trainer-webhook NetworkPolicy selects (#159). The
+#      script fails with the restart command; it does not restart anything.
 #   1. Every webhook in the four Trainer and JobSet webhook configurations has a caBundle. The
 #      controllers write it at runtime. This script does not restart jobset-controller-manager
 #      (upstream's install script does), so a certificate race fails here instead of passing.
@@ -27,7 +30,7 @@
 # for a namespace left Terminating by an earlier run before it creates it again.
 # Tokens are never printed.
 # Environment: TRAINER_PULL_TIMEOUT (1200 seconds), TRAINER_CA_TIMEOUT (180 seconds).
-# Upstream bump: re-check SDK_PINS, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md).
+# Upstream bump: re-check SDK_PINS, TRAINER_SELECTOR, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -35,6 +38,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 UPSTREAM="$(upstream_dir)"
 KF_PROFILE=kubeflow-user-example-com   # the name in upstream's common/user-namespace/base
 NS=kubeflow-system
+TRAINER_SELECTOR="app.kubernetes.io/name=trainer,app.kubernetes.io/component=manager"   # upstream pod template labels
 PREPULL_NS="keelson-e2e-prepull"
 UNAUTH_NS="keelson-e2e-trainer-unauth"   # not pipelines.sh's namespace
 PULL_TIMEOUT="${TRAINER_PULL_TIMEOUT:-1200}"
@@ -144,6 +148,20 @@ for d in jobset-controller-manager kubeflow-trainer-controller-manager; do
   kubectl -n "$NS" wait --for=condition=Available "deployment/$d" --timeout=300s >/dev/null \
     || fail "Deployment $d in $NS is not Available after 300s"
 done
+
+log "0b. the Trainer controller pod has the Istio label its webhook NetworkPolicy selects"
+# Upstream's trainer-webhook NetworkPolicy (common/kubeflow-namespace/base/kubeflow-system)
+# opens port 9443 only to pods with service.istio.io/canonical-name=trainer, and only the Istio
+# injector sets it. A pod without it means every TrainJob create is rejected. No restart here.
+pods="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" -o name)"
+[[ -n "$pods" ]] || fail "no Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
+unlabelled="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}' \
+  | awk '$2 != "trainer" { print $1 }')"
+[[ -z "$unlabelled" ]] || fail "Trainer pod(s) without label service.istio.io/canonical-name=trainer: $unlabelled.
+  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods.
+  The pod probably started before $NS had its istio-injection label. Restart it with:
+  kubectl -n $NS rollout restart deployment/kubeflow-trainer-controller-manager"
 
 log "1. every webhook in the four configurations has a caBundle"
 deadline=$((SECONDS + CA_TIMEOUT)); total=0; empty=-1

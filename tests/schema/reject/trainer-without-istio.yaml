@@ -1,0 +1,12 @@
+# expect: module trainer depends on istio, which is disabled
+# Upstream's trainer-webhook NetworkPolicy opens port 9443 only to pods with the label that the
+# Istio injector sets, so trainer needs istio. The default modules that need istio are off too,
+# so the error names trainer. workspaces and workspace-kinds stay on: the engine reports trainer first.
+modules:
+  trainer: {enabled: true}
+  istio: {enabled: false}
+  dashboard: {enabled: false}
+  dex: {enabled: false}
+  kubeflow-istio-resources: {enabled: false}
+  oauth2-proxy: {enabled: false}
+  pipelines: {enabled: false}

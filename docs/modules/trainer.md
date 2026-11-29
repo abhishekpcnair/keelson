@@ -2,7 +2,7 @@
 
 The `trainer` module installs upstream Kubeflow Trainer v2.4.0 for distributed training jobs. It
 uses `applications/trainer/overlays` from `kubeflow/manifests` at the pinned tag. It is off by
-default: add-on modules are opt-in (Advisor decision #73 item 9).
+default: add-on modules are opt-in ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
 Not yet verified end to end.
 
@@ -29,8 +29,9 @@ modules:
     enabled: true
 ```
 
-Trainer needs the `kubeflow-namespace` module, which makes `kubeflow-system`. That module is on by
-default. Rendering fails without it, with an error like this one:
+Trainer needs the `kubeflow-namespace` module, which makes `kubeflow-system`, and the `istio`
+module (see [Needs Istio](#needs-istio)). Both are on by default. Rendering fails without
+`kubeflow-namespace`, with an error like this one:
 
 ```
 module dashboard depends on kubeflow-namespace, which is disabled
@@ -49,11 +50,17 @@ the same namespace only. The other, `trainer-webhook`, opens port 9443 only for 
 without the sidecar, the API server cannot reach the Trainer webhook, and every TrainJob create
 is rejected. JobSet is not affected.
 
-This happens in two cases:
+With the `istio` module off, the chart does not render. It fails with an error like this one:
 
-- The `istio` module is off.
-- The trainer pod started before `kubeflow-system` had its `istio-injection` label. This can
-  happen with `helm install`, because Applications are not ordered by wave outside root-app mode.
+```
+module trainer depends on istio, which is disabled
+```
+
+As above, the error may name another module that needs `istio`, such as `dashboard`.
+
+The sidecar can still be missing in one case. The trainer pod started before `kubeflow-system` had
+its `istio-injection` label. This can happen with `helm install`, because Applications are not
+ordered by wave outside root-app mode. `dependsOn` does not fix this case.
 
 After a late label, restart the controller so it gets a sidecar:
 
