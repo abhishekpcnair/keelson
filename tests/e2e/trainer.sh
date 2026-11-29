@@ -156,11 +156,15 @@ log "0b. the Trainer controller pod has the Istio label its webhook NetworkPolic
 # injector sets it. A pod without it means every TrainJob create is rejected. Under a plain
 # helm install a pod can start before istiod is ready (#143), so only then restart the Trainer
 # controller once, like pipelines.sh. Never restart jobset-controller-manager.
-# Running pods only: a pod still Terminating from an earlier rollout does not count.
+# Running pods without a deletionTimestamp only: a pod still Terminating from a rollout does not count.
 unlabelled_trainer_pods() {
   local pod_labels
   pod_labels="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" --field-selector=status.phase=Running \
-    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}')"
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}')" \
+    || fail "kubectl get pods in $NS failed"
+  # Columns: name, deletionTimestamp (empty unless Terminating), label. awk splits on runs of spaces,
+  # so a live pod has 2 fields (name, label) or 1 (no label); a Terminating pod has its timestamp second.
+  pod_labels="$(awk 'NF == 1 || $2 !~ /^[0-9]{4}-/' <<<"$pod_labels")"
   [[ -n "$pod_labels" ]] || fail "no running Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
   awk '$2 != "trainer" { print $1 }' <<<"$pod_labels"
 }
@@ -169,13 +173,18 @@ if [[ -n "$unlabelled" ]]; then
   [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
   if [[ "$E2E_INSTALL" != helm ]]; then
     fail "Trainer pod(s) without label service.istio.io/canonical-name=trainer although the sync waves order the install: $unlabelled.
-  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods."
+  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods.
+  The pod probably started before $NS had its istio-injection label, or before istiod was ready.
+  Restart it with:
+  kubectl -n $NS rollout restart deployment/kubeflow-trainer-controller-manager"
   fi
   log "restarting deployment/kubeflow-trainer-controller-manager: pod(s) without the Istio label (helm install, no wave order): $unlabelled"
   kubectl -n "$NS" rollout restart deployment/kubeflow-trainer-controller-manager >/dev/null
   kubectl -n "$NS" rollout status deployment/kubeflow-trainer-controller-manager --timeout=300s >/dev/null
   unlabelled="$(unlabelled_trainer_pods)"
-  [[ -z "$unlabelled" ]] || fail "Trainer pod(s) still without label service.istio.io/canonical-name=trainer after the restart: $unlabelled"
+  [[ -z "$unlabelled" ]] || fail "Trainer pod(s) still without label service.istio.io/canonical-name=trainer after the restart: $unlabelled.
+  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods.
+  Check that $NS has its istio-injection label and that istiod is ready."
 fi
 
 log "1. every webhook in the four configurations has a caBundle"
