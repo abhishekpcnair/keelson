@@ -35,8 +35,8 @@ case "$MODULES" in
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
   # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
-  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml"
-       export KEELSON_PROFILE=ml-team PROFILE=ml-team ;;   # profiles.py and model-registry.sh
+  # profiles.py and model-registry.sh use its hub.modelRegistry.profile (read below, in the venv).
+  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
@@ -68,6 +68,11 @@ if [[ ! -x "$E2E_VENV/bin/python" ]]; then
   python3 -m venv "$E2E_VENV"
 fi
 "$E2E_VENV/bin/pip" install -q --disable-pip-version-check -r "$E2E_ROOT/tests/e2e/requirements.txt"
+if [[ "$MODULES" == hub ]]; then
+  PROFILE="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['hub']['modelRegistry']['profile'])" \
+    "$SCENARIO")" || fail "could not read hub.modelRegistry.profile from $SCENARIO"
+  export KEELSON_PROFILE="$PROFILE" PROFILE
+fi
 if [[ "$MODULES" == tls ]]; then
   py - "$E2E_ROOT/tests/golden/kind-core/values.yaml" "$E2E_ROOT/tests/e2e/scenarios/tls-selfsigned/values.yaml" >"$SCENARIO" <<'EOF'
 import sys, yaml

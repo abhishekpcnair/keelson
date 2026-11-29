@@ -284,6 +284,20 @@ class CheckedApps(unittest.TestCase):
             f.write_text(kc.yaml.safe_dump_all(apps))
             self.assertEqual([w for w, *_ in kc.checked_apps(f)], ["r.yaml:ns-only"])
 
+    def test_plain_sources_cover_unbuilt_applications_once(self):
+        import tempfile
+        apps = [{"kind": "Application", "metadata": {"name": n}, "spec": {"source": src}} for n, src in (
+            ("plain", {"path": "a", "targetRevision": "1"}),
+            ("plain-again", {"path": "a", "targetRevision": "1"}),
+            ("patched", {"path": "c", "targetRevision": "1", "kustomize": {"patches": [{}]}}),
+            ("ns-only", {"path": "b", "targetRevision": "1", "kustomize": {"namespace": "ml-team"}}),
+            ("helm", {"chart": "x", "targetRevision": "1"}),
+        )]
+        with tempfile.TemporaryDirectory() as tmp:
+            f = pathlib.Path(tmp) / "r.yaml"
+            f.write_text(kc.yaml.safe_dump_all(apps))
+            self.assertEqual(kc.plain_sources(f), {("a", "1"): "r.yaml:plain"})
+
 
 if __name__ == "__main__":
     unittest.main()

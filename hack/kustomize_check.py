@@ -36,7 +36,9 @@ Hub registry guard (#162): for model-registry, every VirtualService route host a
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
-Untagged image guard (hard rule 3): no image in any patched build lacks a tag or a digest.
+Untagged image guard (hard rule 3): no image in any built Application lacks a tag or a digest.
+This covers every kustomize source: each distinct (path, targetRevision) that no check above
+builds unpatched is built once, deduplicated across all rendered scenarios.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
@@ -171,6 +173,23 @@ def checked_apps(rendered: pathlib.Path):
             # Only kustomize paths can be built. A Helm chart source has no `path`.
             if (patches or ignore or ns) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
+
+
+def plain_sources(rendered: pathlib.Path):
+    """(path, targetRevision) -> first 'file:app' for every kustomize source with no patches and
+    no kustomize namespace, deduplicated across scenarios. The untagged image guard builds each
+    one that checked_apps did not already build unpatched."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    out = {}
+    for f in files:
+        for doc in yaml.safe_load_all(f.read_text()):
+            if not isinstance(doc, dict) or doc.get("kind") != "Application":
+                continue
+            src = doc.get("spec", {}).get("source", {})
+            k = src.get("kustomize") or {}
+            if src.get("path") and not k.get("patches") and not k.get("namespace"):
+                out.setdefault((src["path"], str(src["targetRevision"])), f"{f.name}:{doc['metadata']['name']}")
+    return out
 
 
 def build(tree: pathlib.Path, path: str, patches, namespace=None):
@@ -347,7 +366,9 @@ def check_model_catalog(where, base: str, patched: str, errors):
         errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
 
 
-# Kinds that kustomize leaves cluster-scoped (the ones upstream Kubeflow ships).
+# Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
+# missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
+# "in namespace None". Add kinds when a new module uses kustomize.namespace.
 CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
                  "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
                  "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer"}
@@ -439,9 +460,10 @@ def main():
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
+    plain, plain_built = plain_sources(a.rendered), 0
     with tempfile.TemporaryDirectory() as tmp:
-        for where, src, patches, ignore in checked_apps(a.rendered):
-            tag = str(src["targetRevision"])
+
+        def tree_for(tag):
             if tag not in trees:
                 upstream = a.cache / tag
                 if not upstream.is_dir():
@@ -452,7 +474,10 @@ def main():
                     sys.exit(f"kustomize_check: {e}")
                 trees[tag] = pathlib.Path(tmp) / tag
                 shutil.copytree(upstream, trees[tag], ignore=shutil.ignore_patterns(".git"))
-            tree = trees[tag]
+            return trees[tag]
+
+        for where, src, patches, ignore in checked_apps(a.rendered):
+            tree = tree_for(str(src["targetRevision"]))
             ns = (src.get("kustomize") or {}).get("namespace")
             rc, base = build(tree, src["path"], [], ns)
             if rc:
@@ -470,6 +495,8 @@ def main():
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
                 check_final(where, src, base, errors)
+                if not ns:
+                    plain.pop((src["path"], str(src["targetRevision"])), None)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -495,9 +522,18 @@ def main():
             if rc == 0:
                 check_final(where, src, out, errors)
             checked += 1
+        # Untagged image guard for sources that no check above built unpatched.
+        for (path, tag), where in sorted(plain.items()):
+            rc, out = build(tree_for(tag), path, [])
+            if rc:
+                errors.append(f"{where}: build fails: {out.strip()}")
+                continue
+            check_untagged_images(where, out, errors)
+            plain_built += 1
     for e in errors:
         print(f"FAIL {e}")
-    print(f"kustomize_check: {checked} Application(s) built, {len(errors)} problem(s)")
+    print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "
+          f"for the image guard, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
 
 

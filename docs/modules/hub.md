@@ -28,13 +28,15 @@ Upstream's demo overlay adds an init container, `perf-data-init`. It unpacks dem
 data, and its `busybox` image has no tag. Keelson pins everything (hard rule 3) and never sets an
 image, so it can't pin that one. A headed patch removes the init container and the
 `--performance-metrics` argument that reads its output. The demo model lists stay.
-`make kustomize-check` fails if upstream changes that init container, or if any image is left
-without a tag.
+`make kustomize-check` fails if upstream changes that init container. It also fails if any
+image in any built Application has no tag.
 
 ### Catalog: not for production
 
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
+The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
+real Hugging Face key or database password yet: ArgoCD reverts edits to upstream Secrets. See #169.
 
 ## Model Registry (`model-registry`)
 
@@ -83,9 +85,12 @@ A second instance would fight over them. Per-namespace registries need an upstre
 
 ### Access
 
-The UI and API routes are on the shared gateway, so every signed-in user can reach them. Upstream's
-UI and AuthorizationPolicies decide what each user may do inside. Keelson adds no policy. This is
-not yet verified end to end.
+The UI and API routes are on the shared gateway, so every signed-in user can reach them.
+
+Any signed-in user can call the registry REST API at `/api/model_registry/` and read or write its
+models. This includes users of other profiles. Upstream's AuthorizationPolicy admits all gateway
+traffic. Only the UI (`/model-registry/`) checks the user's access to the namespace. Keelson adds
+no policy yet (#173). This is not yet verified end to end.
 
 ### Changing or removing the profile
 
