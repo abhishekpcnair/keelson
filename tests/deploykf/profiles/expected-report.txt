@@ -1,0 +1,38 @@
+todo: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer (docs/configuration/domain-and-tls.md)
+todo: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
+not converted: deploykf_core.deploykf_profiles_generator.users[5].email: missing or not a valid email; skipped
+not converted: deploykf_core.deploykf_profiles_generator.users[6]: an entry without an id
+not converted: deploykf_core.deploykf_profiles_generator.users[7].id: already used by an earlier entry; this entry is skipped
+not converted: deploykf_core.deploykf_profiles_generator.groups[0].users[3]: not a user id; skipped
+not converted: deploykf_core.deploykf_profiles_generator.profileDefaults.profileNamePrefix: Keelson has no profile defaults
+not converted: deploykf_core.deploykf_profiles_generator.profileDefaults.tools: Keelson has no profile defaults
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].owner: Keelson takes the owner from --owner
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].plugins: Keelson has no equivalent
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].tools: Keelson has no equivalent
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].resourceQuota: Keelson has no equivalent
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[0].access.notebooksAccess: Keelson has no equivalent; the member gets the role's full access
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[1]: alice@example.com is listed more than once; kept edit
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[2].group: the group lists a user id that is not in users with a valid email; that user is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[3]: bob@example.com is listed more than once; kept edit
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[4]: user@example.com is listed more than once; kept owner
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[5].access.role: not set, so the member gets view
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[5]: carol@example.com is listed more than once; kept view
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[6].user: no user with this id and a valid email; the member is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[7].group: no group with this id, or it has no users; the member is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[8].group: no group with this id, or it has no users; the member is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[9].user: no user with this id and a valid email; the member is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[10]: a member needs exactly one of user or group; it is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[11].access.role: not edit or view; the member is skipped
+not read: deploykf_core.deploykf_profiles_generator.profiles[0].members[12].comment
+not converted: deploykf_core.deploykf_profiles_generator.profiles[0].members[12]: alice@example.com is listed more than once; kept edit
+not converted: deploykf_core.deploykf_profiles_generator.profiles[1].name: not a valid Keelson profile name (DNS label, at most 63); the profile is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[2].members[0].access: not a map; the member is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[2].members[3]: a-b@example.com is listed more than once; kept edit
+not converted: deploykf_core.deploykf_profiles_generator.profiles[2]: a-b@example.com gives the same KFAM binding name as a.b@example.com; it is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[3].name: kubeflow is a system namespace; the profile is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[4].name: team-c is already used by another profile; the profile is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[5].name: kube-foo is a system namespace; the profile is skipped
+not converted: deploykf_core.deploykf_profiles_generator.profiles[6].name: argocd is a system namespace; the profile is skipped
+todo: the owner of every profile is user@example.com (from --owner), with admin access to the profile
+todo: if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: Pipelines runs and experiments are not moved
+todo: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved

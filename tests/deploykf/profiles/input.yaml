@@ -1,0 +1,112 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# profiles: member expansion, merges and every skip case. Run with --owner user@example.com.
+deploykf_core:
+  deploykf_istio_gateway:
+    gateway:
+      hostname: kubeflow.example.com
+  deploykf_profiles_generator:
+    profileDefaults:
+      profileNamePrefix: team-
+      tools:
+        kubeflowPipelines: {}
+    users:
+      - id: alice
+        email: alice@example.com
+      - id: alice-upper
+        email: Alice@Example.com
+      - id: bob
+        email: bob@example.com
+      - id: carol
+        email: carol@example.com
+      - id: me
+        email: User@example.com
+      - id: bad
+        email: not-an-email
+      - email: no-id@example.com
+      - id: bob
+        email: bob2@example.com
+      - id: dot
+        email: a.b@example.com
+      - id: dash
+        email: a-b@example.com
+    groups:
+      - id: readers
+        users: [bob, carol, ghost, 7]
+      - id: empty
+        users: []
+      - id: admins
+        users: [me]
+    profiles:
+      - name: team-a
+        owner:
+          kind: User
+          name: admin@example.com
+        members:
+          - user: alice
+            access:
+              role: edit
+              notebooksAccess: false
+          - user: alice-upper
+            access:
+              role: view
+          - group: readers
+            access:
+              role: view
+          - user: bob
+            access:
+              role: edit
+          - group: admins
+            access:
+              role: edit
+          - user: carol
+          - user: ghost
+            access:
+              role: edit
+          - group: missing
+            access:
+              role: view
+          - group: empty
+            access:
+              role: view
+          - user: bad
+            access:
+              role: view
+          - user: alice
+            group: readers
+            access:
+              role: view
+          - user: alice
+            access:
+              role: admin
+          - user: alice
+            access:
+              role: view
+            comment: hello
+        plugins:
+          - kind: AwsIamForServiceAccount
+        tools:
+          kubeflowPipelines: {}
+        resourceQuota: {}
+      - name: Team_B
+        members:
+          - user: bob
+            access:
+              role: edit
+      - name: team-c
+        members:
+          - user: bob
+            access: edit
+          - user: dot
+            access:
+              role: edit
+          - user: dash
+            access:
+              role: edit
+          - user: dash
+            access:
+              role: view
+      - name: kubeflow
+      - name: team-c
+      - name: kube-foo
+      - name: argocd

@@ -6,11 +6,9 @@ Keelson is a separate project with a different design. It is not a new version o
 `hack/deploykf-convert` turns part of your deployKF values into Keelson values.
 It also lists what it could not convert, so you know what to do by hand.
 
-> **What it converts today:** the domain and an external MySQL for Pipelines.
-> It reports Dex connectors and profiles as "not converted yet": they come with
-> [#171](https://github.com/abhishekpcnair/keelson/issues/171).
-> An external S3 object store is reported, not converted, until
-> [#38](https://github.com/abhishekpcnair/keelson/issues/38).
+It converts the domain, Dex connectors, profiles and an external MySQL for Pipelines.
+An external S3 object store is reported, not converted, until
+[#38](https://github.com/abhishekpcnair/keelson/issues/38).
 
 The deployKF key names follow deployKF's public docs at commit `0c48542` of
 `github.com/deployKF/website`. deployKF's last release is v0.1.5.
@@ -25,8 +23,12 @@ migration. Keep deployKF running until you have checked Keelson.
 You need Python 3 and PyYAML. Pass your deployKF values files in the order you gave them to deployKF:
 
 ```sh
-hack/deploykf-convert -f deploykf-values.yaml -f deploykf-overrides.yaml -o keelson-values.yaml
+hack/deploykf-convert -f deploykf-values.yaml -f deploykf-overrides.yaml \
+  --owner admin@corp.example -o keelson-values.yaml
 ```
+
+`--owner` is the owner of every profile the converter writes. It is required when a profile converts.
+See [Profiles](#8-profiles).
 
 The report goes to your terminal. The same items are `# TODO:` comments at the top of
 `keelson-values.yaml`. Each line is one of these:
@@ -35,7 +37,6 @@ The report goes to your terminal. The same items are `# TODO:` comments at the t
 |---|---|
 | `todo: ...` | Something you must do by hand, for example make a Secret. |
 | `not converted: <key>: <reason>` | Keelson has no equivalent, or the value is not valid in Keelson. |
-| `not converted yet (#171): <key>` | A later version of the converter handles it. |
 | `not convertible yet (#38): <key>` | Keelson can't do this yet. |
 | `not read: <key>` | The converter does not read this key. Check it yourself. |
 
@@ -145,8 +146,136 @@ Your old runs, experiments and artifacts stay in deployKF. The converter adds a 
 bucket and Secret name. Keelson keeps artifacts in its bundled SeaweedFS until
 [#38](https://github.com/abhishekpcnair/keelson/issues/38). Old run artifacts stay in your S3 bucket.
 
-## 7. Dex connectors and profiles
+## 7. Dex connectors
 
-Not converted yet ([#171](https://github.com/abhishekpcnair/keelson/issues/171)).
-Until then, write them by hand. See [Authentication](../configuration/authentication.md)
-and [Profiles](../configuration/profiles.md).
+The converter reads `deploykf_core.deploykf_auth.dex.connectors` and writes `auth.dex.connectors`.
+It converts three types: `oidc`, `microsoft` and `github`. It copies only the keys Keelson has a field for:
+
+| deployKF `config` key | Keelson key |
+|---|---|
+| oidc: `issuer`, `scopes`, `claimMapping.groups` | `issuer`, `scopes`, `groupsClaim` |
+| microsoft: `tenant`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase` | the same names |
+| microsoft: `groups` with `useGroupsAsWhitelist: true` | `allowedGroups` |
+| github: `orgs`, `teamNameField`, `useLoginAsID` | the same names |
+| github: `hostName` | `enterprise.hostName` |
+
+For example:
+
+```yaml
+deploykf_core:
+  deploykf_auth:
+    dex:
+      connectors:
+        - type: oidc
+          id: corp-sso
+          name: Corp SSO
+          config:
+            issuer: https://idp.example.com/realms/corp
+            scopes: [openid, profile, email, groups]
+            insecureEnableGroups: true
+            clientSecret: "..."
+```
+
+becomes:
+
+```yaml
+auth:
+  dex:
+    connectors:
+      - type: oidc
+        id: corp-sso
+        name: Corp SSO
+        issuer: https://idp.example.com/realms/corp
+        scopes: [openid, profile, email, groups]
+        secretRef:
+          name: dex-corp-sso
+```
+
+**Make the Secrets.** Not yet verified end to end.
+The converter never copies `clientID` or `clientSecret`. Each connector gets a Secret named `dex-<id>`
+in namespace `auth` (not `deploykf-auth`). The report gives the `kubectl` command to make it.
+For the ids `oidc-client` and `passwords`, the Secret is `dex-connector-<id>`, because
+`dex-oidc-client` and `dex-passwords` are upstream's own Secrets. The id itself is not changed.
+
+**Dex defaults are kept.** When a key is not set, deployKF used Dex's default. Keelson's own default
+can differ, so the converter writes Dex's default: oidc `scopes: [openid, profile, email]`,
+microsoft `emailToLowercase: false` and github `teamNameField: name`. If you turn on
+`emailToLowercase`, write profile emails in lowercase: Kubeflow compares emails with case.
+
+`redirectURI` is not copied: Keelson sets it from `domain`. If your hostname did not convert,
+the report says to set `domain`, because connectors need it.
+
+These are reported and not converted:
+
+- `ldap`, `google`, `saml` and other types. Keelson has no such connector.
+- A connector whose config is in a Secret (`configExistingSecret`). The converter can't read it.
+- An id that is not lowercase letters, digits and `-`. The converter does not rename it.
+- A microsoft `tenant` of `common`, `consumers` or `organizations`. Keelson rejects these: any account could log in.
+- A github connector without `orgs`. Keelson requires orgs.
+- Any other `config` key, such as `getUserInfo`. Keelson has no field for it.
+- An oidc `insecureEnableGroups` that is `false` or not set. Keelson always takes groups from the ID token.
+- A github `rootCA` (a file path). The report asks you to make a CA Secret and set `enterprise.rootCASecretRef`.
+
+The converter does not set `environment`. For production, also set `environment: production`,
+`auth.oidcClient.secretRef` and `auth.cookie.secretRef`, and turn off the static user
+with `auth.staticUsers.enabled: false`. See [Authentication](../configuration/authentication.md).
+
+## 8. Profiles
+
+> **Not yet verified end to end.** The converted profiles have not yet run on a cluster.
+
+The converter reads `deploykf_core.deploykf_profiles_generator` and writes `profiles`.
+deployKF groups here are lists of users in your values, not groups from your identity provider.
+So the converter expands each member to emails:
+
+| deployKF member | Keelson |
+|---|---|
+| `user` with `access.role: edit` | that user's email in `contributors` |
+| `user` with `access.role: view` | that user's email in `viewers` |
+| `group` | the emails of the group's users, with the member's role |
+| no `access.role` | `viewers`, and a report line |
+
+For example, with `--owner admin@corp.example`:
+
+```yaml
+deploykf_core:
+  deploykf_profiles_generator:
+    users: [{id: alice, email: alice@example.com}, {id: bob, email: bob@example.com}]
+    groups: [{id: readers, users: [bob]}]
+    profiles:
+      - name: team-1
+        members:
+          - {user: alice, access: {role: edit}}
+          - {group: readers, access: {role: view}}
+```
+
+becomes:
+
+```yaml
+profiles:
+  - name: team-1
+    owner: admin@corp.example
+    contributors:
+      - alice@example.com
+    viewers:
+      - bob@example.com
+```
+
+**The owner.** deployKF's default profile owner, `admin@example.com`, is not a person.
+In Keelson the owner is a real login with admin access to the profile. Pass it with `--owner`.
+Any `owner` key in your deployKF profiles is reported and not used.
+
+**People listed twice.** Emails are compared without case. A person keeps the strongest role:
+owner, then edit, then view. Each merge is reported.
+
+**Not converted:**
+
+- `notebooksAccess: false`. Keelson has no equivalent: the person gets the role's full access.
+- `plugins`, `tools`, `resourceQuota` and every `profileDefaults` key.
+- An unknown user or group id, an empty group, or an email or profile name Keelson would reject (skipped).
+  Keelson rejects system namespaces (such as `kubeflow`, `auth`, `argocd` and `kube-*`) and a name used twice.
+- A second email that gives the same KFAM binding name as the first, such as `a.b@example.com`
+  and `a-b@example.com` with one role (skipped).
+
+If your identity provider sends groups, you can give a whole group access with `profiles[].groups`.
+The converter does not do this for you. See [Profiles](../configuration/profiles.md).
