@@ -205,7 +205,9 @@ cat <<EOF
 
 Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-server $METRICS_SERVER_VERSION.
   kubectl context:  $CONTEXT
-  install Keelson:  helm upgrade --install keelson charts/keelson -n argocd --kube-context $CONTEXT -f tests/golden/kind-core/values.yaml
+  install Keelson:  docs/quickstart-kind.md step 3 (root Application)
+  plain Helm (no wave order, see step 3):
+                    helm upgrade --install keelson charts/keelson -n argocd --kube-context $CONTEXT -f tests/golden/kind-core/values.yaml
   e2e smoke tests:  make e2e MODULES=core
   delete cluster:   make kind-down
 EOF

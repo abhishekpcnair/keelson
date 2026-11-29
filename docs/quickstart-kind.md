@@ -63,6 +63,8 @@ ArgoCD reads the chart from GitHub, not from your folder. Choose the Keelson com
 REV="$(git rev-parse HEAD)"   # the commit SHA of your clone
 ```
 
+The commit must be on GitHub in this repository. A local commit or a fork's commit does not resolve.
+`git branch -r --contains "$REV"` prints a remote branch when it is there.
 You can choose another commit SHA or a release tag, but never a branch: a branch moves, and the install then changes
 without you. This page describes the chart on `main`; an older release can have fewer modules.
 Local changes in your folder are not used. To try them, use [`make e2e`](#run-the-checks-in-one-command).
@@ -96,7 +98,7 @@ EOF
 `platform: kind` selects the Kind overlays of the upstream manifests. Every other value has its default.
 ArgoCD then installs Kubeflow from the pinned upstream release.
 
-This install with a git source is not yet verified end to end. CI tests the same root Application with the chart
+This install with a git source is not yet verified end to end. CI tests an equivalent root Application with the chart
 from a registry inside the cluster (`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)).
 
 ### Alternative: plain Helm
@@ -107,6 +109,7 @@ You can also install the chart straight from your folder:
 helm upgrade --install keelson charts/keelson -n argocd -f tests/golden/kind-core/values.yaml
 ```
 
+The kind-core values also add an e2e test label to profile namespaces.
 Helm then creates every Application at once, and the sync waves do not order them.
 Some Pipelines pods can start before Istio is ready, and `/pipeline` then returns `503`.
 The fix is a restart of those Deployments, see [Istio sidecar](modules/pipelines.md#istio-sidecar).
@@ -119,7 +122,7 @@ kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keel
 
 Run it again every minute. Wait until all 14 Applications show `Synced` and `Healthy`.
 With the root Application they appear wave by wave, so the list is shorter at first.
-The root Application `keelson` itself has no `part-of` label and is not in this list. It shows `Healthy` when the last wave is.
+The root Application `keelson` itself has no `part-of` label and is not in this list. It shows `Healthy` when all 14 are Healthy (this needs the health check from `make kind-up`, see [ArgoCD setup](argocd.md#apply-the-health-checks)).
 Use the full name `applications.argoproj.io`: Pipelines installs a second `Application` kind (`applications.app.k8s.io`), and plain `applications` can pick that one.
 The core modules are in [`docs/modules/core.md`](modules/core.md). The dashboard is in [`docs/modules/dashboard.md`](modules/dashboard.md), Workspaces in [`docs/modules/workspaces.md`](modules/workspaces.md) and Pipelines in [`docs/modules/pipelines.md`](modules/pipelines.md).
 

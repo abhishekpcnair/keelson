@@ -95,7 +95,7 @@ Restart only the Deployments whose pods have no `istio-proxy` and are not in the
 kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui deployment/ml-pipeline
 ```
 
-A fix in the chart is tracked in #143.
+The Kind quickstart installs through a root Application to avoid this race (#143).
 
 ## Smoke test
 `tests/e2e/pipelines.sh` runs upstream's own tests at the pinned tag: a v2 pipeline run, a rejected unauthorized token, and SeaweedFS namespace isolation.
