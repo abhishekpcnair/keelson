@@ -95,6 +95,14 @@ class ReleaseValues(unittest.TestCase):
         options = schema["properties"]["workspaces"]["properties"]["kinds"]["items"]["enum"]
         self.assertEqual(sorted(self.values["workspaces"]["kinds"]), sorted(options))
 
+    def test_only_kind_has_a_platform_path(self):
+        # Advisor ruling on #141: the release image set renders platform generic and leaves out
+        # only the Kind overlay. A new platform key would silently drop its images from the SBOMs.
+        for f in sorted((ROOT / "charts/keelson/modules").glob("*.yaml")):
+            paths = (yaml.safe_load(f.read_text()).get("source") or {}).get("platformPaths") or {}
+            extra = sorted(set(paths) - {"kind"})
+            self.assertEqual(extra, [], f"{f.name}: platformPaths {extra}: add a release-values render for that platform")
+
 
 class UpstreamSource(unittest.TestCase):
     def test_kustomize_source_is_returned(self):
