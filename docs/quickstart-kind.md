@@ -43,6 +43,7 @@ make kind-up
 This creates a Kind cluster named `keelson` with 1 control-plane node and 2 workers.
 It installs ArgoCD `v3.6.2`, metrics-server, and the ArgoCD health checks that Keelson needs.
 The kubectl context is `kind-keelson`.
+If a rollout fails, `make kind-up` prints what went wrong and saves it to `.cache/e2e/diagnostics/kind-up/`.
 When the cluster already exists, `make kind-up` does not switch the context. Switch it yourself, so that the next steps use this cluster:
 
 ```sh
