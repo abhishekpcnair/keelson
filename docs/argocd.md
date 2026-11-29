@@ -20,12 +20,15 @@ This adds two checks:
 
 | Resource | Healthy | Progressing | Suspended | Degraded |
 |---|---|---|---|---|
-| `argoproj.io/Application` | child app is Healthy and its sync operation has ended | no health yet, or a sync operation is still running (#163) | child app is Suspended | child app is Degraded |
+| `argoproj.io/Application` | child app is Healthy and its sync operation has ended | no health yet, or a sync operation is running or terminating, including retries (#163) | child app is Suspended, and no sync operation is running | child app is Degraded, and no sync operation is running |
 | `kubeflow.org/Workspace` | `state: Running` | `Pending`, `Terminating`, `Unknown`, or no state yet | `Paused` | `Error` (shows `stateMessage`) |
 
 > **Warning:** the `Application` check applies to **every** app-of-apps on this ArgoCD, not only Keelson.
 > Parent apps will wait for their child Applications to become Healthy. This is the behaviour ArgoCD
 > had before v1.8 ([argo-cd#3781](https://github.com/argoproj/argo-cd/issues/3781)).
+> A parent also waits while a child's sync operation is running, including retries. A child whose sync
+> never ends holds its parent's wave until you run `argocd app terminate-op <child>`. ArgoCD has no sync
+> timeout by default. Keelson's own children retry for about 30 minutes, then fail.
 
 On Kind, `make kind-up` applies the file for you.
 
