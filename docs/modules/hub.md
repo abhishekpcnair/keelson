@@ -1,6 +1,6 @@
 # Hub: Model Catalog and Model Registry
 
-Kubeflow Hub has two parts. Keelson wraps each one as a module, from `applications/hub` at the
+Kubeflow Hub has two parts: a Model Catalog and a Model Registry. Keelson wraps each one as a module, from `applications/hub` at the
 pinned `kubeflow/manifests` tag. Both modules are **off by default**. Wave 40.
 
 This page is not yet verified end to end.
@@ -31,7 +31,70 @@ image, so it can't pin that one. A headed patch removes the init container and t
 `make kustomize-check` fails if upstream changes that init container, or if any image is left
 without a tag.
 
-### Not for production
+### Catalog: not for production
 
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
+
+## Model Registry (`model-registry`)
+
+Keelson installs **one** Model Registry, in the profile namespace you name:
+
+```yaml
+profiles:
+  - name: ml-team
+    owner: alice@example.com
+hub:
+  modelRegistry:
+    profile: ml-team   # must be a profiles[].name
+modules:
+  model-registry:
+    enabled: true
+```
+
+It installs upstream's `applications/hub/overlays/model-registry` into that namespace:
+- the registry API server and its PostgreSQL database, with PVC `metadata-postgres` (10Gi);
+- the registry UI;
+- Istio routes on the shared gateway: `/api/model_registry/` (API) and `/model-registry/` (UI).
+  The dashboard menu already links `/model-registry/`.
+
+Rendering fails if `profile` is empty, or if it is not in `profiles[]`:
+
+```
+hub.modelRegistry.profile "ml-team" is not in profiles[] (known: team-a)
+```
+
+### How Keelson moves it
+
+Upstream writes everything into `kubeflow-user-example-com`. Keelson sets
+`source.kustomize.namespace` on the Application, so ArgoCD moves every object, and the
+ClusterRoleBinding subjects, to your profile. Upstream also writes four service hosts as literal
+text. Four headed patches point them at your profile. With `profile: kubeflow-user-example-com`
+nothing needs a patch, so Keelson adds none. `make kustomize-check` fails if any
+`kubeflow-user-example-com` is left after the move.
+
+The Application has `CreateNamespace=false`: the profile controller owns the namespace. On a first
+install without a root Application, the registry may retry until the profile namespace exists.
+
+### Only one registry
+
+The overlay has three ClusterRoleBindings with fixed names, and fixed routes on the shared gateway.
+A second instance would fight over them. Per-namespace registries need an upstream change.
+
+### Access
+
+The UI and API routes are on the shared gateway, so every signed-in user can reach them. Upstream's
+UI and AuthorizationPolicies decide what each user may do inside. Keelson adds no policy. This is
+not yet verified end to end.
+
+### Changing or removing the profile
+
+- Changing `profile` deletes the registry in the old namespace, **including its PVC and the data in it**.
+  Back it up first.
+- You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
+
+### Registry: not for production
+
+- The bundled PostgreSQL uses upstream's literal Secret `model-registry-db-secrets` (`root`/`test`).
+  Anyone who reads the upstream manifests knows it. Use it for evaluation only.
+- The UI requests 500m CPU and 2Gi of memory. On Kind, run it without other add-on modules.

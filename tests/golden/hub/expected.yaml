@@ -13,6 +13,7 @@ spec:
   description: Keelson-managed Kubeflow modules (pinned upstream sources only).
   sourceRepos:
     - https://github.com/kubeflow/manifests
+    - ghcr.io/abhishekpcnair/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: auth
@@ -28,6 +29,8 @@ spec:
       namespace: kubeflow-system
     - server: https://kubernetes.default.svc
       namespace: kubeflow-workspaces
+    - server: https://kubernetes.default.svc
+      namespace: ml-team
     - server: https://kubernetes.default.svc
       namespace: oauth2-proxy
   # Upstream ships CRDs, ClusterRoles, webhooks and Namespaces.
@@ -474,6 +477,52 @@ spec:
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
+  name: keelson-profiles
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-profiles
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  destination:
+    namespace: kubeflow
+    server: https://kubernetes.default.svc
+  project: keelson
+  source:
+    chart: keelson
+    helm:
+      valuesObject:
+        auth:
+          serviceAccountIssuers: []
+        component: profiles
+        platform: kind
+        profiles:
+        - contributors:
+          - bob@example.com
+          name: ml-team
+          owner: user@example.com
+    repoURL: ghcr.io/abhishekpcnair/charts
+    targetRevision: 0.1.0-alpha.1
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+      limit: 10
+    syncOptions:
+    - ServerSideApply=true
+    - SkipDryRunOnMissingResource=true
+
+---
+# Source: keelson/templates/applications.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
   name: pipelines
   namespace: argocd
   labels:
@@ -754,3 +803,89 @@ spec:
     syncOptions:
     - ServerSideApply=true
     - CreateNamespace=true
+
+---
+# Source: keelson/templates/applications.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: model-registry
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: model-registry
+  annotations:
+    argocd.argoproj.io/sync-wave: "40"
+spec:
+  destination:
+    namespace: ml-team
+    server: https://kubernetes.default.svc
+  project: keelson
+  source:
+    kustomize:
+      namespace: ml-team
+      patches:
+      - patch: |-
+          # purpose: route to the model-registry Services in profile ml-team
+          # upstream: none
+          # remove-when: upstream's model-registry overlay takes its namespace from kustomize instead of literal hosts
+          - op: replace
+            path: /spec/http/0/route/0/destination/host
+            value: model-registry-service.ml-team.svc.cluster.local
+        target:
+          group: networking.istio.io
+          kind: VirtualService
+          name: model-registry
+          version: v1alpha3
+      - patch: |-
+          # purpose: route to the model-registry Services in profile ml-team
+          # upstream: none
+          # remove-when: upstream's model-registry overlay takes its namespace from kustomize instead of literal hosts
+          - op: replace
+            path: /spec/http/0/route/0/destination/host
+            value: model-registry-ui-service.ml-team.svc.cluster.local
+        target:
+          group: networking.istio.io
+          kind: VirtualService
+          name: model-registry-ui
+          version: v1alpha3
+      - patch: |-
+          # purpose: route to the model-registry Services in profile ml-team
+          # upstream: none
+          # remove-when: upstream's model-registry overlay takes its namespace from kustomize instead of literal hosts
+          - op: replace
+            path: /spec/host
+            value: model-registry-service.ml-team.svc.cluster.local
+        target:
+          group: networking.istio.io
+          kind: DestinationRule
+          name: model-registry-service
+          version: v1alpha3
+      - patch: |-
+          # purpose: route to the model-registry Services in profile ml-team
+          # upstream: none
+          # remove-when: upstream's model-registry overlay takes its namespace from kustomize instead of literal hosts
+          - op: replace
+            path: /spec/host
+            value: model-registry-ui-service.ml-team.svc.cluster.local
+        target:
+          group: networking.istio.io
+          kind: DestinationRule
+          name: model-registry-ui
+          version: v1alpha3
+    path: applications/hub/overlays/model-registry
+    repoURL: https://github.com/kubeflow/manifests
+    targetRevision: 26.10.0
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+      limit: 10
+    syncOptions:
+    - ServerSideApply=true
+    - CreateNamespace=false

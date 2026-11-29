@@ -33,6 +33,7 @@ The default is `generic`.
   Keelson components (`keelson-profiles`, `keelson-tls`) use this chart instead; see below.
 - A sync wave from the module file.
 - Automated sync with prune and self-heal, `ServerSideApply`, `CreateNamespace`, and retries with backoff.
+  `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
 - The AppProject `argocd.project`. It allows only `upstream.manifestsRepo` plus `argocd.extraSourceRepos`,
   and only the namespaces that enabled modules write to.
 

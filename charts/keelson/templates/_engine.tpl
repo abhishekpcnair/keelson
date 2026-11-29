@@ -118,11 +118,19 @@ skip, is never enabled.
 {{- dict "modules" $out | toYaml -}}
 {{- end -}}
 
-{{/* keelson.enabledModules: enabled modules, sorted by wave then name. */}}
+{{/*
+keelson.enabledModules: enabled modules, sorted by wave then name. When a translation returns
+`namespace`, the module's `namespace` and `namespaces` become that namespace, and
+`kustomizeNamespace` is set (keelson.defaultAppSpec renders source.kustomize.namespace).
+*/}}
 {{- define "keelson.enabledModules" -}}
 {{- $byKey := dict -}}
 {{- range $m := (include "keelson.modules" . | fromYaml).modules -}}
-{{- if and $m.enabled (not (include "keelson.translations" (dict "root" $ "module" $m) | fromYaml).skip) -}}
+{{- $t := dict -}}
+{{- if $m.enabled -}}{{- $t = include "keelson.translations" (dict "root" $ "module" $m) | fromYaml -}}{{- end -}}
+{{- if and $m.enabled (not $t.skip) -}}
+{{- /* A translated namespace (#162) moves the whole module: destination, AppProject and kustomize.namespace. */ -}}
+{{- with $t.namespace -}}{{- $m = merge (dict "namespace" . "namespaces" (list .) "kustomizeNamespace" .) $m -}}{{- end -}}
 {{- /* Sort key "<wave+100000 zero-padded>-<name>": string sort == numeric wave order, then name. Valid for waves > -100000. */ -}}
 {{- $_ := set $byKey (printf "%06d-%s" (add (int $m.wave) 100000) $m.name) $m -}}
 {{- end -}}
@@ -160,9 +168,12 @@ keelson.translations: run every helper in the module's `translations` list
 `keelson.translate.<name>` helper. Call with (dict "root" $ "module" $m).
 Returns YAML `{patches: [...], skip: bool}`. A helper returns `skip: true` when its
 intent leaves the module with nothing to install (for example workspaces.kinds: []).
+A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
+module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
+{{- $ns := "" -}}
 {{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" -}}
 {{- $patches := list -}}
 {{- range .module.translations -}}
@@ -172,8 +183,18 @@ intent leaves the module with nothing to install (for example workspaces.kinds: 
 {{- $out := include (printf "keelson.translate.%s" .) $ | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
+{{- with $out.namespace -}}
+{{- $m := $.module -}}
+{{- if not (and (eq $m.source.type "kustomize") (eq (toJson ($m.namespaces | default list)) (toJson (list $m.namespace)))) -}}
+{{- fail (printf "module %s: a translation may set the namespace only for a kustomize module whose namespaces is exactly [namespace]" $m.name) -}}
 {{- end -}}
-{{- dict "patches" $patches "skip" $skip | toYaml -}}
+{{- if and $ns (ne $ns .) -}}{{- fail (printf "module %s: translations set two namespaces: %s and %s" $m.name $ns .) -}}{{- end -}}
+{{- $ns = . -}}
+{{- end -}}
+{{- end -}}
+{{- $res := dict "patches" $patches "skip" $skip -}}
+{{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
+{{- $res | toYaml -}}
 {{- end -}}
 
 {{/*
@@ -234,10 +255,16 @@ source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
   path: {{ .module.resolvedPath }}
-  {{- with include "keelson.translations" . | fromYaml | dig "patches" list }}
+  {{- $patches := include "keelson.translations" . | fromYaml | dig "patches" list }}
+  {{- if or $patches .module.kustomizeNamespace }}
   kustomize:
+    {{- with .module.kustomizeNamespace }}
+    namespace: {{ . }}
+    {{- end }}
+    {{- with $patches }}
     patches:
       {{- toYaml . | nindent 6 }}
+    {{- end }}
   {{- end }}
 {{- end }}
 syncPolicy:
@@ -249,6 +276,9 @@ syncPolicy:
     {{- if eq .module.source.type "keelson" }}
     {{- /* No CreateNamespace: components write into namespaces that other modules or controllers own. */}}
     - SkipDryRunOnMissingResource=true
+    {{- else if .module.kustomizeNamespace }}
+    {{- /* A translated namespace is a profile namespace: the profile controller owns it (#162). */}}
+    - CreateNamespace=false
     {{- else }}
     - CreateNamespace=true
     {{- end }}

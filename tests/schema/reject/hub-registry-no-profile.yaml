@@ -1,0 +1,8 @@
+# model-registry on, but hub.modelRegistry.profile is empty (#162).
+# expect: hub.modelRegistry.profile is required
+profiles:
+  - name: ml-team
+    owner: user@example.com
+modules:
+  model-registry:
+    enabled: true

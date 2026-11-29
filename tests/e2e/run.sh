@@ -35,7 +35,8 @@ case "$MODULES" in
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
   # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
-  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
+  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml"
+       export KEELSON_PROFILE=ml-team PROFILE=ml-team ;;   # profiles.py and model-registry.sh
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
@@ -134,7 +135,7 @@ if [[ "$E2E_INSTALL" == root-app ]]; then
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$ARGOCD_NS'"
   self_source=()
-  if [[ "$MODULES" == profiles || "$MODULES" == tls ]]; then
+  if [[ "$MODULES" == profiles || "$MODULES" == tls || "$MODULES" == hub ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
     e2e_registry_push
     self_source=(--set "keelson.selfSource.repoURL=$E2E_REG_REPO" --set "keelson.selfSource.targetRevision=$E2E_CHART_VERSION")

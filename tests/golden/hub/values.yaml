@@ -1,6 +1,17 @@
 # hub: the opt-in Hub modules (#162). model-catalog in kubeflow, with the demo init container
-# dropped (its busybox image has no tag).
+# dropped (its busybox image has no tag). model-registry moved to profile ml-team: the Application
+# has source.kustomize.namespace ml-team, four host patches and CreateNamespace=false.
+# MODULES=hub in tests/e2e/run.sh installs it, with the keelson.selfSource override (#129).
 platform: kind
+profiles:
+  - name: ml-team
+    owner: user@example.com
+    contributors: [bob@example.com]   # tests/e2e/profiles.py checks a contributor
+hub:
+  modelRegistry:
+    profile: ml-team
 modules:
   model-catalog:
+    enabled: true
+  model-registry:
     enabled: true

@@ -193,6 +193,98 @@ class UntaggedImages(unittest.TestCase):
         self.assertEqual(kc.untagged_images(kc.yaml.safe_dump(cj)), ["CronJob/c: alpine"])
 
 
+def registry(ns="ml-team", vs_host=None, dr_ns=None, crb_ns=None, cm_ns=None):
+    docs = [
+        {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model-registry-service", "namespace": ns}},
+        {"apiVersion": "networking.istio.io/v1alpha3", "kind": "VirtualService",
+         "metadata": {"name": "model-registry", "namespace": ns},
+         "spec": {"http": [{"route": [{"destination": {"host": vs_host or f"model-registry-service.{ns}.svc.cluster.local"}}]}]}},
+        {"apiVersion": "networking.istio.io/v1alpha3", "kind": "DestinationRule",
+         "metadata": {"name": "model-registry-service", "namespace": ns},
+         "spec": {"host": f"model-registry-service.{dr_ns or ns}.svc.cluster.local"}},
+        {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "r"}},
+        {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRoleBinding", "metadata": {"name": "b"},
+         "subjects": [{"kind": "ServiceAccount", "name": "model-registry-ui", "namespace": crb_ns or ns}]},
+        {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "c", "namespace": cm_ns or ns}},
+    ]
+    return kc.yaml.safe_dump_all(docs)
+
+
+class Namespace(unittest.TestCase):
+    def run_check(self, built, ns="ml-team"):
+        errors = []
+        kc.check_namespace("m.yaml:model-registry", built, ns, errors)
+        return errors
+
+    def test_moved_build_passes(self):
+        self.assertEqual(self.run_check(registry()), [])
+
+    def test_object_left_behind_fails(self):
+        errors = self.run_check(registry(cm_ns="kubeflow-user-example-com"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ConfigMap/c is in namespace 'kubeflow-user-example-com'", errors[0])
+
+    def test_clusterrolebinding_subject_left_behind_fails(self):
+        errors = self.run_check(registry(crb_ns="kubeflow-user-example-com"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ClusterRoleBinding/b subject model-registry-ui", errors[0])
+
+    def test_example_profile_build_passes(self):
+        ns = "kubeflow-user-example-com"
+        self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
+
+    def test_build_honours_the_namespace(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            d = pathlib.Path(tmp) / "app"
+            d.mkdir()
+            (d / "kustomization.yaml").write_text("namespace: old\nresources: [cm.yaml]\n")
+            (d / "cm.yaml").write_text("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n")
+            rc, out = kc.build(pathlib.Path(tmp), "app", [], "ml-team")
+            if rc and "No such file" in out:
+                self.skipTest("kustomize not installed")
+            self.assertEqual(rc, 0, out)
+            self.assertIn("namespace: ml-team", out)
+            self.assertIn("namespace: old", (d / "kustomization.yaml").read_text())
+
+
+class ModelRegistry(unittest.TestCase):
+    def run_check(self, built, ns="ml-team"):
+        errors = []
+        kc.check_model_registry("m.yaml:model-registry", built, ns, errors)
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.run_check(registry()), [])
+
+    def test_upstream_namespace_left_fails(self):
+        errors = self.run_check(registry(dr_ns="kubeflow-user-example-com"))
+        self.assertEqual(len(errors), 2)  # the DR host is no Service here, and the namespace is left
+        self.assertIn("kubeflow-user-example-com is still in ['DestinationRule/model-registry-service']", errors[1])
+
+    def test_host_of_unknown_service_fails(self):
+        errors = self.run_check(registry(vs_host="model-registry-api.ml-team.svc.cluster.local"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("VirtualService/model-registry host", errors[0])
+
+    def test_upstream_namespace_is_fine_in_upstream_namespace(self):
+        ns = "kubeflow-user-example-com"
+        self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
+
+
+class CheckedApps(unittest.TestCase):
+    def test_namespace_only_application_is_built(self):
+        import tempfile
+        apps = [{"kind": "Application", "metadata": {"name": n}, "spec": {"source": src}} for n, src in (
+            ("plain", {"path": "a"}),
+            ("ns-only", {"path": "b", "kustomize": {"namespace": "ml-team"}}),
+        )]
+        with tempfile.TemporaryDirectory() as tmp:
+            f = pathlib.Path(tmp) / "r.yaml"
+            f.write_text(kc.yaml.safe_dump_all(apps))
+            self.assertEqual([w for w, *_ in kc.checked_apps(f)], ["r.yaml:ns-only"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

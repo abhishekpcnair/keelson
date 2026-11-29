@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build every patched module offline, the way ArgoCD does.
 
-For each rendered Application with inline `spec.source.kustomize.patches` or with
-`spec.ignoreDifferences`, add the
+For each rendered Application with inline `spec.source.kustomize.patches`, with
+`spec.source.kustomize.namespace` or with `spec.ignoreDifferences`, set the namespace and add the
 patches to the upstream path's kustomization (from .cache/upstream/<tag>) and run
 `kustomize build`. Fails when a patch does not apply, or applies but changes
 nothing (for example, a target that matches no resource).
@@ -28,6 +28,13 @@ no bundled MySQL object and no reference to upstream's mysql-secret.
 Hub catalog guard (#162): the unpatched model-catalog build has exactly one init container on
 Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
 --performance-metrics arg.
+
+Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
+ClusterRoleBinding subject in the build is in that namespace.
+
+Hub registry guard (#162): for model-registry, every VirtualService route host and DestinationRule
+host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
+namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
 Untagged image guard (hard rule 3): no image in any patched build lacks a tag or a digest.
 
@@ -160,12 +167,15 @@ def checked_apps(rendered: pathlib.Path):
             src = doc.get("spec", {}).get("source", {})
             patches = (src.get("kustomize") or {}).get("patches") or []
             ignore = doc.get("spec", {}).get("ignoreDifferences") or []
+            ns = (src.get("kustomize") or {}).get("namespace")
             # Only kustomize paths can be built. A Helm chart source has no `path`.
-            if (patches or ignore) and src.get("path"):
+            if (patches or ignore or ns) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
-def build(tree: pathlib.Path, path: str, patches):
+def build(tree: pathlib.Path, path: str, patches, namespace=None):
+    """kustomize build of path with patches appended. `namespace` sets the kustomization's
+    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace."""
     d = tree / path
     kfile = next((d / k for k in KFILES if (d / k).exists()), None)
     if kfile is None:
@@ -174,6 +184,8 @@ def build(tree: pathlib.Path, path: str, patches):
     try:
         k = yaml.safe_load(original)
         k["patches"] = (k.get("patches") or []) + patches
+        if namespace:
+            k["namespace"] = namespace
         kfile.write_text(yaml.safe_dump(k, sort_keys=False))
         r = subprocess.run([KUSTOMIZE, "build", str(d)], capture_output=True, text=True)
         return r.returncode, r.stdout if r.returncode == 0 else r.stderr
@@ -335,6 +347,67 @@ def check_model_catalog(where, base: str, patched: str, errors):
         errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
 
 
+# Kinds that kustomize leaves cluster-scoped (the ones upstream Kubeflow ships).
+CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
+                 "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
+                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer"}
+REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
+
+
+def _docs(text: str):
+    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+
+
+def _id(d):
+    return f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
+
+
+def check_namespace(where, built: str, ns: str, errors):
+    """Namespace guard (#162): source.kustomize.namespace moved every namespaced object and
+    every ClusterRoleBinding subject."""
+    for d in _docs(built):
+        got = (d.get("metadata") or {}).get("namespace")
+        if (got or d.get("kind") not in CLUSTER_KINDS) and got != ns:
+            errors.append(f"{where}: {_id(d)} is in namespace {got!r}, not {ns}")
+        if d.get("kind") == "ClusterRoleBinding":
+            for s in d.get("subjects") or []:
+                if s.get("kind") == "ServiceAccount" and s.get("namespace") != ns:
+                    errors.append(f"{where}: {_id(d)} subject {s.get('name')} is in namespace "
+                                  f"{s.get('namespace')!r}, not {ns}")
+
+
+def check_model_registry(where, built: str, ns: str, errors):
+    """Hub registry guard (#162): the hosts name Services in ns, and no upstream namespace is left."""
+    docs = _docs(built)
+    services = {f"{(d.get('metadata') or {}).get('name')}.{ns}.svc.cluster.local"
+                for d in docs if d.get("kind") == "Service"}
+    for d in docs:
+        hosts = []
+        if d.get("kind") == "VirtualService":
+            hosts = [((r.get("destination") or {}).get("host")) for h in (d.get("spec") or {}).get("http") or []
+                     for r in h.get("route") or []]
+        elif d.get("kind") == "DestinationRule":
+            hosts = [(d.get("spec") or {}).get("host")]
+        for h in hosts:
+            if h not in services:
+                errors.append(f"{where}: {_id(d)} host {h!r} is not a Service in namespace {ns} "
+                              f"(update keelson.translate.hub)")
+    if ns != REGISTRY_UPSTREAM_NS and REGISTRY_UPSTREAM_NS in built:
+        left = sorted({_id(d) for d in docs if REGISTRY_UPSTREAM_NS in yaml.safe_dump(d)})
+        errors.append(f"{where}: {REGISTRY_UPSTREAM_NS} is still in {left} after the move to {ns} "
+                      f"(update keelson.translate.hub)")
+
+
+def check_final(where, src, built: str, errors):
+    """Checks on the final build (patched, or unpatched when there are no patches)."""
+    check_untagged_images(where, built, errors)
+    ns = (src.get("kustomize") or {}).get("namespace")
+    if ns:
+        check_namespace(where, built, ns, errors)
+    if where.split(":")[-1] == "model-registry":
+        check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+
+
 def check_version(upstream: pathlib.Path):
     m = re.search(r'KUSTOMIZE_VERSION="(v[0-9.]+)"', (upstream / "tests/kustomize_install.sh").read_text())
     if not m:
@@ -380,7 +453,8 @@ def main():
                 trees[tag] = pathlib.Path(tmp) / tag
                 shutil.copytree(upstream, trees[tag], ignore=shutil.ignore_patterns(".git"))
             tree = trees[tag]
-            rc, base = build(tree, src["path"], [])
+            ns = (src.get("kustomize") or {}).get("namespace")
+            rc, base = build(tree, src["path"], [], ns)
             if rc:
                 errors.append(f"{where}: unpatched build fails: {base.strip()}")
                 continue
@@ -395,16 +469,16 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
-                check_untagged_images(where, base, errors)
+                check_final(where, src, base, errors)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
-                rc, out = build(tree, src["path"], [p])
+                rc, out = build(tree, src["path"], [p], ns)
                 if rc:
                     errors.append(f"{where}:patches[{i}]: does not apply: {out.strip()}")
                 elif out == base:
                     errors.append(f"{where}:patches[{i}]: applies but changes nothing")
-            rc, out = build(tree, src["path"], patches)
+            rc, out = build(tree, src["path"], patches, ns)
             if rc:
                 errors.append(f"{where}: patches together fail: {out.strip()}")
             elif (allowed := ONLY_KINDS.get(where.split(":")[-1])) is not None:
@@ -419,7 +493,7 @@ def main():
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
             if rc == 0:
-                check_untagged_images(where, out, errors)
+                check_final(where, src, out, errors)
             checked += 1
     for e in errors:
         print(f"FAIL {e}")
