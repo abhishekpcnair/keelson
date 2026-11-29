@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.2.0
+
+Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. Not yet verified end to end; see the release PR for the owner's e2e list.
+
+### Features
+
+- tls.acme.dns01.azureDNS.workloadIdentity lets cert-manager log in to Azure DNS with Azure Workload Identity (#150)
+- opt-in knative-serving and cluster-local-gateway modules for KServe, and ADR 0008: add-on modules are opt-in (#156)
+- opt-in kserve and kserve-ui modules for model serving on Knative (#157)
+- opt-in katib module (Katib v0.19.0 from katib-with-kubeflow, bundled MySQL) (#158)
+- opt-in trainer module (Kubeflow Trainer v2.4.0 with bundled JobSet v0.13.0 from applications/trainer/overlays, in kubeflow-system) (#159)
+- `hack/deploykf-convert` converts the domain and an external Pipelines MySQL from deployKF values into Keelson values, and lists what it can't convert. Guide: docs/guides/from-deploykf.md (#160)
+- `hack/deploykf-convert` converts deployKF Dex connectors (oidc, microsoft, github) and profiles into Keelson values. Profiles need `--owner` (#171)
+
+### Fixes
+
+- the release image list and SBOMs cover the opt-in add-on modules (`hack/release-values.yaml`) (#165)
+
+### Docs
+
+- Pipelines external MySQL over TLS is a documented limit: ML Metadata 1.14.0 cannot check the server host name (#146)
+
+### Known limits
+
+- Pipelines external MySQL cannot use TLS: ML Metadata 1.14.0 cannot check the server host name. This is a documented limit, not a feature, and waits for upstream (#146).
+- Remote sync of the bundled object store (ADR 0007) is not in this release. Its proof gate has not run (#38).
+- The cluster-local gateway does not check JWTs (upstream `base`), so KServe predictors with an allow policy are reachable in-cluster without a token (#172).
+
 ## v0.1.0
 
 ### Features
