@@ -10,8 +10,9 @@
 #   0. The profile namespace kubeflow-user-example-com (upstream's common/user-namespace/base) has a
 #      default-editor ServiceAccount, and both controllers in kubeflow-system are Available.
 #  0b. The Trainer controller pod has the label service.istio.io/canonical-name=trainer, which the
-#      Istio injector sets and upstream's trainer-webhook NetworkPolicy selects (#159). The
-#      script fails with the restart command; it does not restart anything.
+#      Istio injector sets and upstream's trainer-webhook NetworkPolicy selects (#159). With
+#      E2E_INSTALL=helm (no wave order, the #143 race) it restarts only the Trainer controller
+#      Deployment once and checks again; under root-app a missing label is a failure.
 #   1. Every webhook in the four Trainer and JobSet webhook configurations has a caBundle. The
 #      controllers write it at runtime. This script does not restart jobset-controller-manager
 #      (upstream's install script does), so a certificate race fails here instead of passing.
@@ -152,17 +153,30 @@ done
 log "0b. the Trainer controller pod has the Istio label its webhook NetworkPolicy selects"
 # Upstream's trainer-webhook NetworkPolicy (common/kubeflow-namespace/base/kubeflow-system)
 # opens port 9443 only to pods with service.istio.io/canonical-name=trainer, and only the Istio
-# injector sets it. A pod without it means every TrainJob create is rejected. No restart here.
+# injector sets it. A pod without it means every TrainJob create is rejected. Under a plain
+# helm install a pod can start before istiod is ready (#143), so only then restart the Trainer
+# controller once, like pipelines.sh. Never restart jobset-controller-manager.
 # Running pods only: a pod still Terminating from an earlier rollout does not count.
-pod_labels="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" --field-selector=status.phase=Running \
-  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}')"
-[[ -n "$pod_labels" ]] || fail "no running Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
-unlabelled="$(awk '$2 != "trainer" { print $1 }' <<<"$pod_labels")"
-[[ -z "$unlabelled" ]] || fail "Trainer pod(s) without label service.istio.io/canonical-name=trainer: $unlabelled.
-  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods.
-  The pod probably started before $NS had its istio-injection label, or before istiod was ready.
-  Restart it with:
-  kubectl -n $NS rollout restart deployment/kubeflow-trainer-controller-manager"
+unlabelled_trainer_pods() {
+  local pod_labels
+  pod_labels="$(kubectl -n "$NS" get pods -l "$TRAINER_SELECTOR" --field-selector=status.phase=Running \
+    -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.labels.service\.istio\.io/canonical-name}{"\n"}{end}')"
+  [[ -n "$pod_labels" ]] || fail "no running Trainer controller pod in $NS (selector $TRAINER_SELECTOR)"
+  awk '$2 != "trainer" { print $1 }' <<<"$pod_labels"
+}
+unlabelled="$(unlabelled_trainer_pods)"
+if [[ -n "$unlabelled" ]]; then
+  [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
+  if [[ "$E2E_INSTALL" != helm ]]; then
+    fail "Trainer pod(s) without label service.istio.io/canonical-name=trainer although the sync waves order the install: $unlabelled.
+  The trainer-webhook NetworkPolicy in $NS lets the API server reach only labelled pods."
+  fi
+  log "restarting deployment/kubeflow-trainer-controller-manager: pod(s) without the Istio label (helm install, no wave order): $unlabelled"
+  kubectl -n "$NS" rollout restart deployment/kubeflow-trainer-controller-manager >/dev/null
+  kubectl -n "$NS" rollout status deployment/kubeflow-trainer-controller-manager --timeout=300s >/dev/null
+  unlabelled="$(unlabelled_trainer_pods)"
+  [[ -z "$unlabelled" ]] || fail "Trainer pod(s) still without label service.istio.io/canonical-name=trainer after the restart: $unlabelled"
+fi
 
 log "1. every webhook in the four configurations has a caBundle"
 deadline=$((SECONDS + CA_TIMEOUT)); total=0; empty=-1
