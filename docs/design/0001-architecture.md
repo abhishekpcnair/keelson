@@ -77,7 +77,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
-- One template iterates over the registry and renders an `Application` for each enabled module. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
+- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
 - An `AppProject` restricts source repos to an allowlist (upstream `kubeflow/manifests`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
@@ -171,9 +171,11 @@ source:
   type: kustomize                 # kustomize | helm | keelson
   path: applications/pipeline/overlays
   # component: profiles; values: [profiles]   # when type=keelson (ADR 0004)
-  # helm: { repo: ..., chart: ..., version: ... }  # when type=helm
+  # helm: { repo: ..., chart: ..., version: X.Y.Z, digest: "sha256:..." }  # when type=helm (ADR 0005)
+  # values: { ... }               # helm only: static valuesObject; no image key (R5)
   # platformPaths: { kind: <path> }  # optional; chosen by values `platform`
-namespace: kubeflow               # Application destination namespace
+namespace: kubeflow               # Application destination namespace (not with instances)
+# instances: { from: profiles, enabledBy: mlflow.enabled }  # optional: one Application per profile (ADR 0009)
 namespaces: [kubeflow]            # every namespace the path writes to (AppProject allowlist)
 dependsOn: [dashboard, istio]
 defaultEnabled: true
@@ -245,7 +247,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 16. Roadmap
 - **v0.1:** core + auth + profiles (+ Kyverno only if #67 needs it) + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
-- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy), Hub/Model Registry
+- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy; #161, ADR 0009), Hub/Model Registry
 - **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
 
 ## 17. Risks

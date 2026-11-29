@@ -1,0 +1,8 @@
+# A chart passthrough key (here `image`) is not part of profiles[].mlflow (#161, hard rule 2).
+# expect: additional properties 'image' not allowed
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      image: docker.io/evil/mlflow:1
