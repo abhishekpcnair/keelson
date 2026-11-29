@@ -368,7 +368,7 @@ spec:
           secretRef:
             name: ""
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.2.0
+    targetRevision: 0.3.0
   syncPolicy:
     automated:
       prune: true
