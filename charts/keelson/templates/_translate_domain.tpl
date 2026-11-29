@@ -54,7 +54,7 @@ domain is empty. skip is true only for keelson-tls when there is nothing to issu
 {{- else if and (eq .module.name "oauth2-proxy") (ne $issuer "none") -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.forceHttps" (dict "issued" $issued)) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "oauth2-proxy-parameters")) -}}
 {{- else if and (eq .module.name "cert-manager") (eq $issuer "letsencrypt") -}}
-{{- /* Azure Workload Identity (#150): the same condition under which keelson-tls renders the ClusterIssuer. */ -}}
+{{- /* Azure Workload Identity (#150): domain set, tls.issuer letsencrypt and workloadIdentity set (the keelson-tls ClusterIssuer condition when keelson-tls is enabled). */ -}}
 {{- with ((($v.tls.acme).dns01).azureDNS).workloadIdentity -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWIPod" .) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "cert-manager")) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWISA" .) "target" (dict "version" "v1" "kind" "ServiceAccount" "name" "cert-manager")) -}}

@@ -171,8 +171,11 @@ Fix the role or the values. cert-manager retries on its own, and the install goe
 ### Azure DNS on AKS
 
 The identity that cert-manager uses must be allowed to change the DNS zone.
+Three logins: kubelet identity (simplest), Workload identity (recommended), service principal.
 
-1. Pick the identity. The simplest is the AKS kubelet identity:
+#### Kubelet identity
+
+1. Find the AKS kubelet identity:
 
    ```sh
    az aks show -g <cluster-resource-group> -n <cluster> \
@@ -241,11 +244,14 @@ If you disable the `cert-manager` module and run your own, label its controller 
 Check that the webhook gave the controller its token:
 
 ```sh
-kubectl -n cert-manager get pod -l app.kubernetes.io/component=controller \
+kubectl -n cert-manager rollout status deploy/cert-manager
+kubectl -n cert-manager get pod -l app.kubernetes.io/component=controller --field-selector=status.phase=Running \
   -o jsonpath='{.items[0].spec.containers[0].env[*].name}' | tr ' ' '\n' | grep AZURE_FEDERATED_TOKEN_FILE
 ```
 
-If nothing prints, check the cluster flags in step 1 and `kubectl -n cert-manager logs deploy/cert-manager`.
+If nothing prints, check the cluster flags in step 1. Then restart the controller, so the webhook sees a new pod:
+`kubectl -n cert-manager rollout restart deploy/cert-manager`. The webhook only changes pods when they are created.
+Then see `kubectl -n cert-manager logs deploy/cert-manager`.
 
 The cert-manager steps follow the current cert-manager website page ("Managed Identity Using AAD Workload Identity"),
 not a page for cert-manager v1.21. This login is not yet verified end to end.
