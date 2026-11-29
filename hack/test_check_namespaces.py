@@ -124,6 +124,12 @@ class MainCli(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertNotIn("FAIL N0", r.stdout)
 
+    def test_helm_module_needs_no_source_path(self):
+        r = self.run_cli("name: m\nsource: {type: helm, helm: {repo: ghcr.io/x/charts, chart: c, version: 1.0.0}}\n")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("FAIL N0", r.stdout)
+        self.assertIn("helm chart source skipped", r.stdout)
+
     def test_not_a_mapping(self):
         for text in ("- a\n", "name: m\nsource: p\n"):
             with self.subTest(text):
