@@ -48,6 +48,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
+| `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ## Extra checks
@@ -80,6 +81,10 @@ make e2e MODULES=profiles && tests/e2e/groups.sh
 ```
 
 CI does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. Run it by hand for each release (`docs/release-checklist.md`) and for any PR that changes group access.
+
+### Knative (`knative.sh`, #156)
+
+`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
 
 ## When it fails
 

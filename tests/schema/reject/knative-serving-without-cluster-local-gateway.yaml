@@ -1,0 +1,4 @@
+# expect: module knative-serving depends on cluster-local-gateway, which is disabled
+# knative-serving alone fails at render: the knative-local-gateway Service selects cluster-local-gateway pods.
+modules:
+  knative-serving: {enabled: true}

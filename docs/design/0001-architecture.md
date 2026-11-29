@@ -53,7 +53,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 3. **Pinned everything.** No `HEAD`, `master` or floating tags. CI fails on unpinned sources.
 4. **Every patch has a reason.** Each patch file starts with a comment giving its purpose, the upstream issue link (if any) and the removal condition.
 5. **Users configure intent, not mechanics.** Users set `domain`, `auth.connectors` and `profiles`. The chart translates these into patches. A per-module override is available for advanced users and marked as unsupported.
-6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise.
+6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise (for example ADR 0008).
 7. **Upgrades are routine.** Any feature that makes an upgrade harder needs an ADR.
 
 ## 5. Architecture
@@ -151,7 +151,8 @@ advanced:
 | 20 | workspaces | `applications/workspaces/overlays/istio` | ✓ |
 | 25 | workspace-kinds | `applications/workspaces/upstream/controller/samples` (delete patches keep the kinds in `workspaces.kinds`) | ✓ |
 | — | notebooks-v1 | not offered (Q5) | ✗ |
-| 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
+| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
+| 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
 | 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
 | 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
 
