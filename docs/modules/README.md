@@ -145,6 +145,6 @@ smokeTest: tests/e2e/auth-redirect.sh
 1. Find the path in `.cache/upstream/<tag>` (`make upstream-cache`).
 2. Add `charts/keelson/modules/<name>.yaml` with every field from the contract (design §7).
    List every namespace the path writes to in `namespaces`. Use `make namespaces` to check.
-3. Add or update a golden scenario, a smoke test, and a docs page.
+3. Add or update a golden scenario, a smoke test, and a docs page (add it to `nav` in `mkdocs.yml`).
 
 Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md).

@@ -58,7 +58,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ### 8. Learn
 - When a reviewer finding or a CI failure happens twice, add a rule to `CLAUDE.md` → "Lessons", or a check to `hack/check_rules.py`.
-- Decisions that bend a design principle become ADRs in `docs/adr/`.
+- Decisions that bend a design principle become ADRs in `docs/adr/`. Add each new ADR, and each dated record in `docs/decisions/`, to `nav` in `mkdocs.yml`, or the strict docs build fails.
 
 ## The upstream-bump loop (the reason this project exists)
 

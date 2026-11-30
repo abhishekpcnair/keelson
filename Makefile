@@ -75,6 +75,7 @@ DOCS_PYTHON ?= python3
 DOCS_VENV   := .cache/docs-venv
 
 $(DOCS_VENV)/.installed: requirements-docs.txt
+	rm -rf $(DOCS_VENV)
 	$(DOCS_PYTHON) -m venv $(DOCS_VENV)
 	$(DOCS_VENV)/bin/pip install -q --require-hashes --no-deps -r requirements-docs.txt
 	@touch $@
@@ -85,6 +86,7 @@ docs: $(DOCS_VENV)/.installed ## Build the docs site into site/ (strict: broken 
 docs-serve: $(DOCS_VENV)/.installed ## Preview the docs site on http://127.0.0.1:8000
 	NO_MKDOCS_2_WARNING=1 $(DOCS_VENV)/bin/mkdocs serve --strict
 
+# pip-tools is a maintainer-only tool: pinned, but without hashes (it never runs in CI and is not in the site).
 docs-requirements: ## Re-pin requirements-docs.txt from requirements-docs.in, with hashes (Python 3.12, as in CI)
 	python3.12 -m venv .cache/pip-tools-venv
 	.cache/pip-tools-venv/bin/pip install -q pip-tools==7.7.0

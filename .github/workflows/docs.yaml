@@ -21,7 +21,8 @@ permissions:
   contents: read
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel stale PR builds only. Never cancel a Pages deploy that is already running on main.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-latest

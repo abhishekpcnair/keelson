@@ -6,7 +6,7 @@ site_url: https://abhishekpcnair.github.io/keelson/
 repo_url: https://github.com/abhishekpcnair/keelson
 repo_name: abhishekpcnair/keelson
 edit_uri: edit/main/docs/
-copyright: Apache-2.0
+copyright: Licensed under Apache-2.0
 docs_dir: docs
 site_dir: site
 strict: true
