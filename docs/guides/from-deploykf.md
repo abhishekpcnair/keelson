@@ -5,6 +5,7 @@ Keelson is a separate project with a different design. It is not a new version o
 
 `hack/deploykf-convert` turns part of your deployKF values into Keelson values.
 It also lists what it could not convert, so you know what to do by hand.
+The converter is experimental: a best-effort tool that may change in any minor release.
 
 It converts the domain, Dex connectors, profiles and an external MySQL for Pipelines.
 An external S3 object store is reported, not converted, until

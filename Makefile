@@ -56,6 +56,7 @@ helm-check: ## Render third-party chart Applications from the chart cache and ch
 
 rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_check_rules.py
+	python3 -m unittest hack/test_gen_values_ref.py
 	python3 -m unittest hack/test_upstream_watch.py
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_image_digests.py
@@ -68,7 +69,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
-	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates
+	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates --modules $(CHART)/modules
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
 	python3 -m unittest hack/test_check_namespaces.py
@@ -78,10 +79,10 @@ kustomize-check: upstream-cache ## Build patched modules against .cache/upstream
 	python3 -m unittest hack/test_kustomize_check_restated.py
 	python3 hack/kustomize_check.py --rendered $(RENDER_DIR)
 
-values-ref: ## Regenerate docs/reference/values.md from the schema
+values-ref: ## Regenerate docs/reference/values.md and the module stability table (after a schema or module file change)
 	python3 hack/gen_values_ref.py --write
 
-values-ref-check: ## Fail if docs/reference/values.md is stale or a schema property has no description
+values-ref-check: ## Fail if docs/reference/values.md or the docs/modules/README.md stability table is stale, or a schema property has no description
 	python3 hack/gen_values_ref.py --check
 
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures

@@ -135,6 +135,41 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `modules` | object | — | names match `^[a-z0-9-]+$` | Per-module switches keyed by module name. Unknown names fail at render time. |
 | `modules.<name>.enabled` | boolean | — | — | Turn the module on or off. The default comes from the module file (defaultEnabled). |
 
+## Module stability
+
+Each module file in `charts/keelson/modules/` sets `stability`. It is not a values key.
+Default is the module's state when you don't set `modules.<name>.enabled`.
+See [Stability](../modules/README.md#stability).
+
+| Module | Default | Stability |
+|---|---|---|
+| `cert-manager` | on | `experimental` |
+| `cert-manager-kubeflow` | on | `experimental` |
+| `cluster-local-gateway` | off | `experimental` |
+| `dashboard` | on | `experimental` |
+| `dex` | on | `experimental` |
+| `istio` | on | `experimental` |
+| `istio-crds` | on | `experimental` |
+| `istio-namespace` | on | `experimental` |
+| `katib` | off | `experimental` |
+| `keelson-mlflow` | on | `experimental` |
+| `keelson-profiles` | on | `experimental` |
+| `keelson-tls` | on | `experimental` |
+| `knative-serving` | off | `experimental` |
+| `kserve` | off | `experimental` |
+| `kserve-ui` | off | `experimental` |
+| `kubeflow-istio-resources` | on | `experimental` |
+| `kubeflow-namespace` | on | `experimental` |
+| `kubeflow-roles` | on | `experimental` |
+| `mlflow` | per profile | `experimental` |
+| `model-catalog` | off | `experimental` |
+| `model-registry` | off | `experimental` |
+| `oauth2-proxy` | on | `experimental` |
+| `pipelines` | on | `experimental` |
+| `trainer` | off | `experimental` |
+| `workspace-kinds` | on | `experimental` |
+| `workspaces` | on | `experimental` |
+
 ## `platform`
 
 | Key | Type | Default | Allowed | Description |

@@ -2,7 +2,8 @@
 """Machine-check Keelson's hard rules (CLAUDE.md) on rendered chart output, patch files and the git index.
 
 Usage:
-  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>] [--allow-repo URL ...]
+  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
+                      [--modules <dir>] [--allow-repo URL ...]
 
 Checks:
   R1  Every ArgoCD Application source points to an allowed repo. A third-party
@@ -32,6 +33,11 @@ Checks:
       fails if --repo is not a git repository.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
+  M1  Every --modules *.yaml file has `stability` set to the string
+      `experimental` or `ga` (#190). Fails on a missing field, any other value
+      (`GA`, `beta`, `true`, empty, a list) and a folder with no *.yaml file.
+      The engine never reads the field. hack/gen_values_ref.py calls the same
+      check before it writes the module stability table.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -59,6 +65,8 @@ EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
+STABILITY = ("experimental", "ga")
 
 
 def load_docs(path: pathlib.Path):
@@ -234,12 +242,44 @@ def check_templates(tdir: pathlib.Path, errors):
     return checked, len(files)
 
 
+def check_modules(mdir: pathlib.Path, errors, root: pathlib.Path = None):
+    """Check M1 in mdir/*.yaml. Return [(file, parsed module)] for every file that parses.
+
+    Error paths are relative to root when root is given (for hack/gen_values_ref.py).
+    """
+    if not mdir.is_dir():
+        errors.append(f"M1 {mdir}: not a directory")
+        return []
+    files = sorted(mdir.glob("*.yaml"))
+    if not files:
+        errors.append(f"M1 {mdir}: no module files (*.yaml)")
+        return []
+    out = []
+    for f in files:
+        where = f.relative_to(root) if root else f
+        try:
+            doc = yaml.safe_load(f.read_text())
+        except yaml.YAMLError as e:
+            errors.append(f"M1 {where}: not valid YAML: {e}")
+            continue
+        if not isinstance(doc, dict):
+            errors.append(f"M1 {where}: not a YAML mapping")
+            continue
+        out.append((f, doc))
+        if "stability" not in doc:
+            errors.append(f"M1 {where}: missing stability")
+        elif not isinstance(doc["stability"], str) or doc["stability"] not in STABILITY:
+            errors.append(f"M1 {where}: stability must be one of {', '.join(STABILITY)}, got {doc['stability']!r}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
     ap.add_argument("--patches", type=pathlib.Path)
     ap.add_argument("--repo", type=pathlib.Path)
     ap.add_argument("--templates", type=pathlib.Path)
+    ap.add_argument("--modules", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
@@ -259,6 +299,10 @@ def main():
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why
             print(f"check_rules: T1 checked {n} doc comment(s) in {m} file(s)")
+    if a.modules:
+        mods = check_modules(a.modules, errors)
+        if mods:
+            print(f"check_rules: M1 checked {len(mods)} module file(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")
