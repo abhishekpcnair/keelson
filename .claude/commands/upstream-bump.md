@@ -12,6 +12,7 @@ Bump upstream to `$ARGUMENTS`.
 5a. For every module with `ignoreDifferences`: check that the named resource still exists in `kubectl kustomize <source.path>` at the new tag, with the same kind and name and the field still owned by another controller. For example, the dashboard's `poddefaults-webhook-mutating-webhook-configuration` must still have `caBundle: ""` and `cert-manager.io/inject-ca-from`. A renamed resource silently disables the ignore rule.
 5b. Run `python3 hack/upstream_watch.py --tool-pins hack/kind-up.sh` and add its output to the PR. If a pin is newer, open a separate issue (do not bump it in this PR).
 5c. Check each row of `docs/backlog.md` "Check at each upstream bump" against the new tag. Report the result for each row in the PR. If a row's reopen condition is met, reopen its issue (do not fix it in this PR).
+5d. Refresh the Kubeflow version cells in `docs/comparison.md` (every `26.10.0` that names Keelson's or upstream's current version) and its "As of" date.
 6. For every patch: check that it still applies (`make golden`). If upstream fixed the issue, delete the patch and note this.
 7. `make verify`, then `make e2e`.
 8. Open the PR with the scout's impact summary, the golden diff summary and the e2e result. Add the labels `type/upstream-bump` and `needs-e2e`.

@@ -7,6 +7,7 @@ Before the tag:
 - [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (`tests/e2e/README.md`, "Release matrix"). Add the `e2e-release` label to the release PR; it runs the default scopes of the release branch. If the base branch changed after that run, run the matrix again on the merged commit by hand, with the same scopes: `gh workflow run e2e.yaml --ref main -f scopes='<JSON list>'`. This is the release's e2e gate. `profiles:helm` includes `groups.sh`: check its `comma-caveat` line against `docs/configuration/profiles.md`
 - [ ] The `release` workflow dry run is green on the latest commit that touched it (it runs on pull requests, and with `gh workflow run release.yaml --ref main`)
 - [ ] Support matrix is current (`docs/support-matrix.md`)
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 
 After the first push of a new package (one time only):
 - [ ] On GitHub, set the `keelson` package on ghcr.io to **public** (the repository's Packages settings). A first push creates a private package, and anonymous `helm install` and the component Applications (ADR 0004) fail with 401 or 403 until it's public.
@@ -35,4 +36,5 @@ After the release:
 Other checks:
 - [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
 - [ ] Support matrix updated (`docs/support-matrix.md`)
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 - [ ] Release notes: upstream version, breaking changes, migration notes
