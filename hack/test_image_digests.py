@@ -166,6 +166,25 @@ class Resolve(unittest.TestCase):
         with self.assertRaisesRegex(d.ResolveError, r"ghcr.io/x/gone:1: manifest request returned HTTP 404"):
             d.resolve("ghcr.io/x/gone:1", lambda url, headers: (404, {}, b""))
 
+    def test_manifest_status_is_kept(self):
+        # #179: list_images.py tolerates 401 or 404 only from the manifest request of an unpublished image.
+        with self.assertRaises(d.ResolveError) as cm:
+            d.resolve("ghcr.io/x/gone:1", lambda url, headers: (404, {}, b""))
+        self.assertEqual(cm.exception.status, 404)
+
+    def test_manifest_401_after_the_token_keeps_status_401(self):
+        get = FakeRegistry(failures=[(401, {"WWW-Authenticate": CHALLENGE}, b""), (200, {}, json.dumps({"token": "t0k"}).encode()),
+                                     (401, {}, b"")])
+        with self.assertRaises(d.ResolveError) as cm:
+            d.resolve("mysql:8.4", get)
+        self.assertEqual(cm.exception.status, 401)
+
+    def test_token_failure_has_no_status(self):
+        get = FakeRegistry(failures=[(401, {"WWW-Authenticate": CHALLENGE}, b""), (404, {}, b"")])
+        with self.assertRaisesRegex(d.ResolveError, "token request returned HTTP 404") as cm:
+            d.resolve("mysql:8.4", get)
+        self.assertIsNone(cm.exception.status)
+
     def test_resolve_all_skips_pinned_and_collects_errors(self):
         pinned = "ghcr.io/x/p:1@sha256:" + "f" * 64
 

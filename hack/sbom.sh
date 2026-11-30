@@ -8,7 +8,8 @@
 # Writes <out-dir>/<module>/<image-name>.cdx.json. An image that several modules use is
 # scanned once and copied. <out-dir>/unique.txt lists one SBOM file for each unique image
 # (for attesting each image once). It scans the registry copy, so no image is pulled into Docker. Needs `syft` (pinned in the release workflow) and `jq`.
-# Fails, with the image names, when an image cannot be scanned. It never skips an image.
+# Fails, with the image names, when an image cannot be scanned. It never skips an image in
+# `modules`. Images under `unpublished` are not scanned: no registry serves them (#179).
 set -euo pipefail
 
 json=${1:?usage: sbom.sh <images.json> <out-dir> [parallel]}

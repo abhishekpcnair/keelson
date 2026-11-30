@@ -25,6 +25,10 @@ RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
 
+Unpublished image guard (#179): each module named in hack/unpublished_images.py is built (with
+its patches) and its entries are checked: the workload is present, is the only user of the image
+in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
+
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
@@ -43,6 +47,9 @@ import sys
 import tempfile
 
 import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
@@ -155,8 +162,19 @@ def checked_apps(rendered: pathlib.Path):
             patches = (src.get("kustomize") or {}).get("patches") or []
             ignore = doc.get("spec", {}).get("ignoreDifferences") or []
             # Only kustomize paths can be built. A Helm chart source has no `path`.
-            if (patches or ignore) and src.get("path"):
+            if (patches or ignore or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
+
+
+UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
+
+
+def check_unpublished(where, built: str, errors, guarded):
+    """Run the unpublished image guard on one module's build (with its patches)."""
+    module = where.split(":")[-1]
+    if module in UNPUBLISHED_MODULES:
+        guarded.add(module)
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
 
 
 def build(tree: pathlib.Path, path: str, patches):
@@ -281,7 +299,7 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
-    errors, checked, trees = [], 0, {}
+    errors, checked, trees, guarded = [], 0, {}, set()
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -325,6 +343,7 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
+                check_unpublished(where, base, errors, guarded)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -345,7 +364,11 @@ def main():
                 check_dex_config(where, base, out, errors)
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+            if rc == 0:
+                check_unpublished(where, out, errors, guarded)
             checked += 1
+    for module in sorted(UNPUBLISHED_MODULES - guarded):
+        errors.append(f"hack/unpublished_images.py: no rendered scenario enables module {module}, so its guard did not run")
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {len(errors)} problem(s)")

@@ -6,12 +6,20 @@ module and every WorkspaceKind, #141), builds every Application's upstream path 
 the Application's inline patches) from .cache/upstream/<tag>, and collects the `image:`
 field of every container. Writes:
   <out>/images.txt   sorted, unique, one image per line, as upstream writes it
-  <out>/images.json  {"modules": {module: [images]}, "digests": {image: digest}}
+  <out>/images.json  {"modules": {module: [images]}, "digests": {image: digest},
+                      "unpublished": {image: reason}}
 
 `digests` maps each image tag to its linux/amd64 manifest digest at release time
 (--resolve-digests, hack/image_digests.py). hack/sbom.sh scans `repo@digest`. An image
 that upstream already pins by digest is not in `digests`; it is scanned as it is.
 Without --resolve-digests, `digests` is empty.
+
+`unpublished` holds the images in hack/unpublished_images.py: upstream references them, but no
+registry serves them, so they are not in `modules` or images.txt and are not scanned (#179).
+Its guard runs on each build with Keelson's patches, and a failure fails the run. With
+--resolve-digests, each one is still asked for. A 401 or 404 from its manifest request keeps it
+unpublished. A 200 moves it into `modules` and `digests` with a NOTE to remove its entry. Any
+other error fails, as does a 401 or 404 for any other image.
 
 Backstop for hard rule 2 (no forked images): the build WITH Keelson's patches may not
 contain an image that the build WITHOUT them lacks. R5 already stops patches from
@@ -48,10 +56,15 @@ import yaml
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import image_digests  # noqa: E402
 import kustomize_check as kc  # noqa: E402
+import unpublished_images  # noqa: E402
 
 
 def images_in(manifests: str) -> set:
-    """Every string `image` value under a containers or initContainers list."""
+    """Every string `image` value under a container list, and WorkspaceKind image options."""
+    return images_in_docs(yaml.safe_load_all(manifests))
+
+
+def images_in_docs(docs) -> set:
     found = set()
 
     def walk(node):
@@ -66,7 +79,7 @@ def images_in(manifests: str) -> set:
             for v in node:
                 walk(v)
 
-    for doc in yaml.safe_load_all(manifests):
+    for doc in docs:
         walk(doc)
         found |= workspacekind_images(doc)
     return found
@@ -99,9 +112,31 @@ def upstream_source(app):
     return None if "chart" in src or "path" not in src else src
 
 
-def images_document(by_module: dict, digests: dict) -> dict:
+def images_document(by_module: dict, digests: dict, unpublished=()) -> dict:
     """The images.json content."""
-    return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items()))}
+    return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items())),
+            "unpublished": {i: unpublished_images.reason(i) for i in sorted(unpublished)}}
+
+
+def resolve_digests(images, get=image_digests.http_get, table=unpublished_images.UNPUBLISHED):
+    """({image: digest}, [images still unpublished], [notes], [errors]) for the release images.
+    Only an image in `table` may answer 401 or 404 on its manifest request (#179)."""
+    listed = sorted(set(images) & set(table))
+    digests, errors = image_digests.resolve_all(set(images) - set(listed), get)
+    still, notes = [], []
+    for image in listed:
+        try:
+            digests[image] = image_digests.resolve(image, get)
+            notes.append(f"{image} is published now; remove its entry in hack/unpublished_images.py")
+        except image_digests.ResolveError as e:
+            if e.status not in (401, 404):
+                errors.append(str(e))
+                continue
+            still.append(image)
+            notes.append(f"unpublished: {image} (HTTP {e.status}, #{table[image]['issue']})")
+        except image_digests.TRANSIENT_ERRORS as e:
+            errors.append(f"{image}: {e}")
+    return digests, still, notes, errors
 
 
 def main():
@@ -114,7 +149,7 @@ def main():
                     help="ask each registry for the linux/amd64 digest of each tag (network)")
     a = ap.parse_args()
 
-    by_module, errors, trees = {}, [], {}
+    by_module, errors, trees, builds = {}, [], {}, {}
     with tempfile.TemporaryDirectory() as tmp:
         for app in rendered_applications(a.chart, a.values):
             name = app["metadata"]["name"]
@@ -139,28 +174,35 @@ def main():
             if rc:
                 errors.append(f"{name}: build with patches fails: {patched.strip()}")
                 continue
-            ours, upstream_images = images_in(patched), images_in(base)
+            builds[name] = list(yaml.safe_load_all(patched))
+            ours, upstream_images = images_in_docs(builds[name]), images_in(base)
             for image in sorted(ours - upstream_images):
                 errors.append(f"{name}: image '{image}' is not in the upstream build (rule 2: no forked images)")
             by_module[name] = sorted(ours)
+    errors += [f"unpublished image guard: {e}" for e in unpublished_images.check(builds)]
+    del builds
 
     for e in errors:
         print(f"FAIL {e}", file=sys.stderr)
     if errors:
         sys.exit(1)
     unique = sorted({i for imgs in by_module.values() for i in imgs})
-    digests = {}
+    digests, still = {}, sorted(set(unique) & set(unpublished_images.UNPUBLISHED))
     if a.resolve_digests:
-        digests, errors = image_digests.resolve_all(unique)
+        digests, still, notes, errors = resolve_digests(unique)
+        for n in notes:
+            print(f"NOTE {n}")
         for e in errors:
             print(f"FAIL digest: {e}", file=sys.stderr)
         if errors:
             sys.exit(1)
+    by_module = {m: [i for i in imgs if i not in still] for m, imgs in by_module.items()}
+    unique = [i for i in unique if i not in still]
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "images.txt").write_text("".join(f"{i}\n" for i in unique))
-    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests), indent=2) + "\n")
+    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests, still), indent=2) + "\n")
     print(f"list_images: {len(unique)} unique image(s) from {len(by_module)} module(s), 0 not from upstream, "
-          f"{len(digests)} tag(s) resolved to a digest")
+          f"{len(digests)} tag(s) resolved to a digest, {len(still)} unpublished (not scanned)")
 
 
 if __name__ == "__main__":
