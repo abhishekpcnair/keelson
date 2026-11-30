@@ -137,6 +137,8 @@ prefer_local_images "$m"
 ! grep -q 'imagePullPolicy: Always' "$m" || fail "Always left in the manifest"
 [ "$(grep -c '^        imagePullPolicy: IfNotPresent$' "$m")" = 3 ] || fail "indentation or count wrong: $(cat "$m")"
 [ "$(diff "$tmp/before.yaml" "$m" | grep -c '^[<>]')" = 4 ] || fail "only the two Always lines should change"
+# Advisor condition 2 (#228): the image list is identical before and after the rewrite.
+[ "$(manifest_images "$tmp/before.yaml")" = "$(manifest_images "$m")" ] || fail "prefer_local_images changed the image list"
 
 # A form the sed cannot rewrite stops kind-up instead of leaving Always in place.
 printf '        imagePullPolicy: "Always"\n' > "$tmp/quoted.yaml"
