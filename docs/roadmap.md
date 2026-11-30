@@ -1,8 +1,10 @@
 # Roadmap: v0.4 to v1.0
 
+**Wedge:** the most trustworthy way to run the current upstream Kubeflow release under ArgoCD: every module claim has a public green e2e row, and the first upstream bump ships within 4 weeks of its tag.
+
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
 Scope per release is a candidate list. An issue still needs `plan-approved` before anyone builds it.
-Dates are targets, not promises. Upstream dates are upstream's.
+Dates are targets, not promises. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
 
 ## Upstream facts this plan rests on
 
@@ -24,40 +26,39 @@ Dates are targets, not promises. Upstream dates are upstream's.
 | v0.6 | First upstream bump. Nothing else | Within 4 weeks of the `27.03.0` tag (expected spring 2027) | 27.03.x |
 | v1.0 | Stability promise | `1.0.0-rc.1` 2 weeks after v0.6; `1.0.0` 2 weeks after the last rc with no blocker | 27.03.x |
 
-Feature releases run every 2 to 3 weeks. Bug-fix releases (`x.y.Z`) ship when needed.
-If `27.03.0` lands before v0.5 ships, the bump takes the next free minor number and the others move down one.
+Feature releases run every 2 to 3 weeks. Bug-fix releases (`x.y.Z`) ship when needed. If `27.03.0` lands before v0.5 ships, the bump takes the next free minor number and the others move down one.
 If `26.10.1` lands first, it ships as a patch release of the current minor with `/upstream-bump`. That is the rehearsal for v0.6.
 
 ### v0.4: proof and day-2 safety
 
 Features have run ahead of proof. This release closes the gap and builds the gates that later releases need.
+The `stability` field (#190) goes first: it may ship in v0.2, else it is the first PR after it.
 
 | Scope | Issue |
 |---|---|
+| `stability` field in the module registry, shown in the values reference and module docs | #190 |
 | e2e release matrix on GitHub-hosted runners | #183 |
+| Bump drill: `/upstream-bump` on a throwaway branch, never merged; publish the hours and breakages | #209 |
+| `upstream-watch`: weekly check that every pinned image still resolves | #211 |
+| CI: retries and checksums for tool downloads | #208 |
+| SLSA build provenance for the chart | #203 |
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
 | Protect CRDs and PVCs from prune | #166, #170 |
 | Knative domain translation | #164 |
 | Remote sync and the AKS production guide, if they miss v0.2 | #38, #42 |
-| README install path; converter package split | #174, #176 |
-| Upgrade test in CI (see Policies) | new |
-| Schema compatibility check (see Policies) | new |
-| `stability` field in the module registry, shown in the values reference and module docs | new |
-| Upgrade guide and uninstall guide | new |
-| Launch-track items from the growth roadmap that touch docs only | new |
+| Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |
+| Upgrade guide and uninstall guide | #187 |
 
-Exit criteria: every module's smoke test is green in the release matrix. The upgrade test passes from `v0.3.0`. The #73 e2e hand-off list is empty. AKS is validated once and the support matrix says so.
+Exit criteria: every module's smoke test is green in the release matrix. The upgrade test passes from `v0.3.0`. The bump drill is recorded. The #73 e2e hand-off list is empty. AKS is validated once and the support matrix says so.
 
 ### v0.5: production add-ons
 
 | Scope | Issue |
 |---|---|
 | Hub and Katib production databases through `secretRef` | #169, #167 |
-| Machine-to-machine JWT on `cluster-local-gateway`; per-user Model Registry access | #172, #173 |
-| Spark Operator module (opt-in, `applications/spark/spark-operator`) | new |
-| Kyverno: decide by ADR whether it returns after v0.3. No build without the ADR | #114 |
+| Kind lite profile for 8 to 12 GB machines, after `make demo` is measured | #205 |
 | Two ArgoCD minors in the release matrix | new |
-| Backup and restore guide, tested for the Pipelines database and artifacts | new |
+| Backup and restore guide, tested for the Pipelines database and artifacts | #189 |
 | Threat model and troubleshooting guide | new |
 | Project name decided (Q1). A rename after v1.0 breaks the chart URL | owner |
 
@@ -88,6 +89,19 @@ Exit criteria: the release ships within 4 weeks of the upstream tag. The full ma
 
 Exit criteria: the v1.0 definition below holds, and one release candidate has been public for 2 weeks with no open blocker.
 
+## Candidates, on demand
+
+These are not scheduled. One enters a release only on real demand: three separate user requests, or a co-maintainer who owns it. It then needs its own issue and `plan-approved`.
+
+| Candidate | Issue |
+|---|---|
+| Ray, observability, multi-cluster, GPU intent | none yet |
+| EKS and GKE guides | none yet |
+| Spark Operator module (deferred, no milestone) | #206 |
+| M2M JWT on `cluster-local-gateway`; per-user Model Registry access | #172, #173 |
+| From the deployKF research: LDAP connector; `profiles[].resourceQuota` with a LimitRange; dashboard links; air-gapped and mirror guide; placement and resources intent ADR; bring-your-own Istio and cert-manager check; 200-profile scale test | none yet |
+| deployKF converter extensions and the package split. Frozen until a user files an issue with a real values file (S5) | #176 |
+
 ## v1.0 definition
 
 **Stability promises**
@@ -102,11 +116,11 @@ Exit criteria: the v1.0 definition below holds, and one release candidate has be
 |---|---|
 | Kind | Supported, tested in CI on each PR to `main` and each release |
 | AKS | Supported, manual checklist on each minor release |
-| EKS, GKE | Not supported. A community guide may exist, marked experimental. GKE needs upstream's own overlay |
+| EKS, GKE | Not supported. A guide is a candidate on demand. GKE needs upstream's own overlay |
 | Kubernetes | The version upstream CI tests at the pinned tag, plus the AKS default at release time |
 | ArgoCD | The two newest minors |
 | Kubeflow | Current and previous base release. The previous one gets critical and security fixes only |
-| Still non-goals | ARM64, multi-cluster, installs without ArgoCD, Airflow, Keycloak or Authentik |
+| Still non-goals | ARM64, installs without ArgoCD, Airflow, Keycloak or Authentik |
 
 **Security posture**
 - Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart.
@@ -123,9 +137,10 @@ Exit criteria: the v1.0 definition below holds, and one release candidate has be
 | Core: cert-manager, Istio, oauth2-proxy, Dex | MLflow per-profile servers |
 | Auth connectors: Entra ID, OIDC, GitHub | Hub Model Catalog and Model Registry (one instance) |
 | Dashboard, profiles as code, group bindings | `storage.remoteSync` |
-| Pipelines with bundled storage or external MySQL | Spark Operator |
-| Workspaces | deployKF converter (best effort tool) |
-| KServe with Knative, Katib, Trainer, if each meets the graduation rule | Per-module overrides (unsupported), EKS and GKE guides |
+| Pipelines with bundled storage or external MySQL | deployKF converter (best effort tool) |
+| Workspaces; KServe with Knative, Katib, Trainer, if each meets the graduation rule | Per-module overrides (unsupported) |
+
+MLflow, `model-registry` and the deployKF converter are outside the "current within 4 weeks" promise.
 
 ## Policies (adopted now)
 
@@ -139,29 +154,23 @@ Exit criteria: the v1.0 definition below holds, and one release candidate has be
 | Upgrade test | On each release PR and bump PR: install the last release, run the smoke tests, upgrade, sync to Healthy, run them again. Fail if a PVC or CRD is deleted, or an Application disappears without an upgrade note |
 | Deprecation window | Before v1.0: one minor release. From v1.0: two minors or one upstream base release, whichever is longer. Announced in the changelog, the values reference and the chart notes |
 | Experimental label | Set by `stability: experimental` in the module registry. Experimental keys may change in any minor |
+| Add-ons start experimental | Every v0.2 and v0.3 add-on (KServe, Knative, Katib, Trainer, MLflow, Hub) ships `experimental` until its e2e row is green (S4) |
+| Kill rule | An experimental module that needs a Keelson-authored workload, or blocks an upstream bump for more than a week, is removed, not repaired (S4) |
 | Graduation to GA | All of: smoke test green in two releases in a row; survived one upstream bump; covered by the upgrade test; full docs page with limits and uninstall; no open data-loss or security bug; upstream calls the component stable at the pinned tag. Graduation happens in a minor release |
 | LTS | None before v1.0. From v1.0, the support matrix above. Revisit when there is a second maintainer |
-| Proof | A release PR merges only after the earlier tag exists and its e2e list is green. No more than two untagged milestones may stack |
+| Proof | A release PR merges only after the earlier tag exists and its e2e list is green. No more than two untagged milestones may stack. A module without a green row ships only in a `-beta.N` tag |
+| WIP cap | At most 3 chart PRs and 6 PRs in total open. Further work queues (S7) |
+| Launch | Two stages (S8). Soft launch at `v0.1.0`: Kubeflow Slack, the manifests working group, LinkedIn. Show HN and Reddit wait for a stable `v0.2.0` with green rows, a fixed README, an anonymous `helm pull` from a clean machine, and three installs by people other than the owner |
+| Metrics | Verified installs by outsiders, green ledger rows, days behind upstream. Stars are recorded, not targeted (S10) |
 
-## Parallel work plan
+## Critical path to v1.0
 
-There is no limit on parallel agents. Each issue keeps its own branch, cold review and `--no-ff` merge into `integration/v0.N`.
+Each issue keeps its own branch, cold review and `--no-ff` merge into `integration/v0.N`, within the WIP cap.
 The limits are proof (e2e runs) and owner-only steps (tags, AKS, upstream filings), not build capacity.
-
-| Release | Can run at once | Must run in order |
-|---|---|---|
-| v0.4 | #166, #170, #164, #174, #176, #181, #182 with #184, #145, the docs guides, the `stability` field, the schema check | #183, then the upgrade test, then #185 and the exit run |
-| v0.5 | #169, #167, #172, #173, Spark, the Kyverno ADR, the three guides | #183 before the two-minor ArgoCD matrix. The converter split (#176) before any converter feature |
-| v0.6 | Patch repair per module, once the bump commit exists | Cut `release-0.5`, bump, repair, full matrix, upgrade test |
-| v1.0 | Docs audit, security items, AKS checklist | Schema freeze, then graduation, then rc, then a 2-week soak |
-
-v0.4 and v0.5 can be built at the same time on their integration branches. v0.6 work cannot start before the upstream tag.
-
-**Critical path to v1.0**
 
 1. The owner tags `v0.1.0`, `v0.2.0` and `v0.3.0` after their e2e lists pass.
 2. #183: e2e on hosted runners, so proof no longer waits for one laptop.
-3. The upgrade test and the schema check (v0.4).
+3. #190, then the bump drill (#209), the upgrade test (#191) and the schema check (#186), all in v0.4.
 4. AKS validated once (v0.4).
 5. Project name decided (v0.5).
 6. Upstream tags `27.03.0`. This date is outside our control.
