@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test for the dashboard module (#7), run by tests/e2e/run.sh after every Application
 # is Synced and Healthy. Two steps:
-#   1. upstream's own full Dex login (dex-login.sh runs tests/dex_login_test.py unchanged);
+#   1. upstream's own full Dex login (dex-login.sh runs tests/dex_login_test.py unchanged; skipped
+#      when the Gateway serves only `domain`, as in the tls scope, #230: dashboard.py logs in instead);
 #   2. tests/e2e/dashboard.py: UI, env-info, and the webhook caBundle after a forced sync.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh

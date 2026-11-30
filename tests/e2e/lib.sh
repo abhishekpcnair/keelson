@@ -41,40 +41,82 @@ upstream_dir() {
   printf '%s\n' "$E2E_ROOT/.cache/upstream/$tag"
 }
 
-# gateway_values: set how the smoke tests reach the gateway, from the installed release (#230).
-# With `domain` set and tls.issuer neither none nor external, the Gateway serves only that domain,
-# over HTTPS on 443, and port 80 only redirects. Then:
-#   GATEWAY_TLS=1, GATEWAY_TARGET_PORT=443, GATEWAY_BASE=https://<domain>:$GATEWAY_PORT,
-#   GATEWAY_CURL=(-k --connect-to ::127.0.0.1:$GATEWAY_PORT)
-# --connect-to with empty host and port sends every request, redirects too, to the port-forward,
-# with the domain in SNI and Host. -k: the certificate may be self-signed.
-# Otherwise: GATEWAY_TLS=0, GATEWAY_TARGET_PORT=80, GATEWAY_BASE=http://localhost:$GATEWAY_PORT,
-# GATEWAY_CURL=() (no extra options).
+# gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
+# The values come from release keelson (helm mode) or, with no release, from the root Application
+# keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither
+# readable, it fails. Otherwise, with no values, it falls back to http://localhost.
+#
+# With `domain` set, the Gateway serves only that domain (_translate_domain.tpl), so http://localhost
+# gets no route. Then GATEWAY_LOCALHOST=0, every request goes to the port-forward with
+# --connect-to (empty host and port: redirects too, with the domain in SNI and Host), and
+# NO_PROXY and no_proxy get the domain, so a proxy in the shell does not take the request.
+#   tls.issuer selfsigned, letsencrypt or existing: Istio serves HTTPS on 443 and port 80 only redirects.
+#     GATEWAY_TLS=1, GATEWAY_TARGET_PORT=443, GATEWAY_BASE=https://<domain>:$GATEWAY_PORT,
+#     GATEWAY_CURL=(-k --connect-to ::127.0.0.1:$GATEWAY_PORT). -k: the certificate may be self-signed.
+#   tls.issuer none or external: HTTP on 80.
+#     GATEWAY_TLS=0, GATEWAY_TARGET_PORT=80, GATEWAY_BASE=http://<domain>:$GATEWAY_PORT,
+#     GATEWAY_CURL=(--connect-to ::127.0.0.1:$GATEWAY_PORT)
+# With no `domain`: GATEWAY_LOCALHOST=1, GATEWAY_TLS=0, GATEWAY_TARGET_PORT=80,
+# GATEWAY_BASE=http://localhost:$GATEWAY_PORT, GATEWAY_CURL=() (no extra options).
 # GATEWAY_CURL is an array, so it is not exported; use it as: curl ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"}
 gateway_values() {
-  local values parsed domain issuer
+  local ns="${ARGOCD_NS:-argocd}" src=release values parsed domain issuer
   GATEWAY_TLS=0
+  GATEWAY_LOCALHOST=1
   GATEWAY_TARGET_PORT=80
   GATEWAY_BASE="http://localhost:$GATEWAY_PORT"
   GATEWAY_CURL=()
-  values="$(helm get values keelson -n "${ARGOCD_NS:-argocd}" -o yaml 2>/dev/null)" || {
-    log "could not read the values of release keelson; reaching the gateway at $GATEWAY_BASE"
-    export GATEWAY_TLS GATEWAY_BASE
-    return 0
-  }
+  if ! values="$(helm get values keelson -n "$ns" -o yaml 2>/dev/null)"; then
+    src=root-app
+    if ! values="$(kubectl -n "$ns" get applications.argoproj.io keelson-root -o json 2>/dev/null)"; then
+      [[ "${E2E_INSTALL:-}" != root-app ]] \
+        || fail "E2E_INSTALL=root-app, but the root Application keelson-root in $ns could not be read"
+      log "could not read the values of release keelson or of the root Application keelson-root; reaching the gateway at $GATEWAY_BASE"
+      export GATEWAY_TLS GATEWAY_LOCALHOST GATEWAY_BASE
+      return 0
+    fi
+  fi
   parsed="$(printf '%s\n' "$values" | py -c '
 import sys, yaml
 v = yaml.safe_load(sys.stdin) or {}
+if sys.argv[1] == "root-app":
+    v = (((v.get("spec") or {}).get("source") or {}).get("helm") or {}).get("valuesObject") or {}
 print(v.get("domain") or "-", (v.get("tls") or {}).get("issuer") or "none")
-')" || fail "could not parse the values of release keelson"
+' "$src")" || fail "could not parse the values from the $src"
   read -r domain issuer <<<"$parsed"
-  if [[ "$domain" != - && "$issuer" != none && "$issuer" != external ]]; then
-    GATEWAY_TLS=1
-    GATEWAY_TARGET_PORT=443
-    GATEWAY_BASE="https://$domain:$GATEWAY_PORT"
-    GATEWAY_CURL=(-k --connect-to "::127.0.0.1:$GATEWAY_PORT")
+  if [[ "$domain" != - ]]; then
+    GATEWAY_LOCALHOST=0
+    if [[ "$issuer" != none && "$issuer" != external ]]; then
+      GATEWAY_TLS=1
+      GATEWAY_TARGET_PORT=443
+      GATEWAY_BASE="https://$domain:$GATEWAY_PORT"
+      GATEWAY_CURL=(-k --connect-to "::127.0.0.1:$GATEWAY_PORT")
+    else
+      GATEWAY_BASE="http://$domain:$GATEWAY_PORT"
+      GATEWAY_CURL=(--connect-to "::127.0.0.1:$GATEWAY_PORT")
+    fi
+    [[ ",${NO_PROXY:-}," == *",$domain,"* ]] || NO_PROXY="$domain${NO_PROXY:+,$NO_PROXY}"
+    [[ ",${no_proxy:-}," == *",$domain,"* ]] || no_proxy="$domain${no_proxy:+,$no_proxy}"
+    export NO_PROXY no_proxy
   fi
-  export GATEWAY_TLS GATEWAY_BASE
+  export GATEWAY_TLS GATEWAY_LOCALHOST GATEWAY_BASE
+}
+
+# gateway_authz_check <path> <profile> <what>: through the gateway, a default-editor token from
+# <profile> gets 200 at <path>, and the default token of namespace default (not a profile) gets 403.
+# A small check of our own for a Gateway that upstream's tests can't reach (they call
+# http://localhost:8080; #230). Call port_forward_gateway first.
+gateway_authz_check() {
+  local path="$1" ns="$2" what="$3" token code
+  token="$(kubectl -n "$ns" create token default-editor)" || fail "$what: no default-editor token in $ns"
+  code="$(curl -s -o /dev/null --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' \
+    -H "Authorization: Bearer $token" "$GATEWAY_BASE$path")" || true
+  [[ "$code" == 200 ]] || fail "$what: GET $GATEWAY_BASE$path with a default-editor token from $ns -> ${code:-no answer}, want 200"
+  token="$(kubectl -n default create token default)" || fail "$what: no default token in namespace default"
+  code="$(curl -s -o /dev/null --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' \
+    -H "Authorization: Bearer $token" "$GATEWAY_BASE$path")" || true
+  [[ "$code" == 403 ]] || fail "$what: GET $GATEWAY_BASE$path with the default token of namespace default -> ${code:-no answer}, want 403"
+  log "$what: 200 for default-editor, 403 for default/default at $GATEWAY_BASE"
 }
 
 # Forward the Istio ingress gateway to localhost:$GATEWAY_PORT, as upstream's

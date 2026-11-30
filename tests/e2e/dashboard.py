@@ -3,9 +3,10 @@
 
 Assumes a running Keelson install with the istio-ingressgateway port-forwarded to
 KEELSON_ENDPOINT (default http://localhost:8080), as upstream's tests do, and kubectl
-pointing at the cluster. With GATEWAY_TLS=1 (tests/e2e/lib.sh sets it for a TLS-only Gateway, #230),
-KEELSON_ENDPOINT is https://<domain>:<port>: every connection to <domain>, on any port, goes to
-127.0.0.1:<port>, and certificates are not verified (the tls scope's certificate is self-signed).
+pointing at the cluster. When `domain` is set, the Gateway serves only that domain, and
+KEELSON_ENDPOINT is http(s)://<domain>:<port> (tests/e2e/lib.sh, #230): every connection to <domain>,
+on any port, goes to 127.0.0.1:<port>. With GATEWAY_TLS=1 certificates are not verified (the tls
+scope's certificate is self-signed).
 
 Dex login uses upstream's DexSessionManager from
 .cache/upstream/<tag>/tests/dex_login_test.py (imported, not copied: CLAUDE.md rule 1).
@@ -165,7 +166,7 @@ def get_env_info(get, sleep=time.sleep, tries=ENV_INFO_TRIES, wait=ENV_INFO_WAIT
 
 
 def main():
-    if GATEWAY_TLS:
+    if urllib.parse.urlsplit(ENDPOINT).hostname not in ("localhost", "127.0.0.1"):
         socket.getaddrinfo = route_to_port_forward(ENDPOINT)
     cookies = load_upstream_dex()(ENDPOINT, DEX_USER, DEX_PASSWORD,
                                   skip_tls_verify=not VERIFY_TLS).get_session_cookies()

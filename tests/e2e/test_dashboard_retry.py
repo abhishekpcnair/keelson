@@ -61,7 +61,6 @@ class GetEnvInfo(unittest.TestCase):
         self.assertEqual((r.status_code, n, sleeps), (403, 1, []))
 
 
-
 class RouteToPortForward(unittest.TestCase):
     def setUp(self):
         self.calls = []

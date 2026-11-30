@@ -2,7 +2,8 @@
 # Smoke test for the workspaces and workspace-kinds modules (#14).
 #
 # Run by tests/e2e/run.sh. Needs a running Keelson install and kubectl on the cluster. Step 4 forwards
-# the istio-ingressgateway to localhost:8080 itself (upstream's workspaces_test.sh calls that address).
+# the istio-ingressgateway to localhost:8080 itself (upstream's workspaces_test.sh calls that address;
+# with `domain` set, as in the tls scope, a check of our own runs instead, #230).
 # Uses only upstream test content from .cache/upstream/<tag> (wrap, don't copy):
 #   tests/workspace.test.kubeflow-user-example-com.yaml  a PVC + a jupyterlab Workspace
 #   tests/workspaces_test.sh                             API authz: 200 for default-editor, 403 otherwise
@@ -102,30 +103,36 @@ elapsed=$(( $(date +%s) - start ))
 [[ "$state" == Running ]] && ok "Workspace test is Running after ${elapsed}s" \
   || fail "Workspace test state '${state:-<none>}' after ${elapsed}s (timeout ${WS_TIMEOUT}s, Error grace ${ERR_GRACE}s): $(kubectl -n "$PROFILE" get workspace test -o jsonpath='{.status.stateMessage}' 2>/dev/null)"
 
-# 4. Upstream's API authorization test. It calls localhost:8080, so forward the gateway first.
-# On a TLS-only Gateway (domain plus an issued certificate, the tls scope) skip it: the Gateway
-# serves only its domain, so http://localhost:8080 gets no route (#230). The core scope runs it.
-gateway_values
-if (( GATEWAY_TLS )); then
-  ok "workspaces API: skipped, the Gateway serves only $GATEWAY_BASE and upstream's workspaces_test.sh calls localhost:8080 (#230)"
-else
-[[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's workspaces_test.sh uses localhost:8080; unset GATEWAY_PORT"
-port_forward_gateway
-# port_forward_gateway replaced our EXIT trap: stop the forward and delete the test Workspace.
-# The upstream output has unredacted tokens: the trap deletes it on every exit.
-WS_API_LOG="$(mktemp)"
-trap 'kill "$E2E_PF_PID" 2>/dev/null || true; rm -f "$WS_API_LOG"; kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1 || true' EXIT
-if bash "$UP/tests/workspaces_test.sh" "$PROFILE" >"$WS_API_LOG" 2>&1; then
-  ok "workspaces API: 200 for default-editor, 403 otherwise"
-else
-  # The upstream script traces each command (set -x) and prints curl's verbose output. Show the end,
-  # with the ServiceAccount tokens (JWTs) redacted. The pattern covers only JWTs: if upstream ever
-  # prints other secrets (cookies, passwords), extend it.
-  echo "--- upstream workspaces_test.sh output (last 60 lines)"
-  tail -n 60 "$WS_API_LOG" | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
-  fail "upstream workspaces_test.sh failed"
-fi
-fi   # step 4
+# 4. API authorization: 200 for default-editor, 403 otherwise. Upstream's workspaces_test.sh calls
+# localhost:8080. With `domain` set (the tls scope) the Gateway serves only that domain, so
+# localhost gets no route (#230): then a check of our own makes the same two calls at $GATEWAY_BASE.
+ws_api_test() {
+  gateway_values
+  if (( GATEWAY_LOCALHOST )); then
+    [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's workspaces_test.sh uses localhost:8080; unset GATEWAY_PORT"
+  fi
+  port_forward_gateway
+  # port_forward_gateway replaced our EXIT trap: stop the forward and delete the test Workspace.
+  # The upstream output has unredacted tokens: the trap deletes it on every exit.
+  WS_API_LOG="$(mktemp)"
+  trap 'kill "$E2E_PF_PID" 2>/dev/null || true; rm -f "$WS_API_LOG"; kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1 || true' EXIT
+  if (( ! GATEWAY_LOCALHOST )); then
+    ok "workspaces API: upstream's workspaces_test.sh skipped, it calls localhost:8080 and the Gateway serves only $GATEWAY_BASE (#230)"
+    gateway_authz_check "/workspaces/api/v1/workspaces/$PROFILE" "$PROFILE" "workspaces API"
+    return 0
+  fi
+  if bash "$UP/tests/workspaces_test.sh" "$PROFILE" >"$WS_API_LOG" 2>&1; then
+    ok "workspaces API: 200 for default-editor, 403 otherwise"
+  else
+    # The upstream script traces each command (set -x) and prints curl's verbose output. Show the end,
+    # with the ServiceAccount tokens (JWTs) redacted. The pattern covers only JWTs: if upstream ever
+    # prints other secrets (cookies, passwords), extend it.
+    echo "--- upstream workspaces_test.sh output (last 60 lines)"
+    tail -n 60 "$WS_API_LOG" | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
+    fail "upstream workspaces_test.sh failed"
+  fi
+}
+ws_api_test
 
 # 5. No caBundle fight: force a sync, then the webhook still has a CA and the app stays Synced.
 before="$(app workspaces '{.status.operationState.startedAt}')"
