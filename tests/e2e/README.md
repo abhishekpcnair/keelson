@@ -28,6 +28,19 @@ Scripts that create state in the cluster or start a process register the cleanup
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 
+## Reaching the gateway
+
+Smoke tests reach the Istio gateway through `port_forward_gateway` (from `lib.sh`). It reads `domain` and `tls.issuer` from the release (`helm get values keelson`) and sets how to call the gateway (#230):
+
+| Release values | Forwards | `GATEWAY_BASE` | `GATEWAY_CURL` |
+|---|---|---|---|
+| `domain` set, `tls.issuer` is `selfsigned`, `letsencrypt` or `existing` | port 443 | `https://<domain>:$GATEWAY_PORT` | `-k --connect-to ::127.0.0.1:$GATEWAY_PORT` |
+| anything else | port 80 | `http://localhost:$GATEWAY_PORT` | nothing |
+
+In the first case the Gateway serves only `<domain>`, so `http://localhost` gets no route. Call the gateway the same way in a new smoke test, for example `curl -s ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"`. `GATEWAY_CURL` is an array, so it is not exported; `GATEWAY_BASE` and `GATEWAY_TLS` (`1` or `0`) are. `dashboard.py` reads them too.
+
+Upstream's own tests hard-code `http://localhost:8080`, so on a TLS-only Gateway (the `tls` scope) these steps are skipped with a log line: `dex-login.sh` (`dashboard.py` still does a Dex login), steps 1 and 2 of `pipelines.sh`, and step 4 of `workspaces.sh`. The `core` scope runs them. This is not yet verified end to end.
+
 ## Root-Application mode (`E2E_INSTALL=root-app`)
 
 1. `tests/e2e/registry.yaml` deploys a test-only OCI registry (`registry:2.8.3`, pinned by digest) in `e2e-registry`.

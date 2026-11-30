@@ -3,7 +3,9 @@
 
 Assumes a running Keelson install with the istio-ingressgateway port-forwarded to
 KEELSON_ENDPOINT (default http://localhost:8080), as upstream's tests do, and kubectl
-pointing at the cluster.
+pointing at the cluster. With GATEWAY_TLS=1 (tests/e2e/lib.sh sets it for a TLS-only Gateway, #230),
+KEELSON_ENDPOINT is https://<domain>:<port>: every connection to <domain>, on any port, goes to
+127.0.0.1:<port>, and certificates are not verified (the tls scope's certificate is self-signed).
 
 Dex login uses upstream's DexSessionManager from
 .cache/upstream/<tag>/tests/dex_login_test.py (imported, not copied: CLAUDE.md rule 1).
@@ -21,9 +23,11 @@ import importlib.util
 import json
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 
 import requests
 import yaml
@@ -40,6 +44,8 @@ SYNC_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_SYNC_TIMEOUT_SECONDS", "300")
 ENV_INFO_TRIES = 5
 ENV_INFO_WAIT_SECONDS = 5
 GATEWAY_DENY_BODY = "RBAC: access denied"
+GATEWAY_TLS = os.environ.get("GATEWAY_TLS") == "1"
+VERIFY_TLS = not GATEWAY_TLS
 
 
 def load_upstream_dex():
@@ -50,6 +56,24 @@ def load_upstream_dex():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod.DexSessionManager
+
+
+def route_to_port_forward(endpoint, getaddrinfo=socket.getaddrinfo):
+    """Return a getaddrinfo that sends <endpoint host>, on any port, to 127.0.0.1:<endpoint port>.
+
+    The same as curl --connect-to ::127.0.0.1:<port> in tests/e2e/lib.sh (#230): TLS SNI and the
+    Host header keep the domain, and a redirect to https://<domain>/ (port 443) reaches the
+    port-forward too.
+    """
+    url = urllib.parse.urlsplit(endpoint)
+    host, port = url.hostname, url.port
+
+    def local_getaddrinfo(h, p, *args, **kwargs):
+        if h == host:
+            return getaddrinfo("127.0.0.1", port, *args, **kwargs)
+        return getaddrinfo(h, p, *args, **kwargs)
+
+    return local_getaddrinfo
 
 
 def kubectl(*args):
@@ -141,17 +165,21 @@ def get_env_info(get, sleep=time.sleep, tries=ENV_INFO_TRIES, wait=ENV_INFO_WAIT
 
 
 def main():
-    cookies = load_upstream_dex()(ENDPOINT, DEX_USER, DEX_PASSWORD).get_session_cookies()
+    if GATEWAY_TLS:
+        socket.getaddrinfo = route_to_port_forward(ENDPOINT)
+    cookies = load_upstream_dex()(ENDPOINT, DEX_USER, DEX_PASSWORD,
+                                  skip_tls_verify=not VERIFY_TLS).get_session_cookies()
     check(bool(cookies), "Dex login returned session cookies")
     headers = {"Cookie": cookies}
 
     # allow_redirects=False: a redirect to the Dex login page would otherwise look like a 200.
-    r = requests.get(f"{ENDPOINT}/", headers=headers, timeout=15, allow_redirects=False)
+    r = requests.get(f"{ENDPOINT}/", headers=headers, timeout=15, allow_redirects=False, verify=VERIFY_TLS)
     check(r.status_code == 200 and "text/html" in r.headers.get("content-type", ""),
           f"GET / -> {r.status_code} {r.headers.get('content-type', '')}")
 
     r, env_tries = get_env_info(
-        lambda: requests.get(f"{ENDPOINT}/api/workgroup/env-info", headers=headers, timeout=15, allow_redirects=False))
+        lambda: requests.get(f"{ENDPOINT}/api/workgroup/env-info", headers=headers, timeout=15, allow_redirects=False,
+                             verify=VERIFY_TLS))
     user = get_json(r).get("user") if r.status_code == 200 else None
     check(user == DEX_USER, f"GET /api/workgroup/env-info -> {r.status_code}, user={user!r}")
 

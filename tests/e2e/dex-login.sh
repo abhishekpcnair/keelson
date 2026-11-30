@@ -12,6 +12,13 @@ test_py="$(upstream_dir)/tests/dex_login_test.py"
 [[ -f "$test_py" ]] || fail "$test_py not found; upstream may have moved it (check during /upstream-bump)"
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's dex_login_test.py hard-codes localhost:8080; unset GATEWAY_PORT"
 
+gateway_values
+if (( GATEWAY_TLS )); then
+  # Upstream's test hard-codes http://localhost:8080. A TLS-only Gateway serves only its domain, so
+  # that host gets no route (#230). dashboard.py does the same Dex login at $GATEWAY_BASE.
+  log "dex-login: skipped, the Gateway serves only $GATEWAY_BASE and upstream's test calls http://localhost:8080 (#230)"
+  exit 0
+fi
 port_forward_gateway
 log "Running upstream $test_py"
 py "$test_py"

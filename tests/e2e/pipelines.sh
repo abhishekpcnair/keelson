@@ -102,15 +102,21 @@ restart_without_sidecar
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet "kfp==$KFP_VERSION" "kfp-kubernetes==$KFP_VERSION"
 
-log "1. v2 pipeline run in $KF_PROFILE"
-TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
-"$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" run_pipeline "$TOKEN" "$KF_PROFILE"
+if (( GATEWAY_TLS )); then
+  # Upstream's pipeline_v2_test.py hard-codes http://localhost:8080/pipeline. A TLS-only Gateway
+  # serves only its domain, so that host gets no route (#230). The core scope runs both steps.
+  log "1, 2. skipped: the Gateway serves only $GATEWAY_BASE and upstream's pipeline_v2_test.py calls http://localhost:8080 (#230)"
+else
+  log "1. v2 pipeline run in $KF_PROFILE"
+  TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
+  "$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" run_pipeline "$TOKEN" "$KF_PROFILE"
 
-log "2. unauthorized token is rejected"
-kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
-"$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" test_unauthorized_access "$UNAUTH_TOKEN" "$KF_PROFILE"
+  log "2. unauthorized token is rejected"
+  kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
+  "$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" test_unauthorized_access "$UNAUTH_TOKEN" "$KF_PROFILE"
+fi
 
 log "3. SeaweedFS namespace isolation"
 # The upstream script makes its own profiles and port-forward, and uses paths relative to the upstream repo root.

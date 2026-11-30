@@ -13,6 +13,8 @@
 # form, so the form in hop 1 proves that ext_authz answered. Hops 2 and 3 only prove that oauth2-proxy and Dex answer behind the
 # gateway: both AuthorizationPolicies exclude /oauth2/* and /dex/*.
 # It also guards a gap in upstream's dex_login_test.py, which accepts any 401/403 on "/".
+# Every hop goes to $GATEWAY_BASE with $GATEWAY_CURL (lib.sh): on a TLS-only Gateway (domain plus an
+# issued certificate, the tls scope) that is https://<domain>:<port>, not http://localhost (#230).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -24,7 +26,7 @@ on_exit 'kubectl delete -f "$fixture" --ignore-not-found >/dev/null 2>&1'
 kubectl apply -f "$fixture" >/dev/null || fail "could not apply $fixture"
 port_forward_gateway
 
-base="http://localhost:$GATEWAY_PORT"
+base="$GATEWAY_BASE"   # https://<domain>:<port> when the Gateway serves only a TLS domain (#230)
 protected="$base/keelson-e2e/"
 body="$E2E_CACHE/auth-redirect.body"
 mkdir -p "$E2E_CACHE"
@@ -37,7 +39,7 @@ show_body() { log "  body (first 200 bytes): $(head -c 200 "$1" | tr '\n' ' ')";
 deadline=$((SECONDS + ${AUTH_REDIRECT_WAIT:-60}))
 while :; do
   : > "$body"
-  read -r code1 loc1 <<<"$(curl -s -o "$body" --max-time 15 -w '%{http_code} %{redirect_url}' "$protected")" || true
+  read -r code1 loc1 <<<"$(curl -s -o "$body" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code} %{redirect_url}' "$protected")" || true
   log "GET /keelson-e2e/ -> ${code1:-none} ${loc1:-} (after ${SECONDS}s)"
   if ! grep -q 'RBAC: access denied' "$body" || (( SECONDS >= deadline )); then break; fi
   sleep 3
@@ -56,14 +58,14 @@ case "${code1:-none}" in
 esac
 
 : > "$body"
-read -r code2 loc2 <<<"$(curl -s -o "$body" --max-time 15 -w '%{http_code} %{redirect_url}' "$base/oauth2/start?rd=/keelson-e2e/")" || true
+read -r code2 loc2 <<<"$(curl -s -o "$body" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code} %{redirect_url}' "$base/oauth2/start?rd=/keelson-e2e/")" || true
 log "GET /oauth2/start -> ${code2:-none} ${loc2:-}"
 show_body "$body"
 [[ "$code2" == 302 && "$loc2" == */dex/auth* ]] \
   || fail "/oauth2/start should redirect to /dex/auth (got '${code2:-none}' '${loc2:-}')"
 
 : > "$body"
-code3="$(curl -s -o "$body" --max-time 15 -w '%{http_code}' -L "$loc2")"
+code3="$(curl -s -o "$body" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' -L "$loc2")"
 log "GET /dex/auth (following redirects) -> $code3"
 show_body "$body"
 [[ "$code3" == 200 ]] || fail "Dex login page should answer 200 (got $code3)"
@@ -73,7 +75,7 @@ show_body "$body"
 # gateway failed. With the dashboard module (#7), "/" has a route, so ext_authz must answer, and the
 # check is strict: oauth2-proxy's sign-in form or a redirect to /oauth2/start.
 : > "$body"
-read -r code4 loc4 <<<"$(curl -s -o "$body" --max-time 15 -w '%{http_code} %{redirect_url}' "$base/")" || true
+read -r code4 loc4 <<<"$(curl -s -o "$body" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code} %{redirect_url}' "$base/")" || true
 log "GET / -> ${code4:-none} ${loc4:-}"
 show_body "$body"
 if kubectl get applications.argoproj.io -A -l keelson.io/module=dashboard -o name 2>/dev/null | grep -q .; then

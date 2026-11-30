@@ -103,6 +103,12 @@ elapsed=$(( $(date +%s) - start ))
   || fail "Workspace test state '${state:-<none>}' after ${elapsed}s (timeout ${WS_TIMEOUT}s, Error grace ${ERR_GRACE}s): $(kubectl -n "$PROFILE" get workspace test -o jsonpath='{.status.stateMessage}' 2>/dev/null)"
 
 # 4. Upstream's API authorization test. It calls localhost:8080, so forward the gateway first.
+# On a TLS-only Gateway (domain plus an issued certificate, the tls scope) skip it: the Gateway
+# serves only its domain, so http://localhost:8080 gets no route (#230). The core scope runs it.
+gateway_values
+if (( GATEWAY_TLS )); then
+  ok "workspaces API: skipped, the Gateway serves only $GATEWAY_BASE and upstream's workspaces_test.sh calls localhost:8080 (#230)"
+else
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's workspaces_test.sh uses localhost:8080; unset GATEWAY_PORT"
 port_forward_gateway
 # port_forward_gateway replaced our EXIT trap: stop the forward and delete the test Workspace.
@@ -119,6 +125,7 @@ else
   tail -n 60 "$WS_API_LOG" | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
   fail "upstream workspaces_test.sh failed"
 fi
+fi   # step 4
 
 # 5. No caBundle fight: force a sync, then the webhook still has a CA and the app stays Synced.
 before="$(app workspaces '{.status.operationState.startedAt}')"

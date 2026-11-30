@@ -14,5 +14,5 @@ sleep 3   # let the first port-forward release localhost:8080
 
 port_forward_gateway
 log "Running tests/e2e/dashboard.py"
-py "$E2E_ROOT/tests/e2e/dashboard.py"
+KEELSON_ENDPOINT="$GATEWAY_BASE" py "$E2E_ROOT/tests/e2e/dashboard.py"   # https://<domain>:<port> on a TLS-only Gateway (#230)
 log "dashboard: OK"
