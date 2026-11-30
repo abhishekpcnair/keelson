@@ -13,7 +13,11 @@ fail() { printf 'e2e: FAIL: %s\n' "$*" >&2; exit 1; }
 # on_exit <command>: run <command> when the script exits, after the commands added before it.
 # Each call adds to one list, so several cleanups don't replace each other's EXIT trap (#109).
 # Commands run in reverse order, and each one runs with `|| true`. Expansion happens at exit.
-# E2E_EXIT_RC holds the script's exit code while they run.
+# E2E_EXIT_RC holds the script's exit code while they run; cleanups read it, not `$?`.
+# Never set a raw `trap ... EXIT` next to on_exit: a raw EXIT trap and on_exit replace each other,
+# whichever runs second wins (#226).
+# The final `exit "$E2E_EXIT_RC"` is defensive: bash already keeps the script's exit code after an
+# EXIT trap that ends without `exit`, even when the trap's last command fails.
 E2E_ON_EXIT=()
 on_exit() {
   E2E_ON_EXIT+=("$1")
@@ -25,6 +29,7 @@ _e2e_run_on_exit() {
   for (( i=${#E2E_ON_EXIT[@]}-1; i>=0; i-- )); do
     eval "${E2E_ON_EXIT[$i]}" || true
   done
+  exit "$E2E_EXIT_RC"
 }
 
 # Python with PyYAML and requests, from the harness venv when run.sh created it.
