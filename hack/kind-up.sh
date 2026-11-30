@@ -166,7 +166,7 @@ k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 argocd_tmp="$tmp_dir/argocd-install.yaml"
-curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
 got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
@@ -186,7 +186,7 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].image}')" == *":${METRICS_SE
 else
   log "Installing metrics-server $METRICS_SERVER_VERSION"
   ms_tmp="$tmp_dir/metrics-server.yaml"
-  curl -fsSL "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
   got="$(sha256 "$ms_tmp")"
   [[ "$got" == "$METRICS_SERVER_SHA256" ]] \
     || die "metrics-server $METRICS_SERVER_VERSION components.yaml sha256 is $got, expected $METRICS_SERVER_SHA256. The release asset may have changed, or METRICS_SERVER_SHA256 wasn't bumped with METRICS_SERVER_VERSION."
