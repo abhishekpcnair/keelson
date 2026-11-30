@@ -7,12 +7,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check error-codes e2e kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform rules kustomize-check namespaces health-check values-ref-check ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform rules kustomize-check namespaces health-check values-ref-check error-codes ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -69,6 +69,10 @@ values-ref: ## Regenerate docs/reference/values.md from the schema
 
 values-ref-check: ## Fail if docs/reference/values.md is stale or a schema property has no description
 	python3 hack/gen_values_ref.py --check
+
+error-codes: ## Check that every KSN-NNN code printed by a script is in docs/troubleshooting/codes.md, and the reverse
+	python3 -m unittest hack/test_check_error_codes.py
+	python3 hack/check_error_codes.py
 
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh

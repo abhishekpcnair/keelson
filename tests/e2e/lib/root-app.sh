@@ -2,7 +2,7 @@
 # Root-Application install mode for tests/e2e/run.sh (#22). Source this file; don't run it.
 # Runs on main and nightly (E2E_INSTALL=root-app). ArgoCD pulls the chart under test from an
 # in-cluster OCI registry (ADR 0004 point 8), so the sync waves order the install.
-# Needs: log, fail, py, kd, kubectl, helm, ARGOCD_NS, E2E_ROOT, E2E_CACHE, CHART, SCENARIO.
+# Needs: log, fail, py, kd, ksn, kubectl, helm, ARGOCD_NS, E2E_ROOT, E2E_CACHE, CHART, SCENARIO.
 
 E2E_REG_PORT="${E2E_REG_PORT:-5555}"
 E2E_REG_REPO="registry.e2e-registry.svc:5000/charts"
@@ -107,6 +107,6 @@ assert_wave_order() {
   local json
   json="$(kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json)" \
     || fail "could not read the Applications for the wave-order check"
-  py "$E2E_ROOT/tests/e2e/lib/wave_order.py" <<<"$json" || fail "sync-wave order is not respected (see the table above)"
+  py "$E2E_ROOT/tests/e2e/lib/wave_order.py" <<<"$json" || fail "$(ksn KSN-005 "sync-wave order is not respected (see the table above)")"
   log "Sync-wave order holds for every wave pair"
 }

@@ -20,6 +20,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=tests/e2e/lib/root-app.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root-app.sh"
+# ksn KSN-NNN "<message>": error codes for the wait below, documented in docs/troubleshooting/codes.md (#212).
+# shellcheck source=hack/lib/ksn.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../hack/lib/ksn.sh"
 
 MODULES="${1:-core}"
 export E2E_INSTALL="${E2E_INSTALL:-helm}"   # smoke tests read it (pipelines.sh)
@@ -170,7 +173,7 @@ print(len(items), " ".join(not_ready))
   fi
   elapsed=$(( SECONDS - start ))
   if (( elapsed >= timeout_s )); then
-    fail "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}"
+    fail "$(ksn KSN-004 "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}")"
   fi
   log "[${elapsed}s] $present/$expected present; not ready: ${not_ready:-none}"
   sleep 30
