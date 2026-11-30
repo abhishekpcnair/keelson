@@ -82,7 +82,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - Running Kind locally takes about 16 GB of RAM for a full install. Use `make e2e MODULES=core` to test a subset.
 
 ## Labels
-`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `good-first-issue`
+`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `e2e-release` · `good-first-issue`
 
 ## Definition of done
 - [ ] Linked issue with an approved plan
