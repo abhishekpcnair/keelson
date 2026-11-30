@@ -49,7 +49,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - **Gate (human):** the maintainer approves.
 
 ### 6. Merge
-- Squash-merge. The PR title becomes the commit message (conventional commit).
+- An issue branch merges into its integration branch with `--no-ff` (see "Parallel work" below). The milestone PR then merges the integration branch into `main`.
 
 ### 7. Release: `/release <version>`
 - Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
@@ -70,8 +70,18 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.
 
-## WIP limits and cadence
-- At most **one feature PR and one bump PR** in flight at a time.
+## Parallel work, WIP limits and cadence
+Several issues can be built at the same time. These rules keep that safe.
+
+- **One issue per branch.** Each issue gets its own branch, cut from the milestone's integration branch. Example: `docs/188-parallel-factory` from `integration/v0.4`.
+- **One merge per issue.** A finished, reviewed branch is merged into the integration branch with `git merge --no-ff`, so each issue stays one visible merge commit.
+- **One PR per release.** The integration branch reaches `main` through one milestone PR. That PR carries the full CI run and the maintainer's approval.
+- **At most two untagged milestones.** Work can run on the next milestone while the current one waits for its tag, but not on a third.
+- **WIP cap.** At most 3 chart-touching PRs and 6 PRs in total wait for the maintainer at once. Further work queues until one of them merges.
+- **Fast lane.** CI, harness, docs and test changes can keep their plan in the issue body instead of a separate plan comment. The issue still needs `plan-approved`. Limits: about 150 lines and 5 files, and no change to rendered output. The issue, a cold review and `make verify` are still required. Issues in this lane carry the `fast-lane` label.
+- **Deferred checks.** A check that cannot run yet (for example Kind on WSL or AKS) is never skipped silently. It is listed on #185 with the exact command, and run when the machine is available.
+
+Cadence:
 - Suggested cadence: a weekend block for implement/verify; weeknights for triage, plan and review.
 - Releases: a patch release whenever needed; a minor release per upstream release or per roadmap milestone.
 
@@ -82,7 +92,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - Running Kind locally takes about 16 GB of RAM for a full install. Use `make e2e MODULES=core` to test a subset.
 
 ## Labels
-`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `good-first-issue`
+`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `fast-lane` · `needs-adr` · `needs-e2e` · `good-first-issue`
 
 ## Definition of done
 - [ ] Linked issue with an approved plan
