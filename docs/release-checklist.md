@@ -1,5 +1,17 @@
 # Release checklist
 
+## Rows that are not verified
+
+The [verification ledger](verification.md) has one row per feature or check, and says whether an e2e run has proven it.
+
+- A stable tag (for example `v0.2.0`) needs every row of the ledger's Kind tables and Release workflow table to be `verified`.
+- The AKS table and the After a tag table are exempt: they run after a release (Advisor decision on #185).
+- If any of those rows is `pending-owner-run` or `failing`, the release ships only as a `-beta.N` tag, for example `v0.2.0-beta.1`.
+- The release notes of that beta tag list each of those rows, with a link to the ledger.
+- Before any tag, check that the ledger is current: every e2e run since the last tag has updated its row.
+
+This rule applies to every tag from v0.1.0 on. Only the owner can make an exception.
+
 ## Prereleases (alpha, beta)
 
 Before the tag:
@@ -7,6 +19,7 @@ Before the tag:
 - [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (`tests/e2e/README.md`, "Release matrix"). Add the `e2e-release` label to the release PR; it runs the default scopes of the release branch. If the base branch changed after that run, run the matrix again on the merged commit by hand, with the same scopes: `gh workflow run e2e.yaml --ref main -f scopes='<JSON list>'`. This is the release's e2e gate. `profiles:helm` includes `groups.sh`: check its `comma-caveat` line against `docs/configuration/profiles.md`
 - [ ] The `release` workflow dry run is green on the latest commit that touched it (it runs on pull requests, and with `gh workflow run release.yaml --ref main`)
 - [ ] Support matrix is current (`docs/support-matrix.md`)
+- [ ] The release notes list every ledger row that is not `verified` ([Rows that are not verified](#rows-that-are-not-verified))
 
 After the first push of a new package (one time only):
 - [ ] On GitHub, set the `keelson` package on ghcr.io to **public** (the repository's Packages settings). A first push creates a private package, and anonymous `helm install` and the component Applications (ADR 0004) fail with 401 or 403 until it's public.
@@ -20,6 +33,7 @@ After every release:
 
 Before the tag:
 - [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (see Prereleases)
+- [ ] Every row in the ledger's Kind tables and Release workflow table is `verified` ([verification ledger](verification.md)). If one is not, tag a `-beta.N` prerelease instead ([Rows that are not verified](#rows-that-are-not-verified))
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
 
 After the release:
