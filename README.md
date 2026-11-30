@@ -46,6 +46,8 @@ cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson
 
 To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md).
 
+How does Keelson differ from upstream Kustomize, deployKF or Charmed Kubeflow? See [Choosing a Kubeflow installer](docs/comparison.md), including when not to pick Keelson.
+
 Licensed under [Apache-2.0](LICENSE).
 
 Inspired by [deployKF](https://github.com/deployKF/deployKF), [kubeflow-bootstrap](https://github.com/treebeardtech/kubeflow-bootstrap) and [TheCodingSheikh's kubeflow chart](https://github.com/TheCodingSheikh/helm-charts/tree/main/charts/kubeflow). See [`NOTICE`](NOTICE).
