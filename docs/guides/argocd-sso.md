@@ -19,10 +19,11 @@ that loop. (Reusing Keelson's Dex would also need a second Dex client, which is 
 ## Before you start
 
 You need:
-- ArgoCD **v3.6.2** ([support matrix](../support-matrix.md)), reachable at an HTTPS URL, for example
+- ArgoCD v3.6.2 or newer ([support matrix](../support-matrix.md)), reachable at an HTTPS URL, for example
   `https://argocd.example.com`.
 - The IdP that your Dex connector uses (`auth.dex.connectors` in your Keelson values), and the right to
-  register a new app in it.
+  register a new app in it. This recipe covers connectors with `type: oidc` and `type: microsoft`. For
+  `type: github`, see [GitHub connectors](#github-connectors).
 - `kubectl` access to the `argocd` namespace.
 
 Keep the local `admin` login working until the last step. See [Do not lock yourself out](#do-not-lock-yourself-out).
@@ -38,8 +39,12 @@ its own secret.
 
 With Entra ID:
 - Platform **Web** for the first URI, **Mobile and desktop applications** for the localhost one.
-- Under **Token configuration**, add a groups claim. Entra then sends group **object IDs**, not names.
+- Under **Token configuration**, add a groups claim and choose **Groups assigned to the application**.
+  Entra then sends group **object IDs**, not names.
 - Grant the Microsoft Graph permission `User.Read`.
+- Under **Enterprise applications** > *your app* > **Users and groups**, assign the groups you map in
+  step 4. With `ApplicationGroup`, Entra sends only assigned groups. If you skip this, the groups
+  claim is empty: users can log in but see nothing.
 
 ## 2. Store the client secret
 
@@ -71,11 +76,16 @@ data:
     requestedScopes: ["openid", "profile", "email", "groups"]
 ```
 
+Remove `"groups"` from `requestedScopes` if your IdP rejects it, as you would in the Dex connector's `scopes`.
+
 ```sh
 kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-sso-cm.yaml
 ```
 
 `url` must be the external URL of ArgoCD. Without it, the redirect URI does not match.
+
+If `argocd-cm` and `argocd-rbac-cm` are managed in Git (a self-managed ArgoCD, or Helm values), put
+these keys there instead. Otherwise self-heal or the next upgrade reverts the patch.
 
 For a Keelson connector with `type: microsoft`, use the Entra issuer for the same tenant. Use the
 tenant ID (a GUID) here, even if `tenant` in your Keelson values is a domain:
@@ -96,6 +106,18 @@ tenant ID (a GUID) here, even if `tenant` in your Keelson values is a domain:
 This follows ArgoCD's [Microsoft page](https://github.com/argoproj/argo-cd/blob/v3.6.2/docs/operator-manual/user-management/microsoft.md).
 It leaves `groups` out of `requestedScopes`.
 
+Entra puts at most 200 groups in a token. A user in more than 200 groups gets no groups claim, which
+looks the same as a missing assignment. ArgoCD's Microsoft page describes
+`azure.enableUserGroupOverageClaim` for that case.
+
+### GitHub connectors
+
+GitHub is not an OIDC issuer, so `oidc.config` can't point at it. Use the Dex that ArgoCD bundles
+instead: a `github` connector in `dex.config` in `argocd-cm`, as on ArgoCD's
+[user management page](https://github.com/argoproj/argo-cd/blob/v3.6.2/docs/operator-manual/user-management/index.md#dex).
+That Dex is part of ArgoCD, not one of the Applications Keelson syncs, so the lock-out reason above
+does not apply. This recipe does not cover the steps.
+
 ## 4. Map groups to roles in `argocd-rbac-cm`
 
 ArgoCD reads groups from the `groups` claim by default (`scopes: '[groups]'`).
@@ -108,7 +130,6 @@ data:
     p, role:keelson-operator, applications, get, keelson/*, allow
     p, role:keelson-operator, applications, sync, keelson/*, allow
     p, role:keelson-operator, applications, get, default/keelson, allow
-    p, role:keelson-operator, applications, sync, default/keelson, allow
     g, platform-admins, role:admin
     g, kubeflow-ops, role:keelson-operator
 ```
@@ -119,6 +140,9 @@ kubectl -n argocd patch configmap argocd-rbac-cm --type merge --patch-file argoc
 
 - `keelson/*` is every Application in the `keelson` AppProject (`argocd.project`).
   `default/keelson` is the root Application from [ArgoCD setup](../argocd.md).
+- `kubeflow-ops` can view the root Application but not sync it. `sync` on it would also allow
+  `argocd app sync --revision`, which can move every module to another revision of your Keelson repo.
+  Leave root syncs to `platform-admins`.
 - With Entra ID, write the group **object ID** in place of the name, in quotes:
   `g, "84ce98d1-e359-4f3b-85af-985b458de3c6", role:admin`.
 - There is no `policy.default` here. A user in neither group can log in but sees nothing.
@@ -132,6 +156,8 @@ fine, because `role:admin` is built in.
 argocd admin settings rbac validate --policy-file argocd-sso-rbac.yaml
 argocd admin settings rbac can kubeflow-ops sync applications 'keelson/dex' \
   --policy-file argocd-sso-rbac.yaml   # prints Yes
+argocd admin settings rbac can kubeflow-ops delete applications 'keelson/dex' \
+  --policy-file argocd-sso-rbac.yaml   # prints No
 ```
 
 ## 5. Log in
@@ -143,7 +169,8 @@ button, or:
 argocd login argocd.example.com --sso
 ```
 
-Check that a member of `platform-admins` can sync the root Application.
+Check that a member of `platform-admins` can sync the root Application, and that a member of
+`kubeflow-ops` can sync `keelson/dex` but not delete it.
 
 ## Do not lock yourself out
 
