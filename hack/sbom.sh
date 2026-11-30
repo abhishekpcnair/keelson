@@ -11,7 +11,7 @@
 # Fails, with the image names, when an image cannot be scanned. It never skips an image in
 # `modules`. Images under `unpublished` are not scanned: no registry serves them (#179).
 # An image that fails in the parallel pass is retried once, alone, after that pass. A FAIL
-# line carries the last lines of syft's output. Each scan unpacks layers into its own
+# line carries the last lines of syft's output and the free space where the scan unpacked. Each scan unpacks layers into its own
 # directory under $TMPDIR, which is deleted after the scan; point TMPDIR at a large disk (#221).
 set -euo pipefail
 
@@ -47,18 +47,20 @@ fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"
 
 scan() {   # scan <module> <out-dir> <image> <ref> <work-dir>
-  local dir="$2/$1" file tmp rc=0
+  local dir="$2/$1" file tmp avail rc=0
   mkdir -p "$dir"
   file="$dir/$(name_of "$3").cdx.json"
   # Layers unpack under TMPDIR; give each scan its own directory and delete it after (#221).
   tmp=$(mktemp -d "$5/scan.XXXXXX")
   TMPDIR="$tmp" syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" < /dev/null > "$tmp.log" 2>&1 || rc=$?
+  # Free space before the delete, so a FAIL line shows whether the disk filled up (#221).
+  avail=$(df -h --output=avail "$tmp" 2>/dev/null | tail -n 1 | tr -d ' ') || true
   rm -rf "$tmp"
   if [ "$rc" = 0 ]; then
     echo "sbom: $3 ($4)"; rm -f "$tmp.log"
   else
     # syft's own error, on one line (#221).
-    echo "FAIL sbom: $3 ($4): exit $rc: $(tail -n 5 "$tmp.log" | tr -s '\n\t' '  ')" >&2
+    echo "FAIL sbom: $3 ($4): exit $rc, ${avail:-?} free in TMPDIR: $(tail -n 5 "$tmp.log" | tr -s '\n\t' '  ')" >&2
     echo "$1 $3 $4" >> "$5/failed"
     rm -f "$file" "$tmp.log"; return 1
   fi
@@ -67,9 +69,13 @@ export -f scan name_of
 
 # Time is the risk (#61): log it, so the release notes can record it.
 start=$SECONDS
-xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2" "'"$work"'"' < "$work/scans" || xrc=$?
-# A failed scan writes a line to $work/failed; any other xargs failure is fatal.
-if [ "${xrc:-0}" != 0 ] && [ ! -s "$work/failed" ]; then echo "sbom: the parallel pass failed (exit $xrc)" >&2; exit 1; fi
+# xargs appends "<module> <image> <ref>" after the out and work directories ($0 and $1).
+xargs -P "$parallel" -L 1 bash -c 'scan "$2" "$0" "$3" "$4" "$1"' "$out" "$work" < "$work/scans" || xrc=$?
+# A failed scan exits 1 and writes a line to $work/failed: xargs then exits 123. Any other
+# xargs exit (a killed scan, 255) may leave images unscanned and unlisted, so it is fatal.
+if [ "${xrc:-0}" != 0 ] && { [ "$xrc" != 123 ] || [ ! -s "$work/failed" ]; }; then
+  echo "sbom: the parallel pass failed (exit $xrc)" >&2; exit 1
+fi
 
 # Retry each failed image once, alone, so a large image has the disk to itself (#221).
 if [ -s "$work/failed" ]; then
@@ -81,6 +87,12 @@ if [ -s "$work/failed" ]; then
     exit 1
   fi
 fi
+
+# Every unique image must have its SBOM now; name any that does not.
+missing=$(while read -r module image _; do
+  [ -s "$out/$module/$(name_of "$image").cdx.json" ] || echo "$image"
+done < "$work/scans")
+if [ -n "$missing" ]; then echo "sbom: no SBOM for: $(tr '\n' ' ' <<< "$missing")" >&2; exit 1; fi
 
 # Copy each SBOM to the other modules that use the same image.
 while read -r module image _; do

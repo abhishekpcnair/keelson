@@ -18,7 +18,7 @@ After every release:
 ## Minor and major releases
 
 Before the tag:
-- [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes. An image that fails in the parallel pass is retried once, alone; a `retrying` line in the log is not a failure. A `FAIL sbom:` line after the retry carries syft's error, and the log prints `df -h` before and after the scans (#221)
+- [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes. An image that fails in the parallel pass is retried once, alone. A `FAIL sbom:` line followed by a successful retry is not a failure; the job fails only on `some images failed after a retry`. Each `FAIL sbom:` line carries syft's error and the free space in TMPDIR at the end of that scan, and the log prints `df -h` before and after the scans (#221)
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
 
 After the release:
