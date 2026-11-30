@@ -9,7 +9,7 @@
 # scanned once and copied. <out-dir>/unique.txt lists one SBOM file for each unique image
 # (for attesting each image once). It scans the registry copy, so no image is pulled into Docker. Needs `syft` (pinned in the release workflow) and `jq`.
 # Fails, with the image names, when an image cannot be scanned. It never skips an image in
-# `modules`. Images under `unpublished` are not scanned: no registry serves them (#179).
+# `modules`. Images under `unpublished` (no registry serves them, #179) and `unpinned` (a floating tag, #180) are not scanned.
 set -euo pipefail
 
 json=${1:?usage: sbom.sh <images.json> <out-dir> [parallel]}

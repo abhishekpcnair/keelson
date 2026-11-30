@@ -3,6 +3,7 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -117,16 +118,51 @@ class UpstreamSource(unittest.TestCase):
 class ImagesDocument(unittest.TestCase):
     def test_modules_and_digests_are_sorted(self):
         doc = list_images.images_document({"b": ["x:1"], "a": ["y:2"]}, {"y:2": "sha256:" + "2" * 64, "x:1": "sha256:" + "1" * 64})
-        self.assertEqual(list(doc), ["modules", "digests", "unpublished"])
+        self.assertEqual(list(doc), ["modules", "digests", "unpublished", "config", "unpinned"])
         self.assertEqual(list(doc["modules"]), ["a", "b"])
         self.assertEqual(list(doc["digests"]), ["x:1", "y:2"])
-        self.assertEqual(doc["unpublished"], {})
+        self.assertEqual((doc["unpublished"], doc["config"], doc["unpinned"]), ({}, {}, {}))
 
     def test_unpublished_images_carry_their_reason(self):
         image = "kserve/kserve-kernelcachenode-agent:v0.21.0"
         doc = list_images.images_document({}, {}, [image])
         self.assertIn("#179", doc["unpublished"][image])
 
+
+class ConfigFound(unittest.TestCase):
+    """#180: images named only in config join the module; a floating default goes to `unpinned`."""
+
+    CSC = {"kind": "ClusterStorageContainer", "metadata": {"name": "default"},
+           "spec": {"container": {"image": "kserve/storage-initializer:v1"}}}
+    ROW = {"kserve": {"issue": 180, "fields": {"ClusterStorageContainer/default": ["spec.container.image"]},
+                      "floating": {"ConfigMap/cfg": [("art.image", "art.version", "latest")]}}}
+
+    def docs(self, image="kserve/storage-initializer:v1"):
+        csc = json.loads(json.dumps(self.CSC))
+        csc["spec"]["container"]["image"] = image
+        cm = {"kind": "ConfigMap", "metadata": {"name": "cfg"},
+              "data": {"art": json.dumps({"image": "kserve/art", "version": "latest"})}}
+        return [csc, cm]
+
+    def run_with(self, docs, base):
+        config, unpinned = {}, {}
+        with mock.patch.dict(list_images.config_images.CONFIG_IMAGES, self.ROW, clear=True):
+            found, errs = list_images.config_found("kserve", docs, base, config, unpinned)
+        return found, errs, list_images.images_document({"kserve": sorted(found)}, {}, (), config, unpinned)
+
+    def test_config_images_join_the_module_and_floating_is_unpinned(self):
+        found, errs, doc = self.run_with(self.docs(), self.docs())
+        self.assertEqual((found, errs), ({"kserve/storage-initializer:v1"}, []))
+        self.assertEqual(doc["modules"], {"kserve": ["kserve/storage-initializer:v1"]})
+        self.assertEqual(doc["config"], {"kserve/storage-initializer:v1":
+                                         "kserve: ClusterStorageContainer/default spec.container.image (#180)"})
+        self.assertEqual(list(doc["unpinned"]), ["kserve/art:latest"])
+        self.assertIn("art.image + art.version (#180)", doc["unpinned"]["kserve/art:latest"])
+
+    def test_patched_config_image_fails_the_rule_2_backstop(self):
+        _, errs, _ = self.run_with(self.docs("ghcr.io/fork/storage-initializer:v1"), self.docs())
+        self.assertEqual(errs, ["kserve: config image 'ghcr.io/fork/storage-initializer:v1' is not in the "
+                                "upstream build (rule 2: no forked images)"])
 
 AMD64 = "sha256:" + "a" * 64
 INDEX = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",

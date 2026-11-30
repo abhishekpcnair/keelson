@@ -7,7 +7,8 @@ the Application's inline patches) from .cache/upstream/<tag>, and collects the `
 field of every container. Writes:
   <out>/images.txt   sorted, unique, one image per line, as upstream writes it
   <out>/images.json  {"modules": {module: [images]}, "digests": {image: digest},
-                      "unpublished": {image: reason}}
+                      "unpublished": {image: reason}, "config": {image: where},
+                      "unpinned": {image: where}}
 
 `digests` maps each image tag to its linux/amd64 manifest digest at release time
 (--resolve-digests, hack/image_digests.py). hack/sbom.sh scans `repo@digest`. An image
@@ -25,10 +26,11 @@ Backstop for hard rule 2 (no forked images): the build WITH Keelson's patches ma
 contain an image that the build WITHOUT them lacks. R5 already stops patches from
 setting images; this checks the built result.
 
-Scope: `image:` fields in container specs of the built manifests, and the image options of
-a WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`). Images that a
-controller reads from its own ConfigMap or env at run time are not listed. hack/sbom.sh
-makes a full SBOM for each listed image (#61).
+Scope: `image:` fields in container specs of the built manifests, the image options of a
+WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`), and images named
+only in module config, from hack/config_images.py (#180; `config` says where; a floating
+default tag is under `unpinned` only, not scanned). Images in other config or env, or built
+into controller binaries, are not listed. hack/sbom.sh makes an SBOM for each image in `modules` (#61).
 
 Not listed, on purpose: the notebook images in upstream's `spawner_ui_config.yaml` (a
 ConfigMap of the notebooks-v1 Jupyter web app). Keelson does not offer notebooks-v1, so
@@ -54,6 +56,7 @@ import tempfile
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import config_images  # noqa: E402
 import image_digests  # noqa: E402
 import kustomize_check as kc  # noqa: E402
 import unpublished_images  # noqa: E402
@@ -112,10 +115,25 @@ def upstream_source(app):
     return None if "chart" in src or "path" not in src else src
 
 
-def images_document(by_module: dict, digests: dict, unpublished=()) -> dict:
-    """The images.json content."""
+def images_document(by_module: dict, digests: dict, unpublished=(), config=None, unpinned=None) -> dict:
+    """The images.json content. `config` and `unpinned` map an image to where modules name it (#180)."""
     return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items())),
-            "unpublished": {i: unpublished_images.reason(i) for i in sorted(unpublished)}}
+            "unpublished": {i: unpublished_images.reason(i) for i in sorted(unpublished)},
+            "config": dict(sorted((config or {}).items())), "unpinned": dict(sorted((unpinned or {}).items()))}
+
+
+def config_found(name, docs, base_docs, config, unpinned):
+    """Images `name` names only in config (hack/config_images.py), and its guard errors.
+    Rule 2 backstop: the patched build may name no config image the unpatched build lacks."""
+    images, floating, errs = config_images.extract(name, docs)
+    up_images, up_floating, _ = config_images.extract(name, base_docs)
+    errs = [f"config image guard: {name}: {e}" for e in errs]
+    errs += [f"{name}: config image '{i}' is not in the upstream build (rule 2: no forked images)"
+             for i in sorted((set(images) | set(floating)) - set(up_images) - set(up_floating))]
+    for found, out in ((images, config), (floating, unpinned)):
+        for i, locs in found.items():
+            out[i] = " | ".join(filter(None, [out.get(i), config_images.describe(name, locs)]))
+    return set(images), errs
 
 
 def resolve_digests(images, get=image_digests.http_get, table=unpublished_images.UNPUBLISHED):
@@ -149,7 +167,7 @@ def main():
                     help="ask each registry for the linux/amd64 digest of each tag (network)")
     a = ap.parse_args()
 
-    by_module, errors, trees, builds = {}, [], {}, {}
+    by_module, errors, trees, builds, config, unpinned = {}, [], {}, {}, {}, {}
     with tempfile.TemporaryDirectory() as tmp:
         for app in rendered_applications(a.chart, a.values):
             name = app["metadata"]["name"]
@@ -174,11 +192,14 @@ def main():
             if rc:
                 errors.append(f"{name}: build with patches fails: {patched.strip()}")
                 continue
-            builds[name] = list(yaml.safe_load_all(patched))
-            ours, upstream_images = images_in_docs(builds[name]), images_in(base)
+            base_docs = list(yaml.safe_load_all(base))
+            builds[name] = list(yaml.safe_load_all(patched)) if patches else base_docs
+            ours, upstream_images = images_in_docs(builds[name]), images_in_docs(base_docs)
+            found, errs = config_found(name, builds[name], base_docs, config, unpinned)
+            errors += errs
             for image in sorted(ours - upstream_images):
                 errors.append(f"{name}: image '{image}' is not in the upstream build (rule 2: no forked images)")
-            by_module[name] = sorted(ours)
+            by_module[name] = sorted(ours | found)
     errors += [f"unpublished image guard: {e}" for e in unpublished_images.check(builds)]
     del builds  # frees the parsed builds (kserve alone is ~157k lines) before the network phase
 
@@ -200,9 +221,9 @@ def main():
     unique = [i for i in unique if i not in still]
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "images.txt").write_text("".join(f"{i}\n" for i in unique))
-    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests, still), indent=2) + "\n")
+    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests, still, config, unpinned), indent=2) + "\n")
     print(f"list_images: {len(unique)} unique image(s) from {len(by_module)} module(s), 0 not from upstream, "
-          f"{len(digests)} tag(s) resolved to a digest, {len(still)} unpublished (not scanned)")
+          f"{len(digests)} tag(s) resolved to a digest, {len(still)} unpublished and {len(unpinned)} unpinned (not scanned)")
 
 
 if __name__ == "__main__":
