@@ -11,6 +11,7 @@
 
 ### Fixes
 
+- `make kind-up` stops when the inotify limits are below upstream's values, instead of warning; below them istio-cni-node crash-loops on Kind (#182)
 - the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
 - the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
 - the release SBOMs cover every module and WorkspaceKind on `platform: generic` (`hack/release-values.yaml`). Each image is scanned by its linux/amd64 digest, and `images.json` is now `{"modules", "digests"}`; alpha.1 consumers read a flat `{module: [images]}` map. Digest lookups retry on rate limits and registry errors. The `sbom` job gets 120 minutes, 6 parallel scans and an upload with `--clobber`. (#141)
