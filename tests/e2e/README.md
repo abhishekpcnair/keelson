@@ -12,7 +12,7 @@ make kind-down
 
 `make e2e` runs `tests/e2e/run.sh <MODULES>`. Extra arguments after `MODULES` go to `helm upgrade --install`, for example `tests/e2e/run.sh core --set ...`.
 
-A full Kubeflow install needs about 16 GB of RAM. On a smaller machine, run only `MODULES=core`, and use CI for anything heavier: add the `needs-e2e` label to the PR, or run `gh workflow run e2e.yaml --ref <branch>`.
+A full Kubeflow install needs about 16 GB of RAM. On a smaller machine, run only `MODULES=core`, and use CI for anything heavier: add the `needs-e2e` label to the PR, or start the release matrix by hand (see [Release matrix](#release-matrix-183)).
 
 ## Cleanup helper
 
@@ -25,7 +25,7 @@ Scripts that create state in the cluster or start a process register the cleanup
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:8080` open after a passing run, so you can look around. Press Ctrl-C to stop it. |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main`, nightly and `workflow_dispatch`; PRs use `helm`. |
+| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 
 ## Root-Application mode (`E2E_INSTALL=root-app`)
@@ -36,7 +36,7 @@ Scripts that create state in the cluster or start a process register the cleanup
 4. A root Application `keelson-root` (project `default`) renders the chart with the same values as `helm` mode.
 5. After every Application is Synced and Healthy, the harness checks that no Application in a higher wave started its first deploy before every lower-wave Application had finished. On failure it prints a table of wave, application, start and end times.
 
-Run it from a branch with `gh workflow run e2e.yaml --ref <branch>`. The `kind` job uses `root-app` for any event that is not a pull request.
+The `kind` job uses `root-app` on `main` and nightly. To run it from a branch, start the release matrix with a `root-app` scope, for example `gh workflow run e2e.yaml --ref <branch> -f scopes='["profiles:root-app"]'`.
 
 ## Scenarios
 
@@ -46,7 +46,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 |---|---|
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
-| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
+| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Only the release matrix runs this scope in CI. |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
@@ -79,11 +79,39 @@ On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At
 make e2e MODULES=profiles && tests/e2e/groups.sh
 ```
 
-CI does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. Run it by hand for each release (`docs/release-checklist.md`) and for any PR that changes group access.
+The `kind` job does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. The release matrix runs it after `profiles:helm`. Run that scope for each release (`docs/release-checklist.md`) and for any PR that changes group access.
+
+## Release matrix (#183)
+
+The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
+
+| Scope | Follow-on checks |
+|---|---|
+| `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
+| `profiles:root-app` | `pss.sh` |
+| `tls:helm` | `tls_selfsigned.sh` |
+| any other | none; `run.sh` runs the modules' smoke tests |
+
+`auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
+
+Two ways to start it:
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`).
+  ```sh
+  gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
+  ```
+- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from `integration/v0.2` or `integration/v0.3` into `main` uses its head branch's list. A new push re-runs it while the label is on.
+
+| Branch | Default scopes |
+|---|---|
+| `main` | `profiles:helm`, `profiles:root-app`, `external-mysql:helm`, `tls:helm` |
+| `integration/v0.2` | the `main` list, plus `knative`, `kserve`, `katib` and `trainer`, each in `helm` and `root-app` |
+| `integration/v0.3` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
+
+The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix).
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 
@@ -109,4 +137,4 @@ A component Application (`keelson-profiles`) pulls this chart from `keelson.self
 
 The override exists only in the harness. No chart default or golden scenario sets `keelson.selfSource`, and `check_rules.py` is unchanged.
 
-CI runs `profiles` on `main`, nightly (only when the repository variable `NIGHTLY_E2E` is `true`), on manual runs, and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.
+CI runs `profiles` on `main`, nightly (only when the repository variable `NIGHTLY_E2E` is `true`), and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.

@@ -7,6 +7,17 @@ on:
   schedule:
     - cron: "17 2 * * *"   # nightly, opt-in: set the repository variable NIGHTLY_E2E to true
   workflow_dispatch:
+    # A manual run is the release matrix (#183): one fresh runner per scope. The default is what a
+    # manual run did before: profiles through the root Application, then pss.sh.
+    inputs:
+      scopes:
+        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]'
+        type: string
+        default: '["profiles:root-app"]'
+      timeout:
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix)"
+        type: string
+        default: 30m
 permissions:
   contents: read
   pull-requests: read   # the scope step lists a PR's changed files
@@ -14,14 +25,15 @@ jobs:
   kind:
     # On a labeled event, run only when the label just added is needs-e2e.
     # The nightly run is opt-in: it runs only when the repository variable NIGHTLY_E2E is 'true'.
+    # workflow_dispatch runs the release matrix below instead (#183).
     if: >-
       (github.event_name == 'schedule' && vars.NIGHTLY_E2E == 'true') ||
-      github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.event_name == 'pull_request' &&
        contains(github.event.pull_request.labels.*.name, 'needs-e2e') &&
        (github.event.action != 'labeled' || github.event.label.name == 'needs-e2e'))
     # Job-level, so a skipped run can't cancel a real one. Only PR runs share a group;
-    # main, schedule and dispatch runs get a unique group and are never cancelled.
+    # main and schedule runs get a unique group and are never cancelled.
     concurrency:
       group: ${{ github.event_name == 'pull_request' && format('e2e-pr-{0}', github.event.pull_request.number) || format('e2e-run-{0}', github.run_id) }}
       cancel-in-progress: true
@@ -42,9 +54,9 @@ jobs:
       - name: Check the kind-up health apply (#70)
         run: tests/e2e/check_kind_up_health.sh
       # run.sh creates .cache/e2e/venv from tests/e2e/requirements.txt
-      # PRs keep the helm install. main, the nightly run and workflow_dispatch use the root Application
+      # PRs keep the helm install. main and the nightly run use the root Application
       # (#22), which also asserts that the sync waves order the install.
-      # profiles is a superset of core. It runs on main, nightly, dispatch, and on PRs that change the
+      # profiles is a superset of core. It runs on main, nightly, and on PRs that change the
       # profiles component, the component engine (source.type: keelson) or the e2e harness (#129).
       # Other PRs run core.
       - name: Choose the e2e scope
@@ -88,5 +100,97 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: e2e-diagnostics
+          path: .cache/e2e/diagnostics/
+          if-no-files-found: ignore
+
+  # Release matrix (#183): one fresh runner per "<module>:<install>" scope, so a release is tested on
+  # the commit it tags. It runs on workflow_dispatch (the scopes input) and on a PR with the
+  # e2e-release label (the default list of its branch, in hack/e2e_matrix.py). Each scope is a
+  # MODULES value of tests/e2e/run.sh on that commit; the setup job fails on one that isn't.
+  setup:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'e2e-release') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'e2e-release'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the matrix
+        id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPES: ${{ inputs.scopes }}
+          TIMEOUT: ${{ inputs.timeout || '30m' }}
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          matrix="$(python3 hack/e2e_matrix.py --event "$EVENT" --scopes "$SCOPES" --timeout "$TIMEOUT" \
+            --base "$BASE" --head "$HEAD")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "e2e release matrix: $matrix"
+
+  release:
+    needs: setup
+    name: release ${{ matrix.scope }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    # Per scope: a new push to the PR cancels the same scope of the older run. Dispatch runs never
+    # cancel each other.
+    concurrency:
+      group: ${{ github.event_name == 'pull_request' && format('e2e-release-pr-{0}-{1}', github.event.pull_request.number, matrix.scope) || format('e2e-release-run-{0}-{1}', github.run_id, matrix.scope) }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with: { version: v4.3.2 }
+      - uses: helm/kind-action@v1
+        # Same kind and kubectl as the kind job above.
+        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # mlflow and hub add large images to full Kubeflow. Remove preinstalled toolchains the e2e
+      # run does not use, before kind-up pulls anything.
+      - name: Free runner disk
+        if: matrix.free_disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+      # Same limits as the kind job above (istio-cni needs them).
+      - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+      - run: make kind-up
+      - name: Check the kind-up health apply (#70)
+        run: tests/e2e/check_kind_up_health.sh
+      - name: make e2e
+        run: make e2e MODULES="$MODULE"
+        env:
+          MODULE: ${{ matrix.module }}
+          E2E_INSTALL: ${{ matrix.install }}
+          E2E_TIMEOUT: ${{ inputs.timeout || '30m' }}
+      # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
+      # with helm also auth_oidc.sh and groups.sh; tls:helm runs tls_selfsigned.sh. The helm-only
+      # scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
+      - name: Follow-on checks
+        if: matrix.checks != ''
+        env:
+          CHECKS: ${{ matrix.checks }}
+          E2E_INSTALL: ${{ matrix.install }}
+        run: |
+          for check in $CHECKS; do
+            echo "::group::$check"
+            "$check"
+            echo "::endgroup::"
+          done
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-diagnostics-${{ matrix.module }}-${{ matrix.install }}
           path: .cache/e2e/diagnostics/
           if-no-files-found: ignore
