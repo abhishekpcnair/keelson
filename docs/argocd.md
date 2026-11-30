@@ -104,3 +104,7 @@ A module's wave must be higher than the wave of every module in its `dependsOn`.
 ```
 module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ```
+
+## Single sign-on
+
+To log in to ArgoCD with the same identity provider as Kubeflow, see [ArgoCD single sign-on](guides/argocd-sso.md).
