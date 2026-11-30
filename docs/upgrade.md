@@ -10,11 +10,13 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
 
 1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
-2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163):
+2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
+   Take it from the new release tag, not from an old checkout:
 
    ```sh
-   kubectl -n argocd patch configmap argocd-cm --type merge \
-     --patch-file hack/argocd/argocd-cm-health.yaml
+   curl -fsSLo argocd-cm-health.yaml \
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.3.0/hack/argocd/argocd-cm-health.yaml
+   kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
 3. Move to the new release.
@@ -25,6 +27,9 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
      kubectl -n argocd patch application keelson --type merge \
        -p '{"spec":{"source":{"targetRevision":"v0.3.0"}}}'
      ```
+
+     If Git or a parent Application manages your root Application, change `targetRevision` there; a
+     `kubectl` patch is reverted.
 
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
