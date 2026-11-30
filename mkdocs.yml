@@ -1,0 +1,92 @@
+# Docs site for Keelson (#199). Builds the pages in docs/ in place: never copy or move a page here.
+# Build: make docs (strict). Preview: make docs-serve. Versions: requirements-docs.txt (pinned, hashed).
+site_name: Keelson
+site_description: GitOps-first Kubeflow. One Helm chart that renders ArgoCD Applications for pinned upstream manifests.
+site_url: https://abhishekpcnair.github.io/keelson/
+repo_url: https://github.com/abhishekpcnair/keelson
+repo_name: abhishekpcnair/keelson
+edit_uri: edit/main/docs/
+copyright: Apache-2.0
+docs_dir: docs
+site_dir: site
+strict: true
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  features:
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-7, name: Switch to dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-4, name: Switch to light mode }
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - Quickstart on Kind: quickstart-kind.md
+      - ArgoCD setup: argocd.md
+      - Run on AKS: guides/aks.md
+  - Configure:
+      - Authentication: configuration/authentication.md
+      - Domain and TLS: configuration/domain-and-tls.md
+      - Profiles: configuration/profiles.md
+      - Profile namespaces: configuration/profile-namespaces.md
+  - Modules:
+      - modules/README.md
+      - Core: modules/core.md
+      - Dashboard: modules/dashboard.md
+      - Pipelines: modules/pipelines.md
+      - Workspaces: modules/workspaces.md
+  - Operate:
+      - Support matrix: support-matrix.md
+      - Release checklist: release-checklist.md
+  - Reference:
+      - Values: reference/values.md
+  - Design:
+      - Architecture: design/0001-architecture.md
+      - ADRs:
+          - adr/0001-wrap-upstream-dont-copy.md
+          - adr/0002-kustomize-sources-in-v0-1.md
+          - adr/0003-kind-bootstrap-installs-argocd.md
+          - adr/0004-keelson-owned-resources.md
+          - adr/0005-helm-sources-for-non-kubeflow-charts.md
+          - adr/0006-kyverno-copies-the-oidc-client-secret.md
+          - adr/0007-external-object-store.md
+          - ADR template: adr/0000-template.md
+      - Advisor decisions (2026-11-29): decisions/2026-11-29-advisor-run-to-v0.3.md
+  - Contribute:
+      - Development factory: development-factory.md
+      - Seed backlog: backlog.md

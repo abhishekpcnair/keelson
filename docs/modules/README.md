@@ -138,7 +138,7 @@ Each module file has a `smokeTest` field. It is either a script path or `none` w
 smokeTest: tests/e2e/auth-redirect.sh
 ```
 
-`make e2e` runs the smoke tests of the enabled modules after every Application is Healthy. Scripts can use the helpers in `tests/e2e/lib.sh`. See [tests/e2e/README.md](../../tests/e2e/README.md).
+`make e2e` runs the smoke tests of the enabled modules after every Application is Healthy. Scripts can use the helpers in `tests/e2e/lib.sh`. See [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md).
 
 ## Add a module
 

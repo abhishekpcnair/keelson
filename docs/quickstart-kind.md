@@ -102,7 +102,7 @@ EOF
 ArgoCD then installs Kubeflow from the pinned upstream release.
 
 This install with a git source is not yet verified end to end. CI tests an equivalent root Application with the chart
-from a registry inside the cluster (`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)).
+from a registry inside the cluster (`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md)).
 
 ### Alternative: plain Helm
 

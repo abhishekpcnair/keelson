@@ -7,7 +7,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check docs docs-serve docs-requirements e2e kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -70,6 +70,26 @@ values-ref: ## Regenerate docs/reference/values.md from the schema
 values-ref-check: ## Fail if docs/reference/values.md is stale or a schema property has no description
 	python3 hack/gen_values_ref.py --check
 
+# Docs site (#199). A private venv in .cache/docs-venv holds the pinned, hashed requirements-docs.txt.
+DOCS_PYTHON ?= python3
+DOCS_VENV   := .cache/docs-venv
+
+$(DOCS_VENV)/.installed: requirements-docs.txt
+	$(DOCS_PYTHON) -m venv $(DOCS_VENV)
+	$(DOCS_VENV)/bin/pip install -q --require-hashes --no-deps -r requirements-docs.txt
+	@touch $@
+
+docs: $(DOCS_VENV)/.installed ## Build the docs site into site/ (strict: broken links fail)
+	NO_MKDOCS_2_WARNING=1 $(DOCS_VENV)/bin/mkdocs build --strict
+
+docs-serve: $(DOCS_VENV)/.installed ## Preview the docs site on http://127.0.0.1:8000
+	NO_MKDOCS_2_WARNING=1 $(DOCS_VENV)/bin/mkdocs serve --strict
+
+docs-requirements: ## Re-pin requirements-docs.txt from requirements-docs.in, with hashes (Python 3.12, as in CI)
+	python3.12 -m venv .cache/pip-tools-venv
+	.cache/pip-tools-venv/bin/pip install -q pip-tools==7.7.0
+	.cache/pip-tools-venv/bin/pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url --output-file requirements-docs.txt requirements-docs.in
+
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
 
@@ -90,4 +110,4 @@ upstream-watch: ## Is there a newer upstream release?
 	python3 hack/upstream_watch.py
 
 clean:
-	rm -rf $(RENDER_DIR)
+	rm -rf $(RENDER_DIR) site

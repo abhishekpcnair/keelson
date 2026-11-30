@@ -42,6 +42,16 @@ make kind-down           # delete the cluster
 
 Plan for RAM. A full Kubeflow install needs about 16 GB for Docker. `MODULES=core` needs less. The script needs `kind` v0.33.0 or newer (the version upstream pins for 26.10.0), `kubectl` and Docker (or Podman, with `KIND_EXPERIMENTAL_PROVIDER=podman`). An older kind fails at the start with a clear message. It does not download tools or use `sudo`. On Linux it warns if your inotify limits are lower than upstream recommends.
 
+## Docs site
+The pages in `docs/` also build into a site with mkdocs-material. `mkdocs.yml` sets the nav. A new page needs a nav entry, or the strict build fails. The versions are pinned with hashes in `requirements-docs.txt`; change `requirements-docs.in` and run `make docs-requirements` to re-pin.
+
+```sh
+make docs                # strict build into site/ (a broken link fails)
+make docs-serve          # preview on http://127.0.0.1:8000
+```
+
+CI builds the site on every pull request that touches the docs. Pushes to `main` deploy it to GitHub Pages.
+
 If you change rendered output, run `make golden` and **read the diff** before you commit it.
 
 ## Pull requests
