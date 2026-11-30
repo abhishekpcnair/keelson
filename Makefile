@@ -53,6 +53,7 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
 	hack/test_kind_up_prepull.sh
+	hack/test_image_cache.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py

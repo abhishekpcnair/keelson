@@ -12,6 +12,9 @@
 #   KIND_NODE_IMAGE  override the node image (tag@sha256:digest)
 #   KIND_EXPERIMENTAL_PROVIDER  set to "podman" to use Podman instead of Docker
 #   CLUSTER_NAME     default: keelson
+#   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
+#   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
+#                    hack/lib/image_cache.sh, #250)
 set -euo pipefail
 
 ARGOCD_VERSION="v3.6.2"

@@ -16,23 +16,27 @@
 #   Prints each distinct image in the manifest's `image:` fields, one per line, sorted.
 # pull_with_retry <node> <image>
 #   Returns 0 at once if the node already has the image (`crictl inspecti`): every image is
-#   pinned to an immutable upstream tag, so a rerun does not ask the registry again. Otherwise
+#   pinned to an immutable upstream tag, so a rerun does not ask the registry again. Then, when
+#   IMAGE_CACHE_DIR is set, tries the image cache (hack/lib/image_cache.sh, #250). Otherwise
 #   runs `$PREPULL_PROVIDER exec <node> crictl pull <image>` up to PREPULL_TRIES times (default 5).
 #   Each try stops after PREPULL_PULL_TIMEOUT seconds (default 300). The `timeout` runs inside the
 #   node (kindest/node has coreutils), so a stopped try also stops its crictl pull: pulls stay
 #   one at a time (Advisor ruling on #228). Waits PREPULL_DELAY seconds (default 8)
 #   after the first failure and doubles it each time: 8+16+32+64 = 120s of waits for 5 tries.
-#   Returns non-zero if every try fails.
+#   Returns non-zero if every try fails. After a pull that works, exports the image into the
+#   image cache when IMAGE_CACHE_DIR is set; a failed export does not fail the pull.
 # prepull_images <file> <cluster>
 #   Pulls every image of the manifest into every node of the Kind cluster. If a pull fails after
 #   all tries, it sets PREPULL_FAILED_IMAGE and PREPULL_FAILED_NODE and returns 1, and the caller
 #   prints the error. It dies itself when the manifest has no images or the cluster no nodes.
+#   It logs whether the image cache is on, and ends with one "image cache:" summary line, also
+#   written to $GITHUB_STEP_SUMMARY in CI, so a cold run can be told from a cached one.
 # prefer_local_images <file>
 #   Rewrites `imagePullPolicy: Always` to `IfNotPresent` in the (temporary) manifest file, so the
 #   kubelet uses the pre-pulled image instead of asking the registry again.
 #
 # Needs: log() and die() (kind-up.sh defines them), and kind on PATH. PREPULL_PROVIDER is docker
-# or podman (default docker).
+# or podman (default docker). IMAGE_CACHE_DIR: see hack/lib/image_cache.sh (default empty: off).
 
 PREPULL_PROVIDER="${PREPULL_PROVIDER:-docker}"
 PREPULL_TRIES="${PREPULL_TRIES:-5}"
@@ -40,7 +44,10 @@ PREPULL_DELAY="${PREPULL_DELAY:-8}"
 PREPULL_PULL_TIMEOUT="${PREPULL_PULL_TIMEOUT:-300}"
 PREPULL_FAILED_IMAGE=""
 PREPULL_FAILED_NODE=""
+PREPULL_PULLED=0
 [[ "$PREPULL_TRIES" =~ ^[1-9][0-9]*$ ]] || die "PREPULL_TRIES must be a whole number of 1 or more, not '$PREPULL_TRIES'"
+# shellcheck source=hack/lib/image_cache.sh
+source "$(dirname "${BASH_SOURCE[0]}")/image_cache.sh"
 
 manifest_images() {
   local file="$1"
@@ -64,8 +71,13 @@ pull_with_retry() {
     log "$image is already on $node; not pulling it again"
     return 0
   fi
+  if image_cache_restore "$node" "$image"; then return 0; fi
   for (( try = 1; try <= PREPULL_TRIES; try++ )); do
-    if pull_once "$node" "$image"; then return 0; fi
+    if pull_once "$node" "$image"; then
+      PREPULL_PULLED=$(( PREPULL_PULLED + 1 ))
+      image_cache_save "$node" "$image"
+      return 0
+    fi
     if (( try < PREPULL_TRIES )); then
       log "pull of $image on $node failed or timed out (try $try of $PREPULL_TRIES); retrying in ${delay}s"
       sleep "$delay"
@@ -78,13 +90,21 @@ pull_with_retry() {
 # The caller runs `prepull_images ... || die ...`, which turns off `set -e` in here, so each step
 # checks its own result.
 prepull_images() {
-  local file="$1" cluster="$2" image images node nodes
+  local file="$1" cluster="$2" image images node nodes summary
   PREPULL_FAILED_IMAGE=""
   PREPULL_FAILED_NODE=""
+  PREPULL_PULLED=0
+  IMAGE_CACHE_RESTORED=0
+  IMAGE_CACHE_EXPORTED=0
   images="$(manifest_images "$file")"
   [[ -n "$images" ]] || die "no image: fields found in $file; cannot pre-pull its images"
   nodes="$(kind get nodes --name "$cluster")" || die "could not list the nodes of Kind cluster $cluster"
   [[ -n "$nodes" ]] || die "Kind cluster $cluster has no nodes; cannot pre-pull its images"
+  if [[ -n "$IMAGE_CACHE_DIR" ]]; then
+    log "image cache: on ($IMAGE_CACHE_DIR)"
+  else
+    log "image cache: off (cold run); every node pulls from the upstream registries"
+  fi
   while IFS= read -r image; do
     while IFS= read -r node; do
       log "Pre-pulling $image on $node"
@@ -95,6 +115,16 @@ prepull_images() {
       fi
     done <<<"$nodes"
   done <<<"$images"
+  image_cache_mark_complete "${nodes%%$'\n'*}" "$images"
+  if [[ -n "$IMAGE_CACHE_DIR" ]]; then
+    summary="image cache: on; $IMAGE_CACHE_RESTORED restored from the cache, $PREPULL_PULLED pulled, $IMAGE_CACHE_EXPORTED exported"
+  else
+    summary="image cache: off (cold run); $PREPULL_PULLED pulled from the upstream registries"
+  fi
+  log "$summary"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    printf -- '- ArgoCD images, %s\n' "$summary" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
 }
 
 # purpose: the kubelet must use the images kind-up pre-pulled, not ask the rate-limited registry again.

@@ -55,6 +55,7 @@ echo "sleep \$*" >> "$tmp/calls"
 STUB
 chmod +x "$tmp/bin/kind" "$tmp/bin/sleep"
 export PATH="$tmp/bin:$PATH"
+unset GITHUB_STEP_SUMMARY IMAGE_CACHE_DIR   # the CI job running this test has its own
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # shellcheck source=hack/lib/prepull.sh
