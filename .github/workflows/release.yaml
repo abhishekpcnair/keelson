@@ -155,33 +155,27 @@ jobs:
     steps: *publish-steps
 
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
-  # It needs publish (tag push) or dry-run (manual run). The other one is always skipped,
-  # so the condition checks the result itself.
+  # A final tag push attests and uploads. Only this job gets write scopes.
   sbom:
-    needs: [publish, dry-run]
-    if: >-
-      !cancelled() &&
-      (needs.publish.result == 'success' || needs.dry-run.result == 'success') &&
-      ((github.event_name == 'push' && !contains(github.ref_name, '-')) ||
-       (github.event_name == 'workflow_dispatch' && inputs.sbom))
-    # Job scopes can't depend on the event, so a manual sbom dry run gets these too. Its
-    # dry-run steps don't use the token, and this job never runs on a pull request.
+    needs: publish
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
     permissions:
       contents: write   # gh release upload
       packages: write   # cosign attest to ghcr.io
       id-token: write   # keyless cosign attest
     runs-on: ubuntu-latest
     timeout-minutes: 120   # every module's images (about 40), some large; the step summary records the time (#141)
-    defaults:
+    defaults: &sbom-defaults
       run:
         shell: bash   # bash -eo pipefail: a failed hack/sbom.sh fails a step that pipes it to tee
     env:
-      DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+      DRY_RUN: "false"
+      REF: ${{ needs.publish.outputs.ref }}   # the job env, as sbom-dry-run has no publish job to read
+    services: &sbom-services
       registry:   # the dry-run attestation target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
+    steps: &sbom-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { name: images-json, path: dist }
@@ -205,7 +199,6 @@ jobs:
         if: env.DRY_RUN == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ needs.publish.outputs.ref }}
         run: |
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # One attestation for each unique image (unique.txt), not for each module copy.
@@ -232,3 +225,18 @@ jobs:
           done < sbom/unique.txt
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l
+
+  # A manual run with -f sbom=true dry-runs the sbom job: the same steps (YAML aliases),
+  # with a read-only token (#197). download-artifact uses the runtime token, not GITHUB_TOKEN.
+  sbom-dry-run:
+    needs: dry-run
+    if: github.event_name == 'workflow_dispatch' && inputs.sbom
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *sbom-defaults
+    env:
+      DRY_RUN: "true"
+    services: *sbom-services
+    steps: *sbom-steps

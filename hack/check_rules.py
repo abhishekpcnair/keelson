@@ -27,8 +27,9 @@ Checks:
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
   W1  Every `uses:` in --workflows *.yaml/*.yml pins a full 40-character commit
-      SHA (hard rule 3, #197). Keep the tag as a `# vX.Y.Z` comment for
-      Dependabot. Local `./` actions and reusable workflows are exempt; a
+      SHA (hard rule 3, #197), with the tag as a `# vX.Y.Z` comment on the same
+      line for Dependabot. Block and flow (`{ uses: ... }`) mappings are both
+      checked. Local `./` actions and local reusable workflows are exempt; a
       `docker://` image needs an `@sha256:` digest.
 Exit code 1 if any rule fails.
 """
@@ -209,27 +210,32 @@ def check_templates(tdir: pathlib.Path, errors):
     return checked, len(files)
 
 
-USES_RE = re.compile(r"""^\s*(?:-\s+)?uses:\s*["']?([^"'\s#]*)""")
+# Block style (`uses: x` or `- uses: x`) and flow style (`{ uses: x }`, `{ a: b, uses: x }`).
+USES_RE = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)uses:\s*["']?([^"'\s#,}]*)""")
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+TAG_COMMENT = re.compile(r"#\s*v?\d")
 
 
 def check_workflows(wdir: pathlib.Path, errors):
-    """Check W1 in wdir/*.yaml and *.yml. Return the number of uses: lines checked."""
+    """Check W1 in wdir/*.yaml and *.yml. Return the number of uses: keys checked."""
     if not wdir.is_dir():
         errors.append(f"W1 {wdir}: not a directory")
         return 0
     checked = 0
     for f in sorted([*wdir.glob("*.yaml"), *wdir.glob("*.yml")]):
         for n, line in enumerate(f.read_text().splitlines(), 1):
-            m = USES_RE.match(line)
-            if not m:
+            if line.lstrip().startswith("#"):
                 continue
-            checked += 1
-            ref = m.group(1)
-            if ref.startswith("./") or PINNED_ACTION.match(ref) or PINNED_DOCKER.match(ref):
-                continue
-            errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
+            for m in USES_RE.finditer(line):
+                checked += 1
+                ref = m.group(1)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref):
+                    continue
+                if not PINNED_ACTION.match(ref):
+                    errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
+                elif not TAG_COMMENT.search(line, m.end()):
+                    errors.append(f"W1 {f}:{n}: '{ref}' has no `# vX.Y.Z` tag comment for Dependabot")
     return checked
 
 

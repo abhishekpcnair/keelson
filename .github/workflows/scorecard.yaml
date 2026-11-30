@@ -29,7 +29,7 @@ jobs:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
-      # The results for five days, for debugging. They are public anyway once published.
+      # Keep the SARIF file for five days, for debugging. The results are public anyway once published.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: scorecard-sarif, path: results.sarif, retention-days: 5 }

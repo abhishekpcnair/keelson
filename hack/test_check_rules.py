@@ -132,8 +132,27 @@ class CheckWorkflows(unittest.TestCase):
 
     def test_quoted_and_subpath_sha_pass(self):
         text = (f'steps:\n  - uses: "github/codeql-action/upload-sarif@{SHA}" # v4.39.5\n'
-                f"  - name: x\n    uses: 'actions/setup-python@{SHA}'\n")
+                f"  - name: x\n    uses: 'actions/setup-python@{SHA}'  # v7.1.0\n")
         self.assertEqual(self.run_w1(text), ([], 2))
+
+    def test_sha_without_tag_comment_fails(self):
+        errors, n = self.run_w1(f"steps:\n  - uses: actions/checkout@{SHA}\n  - uses: a/b@{SHA} # pinned\n")
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("tag comment", errors[0])
+
+    def test_flow_mapping_checked(self):
+        text = (f"steps:\n  - {{ uses: actions/checkout@v7 }}\n"
+                f"  - {{ name: x, uses: 'a/b@{SHA}' }} # v1.0.0\n"
+                f"  # - {{ uses: c/d@main }}\n")
+        errors, n = self.run_w1(text)
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ci.yaml:2", errors[0])
+
+    def test_remote_reusable_workflow_needs_sha(self):
+        text = "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"
+        self.assertEqual(len(self.run_w1(text)[0]), 1)
 
     def test_local_action_and_reusable_workflow_pass(self):
         text = "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n  b:\n    steps:\n      - uses: ./.github/actions/y\n"
