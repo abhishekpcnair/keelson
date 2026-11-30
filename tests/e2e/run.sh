@@ -30,6 +30,7 @@ RELEASE=keelson
 CHART="$E2E_ROOT/charts/keelson"
 
 # 2. Scenario: e2e installs exactly what the golden snapshot shows.
+# hack/e2e_matrix.py parses these labels (two-space indent, "name)"): keep the format.
 case "$MODULES" in
   core) SCENARIO="$E2E_ROOT/tests/golden/kind-core/values.yaml" ;;
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;

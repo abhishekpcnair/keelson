@@ -48,10 +48,18 @@ if [[ "$(uname -s)" == "Linux" ]]; then
   # Values from the upstream README prerequisites.
   inst="$(sysctl -n fs.inotify.max_user_instances 2>/dev/null || echo 0)"
   watches="$(sysctl -n fs.inotify.max_user_watches 2>/dev/null || echo 0)"
+  # Below these limits istio-cni-node crash-loops on Kind ("too many open files"), and the mesh
+  # workloads never get Healthy. CI raises them (.github/workflows/e2e.yaml) before kind-up.
   if (( inst < 2280 || watches < 1255360 )); then
-    log "warning: inotify limits are low (instances=$inst, watches=$watches). Upstream recommends:"
-    log "  sudo sysctl fs.inotify.max_user_instances=2280"
-    log "  sudo sysctl fs.inotify.max_user_watches=1255360"
+    if [[ "${KIND_UP_ALLOW_LOW_INOTIFY:-}" == "1" ]]; then
+      log "warning: inotify limits are low (instances=$inst, watches=$watches); continuing (KIND_UP_ALLOW_LOW_INOTIFY=1)"
+    else
+      die "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
+  sudo sysctl fs.inotify.max_user_instances=2280
+  sudo sysctl fs.inotify.max_user_watches=1255360
+To keep them after a restart, put the same two settings in /etc/sysctl.d/99-kind.conf.
+Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway."
+    fi
   fi
 fi
 

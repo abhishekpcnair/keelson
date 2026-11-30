@@ -98,6 +98,8 @@ jobs:
             registry=localhost:5000; flags=(--plain-http)
           else
             echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GH_ACTOR" --password-stdin
+            # cosign reads Docker credentials, not Helm's, so it needs its own login to push the signature.
+            echo "$GH_TOKEN" | cosign login ghcr.io -u "$GH_ACTOR" --password-stdin
             registry="ghcr.io/${OWNER,,}"; flags=()
           fi
           out=$(helm push dist/keelson-*.tgz "oci://${registry}/charts" "${flags[@]}" 2>&1); echo "$out"
