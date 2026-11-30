@@ -122,6 +122,9 @@ elapsed=$(( $(date +%s) - start ))
 kubectl -n kubeflow-workspaces rollout status deploy/workspaces-backend --timeout="${API_WAIT}s" >/dev/null \
   && ok "deploy/workspaces-backend rolled out" \
   || { dump_backend_diag; fail "deploy/workspaces-backend not rolled out after ${API_WAIT}s"; }
+# A backend without an istio-proxy sidecar answers the gateway's mTLS with Envoy's 503 on every try
+# (the root cause of #235, seen as `1/1 Running`). Same handling as pipelines.sh (#12).
+restart_without_sidecar kubeflow-workspaces
 port_forward_gateway   # its on_exit command stops the forward
 # The upstream output has unredacted tokens: delete it on every exit.
 WS_API_LOG="$(mktemp)"

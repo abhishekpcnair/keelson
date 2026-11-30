@@ -80,24 +80,7 @@ wait_for 180 "Secret mlpipeline-minio-artifact in $KF_PROFILE (the KFP profile c
 # gateway gets "TLS_error WRONG_VERSION_NUMBER" (503) from such a pod. A plain `helm install` by a user
 # has the same race (docs/modules/pipelines.md, "Istio sidecar"). The root Application install
 # (main, nightly) orders the waves, so there a pod without a sidecar is a failure, not a restart.
-deploys_without_sidecar() {
-  kubectl -n kubeflow get pods -o json | python3 "$(dirname "${BASH_SOURCE[0]}")/lib/no_sidecar.py"
-}
-restart_without_sidecar() {
-  local deploys
-  deploys="$(deploys_without_sidecar)"
-  [[ -n "$deploys" ]] || return 0
-  [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
-  if [[ "$E2E_INSTALL" != helm ]]; then
-    fail "Deployments in kubeflow have no istio-proxy sidecar although the sync waves order the install: $deploys"
-  fi
-  log "restarting Deployments with no istio-proxy sidecar (helm install, no wave order): $deploys"
-  for d in $deploys; do kubectl -n kubeflow rollout restart "deployment/$d" >/dev/null; done
-  for d in $deploys; do kubectl -n kubeflow rollout status "deployment/$d" --timeout=300s >/dev/null; done
-  deploys="$(deploys_without_sidecar)"
-  [[ -z "$deploys" ]] || fail "still no istio-proxy sidecar after the restart: $deploys"
-}
-restart_without_sidecar
+restart_without_sidecar kubeflow
 
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet "kfp==$KFP_VERSION" "kfp-kubernetes==$KFP_VERSION"
