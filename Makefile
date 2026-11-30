@@ -7,7 +7,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e doctor kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -51,6 +51,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_release_notes.py
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
+	hack/test_doctor.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
@@ -76,7 +77,11 @@ health-check: ## Test the argocd-cm health scripts offline against tests/health 
 e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)
 
+doctor: ## Check the prerequisites for kind-up and e2e (tools, Docker memory, disk, port 8080, inotify, WSL)
+	UPSTREAM_TAG=$(TAG) hack/doctor.sh
+
 kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
+	UPSTREAM_TAG=$(TAG) hack/doctor.sh
 	UPSTREAM_TAG=$(TAG) hack/kind-up.sh
 
 kind-down: ## Delete Kind cluster 'keelson'
