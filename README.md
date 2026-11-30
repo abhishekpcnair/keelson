@@ -44,7 +44,7 @@ cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
-Releases made after #203 also carry build provenance: SLSA v1 provenance, Build L2. It is not L3: the release workflow builds and signs in the same job. There are two provenance attestations, one for the chart archive on the GitHub release and one for the chart digest on ghcr.io. `gh attestation verify` reads them from GitHub, so log in with `gh auth login` first. Check the chart on ghcr.io (use a version released after #203):
+From `0.4.0`, releases also carry build provenance: SLSA v1 provenance, Build L2. It is not L3: the release workflow builds and signs in the same job. There are two provenance attestations, one for the chart archive on the GitHub release and one for the chart digest on ghcr.io. `gh attestation verify` reads them from GitHub, so log in with `gh auth login` first. Check the chart on ghcr.io (use `0.4.0` or later):
 
 ```sh
 gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> \
@@ -52,7 +52,7 @@ gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> \
   --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml
 ```
 
-For the archive on the GitHub release, download it and pass the file in place of the `oci://` reference: `gh release download v<version> -R abhishekpcnair/keelson -p 'keelson-*.tgz'`, then `gh attestation verify keelson-<version>.tgz` with the same flags. These commands are not yet checked on a tagged release.
+For the archive on the GitHub release, download it and pass the file in place of the `oci://` reference: `gh release download v<version> -R abhishekpcnair/keelson -p 'keelson-*.tgz'`, then `gh attestation verify keelson-<version>.tgz` with the same flags. Without a GitHub login, add `--bundle-from-oci` to the `oci://` command: it reads the provenance from ghcr.io, not from the GitHub API. These commands are not yet checked on a tagged release.
 
 To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md).
 

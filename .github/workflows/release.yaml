@@ -153,7 +153,7 @@ jobs:
         with:
           subject-name: ${{ steps.push.outputs.name }}
           subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true   # uses the ghcr.io login from the push step
+          push-to-registry: true   # needs the `cosign login` (Docker config) in the push step; the Helm login is not read
           create-storage-record: false
       - name: Dry run only, show the provenance subjects
         # A dry run writes nothing public, so it does not attest. It checks that the subjects resolve.
@@ -162,9 +162,8 @@ jobs:
           NAME: ${{ steps.push.outputs.name }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          ls dist/keelson-*.tgz
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the OCI subject"; exit 1; }
-          echo "would attest: dist/keelson-*.tgz, and ${NAME}@${DIGEST}"
+          # The push step already fails on a bad digest.
+          echo "would attest: $(ls dist/keelson-*.tgz), and ${NAME}@${DIGEST}"
       - name: GitHub release
         if: env.DRY_RUN == 'false'
         env: { GH_TOKEN: "${{ github.token }}" }

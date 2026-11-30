@@ -14,7 +14,7 @@ After the first push of a new package (one time only):
 After every release:
 - [ ] Pull the chart without logging in: `helm pull oci://ghcr.io/<owner>/charts/keelson --version <version>`
 - [ ] Verify the signature with the GitHub OIDC identity (see the README), and check that the image list attestation is present
-- [ ] Verify the build provenance of the chart on ghcr.io and of the `.tgz` on the GitHub release with `gh attestation verify` (see the README). The dry run does not attest, so the first tag after #203 is the first real check: record the result on #185
+- [ ] Verify the build provenance of the chart on ghcr.io and of the `.tgz` on the GitHub release with `gh attestation verify` (see the README). The dry run does not attest, so the first tag from `0.4.0` (a prerelease such as `0.4.0-rc.1` if there is one) is the first real check: record the result on #185. If a provenance step fails, re-run the failed job (`gh run rerun <run-id> --failed`). The chart is then already public and signed, but the GitHub release is not made yet. A re-run packs, pushes, signs and attests the chart again, so the tag may move to a new digest. That digest gets its own signature and attestations, so the verify commands still pass
 - [ ] The GitHub release is marked as a prerelease, and its notes are the `CHANGELOG.md` section
 
 ## Minor and major releases

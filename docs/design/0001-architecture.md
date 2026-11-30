@@ -226,9 +226,9 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 13. Release and supply chain
 - SemVer for the chart. `appVersion` = upstream Kubeflow release (e.g. `26.10.0`).
 - Published as an OCI artifact to `ghcr.io/<org>/charts/keelson`, signed with cosign (keyless, GitHub OIDC).
+- Build provenance (#203): `actions/attest-build-provenance` attests the chart `.tgz` and the chart digest. We state SLSA v1 provenance, Build L2, not L3; L3 from the isolated `slsa-github-generator` workflow is #243. Verify with `gh attestation verify`.
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
-  - Build provenance (#203): `actions/attest-build-provenance` attests the chart `.tgz` and the chart digest. We state SLSA v1 provenance, Build L2, not L3; the isolated `slsa-github-generator` workflow is a later issue. Verify with `gh attestation verify`.
   - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141).
 - A support policy: the current and previous upstream release, documented in `docs/support-matrix.md`.
 
