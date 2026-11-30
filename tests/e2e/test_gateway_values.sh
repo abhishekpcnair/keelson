@@ -3,7 +3,11 @@
 # Run: tests/e2e/test_gateway_values.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=tests/e2e/lib.sh
+source tests/e2e/lib.sh   # on_exit: no raw EXIT trap in tests/e2e (#226)
+tmp=$(mktemp -d)
+# shellcheck disable=SC2016  # expanded at exit, on purpose
+on_exit 'rm -rf "$tmp"'
 mkdir "$tmp/bin"
 # stub: `helm get values keelson -n <ns> -o yaml` prints $STUB_VALUES, or fails when it is "FAIL".
 cat > "$tmp/bin/helm" <<'STUB'
