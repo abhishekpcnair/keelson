@@ -11,6 +11,7 @@
 
 ### Fixes
 
+- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it
 - `make kind-up` stops when the inotify limits are below upstream's values, instead of warning; below them istio-cni-node crash-loops on Kind (#182)
 - the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
 - the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
