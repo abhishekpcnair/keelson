@@ -18,14 +18,15 @@
 #   Returns 0 at once if the node already has the image (`crictl inspecti`): every image is
 #   pinned to an immutable upstream tag, so a rerun does not ask the registry again. Otherwise
 #   runs `$PREPULL_PROVIDER exec <node> crictl pull <image>` up to PREPULL_TRIES times (default 5).
-#   Each try stops after PREPULL_PULL_TIMEOUT seconds (default 300) when `timeout` exists. macOS
-#   has none by default; there a try has no time limit. Waits PREPULL_DELAY seconds (default 8)
+#   Each try stops after PREPULL_PULL_TIMEOUT seconds (default 300). The `timeout` runs inside the
+#   node (kindest/node has coreutils), so a stopped try also stops its crictl pull: pulls stay
+#   one at a time (Advisor ruling on #228). Waits PREPULL_DELAY seconds (default 8)
 #   after the first failure and doubles it each time: 8+16+32+64 = 120s of waits for 5 tries.
 #   Returns non-zero if every try fails.
 # prepull_images <file> <cluster>
 #   Pulls every image of the manifest into every node of the Kind cluster. If a pull fails after
-#   all tries, it sets PREPULL_FAILED_IMAGE and PREPULL_FAILED_NODE and returns 1. The caller
-#   prints the error.
+#   all tries, it sets PREPULL_FAILED_IMAGE and PREPULL_FAILED_NODE and returns 1, and the caller
+#   prints the error. It dies itself when the manifest has no images or the cluster no nodes.
 # prefer_local_images <file>
 #   Rewrites `imagePullPolicy: Always` to `IfNotPresent` in the (temporary) manifest file, so the
 #   kubelet uses the pre-pulled image instead of asking the registry again.
@@ -39,6 +40,7 @@ PREPULL_DELAY="${PREPULL_DELAY:-8}"
 PREPULL_PULL_TIMEOUT="${PREPULL_PULL_TIMEOUT:-300}"
 PREPULL_FAILED_IMAGE=""
 PREPULL_FAILED_NODE=""
+[[ "$PREPULL_TRIES" =~ ^[1-9][0-9]*$ ]] || die "PREPULL_TRIES must be a whole number of 1 or more, not '$PREPULL_TRIES'"
 
 manifest_images() {
   local file="$1"
@@ -51,19 +53,14 @@ manifest_images() {
     }' "$file" | sort -u
 }
 
-# pull_once <node> <image>. A timeout stops the local exec client; a crictl pull left running in
-# the node does no harm, and the next try's pull of the same image reuses what it fetched.
+# pull_once <node> <image>. stdin is /dev/null so an exec never reads the node list of the caller's loop.
 pull_once() {
-  if command -v timeout >/dev/null 2>&1; then
-    timeout "$PREPULL_PULL_TIMEOUT" "$PREPULL_PROVIDER" exec "$1" crictl pull "$2" >/dev/null
-  else
-    "$PREPULL_PROVIDER" exec "$1" crictl pull "$2" >/dev/null
-  fi
+  "$PREPULL_PROVIDER" exec "$1" timeout "$PREPULL_PULL_TIMEOUT" crictl pull "$2" >/dev/null </dev/null
 }
 
 pull_with_retry() {
   local node="$1" image="$2" try delay="$PREPULL_DELAY"
-  if "$PREPULL_PROVIDER" exec "$node" crictl inspecti "$image" >/dev/null 2>&1; then
+  if "$PREPULL_PROVIDER" exec "$node" crictl inspecti "$image" >/dev/null 2>&1 </dev/null; then
     log "$image is already on $node; not pulling it again"
     return 0
   fi

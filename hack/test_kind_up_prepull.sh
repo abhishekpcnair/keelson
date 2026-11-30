@@ -12,9 +12,15 @@ mkdir "$tmp/bin"
 for p in docker podman; do
   cat > "$tmp/bin/$p" <<STUB
 #!/usr/bin/env bash
+# A pull must run as \`exec <node> timeout <secs> crictl pull <image>\`; it is recorded without the
+# timeout words, and the seconds go to \$tmp/timeouts.
+if [ "\$1 \$3 \$5 \$6" = "exec timeout crictl pull" ]; then
+  echo "\$4" >> "$tmp/timeouts"; secs="\$4"; set -- "\$1" "\$2" "\$5" "\$6" "\$7"
+fi
 echo "$p \$*" >> "$tmp/calls"
 [ "\$1 \$3" = "exec crictl" ] || { echo "unexpected call: $p \$*" >&2; exit 2; }
 node="\$2" verb="\$4" image="\$5"
+[ "\$verb" != pull ] || [ -n "\${secs:-}" ] || { echo "pull without an in-node timeout: $p \$*" >&2; exit 2; }
 if [ "\$verb" = inspecti ]; then
   case "\$image" in *cached*) exit 0 ;; esac
   grep -qx "\$node \$image" "$tmp/present" 2>/dev/null && exit 0
@@ -23,7 +29,7 @@ fi
 if [ "\$verb" = pull ]; then
   case "\$image" in
     *broken*) echo "failed to pull: 429 Too Many Requests" >&2; exit 1 ;;
-    *hang*) exec /bin/sleep 30 ;;
+    *hang*) /bin/sleep "\$secs"; exit 124 ;;
     *flaky*) c="$tmp/count.\$node"; n=\$(cat "\$c" 2>/dev/null || echo 0); n=\$((n+1)); echo \$n > "\$c"
              if [ "\$n" -le "\${FAIL_PULLS:-0}" ]; then echo "429" >&2; exit 1; fi ;;
   esac
@@ -126,19 +132,27 @@ rc=0; prepull_images "$b" test >/dev/null 2>&1 || rc=$?
 grep -q 'die "could not pull \$PREPULL_FAILED_IMAGE after \$PREPULL_TRIES tries' hack/kind-up.sh \
   || fail "kind-up.sh should stop with a clear message when prepull_images fails"
 
-# A hung pull is stopped by the per-try timeout and counts as a failed try. Needs `timeout`
-# (stock macOS has none; there a try has no time limit).
-if command -v timeout >/dev/null 2>&1; then
-  h="$tmp/hang.yaml"; printf '  - image: example.org/hang:v1\n' > "$h"
-  rm -f "$tmp/calls"
-  start=$SECONDS
-  rc=0; PREPULL_TRIES=2 PREPULL_PULL_TIMEOUT=1 prepull_images "$h" test >/dev/null 2>&1 || rc=$?
-  (( rc != 0 )) || fail "a hung pull should fail"
-  (( SECONDS - start < 20 )) || fail "a hung pull was not stopped by the timeout"
-  [ "$(grep -c '^docker exec test-control-plane crictl pull example.org/hang:v1$' "$tmp/calls")" = 2 ] || fail "want 2 timed-out tries: $(cat "$tmp/calls")"
-else
-  echo "skip: no timeout"
-fi
+# A hung pull is stopped by the timeout inside the node and counts as a failed try.
+h="$tmp/hang.yaml"; printf '  - image: example.org/hang:v1\n' > "$h"
+rm -f "$tmp/calls" "$tmp/timeouts"
+start=$SECONDS
+rc=0; PREPULL_TRIES=2 PREPULL_PULL_TIMEOUT=1 prepull_images "$h" test >/dev/null 2>&1 || rc=$?
+(( rc != 0 )) || fail "a hung pull should fail"
+(( SECONDS - start < 20 )) || fail "a hung pull was not stopped by the timeout"
+[ "$(grep -c '^docker exec test-control-plane crictl pull example.org/hang:v1$' "$tmp/calls")" = 2 ] || fail "want 2 timed-out tries: $(cat "$tmp/calls")"
+[ "$(sort -u "$tmp/timeouts")" = 1 ] || fail "the timeout should run in the node with PREPULL_PULL_TIMEOUT: $(cat "$tmp/timeouts")"
+
+# Pulls are sequential and in a fixed order: each image on every node, then the next image.
+rm -f "$tmp/calls"
+prepull_images "$m" test >/dev/null
+got_order="$(grep ' crictl pull ' "$tmp/calls" | awk '{print $6" "$3}' | tr '\n' ';')"
+want_order=""
+while IFS= read -r i; do for n in $nodes; do want_order+="$i $n;"; done; done <<<"$want"
+[ "$got_order" = "$want_order" ] || fail "pull order: $got_order"
+
+# PREPULL_TRIES must be a whole number of 1 or more.
+rc=0; err=$( (PREPULL_TRIES=0; source hack/lib/prepull.sh) 2>&1) || rc=$?
+(( rc != 0 )) && grep -q 'PREPULL_TRIES must be' <<<"$err" || fail "PREPULL_TRIES=0 should be refused: $err"
 
 # An image already on a node (a rerun) is not pulled again there; other nodes still pull it.
 c="$tmp/cached.yaml"; printf '  - image: example.org/cached:v1\n' > "$c"
