@@ -1,0 +1,39 @@
+name: demo
+# make demo (#196) on a fresh runner: it must end with its banner, a Running Workspace and a
+# Succeeded pipeline run. Manual only (gh workflow run demo.yaml --ref <branch>): it takes a full
+# Kind install, like the e2e workflow.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest   # same runner as the e2e kind job
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+        with: { version: v4.3.2 }
+      # kind binary only; make demo runs make kind-up. Keep in step with e2e.yaml.
+      - uses: helm/kind-action@v1
+        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+      - name: make demo
+        run: |
+          start=$(date +%s)
+          make demo
+          echo "make demo took $(( $(date +%s) - start ))s" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The pipeline run: hack/demo.sh exits non-zero unless upstream's pipeline_v2_test.py saw SUCCEEDED.
+      - name: The Workspace is Running and the port-forward answers
+        run: |
+          state="$(kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.state}')"
+          echo "Workspace test: $state"; [ "$state" = Running ]
+          curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/
+      - name: A rerun is safe
+        run: make demo
+      - run: make demo-stop
+      - if: failure()
+        run: |
+          kubectl -n argocd get applications.argoproj.io -o wide || true
+          kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded || true
+          cat .cache/demo/port-forward.log || true

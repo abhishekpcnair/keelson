@@ -29,6 +29,25 @@ On Linux, `make kind-up` stops when the inotify limits are below upstream's valu
 
 On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
 
+## The short way: `make demo`
+
+After step 1, one command does steps 2 to 8 for you:
+
+```sh
+make demo
+```
+
+It runs `make kind-up` and switches to the `kind-keelson` context. It installs Keelson from your folder through a root
+Application, as `E2E_INSTALL=root-app make e2e` does, and prints how many Applications are Healthy while it waits.
+Then it makes upstream's test profile, starts the test Workspace and runs one sample pipeline. It keeps them.
+At the end it leaves a gateway port-forward on `localhost:8080` running in the background, and prints the URL,
+the login and where the notebook and the run are. You can run it again safely.
+
+Stop the port-forward with `make demo-stop`. The cluster stays until `make kind-down`.
+`make demo` stops if the cluster already has a Helm install from `make e2e`; run `make kind-down` first.
+
+`make demo` is not yet verified end to end.
+
 ## 1. Get the code
 
 ```sh
