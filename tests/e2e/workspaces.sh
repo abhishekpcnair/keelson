@@ -9,7 +9,8 @@
 #   common/user-namespace/base                           the test Profile, when the Profile CRD exists
 #
 # Environment: KEELSON_ARGOCD_NAMESPACE (argocd), KEELSON_WORKSPACE_TIMEOUT (900s),
-#              KEELSON_WORKSPACE_ERROR_GRACE (180s), KEELSON_SYNC_TIMEOUT (300s).
+#              KEELSON_WORKSPACE_ERROR_GRACE (180s), KEELSON_SYNC_TIMEOUT (300s),
+#              KEELSON_WORKSPACE_API_WAIT (300s), KEELSON_WORKSPACE_API_ATTEMPTS (6, 10s apart).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TAG="$(awk '/^upstream:/{u=1; next} /^[^[:space:]#]/{u=0} u && $1=="manifestsRef:"{gsub(/"/,"",$2); print $2; exit}' "$ROOT/charts/keelson/values.yaml")"
@@ -19,6 +20,8 @@ ARGOCD_NS="${KEELSON_ARGOCD_NAMESPACE:-argocd}"
 WS_TIMEOUT="${KEELSON_WORKSPACE_TIMEOUT:-900}"
 ERR_GRACE="${KEELSON_WORKSPACE_ERROR_GRACE:-180}"
 SYNC_TIMEOUT="${KEELSON_SYNC_TIMEOUT:-300}"
+API_WAIT="${KEELSON_WORKSPACE_API_WAIT:-300}"
+API_ATTEMPTS="${KEELSON_WORKSPACE_API_ATTEMPTS:-6}"
 FIXTURE="$UP/tests/workspace.test.kubeflow-user-example-com.yaml"
 WEBHOOK="workspaces-validating-webhook-configuration"
 
@@ -48,6 +51,14 @@ dump_ws_diag() {
     echo "logs of $pod (last 25 lines per container):"
     kubectl -n "$PROFILE" logs "$pod" --all-containers --tail=25 2>&1 | sed 's/^/  /' || true
   fi
+  echo "--- end diagnostics"
+}
+
+# On a workspaces API failure, print the backend's side: the kubeflow-workspaces pods and events.
+dump_backend_diag() {
+  echo "--- diagnostics for namespace kubeflow-workspaces"
+  echo "pods:"; kubectl -n kubeflow-workspaces get pods -o wide 2>&1 | sed 's/^/  /' || true
+  echo "events:"; kubectl -n kubeflow-workspaces get events --sort-by=.lastTimestamp 2>&1 | tail -20 | sed 's/^/  /' || true
   echo "--- end diagnostics"
 }
 
@@ -105,19 +116,37 @@ elapsed=$(( $(date +%s) - start ))
 
 # 4. Upstream's API authorization test. It calls localhost:8080, so forward the gateway first.
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's workspaces_test.sh uses localhost:8080; unset GATEWAY_PORT"
+# The Workspace can be Running before the backend serves: wait for its rollout first (#235).
+kubectl -n kubeflow-workspaces rollout status deploy/workspaces-backend --timeout="${API_WAIT}s" >/dev/null \
+  && ok "deploy/workspaces-backend rolled out" \
+  || { dump_backend_diag; fail "deploy/workspaces-backend not rolled out after ${API_WAIT}s"; }
 port_forward_gateway   # its on_exit command stops the forward
 # The upstream output has unredacted tokens: delete it on every exit.
 WS_API_LOG="$(mktemp)"
 # shellcheck disable=SC2016  # expanded at exit, on purpose
 on_exit 'rm -f "$WS_API_LOG"'
-if bash "$UP/tests/workspaces_test.sh" "$PROFILE" >"$WS_API_LOG" 2>&1; then
+# Upstream's curl writes the body with --output /dev/stderr. With stderr redirected to a file, that
+# reopens and truncates the file, and the trace is lost. So pipe it through cat; pipefail keeps the
+# script's exit status (#235).
+# A 503 right after the rollout is the gateway's sidecar not yet reaching the backend. Retry only for
+# that answer, as auth-redirect.sh does for the gateway's early 403.
+api_ok=0; attempt=0
+for attempt in $(seq "$API_ATTEMPTS"); do
+  if bash "$UP/tests/workspaces_test.sh" "$PROFILE" 2>&1 | cat >"$WS_API_LOG"; then api_ok=1; break; fi
+  api_ok=0
+  grep -aq 'STATUS_CODE=503' "$WS_API_LOG" && (( attempt < API_ATTEMPTS )) || break
+  log "workspaces API answered 503 (attempt $attempt of $API_ATTEMPTS); retrying in 10s"
+  sleep 10
+done
+if (( api_ok )); then
   ok "workspaces API: 200 for default-editor, 403 otherwise"
 else
   # The upstream script traces each command (set -x) and prints curl's verbose output. Show the end,
   # with the ServiceAccount tokens (JWTs) redacted. The pattern covers only JWTs: if upstream ever
   # prints other secrets (cookies, passwords), extend it.
-  echo "--- upstream workspaces_test.sh output (last 60 lines)"
-  tail -n 60 "$WS_API_LOG" | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
+  echo "--- upstream workspaces_test.sh output (last 60 lines, attempt $attempt of $API_ATTEMPTS)"
+  tail -n 60 "$WS_API_LOG" | tr -d '\000' | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
+  dump_backend_diag
   fail "upstream workspaces_test.sh failed"
 fi
 
