@@ -323,5 +323,6 @@ These parts are added when the feature they describe is released:
 | Object store | Waits for [#38](https://github.com/abhishekpcnair/keelson/issues/38). |
 | Azure Database for MySQL | Not supported. Pipelines can't use TLS to MySQL ([TLS limit](../modules/pipelines.md#tls-limit)). Waits for upstream ([#146](https://github.com/abhishekpcnair/keelson/issues/146)). External MySQL over plain TCP is done (section 7). |
 | Groups to profiles | Done (section 8). |
+| ArgoCD login with Entra ID | A recipe, not yet verified end to end: [ArgoCD single sign-on](argocd-sso.md). |
 
 Progress is tracked in [#42](https://github.com/abhishekpcnair/keelson/issues/42).
