@@ -49,7 +49,7 @@ If you change rendered output, run `make golden` and **read the diff** before yo
 - Fill in the pull request template. Link the issue with `Closes #<n>`.
 - Add a change fragment, `changes/<issue>.md` (see [`changes/README.md`](changes/README.md)).
 - Update the schema, golden scenario and docs in the same PR as the code.
-- PRs are squash-merged. The PR title becomes the commit message.
+- PRs are squash-merged. The PR title becomes the commit message. The maintainer's own milestone work uses integration branches and `--no-ff` merges instead (see [`docs/development-factory.md`](docs/development-factory.md)).
 
 ## Sign-off (DCO)
 We use the [Developer Certificate of Origin](https://developercertificate.org/). Sign each commit with `git commit -s`. This certifies that you have the right to submit the change under the project license.
