@@ -19,7 +19,7 @@ You need these tools on your `PATH`:
 | `kubectl` | v1.37.0 is the version CI uses. Stay within one minor version of it. |
 | `helm` | v4.x |
 | `git`, `make`, `curl` | Any recent version |
-| `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` makes a virtual environment. |
+| `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` and `make demo` make virtual environments. |
 
 The scripts never download tools and never use `sudo`.
 
@@ -41,10 +41,13 @@ It runs `make kind-up` and switches to the `kind-keelson` context. It installs K
 Application, as `E2E_INSTALL=root-app make e2e` does, and prints how many Applications are Healthy while it waits.
 Then it makes upstream's test profile, starts the test Workspace and runs one sample pipeline. It keeps them.
 At the end it leaves a gateway port-forward on `localhost:8080` running in the background, and prints the URL,
-the login and where the notebook and the run are. You can run it again safely.
+the login and where the notebook and the run are. You can run it again safely. Each run adds one pipeline run.
 
 Stop the port-forward with `make demo-stop`. The cluster stays until `make kind-down`.
-`make demo` stops if the cluster already has a Helm install from `make e2e`; run `make kind-down` first.
+The port-forward holds port 8080, so run `make demo-stop` before `make e2e` or step 5.
+`make demo` stops if the cluster already has Keelson from another install: a Helm install from `make e2e`, or the
+`keelson` Application from step 3. Run `make kind-down` first. The same holds the other way: run `make kind-down`
+before `make e2e` on a cluster that `make demo` made.
 
 `make demo` is not yet verified end to end.
 

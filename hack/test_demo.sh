@@ -3,17 +3,28 @@
 # Needs no cluster. Run: hack/test_demo.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-tmp=$(mktemp -d); trap 'kill "${pid:-}" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+tmp=$(mktemp -d); trap 'kill "${pid:-}" "${other:-}" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 fails=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fails=1; fi; }
 
-# 1. stop kills the recorded port-forward and removes the PID file.
-sleep 300 & pid=$!
+# 1. stop kills the recorded port-forward and removes the PID file. A stand-in process whose
+#    command line says port-forward plays the kubectl port-forward.
+bash -c 'exec -a kubectl-port-forward-test sleep 300' & pid=$!
+sleep 0.2
 echo "$pid" >"$tmp/port-forward.pid"
 DEMO_CACHE="$tmp" hack/demo.sh stop >/dev/null
 sleep 0.2
-check "stop kills the recorded process" '! kill -0 "$pid" 2>/dev/null'
+check "stop kills the recorded port-forward" '! kill -0 "$pid" 2>/dev/null'
 check "stop removes the PID file" '[[ ! -e "$tmp/port-forward.pid" ]]'
+
+# 1b. A PID file that points at another process (PID reuse after a reboot) leaves it running.
+sleep 300 & other=$!
+echo "$other" >"$tmp/port-forward.pid"
+DEMO_CACHE="$tmp" hack/demo.sh stop >/dev/null
+sleep 0.2
+check "stop leaves a process that is not a port-forward" 'kill -0 "$other" 2>/dev/null'
+check "stop removes the stale PID file" '[[ ! -e "$tmp/port-forward.pid" ]]'
+kill "$other" 2>/dev/null || true
 
 # 2. A second stop, with no PID file, is a no-op that exits 0 (rerun-safe).
 check "stop without a PID file exits 0" 'DEMO_CACHE="$tmp" hack/demo.sh stop >/dev/null'
