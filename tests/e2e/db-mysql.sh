@@ -19,7 +19,27 @@ if [[ "${1:-}" == check ]]; then
   for o in deployment/mysql secret/mysql-secret service/mysql; do
     if kubectl -n kubeflow get "$o" >/dev/null 2>&1; then fail "bundled $o still exists in kubeflow"; fi
   done
-  dbs="$(kubectl -n "$NS" exec deploy/mysql -- mysql -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
+  # mysqld can restart (an OOM kill or an eviction) after the install: wait for it, and keep the
+  # evidence in the job log when the check fails (#234).
+  k() { kubectl --request-timeout=20s "$@"; }
+  mysql_evidence() {
+    (( E2E_EXIT_RC != 0 )) || return 0
+    echo "--- mysql.$NS evidence (#234): pods, describe, previous log, Warning events" >&2
+    k -n "$NS" get pods -o wide >&2 || true
+    k -n "$NS" describe pods -l app=mysql >&2 || true
+    k -n "$NS" logs deploy/mysql --previous --tail=50 >&2 || true
+    k -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp >&2 || true
+  }
+  on_exit mysql_evidence
+  log "mysql.$NS pods: $(k -n "$NS" get pods -l app=mysql -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} lastTerminated={.status.containerStatuses[0].lastState.terminated.reason}{" "}{end}' 2>&1 || true)"
+  wait_s="${E2E_MYSQL_WAIT_S:-120}"
+  for (( i = 0; ; i += 5 )); do
+    if timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysqladmin -uroot ping >/dev/null 2>&1; then break; fi
+    (( i + 5 < wait_s )) || fail "mysqld on mysql.$NS did not answer mysqladmin ping in ${wait_s}s"
+    sleep 5
+  done
+  (( i == 0 )) || log "mysqld on mysql.$NS answered after about ${i}s"
+  dbs="$(timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
   for db in mlpipeline cachedb kfp_metadata; do
     grep -qx "$db" <<<"$dbs" || fail "database $db is missing on mysql.$NS (found: $(tr '\n' ' ' <<<"$dbs"))"
   done

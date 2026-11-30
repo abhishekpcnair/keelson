@@ -100,6 +100,14 @@ collect_diagnostics() {
   kd -n auth logs -l app=dex --all-containers --tail=500 >"$DIAG/dex.log" 2>&1 || true
   kd -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --all-containers --tail=500 >"$DIAG/oauth2-proxy.log" 2>&1 || true
   kd -n "$ARGOCD_NS" logs statefulset/argocd-application-controller --tail=500 >"$DIAG/argocd-application-controller.log" 2>&1 || true
+  # The external MySQL of MODULES=external-mysql (#234), and pods killed or evicted on the runner.
+  if [[ "$MODULES" == external-mysql ]]; then
+    kd -n e2e-db get pods -o yaml >"$DIAG/e2e-db-pods.yaml" 2>&1 || true
+    kd -n e2e-db get events --sort-by=.lastTimestamp >"$DIAG/e2e-db-events.txt" 2>&1 || true
+    kd -n e2e-db logs deploy/mysql --tail=500 >"$DIAG/e2e-db-mysql.log" 2>&1 || true
+    kd -n e2e-db logs deploy/mysql --previous --tail=500 >"$DIAG/e2e-db-mysql-previous.log" 2>&1 || true
+  fi
+  kd get events -A --field-selector type=Warning 2>/dev/null | grep -E 'OOMKill|Evict|BackOff' | sed 's/^/  /' >&2 || true
   # Gateway path (#139): why was a request denied? Pods, istiod, gateway logs, and the Envoy
   # rbac counters of each gateway pod.
   kd -n istio-system get pods -o wide >"$DIAG/istio-pods.txt" 2>&1 || true
@@ -180,6 +188,10 @@ log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s
 if [[ "$E2E_INSTALL" == root-app ]]; then
   assert_wave_order
 fi
+# The database check runs right after Healthy, before the smoke tests load the cluster (#234).
+if [[ "$MODULES" == external-mysql ]]; then
+  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
+fi
 
 # 5. Smoke tests: the distinct smokeTest paths of the enabled modules, in wave order.
 # Capture the list first. With `done < <(...)`, a failure inside the substitution is silent,
@@ -212,9 +224,6 @@ for t in ${smoke_tests[@]+"${smoke_tests[@]}"}; do
   log "Smoke test $t passed in $(( SECONDS - smoke_start ))s"
 done
 
-if [[ "$MODULES" == external-mysql ]]; then
-  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
-fi
 log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 
 if [[ "${KEEP:-0}" == 1 ]]; then
