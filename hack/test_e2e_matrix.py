@@ -59,6 +59,11 @@ class Defaults(unittest.TestCase):
     def test_release_pr_uses_head(self):
         self.assertEqual(m.default_scopes("main", "integration/v0.3"), m.DEFAULTS["integration/v0.3"])
 
+    def test_integration_to_integration_uses_base(self):
+        # v0.2 fixes brought forward into v0.3 still run every v0.3 scope (mlflow and hub too).
+        self.assertEqual(m.default_scopes("integration/v0.3", "integration/v0.2"),
+                         m.DEFAULTS["integration/v0.3"])
+
     def test_head_main_does_not_override(self):
         self.assertEqual(m.default_scopes("integration/v0.2", "main"), m.DEFAULTS["integration/v0.2"])
 
@@ -75,7 +80,7 @@ class Build(unittest.TestCase):
                        "external-mysql:helm"], self.mods)["include"]
         self.assertEqual(got[0], {"scope": "profiles:helm", "module": "profiles", "install": "helm",
                                   "checks": "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh",
-                                  "free_disk": False})
+                                  "free_disk": False, "timeout": "30m"})
         self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
         self.assertEqual(got[2]["checks"], "tests/e2e/tls_selfsigned.sh")
         self.assertTrue(got[3]["free_disk"])
@@ -140,6 +145,18 @@ class Main(unittest.TestCase):
                                    "--timeout", "30 minutes")
         self.assertEqual(rc, 1)
         self.assertIn("timeout", err)
+
+    def test_timeout_too_long(self):
+        rc, _, err = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',
+                                   "--timeout", "2h")
+        self.assertEqual(rc, 1)
+        self.assertIn("longer than 100m", err)
+
+    def test_timeout_in_entries(self):
+        rc, out, _ = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',
+                                   "--timeout", "45m")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["include"][0]["timeout"], "45m")
 
     def test_other_event(self):
         rc, _, _ = self.run_main("--event", "push")

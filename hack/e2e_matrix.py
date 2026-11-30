@@ -14,7 +14,8 @@ Every module must be a MODULES case in run.sh on the checked-out commit, so a sc
 branch does not have fails here, before any runner starts.
 
 Prints {"include": [...]} on stdout. Each entry has scope, module, install, checks (follow-on
-scripts run after `make e2e`, space separated) and free_disk (free runner disk before kind-up).
+scripts run after `make e2e`, space separated), free_disk (free runner disk before kind-up) and
+timeout (the checked E2E_TIMEOUT).
 """
 import argparse
 import json
@@ -39,7 +40,9 @@ CHECKS = {
 FREE_DISK = ("mlflow", "hub")
 
 SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
-TIMEOUT_RE = re.compile(r"^[0-9]+[smh]?$")
+TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
+# The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
+MAX_TIMEOUT_S = 100 * 60
 
 
 class MatrixError(ValueError):
@@ -54,7 +57,9 @@ def run_sh_modules(text):
 
 
 def default_scopes(base, head=""):
-    if head in DEFAULTS and head != "main":
+    # Only a release PR into main takes its head branch's list. A PR between integration
+    # branches (v0.2 fixes brought forward into v0.3) keeps its base branch's list.
+    if base == "main" and head in DEFAULTS and head != "main":
         return list(DEFAULTS[head])
     if base in DEFAULTS:
         return list(DEFAULTS[base])
@@ -72,7 +77,18 @@ def parse_scopes(raw):
     return scopes
 
 
-def build(scopes, modules):
+def check_timeout(raw):
+    m = TIMEOUT_RE.match(raw)
+    if not m:
+        raise MatrixError(f"timeout '{raw}' is not a duration like 30m")
+    seconds = int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+    if seconds > MAX_TIMEOUT_S:
+        raise MatrixError(f"timeout '{raw}' is longer than {MAX_TIMEOUT_S // 60}m; the release job "
+                          "stops after 120 minutes")
+    return raw
+
+
+def build(scopes, modules, timeout="30m"):
     entries, seen = [], set()
     for s in scopes:
         m = SCOPE_RE.match(s)
@@ -91,6 +107,7 @@ def build(scopes, modules):
             "install": install,
             "checks": " ".join(CHECKS.get(s, [])),
             "free_disk": module in FREE_DISK,
+            "timeout": timeout,
         })
     return {"include": entries}
 
@@ -105,8 +122,7 @@ def main(argv=None):
     p.add_argument("--run-sh", default="tests/e2e/run.sh")
     a = p.parse_args(argv)
     try:
-        if not TIMEOUT_RE.match(a.timeout):
-            raise MatrixError(f"timeout '{a.timeout}' is not a duration like 30m")
+        timeout = check_timeout(a.timeout)
         if a.event == "workflow_dispatch":
             scopes = parse_scopes(a.scopes)
         elif a.event == "pull_request":
@@ -114,7 +130,7 @@ def main(argv=None):
         else:
             raise MatrixError(f"event '{a.event}' has no release matrix")
         with open(a.run_sh) as f:
-            matrix = build(scopes, run_sh_modules(f.read()))
+            matrix = build(scopes, run_sh_modules(f.read()), timeout)
     except MatrixError as e:
         print(f"::error::{e}", file=sys.stderr)
         return 1

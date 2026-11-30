@@ -15,7 +15,7 @@ on:
         type: string
         default: '["profiles:root-app"]'
       timeout:
-        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix)"
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m)"
         type: string
         default: 30m
 permissions:
@@ -173,7 +173,7 @@ jobs:
         env:
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
-          E2E_TIMEOUT: ${{ inputs.timeout || '30m' }}
+          E2E_TIMEOUT: ${{ matrix.timeout }}
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
       # with helm also auth_oidc.sh and groups.sh; tls:helm runs tls_selfsigned.sh. The helm-only
       # scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
@@ -182,12 +182,18 @@ jobs:
         env:
           CHECKS: ${{ matrix.checks }}
           E2E_INSTALL: ${{ matrix.install }}
+        # Run every script, so one failure does not hide the others' results.
         run: |
+          failed=()
           for check in $CHECKS; do
             echo "::group::$check"
-            "$check"
+            "$check" || failed+=("$check")
             echo "::endgroup::"
           done
+          if (( ${#failed[@]} )); then
+            echo "::error::follow-on checks failed: ${failed[*]}"
+            exit 1
+          fi
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

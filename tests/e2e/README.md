@@ -95,11 +95,11 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 `auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
-- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`).
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes).
   ```sh
   gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
   ```
-- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from `integration/v0.2` or `integration/v0.3` into `main` uses its head branch's list. A new push re-runs it while the label is on.
+- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from `integration/v0.2` or `integration/v0.3` into `main` uses its head branch's list. A PR between integration branches uses its base branch's list. A new push re-runs it while the label is on.
 
 | Branch | Default scopes |
 |---|---|
