@@ -39,18 +39,21 @@ class RunShModules(unittest.TestCase):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
         for s in m.DEFAULTS["main"]:
-            self.assertIn(s.split(":")[0], mods)
+            self.assertIn(s.split(":")[0].replace("upgrade", "profiles"), mods)
 
 
 class Defaults(unittest.TestCase):
     def test_lists(self):
-        self.assertEqual(m.DEFAULTS["main"],
-                         ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"])
-        self.assertEqual(len(m.DEFAULTS["integration/v0.2"]), 4 + 8)
+        self.assertEqual(m.DEFAULTS["main"], ["profiles:helm", "profiles:root-app", "external-mysql:helm",
+                                              "tls:helm", "upgrade:root-app"])
+        self.assertEqual(len(m.DEFAULTS["integration/v0.2"]), 4 + 8 + 1)
         self.assertIn("trainer:root-app", m.DEFAULTS["integration/v0.2"])
-        self.assertEqual(m.DEFAULTS["integration/v0.3"][:12], m.DEFAULTS["integration/v0.2"])
+        self.assertEqual(m.DEFAULTS["integration/v0.3"][:12], m.DEFAULTS["integration/v0.2"][:12])
         self.assertEqual(m.DEFAULTS["integration/v0.3"][12:],
-                         ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"])
+                         ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app", "upgrade:root-app"])
+        self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
+        for scopes in m.DEFAULTS.values():
+            self.assertEqual(scopes.count("upgrade:root-app"), 1)
 
     def test_by_base(self):
         self.assertEqual(m.default_scopes("integration/v0.2", "feat/x"), m.DEFAULTS["integration/v0.2"])
@@ -80,12 +83,26 @@ class Build(unittest.TestCase):
                        "external-mysql:helm"], self.mods)["include"]
         self.assertEqual(got[0], {"scope": "profiles:helm", "module": "profiles", "install": "helm",
                                   "checks": "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh",
-                                  "free_disk": False, "timeout": "30m"})
+                                  "free_disk": False, "timeout": "30m", "upgrade": False,
+                                  "fetch_depth": 1, "name": "profiles-helm"})
         self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
         self.assertEqual(got[2]["checks"], "tests/e2e/tls_selfsigned.sh")
         self.assertTrue(got[3]["free_disk"])
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
+
+    def test_upgrade(self):
+        got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
+        self.assertEqual(got[0], {"scope": "upgrade:root-app", "module": "profiles", "install": "root-app",
+                                  "checks": "", "free_disk": False, "timeout": "45m", "upgrade": True,
+                                  "fetch_depth": 0, "name": "upgrade-root-app"})
+        self.assertEqual((got[1]["upgrade"], got[1]["fetch_depth"]), (False, 1))
+        self.assertNotEqual(got[0]["name"], got[1]["name"])   # distinct diagnostics artifacts
+
+    def test_upgrade_timeout(self):
+        with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade:helm': it waits twice"):
+            m.build(["upgrade:helm"], self.mods, "46m")
+        m.build(["profiles:helm"], self.mods, "46m")   # other scopes keep the 100m limit
 
     def test_checks_exist(self):
         for scripts in m.CHECKS.values():

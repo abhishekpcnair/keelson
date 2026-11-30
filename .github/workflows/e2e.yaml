@@ -148,6 +148,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        # 0 (all history and tags) for an upgrade scope: tests/e2e/upgrade.sh checks out the last
+        # release tag (#191). 1 otherwise.
+        with: { fetch-depth: "${{ matrix.fetch_depth }}" }
       - uses: azure/setup-helm@v5
         with: { version: v4.3.2 }
       - uses: helm/kind-action@v1
@@ -168,9 +171,12 @@ jobs:
       - run: make kind-up
       - name: Check the kind-up health apply (#70)
         run: tests/e2e/check_kind_up_health.sh
+      # An upgrade scope (#191) installs the last release tag, then upgrades to this commit.
       - name: make e2e
-        run: make e2e MODULES="$MODULE"
+        run: |
+          if [ "$UPGRADE" = true ]; then make e2e-upgrade MODULES="$MODULE"; else make e2e MODULES="$MODULE"; fi
         env:
+          UPGRADE: ${{ matrix.upgrade }}
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
@@ -197,6 +203,11 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-diagnostics-${{ matrix.module }}-${{ matrix.install }}
-          path: .cache/e2e/diagnostics/
+          name: e2e-diagnostics-${{ matrix.name }}
+          # The upgrade/ files exist only for an upgrade scope: the snapshots and the old release's
+          # diagnostics.
+          path: |
+            .cache/e2e/diagnostics/
+            .cache/e2e/upgrade/*.json
+            .cache/e2e/upgrade/old-diagnostics/
           if-no-files-found: ignore

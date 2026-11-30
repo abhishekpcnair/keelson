@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# E2E upgrade test (#191): install the last release, upgrade to the commit under test with the same
+# values file, and fail when something that holds data went away. Not yet verified end to end.
+#
+# Usage: tests/e2e/upgrade.sh [profiles|core]   (default profiles)
+#
+#  1. The "from" tag: E2E_UPGRADE_FROM, or the newest final vX.Y.Z tag not above Chart.yaml's version.
+#  2. A worktree of that tag in .cache/e2e/upgrade/<tag>, with the upstream cache it pins (removed on exit).
+#  3. The tag's own tests/e2e/run.sh installs it and runs its smoke tests.
+#  4. before.json: CRDs, PVCs, Profiles and the Keelson Applications.
+#  5. This commit's run.sh installs over it, with the tag's golden values file. Its hooks wait until
+#     ArgoCD works on the new chart (settle), skip the wave-order check, then write after.json and
+#     compare it with before.json (compare), before the new smoke tests.
+# Environment:
+#   E2E_UPGRADE_FROM    tag to upgrade from (a prerelease is used only when named here)
+#   E2E_INSTALL         helm (default) or root-app; the same for both installs
+#   E2E_TIMEOUT         as in run.sh, for each of the two waits
+#   E2E_SETTLE_TIMEOUT  how long the settle step waits (default 20m)
+# Output in .cache/e2e/upgrade/: before.json, after.json, and old-diagnostics/ when the old run failed.
+set -euo pipefail
+# shellcheck source=tests/e2e/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+MODULE="${1:-profiles}"
+case "$MODULE" in
+  profiles) scenario=profiles ;;
+  core) scenario=kind-core ;;
+  *) fail "upgrade.sh supports profiles and core, not '$MODULE'" ;;
+esac
+export E2E_INSTALL="${E2E_INSTALL:-helm}"
+case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
+UP="$E2E_CACHE/upgrade"
+HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
+mkdir -p "$UP"
+git -C "$E2E_ROOT" worktree prune
+
+# 1. The "from" tag.
+chart_version="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['version'])" "$E2E_ROOT/charts/keelson/Chart.yaml")"
+FROM="${E2E_UPGRADE_FROM:-}"
+if [[ -z "$FROM" ]]; then
+  FROM="$(git -C "$E2E_ROOT" tag --list | py "$E2E_ROOT/hack/upgrade_check.py" from-tag --chart-version "$chart_version")" \
+    || fail "no earlier release tag; set E2E_UPGRADE_FROM"
+fi
+git -C "$E2E_ROOT" rev-parse -q --verify "refs/tags/$FROM^{commit}" >/dev/null \
+  || fail "tag '$FROM' not found; run 'git fetch --tags' or set E2E_UPGRADE_FROM"
+log "Upgrade test: $FROM to $(git -C "$E2E_ROOT" rev-parse --short HEAD) (chart $chart_version), $MODULE, $E2E_INSTALL"
+
+# 2. Worktree of the tag. On exit, keep the old run's diagnostics, then remove the worktree.
+WT="$UP/$FROM"
+cleanup() {
+  if [[ -d "$WT/.cache/e2e/diagnostics" ]]; then
+    rm -rf "$UP/old-diagnostics" && cp -r "$WT/.cache/e2e/diagnostics" "$UP/old-diagnostics"
+  fi
+  git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || true
+}
+on_exit cleanup
+[[ ! -e "$WT" ]] || git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || rm -rf "$WT"
+git -C "$E2E_ROOT" worktree add -q --detach "$WT" "$FROM" || fail "could not check out $FROM in $WT"
+# The old smoke tests read .cache/upstream/<manifestsRef> next to their own run.sh.
+ref="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['upstream']['manifestsRef'])" "$WT/charts/keelson/values.yaml")"
+make -s -C "$E2E_ROOT" upstream-cache TAG="$ref" >/dev/null || fail "could not fetch upstream $ref"
+mkdir -p "$WT/.cache"
+ln -sfn "$E2E_ROOT/.cache/upstream" "$WT/.cache/upstream"
+log "Checked out $FROM in ${WT#"$E2E_ROOT"/} (upstream $ref)"
+
+kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the current kube context; run 'make kind-up' (#3)"
+
+# 3. The old release, with its own harness and smoke tests.
+log "Installing $FROM with its own tests/e2e/run.sh"
+env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOKE -u KEEP \
+  bash "$WT/tests/e2e/run.sh" "$MODULE" \
+  || fail "the $FROM install or its smoke tests failed (diagnostics: .cache/e2e/upgrade/old-diagnostics)"
+
+# 4. Snapshot before the upgrade.
+values="$WT/tests/golden/$scenario/values.yaml"
+ARGOCD_NS="$(py -c 'import sys,yaml;print(((yaml.safe_load(open(sys.argv[1])) or {}).get("argocd") or {}).get("namespace") or "argocd")' "$values")"
+export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM"
+"$HOOKS" snapshot "$UP/before.json"
+log "Wrote .cache/e2e/upgrade/before.json"
+
+# 5. Upgrade: this commit's chart, the old values file.
+E2E_SCENARIO="$values" E2E_SKIP_WAVE_ORDER=1 E2E_BEFORE_WAIT="$HOOKS settle" E2E_BEFORE_SMOKE="$HOOKS compare" \
+  bash "$E2E_ROOT/tests/e2e/run.sh" "$MODULE" || fail "the upgrade from $FROM failed"
+log "e2e upgrade ($FROM to this commit, $MODULE, $E2E_INSTALL): PASS"
