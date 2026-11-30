@@ -37,13 +37,13 @@ on_exit '\''false'\''
 on_exit '\''echo after'\''
 exit 2'
 
-run_case "success: cleanups run, rc 0 although the last command fails" 0 "rc=0" '
+run_case "success: rc 0 kept although a cleanup fails" 0 "rc=0" '
 on_exit '\''echo "rc=$E2E_EXIT_RC"; false'\''
 true'
 
-# No raw EXIT trap next to on_exit in the e2e scripts: the first on_exit call would replace it.
-# `trap - EXIT` (clear before exec) is fine.
-raw="$(grep -nE '^[[:space:]]*trap[[:space:]]+[^-].*[[:space:]]EXIT\b' "$here"/*.sh "$here"/lib/*.sh \
+# No raw EXIT trap next to on_exit in the e2e scripts: a raw trap and on_exit replace each other.
+# Catches `foo; trap x EXIT`, `trap x 0` and `trap -- x EXIT`. `trap - EXIT` (clear before exec) is fine.
+raw="$(grep -nE '(^|[;&|[:space:]])trap[[:space:]]+(--[[:space:]]+)?[^-[:space:]].*[[:space:]](EXIT|0)([[:space:]]|$)' "$here"/*.sh "$here"/lib/*.sh \
   | grep -v "^$here/test_lib_exit.sh:" || true)"
 if [[ -z "$raw" ]]; then
   echo "ok   no raw 'trap ... EXIT' in tests/e2e scripts"

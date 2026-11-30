@@ -59,7 +59,6 @@ cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
   helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
   kubectl -n auth delete secret "$DEX_SECRET" --ignore-not-found >/dev/null 2>&1 || true
   keycloak_down
-  if [[ -n "${E2E_PF_PID:-}" ]]; then kill "$E2E_PF_PID" 2>/dev/null || true; fi
   # The Profile has Prune=false, so the namespace stays. It is test-only: delete it.
   kubectl delete profile "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }

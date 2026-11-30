@@ -14,8 +14,10 @@ fail() { printf 'e2e: FAIL: %s\n' "$*" >&2; exit 1; }
 # Each call adds to one list, so several cleanups don't replace each other's EXIT trap (#109).
 # Commands run in reverse order, and each one runs with `|| true`. Expansion happens at exit.
 # E2E_EXIT_RC holds the script's exit code while they run; cleanups read it, not `$?`.
-# Never set a raw `trap ... EXIT` next to on_exit: the first on_exit call replaces it (#226).
-# After the last command the shell exits with E2E_EXIT_RC, so a cleanup can't change the result.
+# Never set a raw `trap ... EXIT` next to on_exit: a raw EXIT trap and on_exit replace each other,
+# whichever runs second wins (#226).
+# The final `exit "$E2E_EXIT_RC"` is defensive: bash already keeps the script's exit code after an
+# EXIT trap that ends without `exit`, even when the trap's last command fails.
 E2E_ON_EXIT=()
 on_exit() {
   E2E_ON_EXIT+=("$1")
