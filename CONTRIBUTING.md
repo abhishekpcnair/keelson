@@ -2,6 +2,24 @@
 
 Thanks for helping. Keelson is a small project with strict rules, so please read this page before you open a pull request.
 
+Also read [`GOVERNANCE.md`](GOVERNANCE.md) (how decisions are made), [`MAINTAINERS.md`](MAINTAINERS.md) (who reviews) and [How Keelson is built](docs/how-keelson-is-built.md) (what AI agents do here and what a human signs off).
+
+## Your first PR in 30 minutes
+You don't need Kind or a cluster for a docs or test change. `make verify` runs without a cluster. It needs network access only to fetch the pinned upstream manifests from GitHub.
+
+1. Pick an issue labelled `good first issue`, or open one for the typo or gap you found.
+2. Docs and test changes get `plan-approved` quickly. A one-line plan on the issue is enough: which files you will change, and why.
+3. Install the tools in [Local setup](#local-setup): `helm` v4, `kubeconform`, the pinned `kustomize`, `python3` with `pyyaml`, `jq` and the `argocd` CLI v3.6.2.
+4. Fork, clone, and run the gates:
+
+   ```sh
+   make upstream-cache   # shallow clone of the pinned kubeflow/manifests into .cache/upstream/ (gitignored)
+   make verify           # about 3 to 4 minutes; if kustomize-check times out on a GitHub fetch, run it again
+   ```
+
+5. Make your change, add `changes/<issue>.md` (one line, for example `docs: fix the Dex example in the AKS guide (#123)`), and run `make verify` again.
+6. Commit with `git commit -s` and open a pull request with `Closes #<issue>`.
+
 ## Before you start
 - Read the [architecture](docs/design/0001-architecture.md), especially §3 (goals and non-goals) and §4 (principles).
 - Every change starts as a GitHub issue opened from a template: feature, bug or upstream-bump.
@@ -55,7 +73,7 @@ If you change rendered output, run `make golden` and **read the diff** before yo
 We use the [Developer Certificate of Origin](https://developercertificate.org/). Sign each commit with `git commit -s`. This certifies that you have the right to submit the change under the project license.
 
 ## AI-assisted contributions
-AI-assisted changes are welcome. They follow the same rules and the same review. You are responsible for every line you submit. The maintainer's own workflow is described in [`docs/development-factory.md`](docs/development-factory.md).
+AI-assisted changes are welcome. They follow the same rules and the same review. You are responsible for every line you submit. The maintainer's own workflow is described in [`docs/development-factory.md`](docs/development-factory.md), and what that means for sign-off in [How Keelson is built](docs/how-keelson-is-built.md).
 
 ## License
 By contributing, you agree that your contributions are licensed under the [Apache License 2.0](LICENSE).

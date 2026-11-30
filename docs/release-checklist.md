@@ -1,5 +1,22 @@
 # Release checklist
 
+## Human sign-off (every release)
+
+Agents draft the release PR, but only a human maintainer releases (see [How Keelson is built](how-keelson-is-built.md)). An agent's `Signed-off-by` line does not count here.
+
+- [ ] Squash-merge the release PR yourself. In GitHub's merge dialog, add your own `Signed-off-by:` line to the commit message (the same identity as `git commit -s` on your machine)
+- [ ] Check the merge commit: `git log -1 --format=%B <merge-commit>` shows your `Signed-off-by` line
+- [ ] Create the tag yourself, annotated, with your sign-off in the tag message. Check it before you push it:
+
+  ```sh
+  git fetch origin
+  git tag -a v<version> <merge-commit> -m "Release v<version>" -m "Signed-off-by: $(git config user.name) <$(git config user.email)>"
+  git tag -l --format='%(contents)' v<version>   # shows your Signed-off-by line
+  git push origin v<version>
+  ```
+
+  Neither check is automated. The other boxes below still apply before the tag.
+
 ## Prereleases (alpha, beta)
 
 Before the tag:

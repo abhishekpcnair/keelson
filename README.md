@@ -13,7 +13,8 @@
 > Working name; see open question Q1 in the design doc.
 
 - Design: [`docs/design/0001-architecture.md`](docs/design/0001-architecture.md)
-- How we build it: [`docs/development-factory.md`](docs/development-factory.md)
+- How we build it: [How Keelson is built](docs/how-keelson-is-built.md) (AI agents draft, a human maintainer signs off) and the [development factory](docs/development-factory.md)
+- Governance: [`GOVERNANCE.md`](GOVERNANCE.md) · Maintainers: [`MAINTAINERS.md`](MAINTAINERS.md)
 - Backlog: [`docs/backlog.md`](docs/backlog.md)
 - Decisions: [`docs/adr/`](docs/adr/)
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
