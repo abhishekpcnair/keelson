@@ -2,6 +2,7 @@ PROJECT_NAME ?= keelson
 CHART        := charts/$(PROJECT_NAME)
 GOLDEN_DIR   := tests/golden
 RENDER_DIR   := .cache/render
+# Recursive (=) on purpose: python runs only when a target expands TAG, not on `make help`.
 PINNED_TAG    = $(shell python3 -c "import yaml;print(yaml.safe_load(open('$(CHART)/values.yaml'))['upstream']['manifestsRef'])")
 TAG          ?= $(PINNED_TAG)
 MODULES      ?= all

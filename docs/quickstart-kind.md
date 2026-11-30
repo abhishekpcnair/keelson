@@ -67,7 +67,7 @@ It ends with a banner like this:
 Open the URL. oauth2-proxy sends you to the Dex login page. Log in with the static user from the banner.
 This user is for Kind and development only. To use your own identity provider, see [Authentication](configuration/authentication.md).
 
-You can run `make demo` again safely. It stops with a message if `make e2e` already installed Keelson on this cluster;
+You can run `make demo` again safely. It stops with a message if `make e2e` (Helm mode) already installed Keelson on this cluster;
 run `make kind-down` first.
 If it fails, the message says which step failed. [What `make demo` does](#what-make-demo-does) lists each step,
 so you can look at that part or run the rest by hand.
@@ -91,6 +91,7 @@ make kind-down
 ## What `make demo` does
 
 These are the steps of `make demo` ([`hack/demo.sh`](../hack/demo.sh)), so you can see each part or run it by hand.
+One step differs: `make demo` installs your local folder, and the steps below install from GitHub (see [Install Keelson](#install-keelson)).
 Use them on a new cluster. Don't mix them with `make demo` or `make e2e` on one cluster.
 Run them from the repository folder.
 
@@ -121,7 +122,9 @@ git branch -r --contains "$REV"   # prints a remote branch when GitHub has this 
 ```
 
 A local commit or a fork's commit does not resolve, and local changes in your folder are not used.
+To try local changes, use `make demo` or `make e2e`: they install your folder through a registry inside the cluster, or with Helm.
 You can use another commit SHA or a release tag, but never a branch: a branch moves, and your install then changes without you.
+This page describes the chart on `main`; an older release can have fewer modules.
 
 ```sh
 kubectl apply -f - <<EOF
@@ -150,7 +153,8 @@ EOF
 `platform: kind` selects the Kind overlays of the upstream manifests. Every other value has its default.
 
 CI installs through a root Application on every push to `main`, with the chart from a registry inside the cluster
-(`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)). `make demo` does the same.
+(`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)).
+`make demo` installs the same way: your local folder through that registry, with [`tests/golden/kind-core/values.yaml`](../tests/golden/kind-core/values.yaml), as a root Application named `keelson-root`.
 This install with a git source is not yet verified end to end.
 A plain `helm upgrade --install` of the chart can start Pipelines pods before Istio is ready ([Istio sidecar](modules/pipelines.md#istio-sidecar)); its status is in the [verification ledger](verification.md).
 
@@ -163,6 +167,7 @@ kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keel
 `-w` prints each change. Press Ctrl-C when all 14 Applications show `Synced` and `Healthy`.
 They appear wave by wave, so the list is shorter at first. `istio` can show `Degraded` for a short time while it starts.
 The root Application `keelson` has no `part-of` label, so it is not in the list. It shows `Healthy` when all 14 are Healthy.
+This needs the health check that `make kind-up` installs ([ArgoCD setup](argocd.md#apply-the-health-checks)).
 Use the full name `applications.argoproj.io`: Pipelines installs a second `Application` kind (`applications.app.k8s.io`), and plain `applications` can pick that one.
 
 ### Open the dashboard
@@ -175,6 +180,7 @@ kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80
 
 Open `http://localhost:8080` and log in as `user@example.com` with password `12341234`.
 The Kubeflow central dashboard opens. CI checks this login and the dashboard on every run.
+If you turn the dashboard module off, there is no web app at `/`, and the gateway answers `403 RBAC: access denied`.
 A new user has no namespace yet. The next step makes one.
 
 ### Make a profile namespace
@@ -203,7 +209,11 @@ kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.st
 
 Run the second command until it prints `Running`. The first start pulls a large image and can take several minutes.
 It can show `Error` for up to 3 minutes while the readiness probe waits. If it stays `Error` longer, see [Workspaces](modules/workspaces.md).
-Open it from `http://localhost:8080/workspaces/`.
+Open it from `http://localhost:8080/workspaces/`. Delete it when you are done:
+
+```sh
+kubectl delete -f ".cache/upstream/$TAG/tests/workspace.test.kubeflow-user-example-com.yaml"
+```
 
 ### Run a sample pipeline
 
