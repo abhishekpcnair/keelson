@@ -30,6 +30,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # port_forward_gateway
 
 ok()   { echo "ok   $*"; }
 fail() { echo "FAIL $*"; exit 1; }
+[[ "$API_WAIT" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_API_WAIT must be a positive integer"
+[[ "$API_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_API_ATTEMPTS must be a positive integer"
 [[ -f "$FIXTURE" ]] || fail "$FIXTURE not found; run 'make upstream-cache'"
 
 app() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o "jsonpath=$2"; }
@@ -128,23 +130,32 @@ on_exit 'rm -f "$WS_API_LOG"'
 # Upstream's curl writes the body with --output /dev/stderr. With stderr redirected to a file, that
 # reopens and truncates the file, and the trace is lost. So pipe it through cat; pipefail keeps the
 # script's exit status (#235).
-# A 503 right after the rollout is the gateway's sidecar not yet reaching the backend. Retry only for
-# that answer, as auth-redirect.sh does for the gateway's early 403.
+# A 503 right after the rollout is most likely Envoy not yet reaching the backend (the gateway's route
+# or endpoints, or the backend's sidecar). Retry only for that answer: a 503 with Envoy's own body
+# ("upstream connect error" or "no healthy upstream"), which curl -v writes into the log. A 503 from the
+# backend itself is a real failure. This follows dashboard.py get_env_info for the gateway's 403 (#142).
 api_ok=0; attempt=0
 for attempt in $(seq "$API_ATTEMPTS"); do
   if bash "$UP/tests/workspaces_test.sh" "$PROFILE" 2>&1 | cat >"$WS_API_LOG"; then api_ok=1; break; fi
   api_ok=0
-  grep -aq 'STATUS_CODE=503' "$WS_API_LOG" && (( attempt < API_ATTEMPTS )) || break
-  log "workspaces API answered 503 (attempt $attempt of $API_ATTEMPTS); retrying in 10s"
+  grep -aq 'STATUS_CODE=503' "$WS_API_LOG" \
+    && grep -aqE 'upstream connect error|no healthy upstream' "$WS_API_LOG" \
+    && (( attempt < API_ATTEMPTS )) || break
+  log "WARN workspaces API answered Envoy's 503 (attempt $attempt of $API_ATTEMPTS, last $(grep -ao 'STATUS_CODE=[0-9]*' "$WS_API_LOG" | tail -1)); retrying in 10s"
   sleep 10
 done
 if (( api_ok )); then
+  if (( attempt > 1 )); then
+    log "WARN workspaces API needed $attempt tries"
+    echo "::warning title=workspaces API needed $attempt tries::see #235"
+  fi
   ok "workspaces API: 200 for default-editor, 403 otherwise"
 else
   # The upstream script traces each command (set -x) and prints curl's verbose output. Show the end,
   # with the ServiceAccount tokens (JWTs) redacted. The pattern covers only JWTs: if upstream ever
   # prints other secrets (cookies, passwords), extend it.
   echo "--- upstream workspaces_test.sh output (last 60 lines, attempt $attempt of $API_ATTEMPTS)"
+  # tr -d is defensive: older runs left NULs in the file (#235).
   tail -n 60 "$WS_API_LOG" | tr -d '\000' | sed -E 's/eyJ[A-Za-z0-9._-]+/<token>/g; s/^/  /'
   dump_backend_diag
   fail "upstream workspaces_test.sh failed"
