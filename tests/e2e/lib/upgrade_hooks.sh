@@ -5,7 +5,8 @@
 #   compare          E2E_BEFORE_SMOKE: write after.json and compare it with before.json
 #   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON
 # Environment: ARGOCD_NS, E2E_CHART_VERSION, E2E_REG_REPO (from run.sh), E2E_INSTALL,
-# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM (from upgrade.sh), E2E_SETTLE_TIMEOUT (default 20m).
+# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM (from upgrade.sh), E2E_SETTLE_TIMEOUT (default 20m, whole minutes,
+# one budget for all of settle).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -13,23 +14,39 @@ ns="${ARGOCD_NS:-argocd}"
 kd() { kubectl --request-timeout=20s "$@"; }
 apps() { kd -n "$ns" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson "$@"; }
 
+# read_retry <file> <what> <command...>: up to 3 tries, 5s apart, so a short API server failure
+# does not end the test or record a wrong snapshot.
+read_retry() {
+  local file="$1" what="$2" try
+  shift 2
+  for try in 1 2 3; do
+    "$@" >"$file" && return 0
+    (( try < 3 )) && sleep 5
+  done
+  fail "could not read $what"
+}
 snapshot() {
-  local d
-  d="$(mktemp -d)"
-  kd get crd,pvc -A -o json >"$d/1.json" || fail "could not read the CRDs and PVCs"
-  # No Profile CRD (core): no Profiles. A lost CRD fails the compare on its own.
-  kd get profiles.kubeflow.org -o json >"$d/2.json" 2>/dev/null || echo '{"items":[]}' >"$d/2.json"
-  apps -o json >"$d/3.json" || fail "could not read the Keelson Applications"
+  local d="$E2E_UPGRADE_DIR/snapshot.tmp"
+  rm -rf "$d" && mkdir -p "$d"
+  read_retry "$d/1.json" "the CRDs and PVCs" kd get crd,pvc -A -o json
+  # No Profile CRD (core): no Profiles. Any other read error fails, so it can't hide a lost Profile.
+  if kd get crd profiles.kubeflow.org >/dev/null 2>&1; then
+    read_retry "$d/2.json" "the Profiles" kd get profiles.kubeflow.org -o json
+  else
+    echo '{"items":[]}' >"$d/2.json"
+  fi
+  read_retry "$d/3.json" "the Keelson Applications" apps -o json
   py "$E2E_ROOT/hack/upgrade_check.py" snapshot "$d"/*.json >"$1"
   rm -rf "$d"
 }
 
-# wait_until <what> <command...>: rerun the command every 10s until it prints nothing.
+# wait_until <what> <command...>: rerun the command every 10s until it prints nothing, or fail
+# at settle_deadline. All steps of settle share that one deadline.
 wait_until() {
-  local what="$1" out deadline=$(( SECONDS + settle_s ))
+  local what="$1" out
   shift
   while out="$("$@" 2>&1)"; [[ -n "$out" ]]; do
-    (( SECONDS < deadline )) || fail "settle: no $what after $E2E_SETTLE_TIMEOUT; still: $out"
+    (( SECONDS < settle_deadline )) || fail "settle: no $what after $E2E_SETTLE_TIMEOUT; still: $out"
     sleep 10
   done
   log "settle: $what"
@@ -53,7 +70,7 @@ print(" ".join(a["metadata"]["name"] for a in json.load(sys.stdin)["items"]
 settle() {
   E2E_SETTLE_TIMEOUT="${E2E_SETTLE_TIMEOUT:-20m}"
   [[ "$E2E_SETTLE_TIMEOUT" =~ ^([0-9]+)m$ ]] || fail "E2E_SETTLE_TIMEOUT '$E2E_SETTLE_TIMEOUT' is not minutes, like 20m"
-  settle_s=$(( BASH_REMATCH[1] * 60 ))
+  settle_deadline=$(( SECONDS + BASH_REMATCH[1] * 60 ))
   if [[ "$E2E_INSTALL" == root-app ]]; then
     wait_until "keelson-root sync of chart $E2E_CHART_VERSION" root_pending
   fi

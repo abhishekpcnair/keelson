@@ -32,6 +32,8 @@ case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INST
 UP="$E2E_CACHE/upgrade"
 HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
 mkdir -p "$UP"
+# Files of an earlier local run would look current.
+rm -rf "$UP"/*.json "$UP/old-diagnostics" "$UP/snapshot.tmp"
 git -C "$E2E_ROOT" worktree prune
 
 # 1. The "from" tag.
@@ -43,6 +45,10 @@ if [[ -z "$FROM" ]]; then
 fi
 git -C "$E2E_ROOT" rev-parse -q --verify "refs/tags/$FROM^{commit}" >/dev/null \
   || fail "tag '$FROM' not found; run 'git fetch --tags' or set E2E_UPGRADE_FROM"
+from_version="${FROM#v}"
+if [[ "$from_version" == "$chart_version" ]]; then
+  log "WARN: $FROM has the same version as Chart.yaml; the test checks only the commits after that tag"
+fi
 log "Upgrade test: $FROM to $(git -C "$E2E_ROOT" rev-parse --short HEAD) (chart $chart_version), $MODULE, $E2E_INSTALL"
 
 # 2. Worktree of the tag. On exit, keep the old run's diagnostics, then remove the worktree.
@@ -54,13 +60,20 @@ cleanup() {
   git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || true
 }
 on_exit cleanup
-[[ ! -e "$WT" ]] || git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || rm -rf "$WT"
+if [[ -e "$WT" ]]; then
+  git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || { rm -rf "$WT"; git -C "$E2E_ROOT" worktree prune; }
+fi
 git -C "$E2E_ROOT" worktree add -q --detach "$WT" "$FROM" || fail "could not check out $FROM in $WT"
 # The old smoke tests read .cache/upstream/<manifestsRef> next to their own run.sh.
 ref="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['upstream']['manifestsRef'])" "$WT/charts/keelson/values.yaml")"
 make -s -C "$E2E_ROOT" upstream-cache TAG="$ref" >/dev/null || fail "could not fetch upstream $ref"
 mkdir -p "$WT/.cache"
 ln -sfn "$E2E_ROOT/.cache/upstream" "$WT/.cache/upstream"
+# Check the old values file now, not after the old install.
+values="$WT/tests/golden/$scenario/values.yaml"
+[[ -f "$values" ]] || fail "$FROM has no tests/golden/$scenario/values.yaml"
+ARGOCD_NS="$(py -c 'import sys,yaml;print(((yaml.safe_load(open(sys.argv[1])) or {}).get("argocd") or {}).get("namespace") or "argocd")' "$values")" \
+  || fail "could not read argocd.namespace from $values"
 log "Checked out $FROM in ${WT#"$E2E_ROOT"/} (upstream $ref)"
 
 kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the current kube context; run 'make kind-up' (#3)"
@@ -72,8 +85,6 @@ env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOK
   || fail "the $FROM install or its smoke tests failed (diagnostics: .cache/e2e/upgrade/old-diagnostics)"
 
 # 4. Snapshot before the upgrade.
-values="$WT/tests/golden/$scenario/values.yaml"
-ARGOCD_NS="$(py -c 'import sys,yaml;print(((yaml.safe_load(open(sys.argv[1])) or {}).get("argocd") or {}).get("namespace") or "argocd")' "$values")"
 export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM"
 "$HOOKS" snapshot "$UP/before.json"
 log "Wrote .cache/e2e/upgrade/before.json"

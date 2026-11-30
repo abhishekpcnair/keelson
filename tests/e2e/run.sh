@@ -19,8 +19,8 @@
 #   E2E_BEFORE_WAIT       command run after the install, before the Synced + Healthy wait
 #   E2E_SKIP_WAVE_ORDER=1 skip the root-app wave-order check
 #   E2E_BEFORE_SMOKE      command run after the wait, before the smoke tests
-#   A command is a script path with optional arguments, split on spaces and run without eval. It
-#   gets ARGOCD_NS, E2E_CHART_VERSION and E2E_REG_REPO. If it fails, the run fails.
+#   A command is a script path with optional arguments, split on spaces and run without eval, so
+#   the path must not contain spaces. It gets ARGOCD_NS, E2E_CHART_VERSION and E2E_REG_REPO. If it fails, the run fails.
 # On failure, diagnostics are written to .cache/e2e/diagnostics/.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh

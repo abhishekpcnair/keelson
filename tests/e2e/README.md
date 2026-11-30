@@ -96,7 +96,7 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 `auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
-- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes).
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>`, whose job stops after 160 minutes).
   ```sh
   gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
   ```
@@ -132,19 +132,19 @@ make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-up
 |---|---|---|
 | `E2E_UPGRADE_FROM` | newest final tag | The tag to upgrade from. A prerelease is used only when you name it. With no tag, the test fails. |
 | `E2E_INSTALL` | `helm` | The same mode for both installs. |
-| `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 4). |
+| `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 4), in whole minutes. One budget for all of the step. |
 
 Limits:
 - The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
-- ArgoCD and its health checks come from this commit's `make kind-up`, as in step 2 of `docs/upgrade.md`.
+- ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of the #187 upgrade guide, `docs/upgrade.md` once it merges).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default) or `core`.
 
-On failure, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. Not yet verified end to end, including the wait in step 4.
+On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. Not yet verified end to end, including the wait in step 4.
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix).
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`).
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 

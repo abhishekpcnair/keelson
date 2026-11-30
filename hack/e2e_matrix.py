@@ -47,7 +47,8 @@ SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
 # The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
 MAX_TIMEOUT_S = 100 * 60
-# An upgrade scope waits twice (the old release, then this commit), plus the settle step.
+# An upgrade scope waits twice (the old release, then this commit), plus the settle step (20m by
+# default). Its job has timeout-minutes: 160: 2 x 45m + 20m + about 25m for kind-up and installs.
 MAX_UPGRADE_TIMEOUT_S = 45 * 60
 
 
