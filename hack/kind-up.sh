@@ -176,8 +176,12 @@ got="$(sha256 "$argocd_tmp")"
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
-  rollout_or_diagnose argocd "$r" 600s \
-    || die "$(ksn KSN-002 "$r in namespace argocd did not become ready in 600s. The diagnostics are printed above.")"
+  # Keep the rollout's exit code, as rollout_or_diagnose does (hack/test_kind_up_diagnostics.sh).
+  rollout_or_diagnose argocd "$r" 600s || {
+    rc=$?
+    printf 'error: %s\n' "$(ksn KSN-002 "$r in namespace argocd did not become ready in 600s. The diagnostics are printed above.")" >&2
+    exit "$rc"
+  }
 done
 
 # 4b. metrics-server, pinned (dev/CI only, ADR 0003). The istio HPAs need it; without it the
@@ -205,8 +209,11 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].args}')" != *'--kubelet-inse
   k -n kube-system patch deployment metrics-server --type=json \
     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null
 fi
-rollout_or_diagnose kube-system deployment/metrics-server 300s \
-  || die "$(ksn KSN-002 "deployment/metrics-server in namespace kube-system did not become ready in 300s. The diagnostics are printed above.")"
+rollout_or_diagnose kube-system deployment/metrics-server 300s || {
+  rc=$?
+  printf 'error: %s\n' "$(ksn KSN-002 "deployment/metrics-server in namespace kube-system did not become ready in 300s. The diagnostics are printed above.")" >&2
+  exit "$rc"
+}
 k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=300s
 
 # 5. Health customisations from #2, if present.

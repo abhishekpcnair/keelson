@@ -56,7 +56,10 @@ It also saves them in `.cache/e2e/diagnostics/kind-up/`. Look for `ErrImagePull`
 
 ```sh
 kubectl --context kind-keelson -n argocd get pods
+kubectl --context kind-keelson -n kube-system get pods -l k8s-app=metrics-server
 ```
+
+If you set `CLUSTER_NAME`, use `kind-$CLUSTER_NAME` in place of `kind-keelson`.
 
 **Fix.** Rerun `make kind-up`. It is safe to rerun, and a slow image pull often passes the second time.
 If the events show too little memory or CPU, give Docker more (about 16 GB of RAM for a full install).
@@ -64,7 +67,7 @@ If a pull keeps failing, check that Docker can reach the image registry named in
 
 ## KSN-003: a pinned download failed
 
-Printed by `make kind-up`. Seen in [#208](https://github.com/abhishekpcnair/keelson/issues/208): a GitHub download in CI failed with a curl error.
+Printed by `make kind-up`. Seen in a similar GitHub download in CI ([#208](https://github.com/abhishekpcnair/keelson/issues/208)).
 
 **Cause.** `make kind-up` downloads two pinned files: ArgoCD's `install.yaml` (from `raw.githubusercontent.com`) and metrics-server's `components.yaml` (from `github.com`).
 The download failed. Usually this is a network problem, a proxy, or a short GitHub outage.
@@ -98,36 +101,14 @@ For an Application that is not ready, the ArgoCD UI, or `kubectl -n argocd descr
 **Fix.** Fix the cause the diagnostics show, then rerun `make e2e`. It reinstalls in place.
 If the install was only slow (pods still pulling images), rerun with a longer wait, for example `E2E_TIMEOUT=45m make e2e MODULES=core`.
 
-## KSN-005: sync waves did not hold back a later wave
-
-Printed by `make e2e` with `E2E_INSTALL=root-app`, after every Application is Healthy. Seen in [#163](https://github.com/abhishekpcnair/keelson/issues/163): `pipelines` (wave 20) started before `keelson-profiles` (wave 10) had finished.
-
-**Cause.** ArgoCD moved to the next sync wave before a child Application in the earlier wave had finished.
-This happens when ArgoCD's health check for `Application` resources is missing, or is an older copy that reports a child as Healthy while its sync is still running.
-
-**Check.** The script prints a table of wave, Application, start and end times just above the code. Then check that ArgoCD has Keelson's health checks (this script checks the `kind-keelson` cluster):
-
-```sh
-tests/e2e/check_kind_up_health.sh
-```
-
-**Fix.** Apply the health checks again (see [ArgoCD setup](../argocd.md#apply-the-health-checks)):
-
-```sh
-kubectl -n argocd patch configmap argocd-cm --type merge --patch-file hack/argocd/argocd-cm-health.yaml
-```
-
-The waves only matter on a fresh install. On Kind, start again: `make kind-down && make kind-up`, then `E2E_INSTALL=root-app make e2e`.
-If the health checks are current and the order still fails, open an issue with the table.
-
 ## Add a code
 
-1. Use the next free number. Never reuse a number, even a retired one.
+1. Use the next free number in place of `KSN-NNN`. Never reuse a number, even a retired one.
 2. Add a section here, in number order, with **Cause.**, **Check.** and **Fix.** Say where the failure was seen.
 3. Print it from the script with the helper in `hack/lib/ksn.sh`:
 
    ```sh
-   die "$(ksn KSN-006 "what went wrong, with the values you found")"
+   die "$(ksn KSN-NNN "what went wrong, with the values you found")"
    ```
 
 4. Only user-facing scripts print codes. They are listed in `USER_FACING` in `hack/check_error_codes.py`. Add a new script there.

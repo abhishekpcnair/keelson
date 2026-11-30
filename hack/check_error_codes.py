@@ -15,14 +15,16 @@ A code is used when a script calls the helper from hack/lib/ksn.sh: `ksn KSN-001
 
 Checks:
   E1  Every used code has a section in the catalogue.
-  E2  Every section is used, unless it is marked **Retired.** (codes are never reused or renumbered,
-      so a retired code keeps its section).
+  E2  Every section is used, unless it is retired: its first non-empty line starts with **Retired.**
+      (codes are never reused or renumbered, so a retired code keeps its section).
   E3  A retired code is not used.
   E4  Codes are used only in USER_FACING files (not in smoke tests).
   E5  Each section has **Cause.**, **Check.** and **Fix.**, unless it is retired.
   E6  Section headings are well formed (KSN- and three digits), unique and in ascending order.
   E7  A KSN- code in a scanned script is either a `ksn` call or in a comment (comment lines are skipped).
-  E8  A KSN- code named in any other doc (docs/**/*.md, README.md) has a section.
+  E8  A KSN- code named in a doc (docs/**/*.md, README.md, CONTRIBUTING.md, CHANGELOG.md,
+      changes/*.md) has a section. In the catalogue itself, fenced code blocks are skipped, so
+      examples may show a code that does not exist yet.
 Exit code 1 if any check fails.
 """
 import argparse
@@ -32,14 +34,15 @@ import sys
 
 CATALOGUE = "docs/troubleshooting/codes.md"
 # Scripts that may print a code: the user-facing paths of Advisor decision S12. Add doctor, demo and
-# status here when they exist.
+# status here when they exist. A code printed from a non-script entry point (a Makefile recipe, a
+# workflow step) must be found too: the Makefile is scanned; add other such files to SCAN_FILES.
 USER_FACING = frozenset({
     "hack/kind-up.sh",
     "tests/e2e/run.sh",
-    "tests/e2e/lib/root-app.sh",
 })
 # Where to look for uses. tests/golden holds rendered YAML only.
 SCAN_DIRS = ("hack", "tests")
+SCAN_FILES = ("Makefile",)
 SCAN_SKIP_DIRS = ("tests/golden",)
 SCAN_SUFFIXES = {".sh", ".py", ""}
 # This checker and its tests name codes in examples.
@@ -82,7 +85,8 @@ def parse_catalogue(text):
     result = {}
     for code, s in sections.items():
         body = "\n".join(s["body"])
-        retired = RETIRED in body
+        first = next((ln.strip() for ln in s["body"] if ln.strip()), "")
+        retired = first.startswith(RETIRED)
         missing = [] if retired else [r for r in REQUIRED if r not in body]
         if missing:
             errors.append(f"E5 {CATALOGUE}:{s['line']}: {code} has no {', '.join(missing)}")
@@ -123,12 +127,32 @@ def script_files(repo):
             if any(rel.startswith(s + "/") for s in SCAN_SKIP_DIRS):
                 continue
             yield rel, p
+    for rel in SCAN_FILES:
+        if (repo / rel).is_file():
+            yield rel, repo / rel
+
+
+DOC_FILES = ("README.md", "CONTRIBUTING.md", "CHANGELOG.md")
 
 
 def doc_files(repo):
-    yield from ((p.relative_to(repo).as_posix(), p) for p in sorted((repo / "docs").rglob("*.md")))
-    if (repo / "README.md").is_file():
-        yield "README.md", repo / "README.md"
+    for d, pattern in (("docs", "**/*.md"), ("changes", "*.md")):
+        if (repo / d).is_dir():
+            yield from ((p.relative_to(repo).as_posix(), p) for p in sorted((repo / d).glob(pattern)))
+    for rel in DOC_FILES:
+        if (repo / rel).is_file():
+            yield rel, repo / rel
+
+
+def prose_lines(rel, text):
+    """Yield (line number, line), skipping fenced code blocks in the catalogue only."""
+    fenced = False
+    for n, line in enumerate(text.splitlines(), 1):
+        if rel == CATALOGUE and line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if not fenced:
+            yield n, line
 
 
 def check(repo):
@@ -163,9 +187,7 @@ def check(repo):
                           "(mark it **Retired.** if it is no longer used)")
 
     for rel, p in doc_files(repo):
-        if rel == CATALOGUE:
-            continue
-        for n, line in enumerate(p.read_text().splitlines(), 1):
+        for n, line in prose_lines(rel, p.read_text()):
             for m in TOKEN_RE.finditer(line):
                 if m.group(0) not in sections:
                     errors.append(f"E8 {rel}:{n}: {m.group(0)} has no section in {CATALOGUE}")

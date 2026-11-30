@@ -38,6 +38,15 @@ class Catalogue(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertTrue(sections["KSN-001"]["retired"])
 
+    def test_retired_only_at_the_start(self):
+        # A section that only mentions **Retired.** is not retired, and still needs Cause/Check/Fix.
+        body = "**Cause.** c. Not **Retired.** yet.\n\n**Check.** k.\n\n**Fix.** f.\n"
+        sections, errors = parse_catalogue(section("KSN-001", body=body))
+        self.assertEqual(errors, [])
+        self.assertFalse(sections["KSN-001"]["retired"])
+        _, errors = parse_catalogue(section("KSN-001", body="Replaced. **Retired.**\n"))
+        self.assertTrue(any("E5" in e for e in errors), errors)
+
     def test_duplicate(self):
         _, errors = parse_catalogue(section("KSN-001") + section("KSN-001", "again"))
         self.assertTrue(any("E6" in e and "two sections" in e for e in errors), errors)
@@ -153,6 +162,30 @@ class Repo(unittest.TestCase):
         errors = check(root)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("E8 README.md:1: KSN-007", errors[0])
+
+    def test_more_docs_are_scanned(self):
+        for rel in ("CONTRIBUTING.md", "CHANGELOG.md", "changes/212.md"):
+            with self.subTest(rel=rel):
+                errors = check(self.make_repo(docs={rel: "feature: KSN-001 to KSN-007\n"}))
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(f"E8 {rel}:1: KSN-007", errors[0])
+
+    def test_catalogue_cross_references_outside_code_blocks(self):
+        cat = GOOD + "## Add a code\n\nSee KSN-002 and KSN-008.\n\n```sh\ndie \"$(ksn KSN-009 x)\"\n```\n"
+        errors = check(self.make_repo(catalogue=cat))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("E8 docs/troubleshooting/codes.md:", errors[0])
+        self.assertIn("KSN-008", errors[0])
+
+    def test_makefile_is_scanned(self):
+        root = self.make_repo(scripts={
+            "hack/kind-up.sh": 'die "$(ksn KSN-001 a)"\n',
+            "tests/e2e/run.sh": 'fail "$(ksn KSN-002 c)"\n',
+            "Makefile": 'status:\n\t@echo "KSN-001: x"\n',
+        })
+        errors = check(root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("E7 Makefile:2", errors[0])
 
     def test_no_catalogue(self):
         root = self.make_repo()
