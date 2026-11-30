@@ -16,6 +16,7 @@ on:
       - .github/workflows/release.yaml
       - hack/list_images.py
       - hack/image_digests.py
+      - hack/unpublished_images.py
       - hack/release-values.yaml
       - hack/release_notes.py
       - charts/keelson/Chart.yaml

@@ -31,6 +31,12 @@ expected=$(printf '%s\n' "ghcr.io/x/one@$d1" "ghcr.io/x/shared@$d2" "localhost:5
 
 [ "$(wc -l < "$tmp/out/unique.txt" | tr -d ' ')" = 4 ] || { echo "FAIL: unique.txt should list 4 images"; exit 1; }
 
+# #179: images under `unpublished` are not scanned; only `modules` is.
+rm -f "$tmp/bin/scanned"
+echo '{"modules": {"a": ["ghcr.io/x/ok:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'"}, "unpublished": {"ghcr.io/x/gone:1": "a DaemonSet/x: not published"}}' > "$tmp/images.json"
+hack/sbom.sh "$tmp/images.json" "$tmp/out6" 2 > /dev/null
+[ "$(cat "$tmp/bin/scanned")" = "ghcr.io/x/ok@$d1" ] || { echo "FAIL: unpublished image scanned:"; cat "$tmp/bin/scanned"; exit 1; }
+
 echo '{"modules": {}, "digests": {}}' > "$tmp/empty.json"
 if err=$(hack/sbom.sh "$tmp/empty.json" "$tmp/out3" 2>&1 >/dev/null); then echo "FAIL: an empty list should fail"; exit 1; fi
 echo "$err" | grep -q 'lists no images' || { echo "FAIL: empty list error text"; exit 1; }

@@ -40,6 +40,10 @@ Untagged image guard (hard rule 3): no image in any built Application lacks a ta
 This covers every kustomize source: each distinct (path, targetRevision) that no check above
 builds unpatched is built once, deduplicated across all rendered scenarios.
 
+Unpublished image guard (#179): each module named in hack/unpublished_images.py is built (with
+its patches) and its entries are checked: the workload is present, is the only user of the image
+in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
+
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
@@ -59,9 +63,13 @@ import tempfile
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import unpublished_images  # noqa: E402
+
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
+UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
 # after all patches, only these kinds may remain (#14). Catches new upstream objects at bump time.
@@ -179,7 +187,7 @@ def checked_apps(rendered: pathlib.Path):
                     print(f"NOTE {f.name}:{doc['metadata']['name']}: chart source {src.get('repoURL')}/{src['chart']} "
                           "skipped (make helm-check renders it)")
                 continue
-            if (patches or ignore or ns) and src.get("path"):
+            if (patches or ignore or ns or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
@@ -198,6 +206,14 @@ def plain_sources(rendered: pathlib.Path):
             if src.get("path") and not k.get("patches") and not k.get("namespace"):
                 out.setdefault((src["path"], str(src["targetRevision"])), f"{f.name}:{doc['metadata']['name']}")
     return out
+
+
+def check_unpublished(where, built: str, errors, guarded):
+    """Run the unpublished image guard on one module's build (with its patches)."""
+    module = where.split(":")[-1]
+    if module in UNPUBLISHED_MODULES:
+        guarded.add(module)
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
 
 
 def build(tree: pathlib.Path, path: str, patches, namespace=None):
@@ -453,7 +469,7 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
-    errors, checked, trees = [], 0, {}
+    errors, checked, trees, guarded = [], 0, {}, set()
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -505,6 +521,7 @@ def main():
                 check_final(where, src, base, errors)
                 if not ns:
                     plain.pop((src["path"], str(src["targetRevision"])), None)
+                check_unpublished(where, base, errors, guarded)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -529,6 +546,7 @@ def main():
                     check_model_catalog(where, base, out, errors)
             if rc == 0:
                 check_final(where, src, out, errors)
+                check_unpublished(where, out, errors, guarded)
             checked += 1
         # Untagged image guard for sources that no check above built unpatched.
         for (path, tag), where in sorted(plain.items()):
@@ -538,6 +556,8 @@ def main():
                 continue
             check_untagged_images(where, out, errors)
             plain_built += 1
+    for module in sorted(UNPUBLISHED_MODULES - guarded):
+        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "

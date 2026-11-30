@@ -117,9 +117,89 @@ class UpstreamSource(unittest.TestCase):
 class ImagesDocument(unittest.TestCase):
     def test_modules_and_digests_are_sorted(self):
         doc = list_images.images_document({"b": ["x:1"], "a": ["y:2"]}, {"y:2": "sha256:" + "2" * 64, "x:1": "sha256:" + "1" * 64})
-        self.assertEqual(list(doc), ["modules", "digests"])
+        self.assertEqual(list(doc), ["modules", "digests", "unpublished"])
         self.assertEqual(list(doc["modules"]), ["a", "b"])
         self.assertEqual(list(doc["digests"]), ["x:1", "y:2"])
+        self.assertEqual(doc["unpublished"], {})
+
+    def test_unpublished_images_carry_their_reason(self):
+        image = "kserve/kserve-kernelcachenode-agent:v0.21.0"
+        doc = list_images.images_document({}, {}, [image])
+        self.assertIn("#179", doc["unpublished"][image])
+
+
+AMD64 = "sha256:" + "a" * 64
+INDEX = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",
+                    "manifests": [{"digest": AMD64, "platform": {"os": "linux", "architecture": "amd64"}}]}).encode()
+CHALLENGE = 'Bearer realm="https://auth.example/token",service="r"'
+LISTED = "example.io/up/agent:v1"
+TABLE = {LISTED: {"module": "m", "workload": "DaemonSet/agent", "issue": 1,
+                  "requiredNodeAffinity": {"key": "k", "operator": "In", "values": ["disabled"]}}}
+
+
+def registry(answers):
+    """A fake `get`: `answers` maps an image path part to a manifest status, or to an exception."""
+    def get(url, headers):
+        if url.startswith("https://auth.example/token"):
+            if "token" in answers:
+                return answers["token"], {}, b""
+            return 200, {}, b'{"token": "t"}'
+        for part, answer in answers.items():
+            if f"/{part}/manifests/" in url:
+                if isinstance(answer, Exception):
+                    raise answer
+                if answer == 401 or "Authorization" not in headers:
+                    return 401, {"WWW-Authenticate": CHALLENGE}, b""
+                return answer, {"Content-Type": "application/vnd.oci.image.index.v1+json"}, INDEX
+        return 200, {"Content-Type": "application/vnd.oci.image.index.v1+json"}, INDEX
+    return get
+
+
+class ResolveDigests(unittest.TestCase):
+    """#179: only a listed image may answer 401 or 404, and only on its manifest request."""
+
+    def run_with(self, answers, images=(LISTED, "example.io/up/other:v1")):
+        return list_images.resolve_digests(list(images), registry(answers), TABLE)
+
+    def test_listed_image_404_stays_unpublished(self):
+        digests, still, notes, errors = self.run_with({"up/agent": 404})
+        self.assertEqual((still, errors), ([LISTED], []))
+        self.assertEqual(digests, {"example.io/up/other:v1": AMD64})
+        self.assertIn("unpublished: example.io/up/agent:v1 (HTTP 404, #1)", notes)
+
+    def test_listed_image_401_stays_unpublished(self):
+        _, still, _, errors = self.run_with({"up/agent": 401})
+        self.assertEqual((still, errors), ([LISTED], []))
+
+    def test_listed_image_published_now_is_resolved_with_a_note(self):
+        digests, still, notes, errors = self.run_with({"up/agent": 200})
+        self.assertEqual((still, errors), ([], []))
+        self.assertEqual(digests[LISTED], AMD64)
+        self.assertIn("published now", notes[0])
+
+    def test_listed_image_5xx_fails(self):
+        _, still, _, errors = self.run_with({"up/agent": 503})
+        self.assertEqual(still, [])
+        self.assertIn("HTTP 503", errors[0])
+
+    def test_listed_image_token_failure_fails(self):
+        _, still, _, errors = self.run_with({"up/agent": 404, "token": 500}, images=[LISTED])
+        self.assertEqual(still, [])
+        self.assertIn("token request returned HTTP 500", errors[0])
+
+    def test_listed_image_network_error_fails(self):
+        _, still, _, errors = self.run_with({"up/agent": ConnectionResetError("reset")}, images=[LISTED])
+        self.assertEqual(still, [])
+        self.assertEqual(len(errors), 1)
+
+    def test_other_image_404_fails(self):
+        _, still, _, errors = self.run_with({"up/other": 404})
+        self.assertEqual(still, [])  # the listed image answers 200 here
+        self.assertIn("example.io/up/other:v1: manifest request returned HTTP 404", errors)
+
+    def test_other_image_401_fails(self):
+        _, _, _, errors = self.run_with({"up/other": 401})
+        self.assertIn("example.io/up/other:v1: manifest request returned HTTP 401", errors)
 
 
 if __name__ == "__main__":
