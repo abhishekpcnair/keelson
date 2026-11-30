@@ -53,7 +53,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ### 7. Release: `/release <version>`
 - Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
-- `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign and creates the GitHub release.
+- `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign, attests SLSA build provenance and creates the GitHub release.
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn

@@ -14,6 +14,7 @@ After the first push of a new package (one time only):
 After every release:
 - [ ] Pull the chart without logging in: `helm pull oci://ghcr.io/<owner>/charts/keelson --version <version>`
 - [ ] Verify the signature with the GitHub OIDC identity (see the README), and check that the image list attestation is present
+- [ ] Verify the build provenance of the chart on ghcr.io and of the `.tgz` on the GitHub release with `gh attestation verify` (see the README). The dry run does not attest, so the first tag after #203 is the first real check: record the result on #185
 - [ ] The GitHub release is marked as a prerelease, and its notes are the `CHANGELOG.md` section
 
 ## Minor and major releases

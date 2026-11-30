@@ -26,6 +26,13 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # A job-level block replaces the workflow-level one for this job. Only this job writes
+    # SLSA build provenance, so only it gets attestations: write (#203).
+    permissions:
+      contents: write
+      packages: write
+      id-token: write       # keyless cosign signing, and the Sigstore certificate for provenance
+      attestations: write   # actions/attest-build-provenance stores the attestation on GitHub
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
     env:
@@ -104,6 +111,7 @@ jobs:
           digest=$(echo "$out" | awk '/^Digest:/{print $2}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "could not parse the pushed digest from helm's output"; exit 1; }
           echo "ref=${registry}/charts/keelson@${digest}" >> "$GITHUB_OUTPUT"
+          { echo "name=${registry}/charts/keelson"; echo "digest=${digest}"; } >> "$GITHUB_OUTPUT"
       - name: Dry run only, pull the chart back
         if: env.DRY_RUN == 'true'
         run: |
@@ -131,6 +139,32 @@ jobs:
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify "${verify[@]}" "$ref"
           cosign verify-attestation "${verify[@]}" --type custom "$ref"
+      # SLSA v1 build provenance, Build L2 (#203): one attestation for the chart archive, and one
+      # for the pushed OCI digest, stored on GitHub and pushed next to the chart on ghcr.io.
+      # Storage records are for organization repositories only, so they are off.
+      - name: Build provenance for the chart archive
+        if: env.DRY_RUN == 'false'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/keelson-*.tgz
+      - name: Build provenance for the OCI chart digest
+        if: env.DRY_RUN == 'false'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true   # uses the ghcr.io login from the push step
+          create-storage-record: false
+      - name: Dry run only, show the provenance subjects
+        # A dry run writes nothing public, so it does not attest. It checks that the subjects resolve.
+        if: env.DRY_RUN == 'true'
+        env:
+          NAME: ${{ steps.push.outputs.name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          ls dist/keelson-*.tgz
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest for the OCI subject"; exit 1; }
+          echo "would attest: dist/keelson-*.tgz, and ${NAME}@${DIGEST}"
       - name: GitHub release
         if: env.DRY_RUN == 'false'
         env: { GH_TOKEN: "${{ github.token }}" }
