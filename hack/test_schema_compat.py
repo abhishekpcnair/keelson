@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import schema_compat as sc  # noqa: E402
@@ -94,10 +95,77 @@ class Compare(unittest.TestCase):
         self.assertEqual(self.check(copy(BASE), values=v), [])
 
 
+    def test_new_required_entry_fails(self):
+        h = copy(BASE)
+        h["properties"]["a"]["required"] = ["b"]
+        self.assertEqual(self.check(h), ["a.b: now required"])
+
+    def test_additional_properties_closed_fails(self):
+        h = copy(BASE)
+        h["properties"]["a"]["additionalProperties"] = False
+        self.assertEqual(self.check(h), ["a: additionalProperties changed to false"])
+        h = copy(BASE)
+        h["additionalProperties"] = False
+        self.assertEqual(self.check(h), ["(root): additionalProperties changed to false"])
+
+    def test_integer_to_number_is_widening(self):
+        h = copy(BASE)
+        h["properties"]["list"]["items"]["properties"]["id"]["type"] = "number"
+        self.assertEqual(self.check(h), [])
+        b = copy(BASE)
+        b["properties"]["list"]["items"]["properties"]["id"]["type"] = "number"
+        self.assertEqual(sc.compare(b, copy(BASE), VALUES, VALUES, set()),
+                         ["list[].id: type narrowed from number to integer"])
+
+    def test_leaf_that_became_a_map_is_a_change(self):
+        v = copy(VALUES)
+        v["a"]["b"] = {"inner": 1}
+        self.assertEqual(self.check(copy(BASE), values=v), ["a.b: default changed from 'x' to a map"])
+
+    def test_map_that_became_empty_removes_its_defaults(self):
+        v = copy(VALUES)
+        v["a"] = {}
+        self.assertEqual(sorted(self.check(copy(BASE), values=v)),
+                         ["a.b: default removed (was 'x')", "a.c: default removed (was None)"])
+
+    def test_manifests_ref_change_passes(self):
+        b = {"upstream": {"manifestsRef": "26.10.0"}}
+        h = {"upstream": {"manifestsRef": "27.04.0"}}
+        self.assertEqual(sc.compare(BASE, copy(BASE), b, h, set()), [])
+
+
 class Deprecations(unittest.TestCase):
-    def test_reads_backticked_keys(self):
-        text = "# Deprecations\n\n| Key | Since |\n|---|---|\n| `a.c` | v0.4.0 |\n- `policy`: removed. Not `a b`.\n"
-        self.assertEqual(sc.parse_deprecations(text), {"a.c", "policy"})
+    TEXT = ("# Deprecations\n\nProse with `policy` and `values.yaml` is ignored.\n\n"
+            "| Key | Changed in | What | Do |\n|---|---|---|---|\n"
+            "| `a.c` | v0.4.0 | Removed. See `not.a.key`. | Nothing. |\n"
+            "| `old` | v0.1.0 | Removed. | Nothing. |\n")
+
+    def test_reads_only_the_key_column_of_table_rows(self):
+        self.assertEqual(sc.parse_deprecations(self.TEXT), {"a.c": "v0.4.0", "old": "v0.1.0"})
+
+    def test_row_counts_only_while_newer_than_the_base(self):
+        rows = sc.parse_deprecations(self.TEXT)
+        self.assertEqual(sc.active(rows, "v0.1.0-alpha.1", "0.4.0"), {"a.c", "old"})
+        self.assertEqual(sc.active(rows, "v0.1.0", "0.4.0"), {"a.c"})
+        # Equal to the chart version being built: still counts.
+        self.assertEqual(sc.active(rows, "v0.4.0", "0.4.0"), {"a.c"})
+        self.assertEqual(sc.active(rows, "v0.5.0", "0.6.0"), set())
+        # A base that is not a version (--base main): every row counts.
+        self.assertEqual(sc.active(rows, "main", "0.4.0"), {"a.c", "old"})
+
+    def test_old_row_no_longer_covers_a_later_narrowing(self):
+        h = copy(BASE)
+        h["properties"]["a"]["properties"]["b"]["enum"] = ["x"]
+        rows = {"a": "v0.1.0"}
+        self.assertEqual(sc.compare(BASE, h, VALUES, VALUES, sc.active(rows, "v0.1.0", "0.2.0")),
+                         ["a.b: enum narrowed, removed 'y'"])
+
+
+class Versions(unittest.TestCase):
+    def test_order(self):
+        order = ["v0.1.0-alpha.1", "v0.1.0-alpha.2", "v0.1.0-rc.1", "v0.1.0", "v0.2.0", "v0.10.0"]
+        self.assertEqual(sorted(reversed(order), key=sc.version_key), order)
+        self.assertIsNone(sc.version_key("main"))
 
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
@@ -119,7 +187,8 @@ class EndToEnd(unittest.TestCase):
         self.schema = chart / "values.schema.json"
         self.schema.write_text(json.dumps(BASE))
         (chart / "values.yaml").write_text("a:\n  b: x\n  c: null\nlist: []\nmap: {}\n")
-        git(self.root, "init", "-q")
+        (chart / "Chart.yaml").write_text("name: keelson\nversion: 0.0.2\n")
+        git(self.root, "init", "-q", "-b", "main")
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", "base")
         git(self.root, "tag", "v0.0.1")
@@ -127,8 +196,12 @@ class EndToEnd(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_main(self, *extra):
-        return sc.main(["--root", str(self.root), *extra])
+    def run_main(self, *extra, ci=False):
+        env = {k: v for k, v in os.environ.items() if k != "CI"}
+        if ci:
+            env["CI"] = "true"
+        with mock.patch.dict(os.environ, env, clear=True):
+            return sc.main(["--root", str(self.root), *extra])
 
     def test_no_change_passes_against_latest_tag(self):
         self.assertEqual(self.run_main(), 0)
@@ -140,12 +213,32 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.run_main("--base", "v0.0.1"), 1)
         docs = self.root / "docs"
         docs.mkdir()
-        (docs / "deprecations.md").write_text("# Deprecations\n\n- `loose`: removed in v0.0.2.\n")
+        (docs / "deprecations.md").write_text("| Key | Changed in | What | Do |\n|---|---|---|---|\n"
+                                              "| `loose` | v0.0.2 | Removed. | Nothing. |\n")
         self.assertEqual(self.run_main("--base", "v0.0.1"), 0)
 
     def test_skips_without_a_tag(self):
         git(self.root, "tag", "-d", "v0.0.1")
         self.assertEqual(self.run_main(), 0)
+
+    def test_fails_without_a_tag_in_ci_unless_base_is_given(self):
+        git(self.root, "tag", "-d", "v0.0.1")
+        self.assertEqual(self.run_main(ci=True), 1)
+        self.assertEqual(self.run_main("--base", "HEAD", ci=True), 0)
+
+    def test_base_is_the_highest_tag_even_on_a_sibling_branch(self):
+        # Releases are tagged on main after the integration branch is merged, so they are
+        # not reachable from the next integration branch.
+        git(self.root, "checkout", "-qb", "integration")
+        git(self.root, "checkout", "-q", "main")
+        (self.root / "README").write_text("release\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "release")
+        git(self.root, "tag", "v0.0.2")
+        git(self.root, "tag", "v0.0.3")  # newer than Chart.yaml version 0.0.2: skipped
+        git(self.root, "checkout", "-q", "integration")
+        self.assertEqual(sc.last_release(self.root, "0.0.2"), "v0.0.2")
+        self.assertEqual(sc.last_release(self.root, ""), "v0.0.3")
 
     def test_skips_when_base_has_no_schema(self):
         git(self.root, "rm", "-q", "charts/keelson/values.schema.json")
