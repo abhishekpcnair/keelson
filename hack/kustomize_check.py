@@ -54,6 +54,7 @@ import unpublished_images  # noqa: E402
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
+UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
 # after all patches, only these kinds may remain (#14). Catches new upstream objects at bump time.
@@ -164,9 +165,6 @@ def checked_apps(rendered: pathlib.Path):
             # Only kustomize paths can be built. A Helm chart source has no `path`.
             if (patches or ignore or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
-
-
-UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
 
 
 def check_unpublished(where, built: str, errors, guarded):
@@ -368,7 +366,7 @@ def main():
                 check_unpublished(where, out, errors, guarded)
             checked += 1
     for module in sorted(UNPUBLISHED_MODULES - guarded):
-        errors.append(f"hack/unpublished_images.py: no rendered scenario enables module {module}, so its guard did not run")
+        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {len(errors)} problem(s)")

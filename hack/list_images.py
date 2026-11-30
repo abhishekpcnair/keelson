@@ -180,7 +180,7 @@ def main():
                 errors.append(f"{name}: image '{image}' is not in the upstream build (rule 2: no forked images)")
             by_module[name] = sorted(ours)
     errors += [f"unpublished image guard: {e}" for e in unpublished_images.check(builds)]
-    del builds
+    del builds  # frees the parsed builds (kserve alone is ~157k lines) before the network phase
 
     for e in errors:
         print(f"FAIL {e}", file=sys.stderr)
