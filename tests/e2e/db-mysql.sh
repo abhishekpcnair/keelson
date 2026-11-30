@@ -10,6 +10,8 @@
 # Usage: tests/e2e/db-mysql.sh          start the server and the Secret (before the install)
 #        tests/e2e/db-mysql.sh check    after the install: bundled MySQL is gone, and KFP made its
 #                                       databases on the external server
+#
+# Environment: E2E_MYSQL_WAIT_S   check: how long to wait for mysqld to answer a ping (default 120)
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -21,7 +23,12 @@ if [[ "${1:-}" == check ]]; then
   done
   # mysqld can restart (an OOM kill or an eviction) after the install: wait for it, and keep the
   # evidence in the job log when the check fails (#234).
+  # k() bounds API calls with --request-timeout. That does not bound an exec stream, so the exec
+  # calls below use `timeout 30 kubectl` instead. Don't replace them with k.
   k() { kubectl --request-timeout=20s "$@"; }
+  mysql_pods() {
+    log "mysql.$NS pods$1: $(k -n "$NS" get pods -l app=mysql -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} lastTerminated={.status.containerStatuses[0].lastState.terminated.reason}{" "}{end}' 2>&1 || true)"
+  }
   mysql_evidence() {
     (( E2E_EXIT_RC != 0 )) || return 0
     echo "--- mysql.$NS evidence (#234): pods, describe, previous log, Warning events" >&2
@@ -31,14 +38,20 @@ if [[ "${1:-}" == check ]]; then
     k -n "$NS" get events --field-selector type=Warning --sort-by=.lastTimestamp >&2 || true
   }
   on_exit mysql_evidence
-  log "mysql.$NS pods: $(k -n "$NS" get pods -l app=mysql -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount} lastTerminated={.status.containerStatuses[0].lastState.terminated.reason}{" "}{end}' 2>&1 || true)"
+  mysql_pods ""
   wait_s="${E2E_MYSQL_WAIT_S:-120}"
-  for (( i = 0; ; i += 5 )); do
-    if timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysqladmin -uroot ping >/dev/null 2>&1; then break; fi
-    (( i + 5 < wait_s )) || fail "mysqld on mysql.$NS did not answer mysqladmin ping in ${wait_s}s"
+  start=$SECONDS
+  deadline=$(( start + wait_s ))
+  waited=0
+  until timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysqladmin -uroot ping >/dev/null 2>&1; do
+    (( SECONDS + 5 < deadline )) || fail "mysqld on mysql.$NS did not answer mysqladmin ping in $(( SECONDS - start ))s (limit ${wait_s}s)"
+    waited=1
     sleep 5
   done
-  (( i == 0 )) || log "mysqld on mysql.$NS answered after about ${i}s"
+  if (( waited )); then
+    log "mysqld on mysql.$NS answered after $(( SECONDS - start ))s"
+    mysql_pods " after the wait"
+  fi
   dbs="$(timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
   for db in mlpipeline cachedb kfp_metadata; do
     grep -qx "$db" <<<"$dbs" || fail "database $db is missing on mysql.$NS (found: $(tr '\n' ' ' <<<"$dbs"))"

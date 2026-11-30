@@ -37,14 +37,16 @@ PINGS_FAIL=2 DBS=$ALL check
 (( rc == 0 )) || fail "a restart within the wait should pass, got $rc: $out"
 [[ "$(cat "$tmp/pings")" == 3 ]] || fail "expected 3 pings, got $(cat "$tmp/pings")"
 grep -q 'restarts=1 lastTerminated=OOMKilled' <<<"$out" || fail "restart count not printed: $out"
+grep -q 'pods after the wait: mysql-abc restarts=1' <<<"$out" || fail "restart count not printed after the wait: $out"
 grep -q 'bundled MySQL is gone' <<<"$out" || fail "no pass line: $out"
 ! grep -q 'STUB-DESCRIBE' <<<"$out" || fail "a pass should print no evidence: $out"
 
-# mysqld never answers: fail after E2E_MYSQL_WAIT_S/5 pings, with evidence in the log.
-E2E_MYSQL_WAIT_S=20 PINGS_FAIL=99 DBS=$ALL check
+# mysqld never answers: fail at the deadline, with evidence in the log. The sleep stub does not
+# advance SECONDS, so a 5 s limit fails after the first ping (SECONDS + 5 is not before the deadline).
+E2E_MYSQL_WAIT_S=5 PINGS_FAIL=99 DBS=$ALL check
 (( rc == 1 )) || fail "no answer should fail with 1, got $rc"
-[[ "$(cat "$tmp/pings")" == 4 ]] || fail "expected 4 pings in 20s, got $(cat "$tmp/pings")"
-grep -q 'did not answer mysqladmin ping in 20s' <<<"$out" || fail "no wait error: $out"
+[[ "$(cat "$tmp/pings")" == 1 ]] || fail "expected 1 ping with a 5s limit, got $(cat "$tmp/pings")"
+grep -q 'did not answer mysqladmin ping in [0-9]*s (limit 5s)' <<<"$out" || fail "no wait error: $out"
 for m in STUB-PODS STUB-DESCRIBE STUB-PREVIOUS-LOG STUB-WARNING-EVENTS; do
   grep -q "$m" <<<"$out" || fail "evidence $m missing: $out"
 done

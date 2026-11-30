@@ -107,7 +107,13 @@ collect_diagnostics() {
     kd -n e2e-db logs deploy/mysql --tail=500 >"$DIAG/e2e-db-mysql.log" 2>&1 || true
     kd -n e2e-db logs deploy/mysql --previous --tail=500 >"$DIAG/e2e-db-mysql-previous.log" 2>&1 || true
   fi
-  kd get events -A --field-selector type=Warning 2>/dev/null | grep -E 'OOMKill|Evict|BackOff' | sed 's/^/  /' >&2 || true
+  # OOM matches the kubelet's SystemOOM (a node-level OOM; Kind runs no node-problem-detector) and
+  # OOMKilling. Upstream's MySQL has no memory limit, so SystemOOM is the likely one (#234).
+  warn_events="$(kd get events -A --field-selector type=Warning 2>/dev/null | grep -E 'OOM|Evict|BackOff' || true)"
+  if [[ -n "$warn_events" ]]; then
+    log "Warning events: OOM, eviction, back-off (#234)"
+    sed 's/^/  /' <<<"$warn_events" >&2
+  fi
   # Gateway path (#139): why was a request denied? Pods, istiod, gateway logs, and the Envoy
   # rbac counters of each gateway pod.
   kd -n istio-system get pods -o wide >"$DIAG/istio-pods.txt" 2>&1 || true
@@ -224,6 +230,11 @@ for t in ${smoke_tests[@]+"${smoke_tests[@]}"}; do
   log "Smoke test $t passed in $(( SECONDS - smoke_start ))s"
 done
 
+# A mysqld restart during the smoke tests shows up only as a smoke failure. Record the count on a
+# green run too; this logs and never fails (#234).
+if [[ "$MODULES" == external-mysql ]]; then
+  log "mysql.e2e-db after the smoke tests: $(kd -n e2e-db get pods -l app=mysql -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount}{" "}{end}' 2>&1 || true)"
+fi
 log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 
 if [[ "${KEEP:-0}" == 1 ]]; then
