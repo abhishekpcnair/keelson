@@ -7,12 +7,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat e2e kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -83,6 +83,11 @@ values-ref: ## Regenerate docs/reference/values.md from the schema
 
 values-ref-check: ## Fail if docs/reference/values.md is stale or a schema property has no description
 	python3 hack/gen_values_ref.py --check
+
+# Base: the newest v* tag reachable from HEAD (SKIP without one). Override with SCHEMA_COMPAT_BASE=<ref>.
+schema-compat: ## Fail on a removed key, narrowed type or enum, or changed default since the last release (#186)
+	python3 -m unittest hack/test_schema_compat.py
+	python3 hack/schema_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
 
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
