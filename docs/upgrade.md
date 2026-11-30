@@ -1,0 +1,119 @@
+# Upgrade Keelson
+
+An upgrade moves your install to a newer Keelson release. Each release pins one upstream Kubeflow
+version, the chart's `appVersion`.
+
+The upgrade from one release to the next is **not yet verified end to end**. It is on the release
+checklist (AKS, "Upgrade from the previous minor release"), and there is no automated upgrade test yet.
+
+## How to upgrade
+
+1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
+   the new one, and the section for your step [below](#notes-per-release).
+2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163):
+
+   ```sh
+   kubectl -n argocd patch configmap argocd-cm --type merge \
+     --patch-file hack/argocd/argocd-cm-health.yaml
+   ```
+
+3. Move to the new release.
+   - **Root Application** (recommended, [ArgoCD setup](argocd.md#install-with-a-root-application-recommended)):
+     change `targetRevision` to the new release tag, in Git or with `kubectl`:
+
+     ```sh
+     kubectl -n argocd patch application keelson --type merge \
+       -p '{"spec":{"source":{"targetRevision":"v0.3.0"}}}'
+     ```
+
+   - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
+
+     ```sh
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.3.0 -f values.yaml
+     ```
+
+4. Wait, then [check the install](#after-an-upgrade).
+
+Never use a branch as `targetRevision`. Use a release tag or a commit SHA.
+
+## What ArgoCD does
+
+The root Application renders the new chart and updates the module Applications.
+
+- **Sync waves order the update.** The root Application updates the Applications wave by wave, from
+  cert-manager (wave -100) up ([sync waves](argocd.md#sync-waves)). Each wave waits until the one before is
+  Healthy. This needs the health checks from step 2. With plain Helm, every Application changes at once.
+- **Each module Application syncs on its own.** Every Application has `automated` sync with `prune: true`
+  and `selfHeal: true`, and `ServerSideApply=true`. A failed sync retries 10 times, with a backoff from 10
+  seconds up to 5 minutes, so about 30 minutes in all.
+- **Removed objects are deleted.** With `prune: true`, ArgoCD deletes an object that the new release no
+  longer renders. Keelson protects only `Profile`s from this (`Prune=false`). PersistentVolumeClaims have no
+  such protection: if a new upstream release drops a PVC, ArgoCD deletes it, with its data. Back up first.
+- **New modules do not appear by themselves.** Add-on modules are opt-in
+  ([ADR 0008](adr/0008-add-on-modules-are-opt-in.md)). A per-profile module, such as MLflow, renders nothing
+  until a profile turns it on ([ADR 0009](adr/0009-per-profile-module-instances.md)).
+- **A module you turn off keeps running.** ArgoCD deletes its Application, but keeps what it deployed
+  ([Modules](modules/README.md#turning-a-module-off-leaves-its-resources-running)).
+- **Keelson components follow the chart.** `keelson-profiles`, `keelson-tls` and `keelson-mlflow` pull this
+  chart from `keelson.selfSource`. When `keelson.selfSource.targetRevision` is empty (the default), they use
+  the new chart version. If you set it, change it too.
+
+Overrides in `advanced.modules.<name>.appSpecOverride` are not supported and can break on an upgrade.
+Check them against the new release.
+
+## Notes per release
+
+### v0.1.0-alpha.1 to v0.1.0
+
+- Remove the top-level `policy:` key from your values. The schema rejects it (#114).
+- Rename your Secrets if they use upstream's names. The schema rejects `dex-passwords` in
+  `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name` (#120). It rejects `dex-oidc-client` and
+  `dex-passwords` in a Dex connector's `secretRef.name` and `enterprise.rootCASecretRef.name` (#148).
+- Re-apply the health checks (step 2). The `Application` check changed (#163).
+- Tools that read the release `images.json` need the new format `{"modules", "digests"}` (#141).
+
+### v0.1 to v0.2
+
+- No new Applications. The six add-on modules (knative-serving, cluster-local-gateway, kserve, kserve-ui,
+  katib, trainer) are off until you turn them on.
+- Both releases pin upstream `26.10.0`. For every golden scenario of v0.1.0, the only change in v0.2.0 is
+  the chart version that Keelson components pull (`targetRevision: 0.1.0` becomes `0.2.0`).
+- New, optional value: `tls.acme.dns01.azureDNS.workloadIdentity` (#150).
+
+### v0.2 to v0.3
+
+- No new Applications. MLflow is opt-in per profile (`profiles[].mlflow.enabled`), and the Hub modules
+  (`model-catalog`, `model-registry`) are off until you turn them on.
+- Both releases pin upstream `26.10.0`. For every golden scenario of v0.2.0, the only change in v0.3.0 is
+  the chart version that Keelson components pull (`0.2.0` becomes `0.3.0`).
+- The AppProject allows one more source, MLflow's chart (`ghcr.io/mlflow/charts`), only when a profile
+  turns MLflow on.
+
+## After an upgrade
+
+1. Every Keelson Application is `Synced` and `Healthy`:
+
+   ```sh
+   kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keelson
+   ```
+
+   `keelson-profiles` may show `OutOfSync` when you removed a profile from your values. That is the
+   `Prune=false` on `Profile`s ([Remove a profile](configuration/profiles.md#remove-a-profile)).
+
+2. Keelson components use the new chart version:
+
+   ```sh
+   kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keelson \
+     -o custom-columns=NAME:.metadata.name,REVISION:.spec.source.targetRevision
+   ```
+
+   Upstream modules show the upstream tag (`26.10.0`). MLflow shows its chart version (`3.18.0`).
+   Keelson components show the new chart version.
+
+3. Log in to the dashboard and open a workspace and a pipeline run in a profile.
+
+If an Application stays `Progressing` or `Degraded`, read its sync result:
+
+```sh
+kubectl -n argocd get application <name> -o jsonpath='{.status.operationState.message}'
+```
