@@ -5,31 +5,43 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-# stub docker/podman: records each call. "image inspect" finds only images whose name contains
-# "cached". "pull" fails the first $FAIL_PULLS times for an image whose name contains "flaky"
-# (counted in $tmp/count), always fails for "broken" and hangs for "hang".
+# stub docker/podman: records each call. Only `exec <node> crictl inspecti|pull <image>` is
+# expected. "inspecti" finds an image whose name contains "cached", or a "<node> <image>" line in
+# $tmp/present. "pull" fails the first $FAIL_PULLS times per node for an image whose name
+# contains "flaky" (counted in $tmp/count.<node>), always fails for "broken" and hangs for "hang".
 for p in docker podman; do
   cat > "$tmp/bin/$p" <<STUB
 #!/usr/bin/env bash
 echo "$p \$*" >> "$tmp/calls"
-if [ "\$1 \$2" = "image inspect" ]; then
-  case "\$3" in *cached*) exit 0 ;; *) exit 1 ;; esac
+[ "\$1 \$3" = "exec crictl" ] || { echo "unexpected call: $p \$*" >&2; exit 2; }
+node="\$2" verb="\$4" image="\$5"
+if [ "\$verb" = inspecti ]; then
+  case "\$image" in *cached*) exit 0 ;; esac
+  grep -qx "\$node \$image" "$tmp/present" 2>/dev/null && exit 0
+  echo "no such image" >&2; exit 1
 fi
-if [ "\$1" = pull ]; then
-  case "\$2" in
-    *broken*) echo "Error response from daemon: toomanyrequests: 429" >&2; exit 1 ;;
+if [ "\$verb" = pull ]; then
+  case "\$image" in
+    *broken*) echo "failed to pull: 429 Too Many Requests" >&2; exit 1 ;;
     *hang*) exec /bin/sleep 30 ;;
-    *flaky*) n=\$(cat "$tmp/count" 2>/dev/null || echo 0); n=\$((n+1)); echo \$n > "$tmp/count"
+    *flaky*) c="$tmp/count.\$node"; n=\$(cat "\$c" 2>/dev/null || echo 0); n=\$((n+1)); echo \$n > "\$c"
              if [ "\$n" -le "\${FAIL_PULLS:-0}" ]; then echo "429" >&2; exit 1; fi ;;
   esac
+  exit 0
 fi
-exit 0
+exit 2
 STUB
   chmod +x "$tmp/bin/$p"
 done
+# stub kind: `kind get nodes --name <cluster>` prints $KIND_NODES (default: three nodes).
 cat > "$tmp/bin/kind" <<STUB
 #!/usr/bin/env bash
 echo "kind \$*" >> "$tmp/calls"
+if [ "\$1 \$2 \$3" = "get nodes --name" ]; then
+  printf '%s\n' \${KIND_NODES-\$4-control-plane \$4-worker \$4-worker2}
+  exit 0
+fi
+exit 2
 STUB
 cat > "$tmp/bin/sleep" <<STUB
 #!/usr/bin/env bash
@@ -42,6 +54,7 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # shellcheck source=hack/lib/prepull.sh
 source hack/lib/prepull.sh
 fail() { echo "FAIL: $*"; exit 1; }
+nodes="test-control-plane test-worker test-worker2"
 
 # A manifest shaped like the ArgoCD install: repeated images, a list item, quotes, a comment,
 # an initContainer, and an "image:" that is not a field (inside a string).
@@ -71,65 +84,89 @@ got="$(manifest_images "$m")"
 [ "$got" = "$want" ] || fail "manifest_images: got
 $got"
 
-# Every image is pulled once and loaded into the named cluster, with no retries.
+# Every image is pulled once on every node of the named cluster, by its upstream name, with no
+# retries, no host pull and no kind load.
 rm -f "$tmp/calls"
 prepull_images "$m" test >/dev/null
-[ "$(grep -c '^docker pull ' "$tmp/calls")" = 3 ] || fail "want 3 pulls: $(cat "$tmp/calls")"
-grep -qx 'docker pull public.ecr.aws/docker/library/redis:8.10.1-alpine' "$tmp/calls" || fail "redis not pulled by its upstream name"
-grep -qx 'kind load docker-image --name test public.ecr.aws/docker/library/redis:8.10.1-alpine' "$tmp/calls" || fail "redis not loaded"
-[ "$(grep -c '^kind load docker-image --name test ' "$tmp/calls")" = 3 ] || fail "want 3 loads"
+grep -qx 'kind get nodes --name test' "$tmp/calls" || fail "nodes not listed for cluster test: $(cat "$tmp/calls")"
+[ "$(grep -c '^docker exec [^ ]* crictl pull ' "$tmp/calls")" = 9 ] || fail "want 3 images x 3 nodes = 9 pulls: $(cat "$tmp/calls")"
+for n in $nodes; do
+  while IFS= read -r i; do
+    grep -qx "docker exec $n crictl inspecti $i" "$tmp/calls" || fail "$i not checked on $n"
+    grep -qx "docker exec $n crictl pull $i" "$tmp/calls" || fail "$i not pulled on $n"
+  done <<<"$want"
+done
+! grep -q '^docker pull\|^docker save\|^kind load' "$tmp/calls" || fail "no host pull or kind load expected: $(cat "$tmp/calls")"
 ! grep -q '^sleep' "$tmp/calls" || fail "no sleep expected when every pull works"
 
-# A flaky pull is retried with doubling waits, then loaded.
+# A flaky pull is retried with doubling waits, on each node.
 f="$tmp/flaky.yaml"; printf '        image: example.org/flaky:v1\n' > "$f"
-rm -f "$tmp/calls" "$tmp/count"
-out=$(FAIL_PULLS=3 prepull_images "$f" test 2>&1)
-[ "$(grep -c '^docker pull example.org/flaky:v1' "$tmp/calls")" = 4 ] || fail "want 4 pulls: $(cat "$tmp/calls")"
+rm -f "$tmp/calls" "$tmp"/count.*
+out=$(FAIL_PULLS=3 KIND_NODES=test-worker prepull_images "$f" test 2>&1)
+[ "$(grep -c '^docker exec test-worker crictl pull example.org/flaky:v1$' "$tmp/calls")" = 4 ] || fail "want 4 pulls: $(cat "$tmp/calls")"
 [ "$(grep '^sleep' "$tmp/calls" | tr '\n' ' ')" = "sleep 8 sleep 16 sleep 32 " ] || fail "backoff wrong: $(grep '^sleep' "$tmp/calls")"
-grep -qx 'kind load docker-image --name test example.org/flaky:v1' "$tmp/calls" || fail "flaky image not loaded after retries"
-echo "$out" | grep -q 'failed or timed out (try 1 of 5); retrying in 8s' || fail "retry not logged: $out"
+echo "$out" | grep -q 'pull of example.org/flaky:v1 on test-worker failed or timed out (try 1 of 5); retrying in 8s' || fail "retry not logged: $out"
+rm -f "$tmp/calls" "$tmp"/count.*
+FAIL_PULLS=1 prepull_images "$f" test >/dev/null 2>&1 || fail "flaky pull on three nodes should succeed"
+for n in $nodes; do
+  [ "$(grep -c "^docker exec $n crictl pull example.org/flaky:v1\$" "$tmp/calls")" = 2 ] || fail "want 2 pulls on $n: $(cat "$tmp/calls")"
+done
 
-# A pull that always fails: 5 tries (8+16+32+64 = 120s of waits), no load. prepull_images returns
-# non-zero and names the image; kind-up.sh prints the error.
+# A pull that always fails: 5 tries (8+16+32+64 = 120s of waits), then stop at the first node.
+# prepull_images returns non-zero and names the image and node; kind-up.sh prints the error.
 b="$tmp/broken.yaml"; printf '  - image: example.org/broken:v1\n' > "$b"
 rm -f "$tmp/calls"
 rc=0; prepull_images "$b" test >/dev/null 2>&1 || rc=$?
 (( rc != 0 )) || fail "a pull that never works should return non-zero"
 [ "$PREPULL_FAILED_IMAGE" = example.org/broken:v1 ] || fail "PREPULL_FAILED_IMAGE: $PREPULL_FAILED_IMAGE"
-[ "$(grep -c '^docker pull example.org/broken:v1' "$tmp/calls")" = 5 ] || fail "want 5 tries"
+[ "$PREPULL_FAILED_NODE" = test-control-plane ] || fail "PREPULL_FAILED_NODE: $PREPULL_FAILED_NODE"
+[ "$(grep -c '^docker exec test-control-plane crictl pull example.org/broken:v1$' "$tmp/calls")" = 5 ] || fail "want 5 tries"
+! grep -q '^docker exec test-worker' "$tmp/calls" || fail "should stop after the first node fails"
 [ "$(grep '^sleep' "$tmp/calls" | tr '\n' ' ')" = "sleep 8 sleep 16 sleep 32 sleep 64 " ] || fail "backoff wrong for 5 tries"
-! grep -q '^kind load' "$tmp/calls" || fail "a failed image must not be loaded"
 grep -q 'die "could not pull \$PREPULL_FAILED_IMAGE after \$PREPULL_TRIES tries' hack/kind-up.sh \
   || fail "kind-up.sh should stop with a clear message when prepull_images fails"
 
-# A hung pull is stopped by the per-try timeout and counts as a failed try.
-h="$tmp/hang.yaml"; printf '  - image: example.org/hang:v1\n' > "$h"
-rm -f "$tmp/calls"
-start=$SECONDS
-rc=0; PREPULL_TRIES=2 PREPULL_PULL_TIMEOUT=1 prepull_images "$h" test >/dev/null 2>&1 || rc=$?
-(( rc != 0 )) || fail "a hung pull should fail"
-(( SECONDS - start < 20 )) || fail "a hung pull was not stopped by the timeout"
-[ "$(grep -c '^docker pull example.org/hang:v1' "$tmp/calls")" = 2 ] || fail "want 2 timed-out tries: $(cat "$tmp/calls")"
+# A hung pull is stopped by the per-try timeout and counts as a failed try. Needs `timeout`
+# (stock macOS has none; there a try has no time limit).
+if command -v timeout >/dev/null 2>&1; then
+  h="$tmp/hang.yaml"; printf '  - image: example.org/hang:v1\n' > "$h"
+  rm -f "$tmp/calls"
+  start=$SECONDS
+  rc=0; PREPULL_TRIES=2 PREPULL_PULL_TIMEOUT=1 prepull_images "$h" test >/dev/null 2>&1 || rc=$?
+  (( rc != 0 )) || fail "a hung pull should fail"
+  (( SECONDS - start < 20 )) || fail "a hung pull was not stopped by the timeout"
+  [ "$(grep -c '^docker exec test-control-plane crictl pull example.org/hang:v1$' "$tmp/calls")" = 2 ] || fail "want 2 timed-out tries: $(cat "$tmp/calls")"
+else
+  echo "skip: no timeout"
+fi
 
-# An image that is already local (a rerun) is not pulled again, but is still loaded.
+# An image already on a node (a rerun) is not pulled again there; other nodes still pull it.
 c="$tmp/cached.yaml"; printf '  - image: example.org/cached:v1\n' > "$c"
 rm -f "$tmp/calls"
-prepull_images "$c" test >/dev/null
-! grep -q '^docker pull' "$tmp/calls" || fail "a local image must not be pulled again: $(cat "$tmp/calls")"
-grep -qx 'kind load docker-image --name test example.org/cached:v1' "$tmp/calls" || fail "local image not loaded"
+out=$(prepull_images "$c" test)
+! grep -q 'crictl pull' "$tmp/calls" || fail "an image on every node must not be pulled again: $(cat "$tmp/calls")"
+[ "$(echo "$out" | grep -c 'already on test-')" = 3 ] || fail "skip not logged per node: $out"
+p="$tmp/partial.yaml"; printf '  - image: example.org/partial:v1\n' > "$p"
+echo "test-worker example.org/partial:v1" > "$tmp/present"
+rm -f "$tmp/calls"
+prepull_images "$p" test >/dev/null
+! grep -q '^docker exec test-worker crictl pull' "$tmp/calls" || fail "test-worker has the image; no pull there"
+grep -qx 'docker exec test-control-plane crictl pull example.org/partial:v1' "$tmp/calls" \
+  && grep -qx 'docker exec test-worker2 crictl pull example.org/partial:v1' "$tmp/calls" \
+  || fail "nodes without the image must pull it: $(cat "$tmp/calls")"
 
-# A manifest with no images stops with a clear message.
+# A manifest with no images, or a cluster with no nodes, stops with a clear message.
 printf 'kind: ConfigMap\n' > "$tmp/empty.yaml"
 rc=0; err=$( (prepull_images "$tmp/empty.yaml" test) 2>&1 >/dev/null) || rc=$?
 (( rc != 0 )) && echo "$err" | grep -q 'no image: fields found' || fail "empty manifest: $err"
+rc=0; err=$( (KIND_NODES="" prepull_images "$f" test) 2>&1 >/dev/null) || rc=$?
+(( rc != 0 )) && echo "$err" | grep -q 'has no nodes' || fail "no nodes: $err"
 
-# Podman goes through an image archive in PREPULL_TMPDIR, removed afterwards.
-rm -f "$tmp/calls"; mkdir "$tmp/work"
-PREPULL_PROVIDER=podman PREPULL_TMPDIR="$tmp/work" prepull_images "$f" test >/dev/null
-grep -q "^podman save -o $tmp/work/prepull\\." "$tmp/calls" && grep -q "^kind load image-archive --name test $tmp/work/prepull\\." "$tmp/calls" \
-  || fail "podman should use save and image-archive in PREPULL_TMPDIR: $(cat "$tmp/calls")"
-[ -z "$(ls -A "$tmp/work")" ] || fail "archive left behind: $(ls "$tmp/work")"
-! grep -q '^docker' "$tmp/calls" || fail "podman run should not call docker"
+# Podman runs the same exec into the node; nothing goes through docker or an archive.
+rm -f "$tmp/calls"
+PREPULL_PROVIDER=podman prepull_images "$f" test >/dev/null
+[ "$(grep -c '^podman exec [^ ]* crictl pull example.org/flaky:v1$' "$tmp/calls")" = 3 ] || fail "podman should pull on 3 nodes: $(cat "$tmp/calls")"
+! grep -q '^docker\|^podman save\|^kind load' "$tmp/calls" || fail "podman run should only exec into the nodes: $(cat "$tmp/calls")"
 
 # prefer_local_images: Always becomes IfNotPresent; nothing else changes.
 cp "$m" "$tmp/before.yaml"
