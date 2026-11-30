@@ -153,6 +153,9 @@ jobs:
       - uses: helm/kind-action@v1
         # Same kind and kubectl as the kind job above.
         with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # ubuntu-latest now ships Python 3.14; the kserve SDK supports 3.10 to 3.13 (tests/e2e/kserve.sh).
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
       # mlflow and hub add large images to full Kubeflow. Remove preinstalled toolchains the e2e
       # run does not use, before kind-up pulls anything.
       - name: Free runner disk
