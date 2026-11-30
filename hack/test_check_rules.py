@@ -10,7 +10,9 @@ import os  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import check_app, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+from check_rules import (  # noqa: E402
+    check_app, check_resource, check_symlinks, check_templates, check_workflows, patch_sets_image,
+)
 
 FAILS = {
     "json6902 replace image (issue #24)":
@@ -98,6 +100,67 @@ class CheckSymlinks(unittest.TestCase):
             check_symlinks(pathlib.Path("."), errors)
         self.assertEqual(errors, [])
         self.assertIn("NOTE R6 skipped", out.getvalue())
+
+
+SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+
+class CheckWorkflows(unittest.TestCase):
+    def run_w1(self, text, name="ci.yaml"):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / name).write_text(text)
+            n = check_workflows(pathlib.Path(d), errors)
+        return errors, n
+
+    def test_sha_with_comment_passes(self):
+        errors, n = self.run_w1(f"steps:\n  - uses: actions/checkout@{SHA} # v7.0.1\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(n, 1)
+
+    def test_major_tag_fails(self):
+        errors, _ = self.run_w1("steps:\n  - uses: actions/checkout@v7\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("W1", errors[0])
+        self.assertIn("ci.yaml:2", errors[0])
+
+    def test_branch_and_short_sha_fail(self):
+        text = ("steps:\n  - uses: helm/kind-action@main\n"
+                "  - uses: actions/checkout@3d3c42e\n"
+                "  - uses: actions/checkout\n")
+        self.assertEqual(len(self.run_w1(text)[0]), 3)
+
+    def test_quoted_and_subpath_sha_pass(self):
+        text = (f'steps:\n  - uses: "github/codeql-action/upload-sarif@{SHA}" # v4.39.5\n'
+                f"  - name: x\n    uses: 'actions/setup-python@{SHA}'\n")
+        self.assertEqual(self.run_w1(text), ([], 2))
+
+    def test_local_action_and_reusable_workflow_pass(self):
+        text = "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n  b:\n    steps:\n      - uses: ./.github/actions/y\n"
+        self.assertEqual(self.run_w1(text), ([], 2))
+
+    def test_docker_needs_digest(self):
+        text = "steps:\n  - uses: docker://alpine:3.20\n  - uses: docker://alpine@sha256:" + "a" * 64 + "\n"
+        errors, n = self.run_w1(text)
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("alpine:3.20", errors[0])
+
+    def test_yml_extension_checked(self):
+        self.assertEqual(len(self.run_w1("steps:\n  - uses: a/b@v1\n", name="x.yml")[0]), 1)
+
+    def test_missing_folder_fails(self):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            check_workflows(pathlib.Path(d) / "nope", errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not a directory", errors[0])
+
+    def test_repo_workflows_are_pinned(self):
+        errors = []
+        root = pathlib.Path(__file__).resolve().parent.parent
+        self.assertGreater(check_workflows(root / ".github" / "workflows", errors), 0)
+        self.assertEqual(errors, [])
 
 
 class CheckTemplates(unittest.TestCase):

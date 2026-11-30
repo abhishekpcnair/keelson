@@ -54,6 +54,11 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 ### 7. Release: `/release <version>`
 - Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
 - `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign and creates the GitHub release.
+
+### Workflow rules
+- Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag or branch. Dependabot updates the SHA and the comment.
+- Grant no write scope at workflow level. Grant it on the job that needs it. A pull request dry run gets a read-only token.
+- `scorecard.yaml` runs OpenSSF Scorecard weekly and on push to `main`, and publishes the results.
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn

@@ -2,7 +2,8 @@
 """Machine-check Keelson's hard rules (CLAUDE.md) on rendered chart output, patch files and the git index.
 
 Usage:
-  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>] [--allow-repo URL ...]
+  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
+                      [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
   R1  Every ArgoCD Application source points to an allowed repo.
@@ -25,6 +26,10 @@ Checks:
       fails if --repo is not a git repository.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
+  W1  Every `uses:` in --workflows *.yaml/*.yml pins a full 40-character commit
+      SHA (hard rule 3, #197). Keep the tag as a `# vX.Y.Z` comment for
+      Dependabot. Local `./` actions and reusable workflows are exempt; a
+      `docker://` image needs an `@sha256:` digest.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -204,12 +209,37 @@ def check_templates(tdir: pathlib.Path, errors):
     return checked, len(files)
 
 
+USES_RE = re.compile(r"""^\s*(?:-\s+)?uses:\s*["']?([^"'\s#]*)""")
+PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+
+
+def check_workflows(wdir: pathlib.Path, errors):
+    """Check W1 in wdir/*.yaml and *.yml. Return the number of uses: lines checked."""
+    if not wdir.is_dir():
+        errors.append(f"W1 {wdir}: not a directory")
+        return 0
+    checked = 0
+    for f in sorted([*wdir.glob("*.yaml"), *wdir.glob("*.yml")]):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            m = USES_RE.match(line)
+            if not m:
+                continue
+            checked += 1
+            ref = m.group(1)
+            if ref.startswith("./") or PINNED_ACTION.match(ref) or PINNED_DOCKER.match(ref):
+                continue
+            errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
+    return checked
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
     ap.add_argument("--patches", type=pathlib.Path)
     ap.add_argument("--repo", type=pathlib.Path)
     ap.add_argument("--templates", type=pathlib.Path)
+    ap.add_argument("--workflows", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + a.allow_repo
@@ -229,6 +259,8 @@ def main():
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why
             print(f"check_rules: T1 checked {n} doc comment(s) in {m} file(s)")
+    if a.workflows:
+        print(f"check_rules: W1 checked {check_workflows(a.workflows, errors)} uses: line(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")

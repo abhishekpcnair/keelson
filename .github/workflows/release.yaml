@@ -19,29 +19,33 @@ on:
       - hack/release-values.yaml
       - hack/release_notes.py
       - charts/keelson/Chart.yaml
-permissions:
-  contents: write
-  packages: write
-  id-token: write   # keyless cosign signing
+# No scopes at workflow level. Each job grants only what it needs (#197).
+permissions: {}
 jobs:
+  # A tag push publishes. Only this job gets write scopes.
   publish:
+    if: github.event_name == 'push'
+    permissions:
+      contents: write   # gh release create
+      packages: write   # helm push to ghcr.io
+      id-token: write   # keyless cosign signing
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
-    env:
+    env: &publish-env
       # Only a tag push publishes.
       DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+    services: &publish-services
       registry:   # the dry-run push target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+    steps: &publish-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.3
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with: { cosign-release: v3.1.4 }
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install pyyaml
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
@@ -65,7 +69,7 @@ jobs:
         # Every module and every WorkspaceKind, not the defaults. Each tag is resolved to its
         # linux/amd64 digest now, and the map goes into images.json (#141).
         run: python3 hack/list_images.py --out dist --values hack/release-values.yaml --resolve-digests
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: images-json, path: dist/images.json }
       - name: Check the self-source default matches the push target
         env:
@@ -139,12 +143,33 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
             --notes-file dist/notes.md "${flags[@]}"
 
+  # A pull request or a manual run is a dry run: the same steps (YAML aliases of the publish
+  # job), with a read-only token (#197). The DRY_RUN steps run instead of the publishing ones.
+  dry-run:
+    if: github.event_name != 'push'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    env: *publish-env
+    services: *publish-services
+    steps: *publish-steps
+
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
+  # It needs publish (tag push) or dry-run (manual run). The other one is always skipped,
+  # so the condition checks the result itself.
   sbom:
-    needs: publish
+    needs: [publish, dry-run]
     if: >-
-      (github.event_name == 'push' && !contains(github.ref_name, '-')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.sbom)
+      !cancelled() &&
+      (needs.publish.result == 'success' || needs.dry-run.result == 'success') &&
+      ((github.event_name == 'push' && !contains(github.ref_name, '-')) ||
+       (github.event_name == 'workflow_dispatch' && inputs.sbom))
+    # Job scopes can't depend on the event, so a manual sbom dry run gets these too. Its
+    # dry-run steps don't use the token, and this job never runs on a pull request.
+    permissions:
+      contents: write   # gh release upload
+      packages: write   # cosign attest to ghcr.io
+      id-token: write   # keyless cosign attest
     runs-on: ubuntu-latest
     timeout-minutes: 120   # every module's images (about 40), some large; the step summary records the time (#141)
     defaults:
@@ -157,13 +182,13 @@ jobs:
         image: registry:2.8.3
         ports: ["5000:5000"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with: { name: images-json, path: dist }
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         if: env.DRY_RUN == 'true'
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.3
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
         with: { cosign-release: v3.1.4 }
       - name: Install syft (pinned, with checksum)
         run: |
