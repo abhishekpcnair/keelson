@@ -50,6 +50,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_image_digests.py
 	python3 -m unittest hack/test_release_notes.py
 	python3 -m unittest hack/test_e2e_matrix.py
+	python3 -m unittest hack/test_upgrade_check.py
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
 	python3 -m unittest hack/test_kustomize_check.py
