@@ -17,8 +17,11 @@ Try a restore on a test cluster before you rely on it.
 
 The names come from `kustomize build` of the pinned upstream paths. They can change in a new upstream release.
 
-Not covered: MLflow per profile keeps its data on a PVC named `mlflow` in the profile namespace by default
-([MLflow](../modules/mlflow.md)). The [volume snapshot](#workspaces) steps apply to it too.
+Not covered in detail: MLflow per profile keeps its data on a PVC named `mlflow` in the profile namespace by
+default ([MLflow](../modules/mlflow.md)). ArgoCD manages that PVC through the Application `mlflow-<profile>`, so
+follow [Option A](#option-a-volume-snapshot) with these names: pause `mlflow-<profile>` (not `pipelines`), scale
+`deploy/mlflow` in the profile namespace to 0, and snapshot PVC `mlflow`. To restore, leave
+`profiles[].mlflow.enabled` off during the install, create the PVC `mlflow` from the snapshot, then turn it on.
 
 ## Before you start
 
@@ -27,14 +30,17 @@ Not covered: MLflow per profile keeps its data on a PVC named `mlflow` in the pr
 - **Restore into the same Keelson release.** The database schema belongs to the pinned upstream release.
   Upgrade after the restore, not during it.
 - **Back up the database and the artifacts together.** Run records in MySQL point at object paths in SeaweedFS.
-  A database from Monday with artifacts from Friday gives runs with missing artifacts.
+  A database from Monday with artifacts from Friday gives runs with missing artifacts. Use this order: stop
+  starting new runs, scale SeaweedFS to 0 ([Option A](#option-a-volume-snapshot), step 2), take the
+  [`mysqldump`](#bundled-mysql), then take the snapshot. Runs in progress fail while SeaweedFS is down.
 - **Backups hold secrets.** A database dump, a volume snapshot and an object export all carry credentials
   and user data. Store them like secrets.
 
 ## Pause ArgoCD
 
 Every Keelson Application has `selfHeal: true`. ArgoCD undoes a manual `kubectl scale` within seconds.
-To stop a Deployment, pause the root Application first, then the module's Application:
+To stop a Deployment, pause the root Application first, then the module's Application.
+Replace `argocd` with your `argocd.namespace` if you changed it:
 
 ```sh
 kubectl -n argocd patch application keelson --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
@@ -74,7 +80,27 @@ kubectl -n kubeflow exec -i deploy/mysql -c mysql -- mysql -u root < kfp-db.sql
 kubectl -n kubeflow rollout restart deploy/ml-pipeline deploy/cache-server deploy/metadata-grpc-deployment
 ```
 
-You can also snapshot `mysql-pv-claim`, the same way as [`seaweedfs-pvc`](#option-a-volume-snapshot).
+Not yet verified end to end.
+
+#### Snapshot of `mysql-pv-claim`
+
+You can snapshot the MySQL PVC instead of a dump. The steps differ from SeaweedFS in one place: upstream's
+`mysql` Deployment sets no `replicas`, and Keelson syncs with server-side apply, so ArgoCD never scales MySQL
+back up. You must do it yourself.
+
+1. [Pause ArgoCD](#pause-argocd).
+2. Stop MySQL: `kubectl -n kubeflow scale deploy/mysql --replicas=0`.
+3. Take a `VolumeSnapshot` named `mysql-backup` of PVC `mysql-pv-claim`, as in
+   [Option A](#option-a-volume-snapshot), step 3. Wait until it shows `READYTOUSE` `true`.
+4. [Resume ArgoCD](#pause-argocd).
+5. Start MySQL again. ArgoCD does not do this step:
+
+   ```sh
+   kubectl -n kubeflow scale deploy/mysql --replicas=1
+   ```
+
+Restore it like [`seaweedfs-pvc`](#option-a-volume-snapshot), with name `mysql-pv-claim` and snapshot
+`mysql-backup`.
 
 Not yet verified end to end.
 
@@ -94,8 +120,10 @@ Not yet verified end to end.
 ### Recurring runs
 
 A recurring run is a row in MySQL and a `ScheduledWorkflow` in the profile namespace. A database restore brings
-back the row, not the `ScheduledWorkflow`. Check that recurring runs fire after a restore. If one does not,
-disable it and enable it again in the Pipelines UI. This is a guess from how KFP stores them; it has not been run.
+back the row, not the `ScheduledWorkflow`. The [objects export](#objects-that-are-not-in-git) keeps the
+`ScheduledWorkflow`s; apply them after the database. Check that recurring runs fire after a restore. If one does
+not, disable it and enable it again in the Pipelines UI. If the UI cannot do that, create the recurring run again.
+This is a guess from how KFP stores them; it has not been run.
 
 ## Pipelines artifacts (SeaweedFS)
 
@@ -131,7 +159,8 @@ This copies the objects and the S3 users. Back up:
    ```
 
 4. Wait until `kubectl -n kubeflow get volumesnapshot seaweedfs-backup` shows `READYTOUSE` `true`.
-5. [Resume ArgoCD](#pause-argocd). It scales SeaweedFS back to 1.
+5. [Resume ArgoCD](#pause-argocd). It scales SeaweedFS back to 1, because upstream's Deployment sets
+   `replicas: 1`.
 
 Restore: make the PVC from the snapshot **before** the `pipelines` module creates it.
 See [Restore order](#restore-order), step 4. The PVC must have the same name, size and access mode as upstream's:
@@ -153,7 +182,9 @@ spec:
     name: seaweedfs-backup
 ```
 
-ArgoCD then adopts the PVC. Upstream's manifest does not set `dataSource`, so ArgoCD leaves it alone.
+Create it with `kubectl create -f`, not `kubectl apply`, so no `last-applied-configuration` annotation with
+`dataSource` is left behind. ArgoCD then adopts the PVC. Keelson syncs with server-side apply and upstream's
+manifest does not set `dataSource`, so ArgoCD leaves that field alone.
 
 On a new cluster, the snapshot is not there yet. Import it first, as a `VolumeSnapshotContent` with your
 provider's snapshot handle; your CSI driver's documentation has the steps. A backup tool such as Velero can do
@@ -170,24 +201,37 @@ Back up:
 
 ```sh
 kubectl -n kubeflow port-forward svc/seaweedfs 8333:8333 &
+sleep 2
+export AWS_DEFAULT_REGION=us-east-1
 export AWS_ACCESS_KEY_ID=$(kubectl -n kubeflow get secret mlpipeline-minio-artifact -o jsonpath='{.data.accesskey}' | base64 -d)
 export AWS_SECRET_ACCESS_KEY=$(kubectl -n kubeflow get secret mlpipeline-minio-artifact -o jsonpath='{.data.secretkey}' | base64 -d)
 aws s3 sync s3://mlpipeline ./mlpipeline --endpoint-url http://localhost:8333
+kill %1
 ```
+
+These are the keys of SeaweedFS's admin user `kubeflow-admin`. That this user can list the whole bucket, past the
+per-profile bucket policy, is not yet verified end to end.
 
 Restore with the same commands and the arguments of `aws s3 sync` swapped (`./mlpipeline s3://mlpipeline`).
 
-The copy does not carry the per-profile S3 users. After a restore into a new SeaweedFS, the keys in each
-profile's `mlpipeline-minio-artifact` Secret no longer work. Delete that Secret in each profile namespace;
-the KFP profile controller then makes a new user and Secret:
+The copy does not carry the per-profile S3 users. Each profile's `mlpipeline-minio-artifact` Secret holds keys
+for one of them. On a new cluster that follows the [Restore order](#restore-order), the Secrets are made fresh
+against the new SeaweedFS, and they work. Only when the Secrets are older than the SeaweedFS data, for example
+on the same cluster after `seaweedfs-pvc` was lost, do their keys stop working. Then, in each profile
+namespace, delete the Secret and restart the artifact server, which reads the keys at start. The KFP profile
+controller makes a new user and Secret:
 
 ```sh
 kubectl -n team-vision delete secret mlpipeline-minio-artifact
+kubectl -n team-vision rollout restart deploy/ml-pipeline-ui-artifact
 ```
+
+Run the restart after the new Secret exists. Skip it if the namespace has no `ml-pipeline-ui-artifact`.
 
 Not yet verified end to end.
 
-Why not `weed export`: it reads one raw volume file and does not keep the bucket paths that KFP uses.
+Why not `weed export`: SeaweedFS's documentation says it reads one raw volume file and does not keep the bucket
+paths that KFP uses. This has not been run.
 
 ## Values and profiles
 
@@ -203,20 +247,28 @@ Some objects exist only in the cluster:
 
 - profiles that users made in the dashboard, not in `profiles[]`;
 - contributors added in the dashboard ([Profiles](../configuration/profiles.md#git-is-the-source-of-truth));
-- Workspaces, PodDefaults, and Secrets and ConfigMaps that users made in profile namespaces.
+- Workspaces, PodDefaults, recurring runs (`ScheduledWorkflow`), and Secrets and ConfigMaps that users made in
+  profile namespaces.
 
-Export them without the fields that the cluster sets. This needs `jq`:
+The simplest fix for contributors is to move them into `profiles[]` in Git before the backup. Otherwise export them.
+
+Export the objects without the fields that the cluster sets. This needs `jq`. The label selector skips the objects
+that Keelson renders from Git:
 
 ```sh
-kubectl get profiles.kubeflow.org -o json \
-  | jq '.items[] |= del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .status)' \
-  > profiles.json
-kubectl -n team-vision get workspaces.kubeflow.org,poddefaults.kubeflow.org -o json \
-  | jq '.items[] |= del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .status)' \
-  > team-vision.json
+CLEAN='.items[] |= del(.metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields, .metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"], .status)'
+kubectl get profiles.kubeflow.org -l 'app.kubernetes.io/part-of!=keelson' -o json | jq "$CLEAN" > profiles.json
+kubectl -n team-vision get workspaces.kubeflow.org,poddefaults.kubeflow.org,scheduledworkflows.kubeflow.org -o json \
+  | jq "$CLEAN" > team-vision.json
+kubectl -n team-vision get rolebindings.rbac.authorization.k8s.io,authorizationpolicies.security.istio.io \
+  -l 'app.kubernetes.io/part-of!=keelson' -o json \
+  | jq '.items |= map(select(.metadata.annotations.role == "edit" or .metadata.annotations.role == "view"))' \
+  | jq "$CLEAN" > team-vision-contributors.json
 ```
 
-Run the second command for each profile namespace. Add `secrets` and `configmaps` only for the ones users made.
+Run the last two commands for each profile namespace. The contributors export keeps only the objects that the
+dashboard's **Manage contributors** made (annotations `user` and `role`). Add `secrets` and `configmaps` to the
+second command only for the ones users made.
 Do not restore `mlpipeline-minio-artifact` or service-account tokens: controllers make those.
 
 Not yet verified end to end.
@@ -231,7 +283,7 @@ kubectl get workspaces.kubeflow.org -A \
 ```
 
 Back up each PVC with a `VolumeSnapshot`, as for [`seaweedfs-pvc`](#option-a-volume-snapshot). For a consistent
-copy, pause the Workspace first (`spec.paused: true`, or **Stop** in the UI). Keelson does not manage these PVCs,
+copy, pause the Workspace first (`spec.paused: true`, or **Stop** in the UI). Keelson does not manage Workspaces,
 so ArgoCD does not undo the pause.
 
 Restore each PVC from its snapshot with the same name and labels, in the same namespace, before you re-apply the
@@ -251,14 +303,18 @@ Not yet verified end to end.
        enabled: false
    ```
 
-3. Wait until every Application is `Synced` and `Healthy`. Your `profiles[]` come back. Apply `profiles.json` for
-   the profiles that were not in Git, and wait for their namespaces.
+3. Wait until every Application is `Synced` and `Healthy`. Your `profiles[]` come back. Apply `profiles.json`
+   (it holds only the profiles that were not in Git), wait for their namespaces, then apply each
+   `team-vision-contributors.json`.
 4. Pipelines:
-   - With snapshots: make `seaweedfs-pvc` (and `mysql-pv-claim`, if you snapshot it) in `kubeflow` from the
-     snapshots, then turn `pipelines` back on in values.
-   - With `mysqldump` or the S3 copy: turn `pipelines` on, wait until it is `Healthy`, then load the dump and
+   - With snapshots of both PVCs: make `seaweedfs-pvc` and `mysql-pv-claim` in `kubeflow` from the snapshots,
+     then turn `pipelines` back on in values.
+   - With a SeaweedFS snapshot and a MySQL dump (the common case): make `seaweedfs-pvc` from its snapshot, turn
+     `pipelines` on, wait until it is `Healthy`, then load the dump.
+   - With `mysqldump` and the S3 copy: turn `pipelines` on, wait until it is `Healthy`, then load the dump and
      sync the objects.
-5. Workspaces: restore the PVCs, then apply each namespace's export (`team-vision.json`).
+5. Workspaces: restore the PVCs, then apply each namespace's export (`team-vision.json`). This also brings back
+   the `ScheduledWorkflow`s, so do it after the database.
 6. Check: log in, open an old pipeline run and one of its artifacts, and start a restored Workspace.
 
 Not yet verified end to end.
