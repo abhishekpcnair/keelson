@@ -172,9 +172,26 @@ jobs:
           curl -fsSLO "https://github.com/anchore/syft/releases/download/v1.57.0/$A"
           echo "9c077a7d43029b3b13e98a8db720661e700c4d58db6352153a06395ae4a2a704  $A" | sha256sum -c
           tar xzf "$A" syft && sudo mv syft /usr/local/bin/
+      - name: Free disk space, and pick the largest volume for the scans
+        # Large CUDA images unpack to many GB each (#221). No new action: remove the
+        # preinstalled toolchains this job does not use, then put TMPDIR on the volume with the
+        # most free space (/mnt on some runners).
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /opt/hostedtoolcache/CodeQL
+          vol=$({ df --output=avail,target / /mnt 2>/dev/null || true; } | tail -n +2 | sort -rn | awk 'NR==1{print $2}')
+          dir="${vol%/}/sbom-tmp"
+          sudo mkdir -p "$dir" && sudo chown "$(id -u):$(id -g)" "$dir"
+          echo "SBOM_TMPDIR=$dir" >> "$GITHUB_ENV"
+          df -h
+          echo "sbom: TMPDIR=$dir"
       - name: Make a CycloneDX SBOM for each image
-        # Scans repo@digest from images.json, 6 at a time.
-        run: hack/sbom.sh dist/images.json sbom 6 | tee -a "$GITHUB_STEP_SUMMARY"
+        # Scans repo@digest from images.json, 6 at a time; a failed image is retried alone.
+        run: TMPDIR="$SBOM_TMPDIR" hack/sbom.sh dist/images.json sbom 6 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Disk space after the scans
+        if: always()
+        run: df -h
       - name: Pack the SBOMs
         run: tar czf sbom.tar.gz sbom
       - name: Attest each SBOM to the chart digest (keyless) and attach the archive

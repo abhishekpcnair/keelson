@@ -6,10 +6,17 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 cat > "$tmp/bin/syft" <<'STUB'
 #!/usr/bin/env bash
-# stub: syft registry:<image> --platform P -o cyclonedx-json=<file> -q ; fails for any image named *bad*
-case "$1" in *bad*) exit 1 ;; esac
-image=${1#registry:}
-echo "$image" >> "$(dirname "$0")/scanned"
+# stub: syft registry:<image> --platform P -o cyclonedx-json=<file>
+# Fails for any image named *bad*; fails the first scan of any image named *flaky* (#221).
+# Writes a file into $TMPDIR and records the directory, so the test can see it is deleted.
+here=$(dirname "$0"); image=${1#registry:}
+for a in "$@"; do [ "$a" = -q ] && { echo "stub: -q hides syft's error" >&2; exit 3; }; done
+echo "$TMPDIR" >> "$here/tmpdirs"; echo layer > "$TMPDIR/layer"
+case "$1" in
+  *bad*) echo "stub: no space left on device" >&2; exit 1 ;;
+  *flaky*) [ -e "$here/flaky-seen" ] || { touch "$here/flaky-seen"; echo "stub: flaky first try" >&2; exit 1; } ;;
+esac
+echo "$image" >> "$here/scanned"
 for a in "$@"; do case "$a" in cyclonedx-json=*) echo "{\"image\": \"$image\"}" > "${a#cyclonedx-json=}" ;; esac; done
 STUB
 chmod +x "$tmp/bin/syft"
@@ -57,4 +64,25 @@ echo "$err" | grep -q 'not sha256:<64 hex> for: ghcr.io/x/broken:1' || { echo "F
 echo '{"modules": {"a": ["ghcr.io/x/ok:1", "ghcr.io/x/bad:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'", "ghcr.io/x/bad:1": "'"$d2"'"}}' > "$tmp/images.json"
 if err=$(hack/sbom.sh "$tmp/images.json" "$tmp/out2" 2 2>&1 >/dev/null); then echo "FAIL: a bad image should fail"; exit 1; fi
 echo "$err" | grep -q "FAIL sbom: ghcr.io/x/bad:1 (ghcr.io/x/bad@$d2)" || { echo "FAIL: error does not name the image"; exit 1; }
+# #221: the FAIL line carries syft's error; a failed image is retried once, then the run fails.
+echo "$err" | grep -q "FAIL sbom: ghcr.io/x/bad:1 .*stub: no space left on device" || { echo "FAIL: syft's error not in the FAIL line: $err"; exit 1; }
+[ "$(echo "$err" | grep -c 'FAIL sbom: ghcr.io/x/bad:1')" = 2 ] || { echo "FAIL: a bad image should be tried twice: $err"; exit 1; }
+echo "$err" | grep -q 'failed after a retry: ghcr.io/x/bad:1' || { echo "FAIL: final error text: $err"; exit 1; }
+
+# #221: an image that fails in the parallel pass and passes alone gives a green run.
+rm -f "$tmp/bin/scanned" "$tmp/bin/tmpdirs"; mkdir "$tmp/scratch"
+echo '{"modules": {"a": ["ghcr.io/x/ok:1", "ghcr.io/x/flaky:1"], "b": ["ghcr.io/x/flaky:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'", "ghcr.io/x/flaky:1": "'"$d2"'"}}' > "$tmp/images.json"
+err=$(TMPDIR="$tmp/scratch" hack/sbom.sh "$tmp/images.json" "$tmp/out7" 2 2>&1 >/dev/null) || { echo "FAIL: a retry that passes should pass: $err"; exit 1; }
+echo "$err" | grep -q "FAIL sbom: ghcr.io/x/flaky:1 .*stub: flaky first try" || { echo "FAIL: first-try error text: $err"; exit 1; }
+echo "$err" | grep -q 'retrying 1 image(s) one at a time' || { echo "FAIL: retry not logged: $err"; exit 1; }
+for f in a/ghcr.io_x_ok_1 a/ghcr.io_x_flaky_1 b/ghcr.io_x_flaky_1; do
+  [ -s "$tmp/out7/$f.cdx.json" ] || { echo "FAIL: missing $f.cdx.json after a retry"; exit 1; }
+done
+[ "$(wc -l < "$tmp/out7/unique.txt" | tr -d ' ')" = 2 ] || { echo "FAIL: unique.txt should list 2 images"; exit 1; }
+# Three scans, each in its own directory under TMPDIR, and all of them deleted.
+[ "$(sort -u "$tmp/bin/tmpdirs" | wc -l | tr -d ' ')" = 3 ] || { echo "FAIL: each scan needs its own TMPDIR:"; cat "$tmp/bin/tmpdirs"; exit 1; }
+while read -r d; do
+  case "$d" in "$tmp/scratch/"*) ;; *) echo "FAIL: scan TMPDIR $d is not under TMPDIR"; exit 1 ;; esac
+done < "$tmp/bin/tmpdirs"
+[ -z "$(ls -A "$tmp/scratch")" ] || { echo "FAIL: temp output left behind:"; ls -R "$tmp/scratch"; exit 1; }
 echo "test_sbom: ok"

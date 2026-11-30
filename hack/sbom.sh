@@ -10,6 +10,9 @@
 # (for attesting each image once). It scans the registry copy, so no image is pulled into Docker. Needs `syft` (pinned in the release workflow) and `jq`.
 # Fails, with the image names, when an image cannot be scanned. It never skips an image in
 # `modules`. Images under `unpublished` are not scanned: no registry serves them (#179).
+# An image that fails in the parallel pass is retried once, alone, after that pass. A FAIL
+# line carries the last lines of syft's output. Each scan unpacks layers into its own
+# directory under $TMPDIR, which is deleted after the scan; point TMPDIR at a large disk (#221).
 set -euo pipefail
 
 json=${1:?usage: sbom.sh <images.json> <out-dir> [parallel]}
@@ -43,21 +46,41 @@ if bad=$(awk '$3 == "BAD" {print $2}' "$work/pairs" | sort -u) && [ -n "$bad" ];
 fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"
 
-scan() {   # scan <module> <out-dir> <image> <ref>
-  local dir="$2/$1" file
+scan() {   # scan <module> <out-dir> <image> <ref> <work-dir>
+  local dir="$2/$1" file tmp rc=0
   mkdir -p "$dir"
   file="$dir/$(name_of "$3").cdx.json"
-  if syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q; then
-    echo "sbom: $3 ($4)"
+  # Layers unpack under TMPDIR; give each scan its own directory and delete it after (#221).
+  tmp=$(mktemp -d "$5/scan.XXXXXX")
+  TMPDIR="$tmp" syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" < /dev/null > "$tmp.log" 2>&1 || rc=$?
+  rm -rf "$tmp"
+  if [ "$rc" = 0 ]; then
+    echo "sbom: $3 ($4)"; rm -f "$tmp.log"
   else
-    echo "FAIL sbom: $3 ($4)" >&2; rm -f "$file"; return 1
+    # syft's own error, on one line (#221).
+    echo "FAIL sbom: $3 ($4): exit $rc: $(tail -n 5 "$tmp.log" | tr -s '\n\t' '  ')" >&2
+    echo "$1 $3 $4" >> "$5/failed"
+    rm -f "$file" "$tmp.log"; return 1
   fi
 }
 export -f scan name_of
 
 # Time is the risk (#61): log it, so the release notes can record it.
 start=$SECONDS
-xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || { echo "sbom: some images failed" >&2; exit 1; }
+xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2" "'"$work"'"' < "$work/scans" || xrc=$?
+# A failed scan writes a line to $work/failed; any other xargs failure is fatal.
+if [ "${xrc:-0}" != 0 ] && [ ! -s "$work/failed" ]; then echo "sbom: the parallel pass failed (exit $xrc)" >&2; exit 1; fi
+
+# Retry each failed image once, alone, so a large image has the disk to itself (#221).
+if [ -s "$work/failed" ]; then
+  mv "$work/failed" "$work/retry"
+  echo "sbom: retrying $(wc -l < "$work/retry" | tr -d ' ') image(s) one at a time" >&2
+  while read -r module image ref; do scan "$module" "$out" "$image" "$ref" "$work" || true; done < "$work/retry"
+  if [ -s "$work/failed" ]; then
+    echo "sbom: some images failed after a retry: $(awk '{print $2}' "$work/failed" | sort -u | tr '\n' ' ')" >&2
+    exit 1
+  fi
+fi
 
 # Copy each SBOM to the other modules that use the same image.
 while read -r module image _; do
