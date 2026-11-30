@@ -10,7 +10,7 @@ Maintainers review and merge pull requests, approve plans, and tag releases. How
 
 ## Not maintainers
 
-AI agents draft plans, code and reviews (see [How Keelson is built](docs/how-keelson-is-built.md)). They are tools, not maintainers. They can't approve a plan, merge a pull request or tag a release.
+AI agents draft plans, code and reviews (see [How Keelson is built](docs/how-keelson-is-built.md)). They are tools, not maintainers. They can't merge a pull request or tag a release, and they approve plans only under a written delegation ([`GOVERNANCE.md`](GOVERNANCE.md), "Delegated decisions").
 
 ## Contact
 

@@ -6,16 +6,9 @@ Agents draft the release PR, but only a human maintainer releases (see [How Keel
 
 - [ ] Squash-merge the release PR yourself. In GitHub's merge dialog, add your own `Signed-off-by:` line to the commit message (the same identity as `git commit -s` on your machine)
 - [ ] Check the merge commit: `git log -1 --format=%B <merge-commit>` shows your `Signed-off-by` line
-- [ ] Create the tag yourself, annotated, with your sign-off in the tag message. Check it before you push it:
+- [ ] For v0.1.0 only: the release PR (#175) merged before this rule, with an agent's sign-off. Skip the two boxes above. Your signed tag is your sign-off for this release
 
-  ```sh
-  git fetch origin
-  git tag -a v<version> <merge-commit> -m "Release v<version>" -m "Signed-off-by: $(git config user.name) <$(git config user.email)>"
-  git tag -l --format='%(contents)' v<version>   # shows your Signed-off-by line
-  git push origin v<version>
-  ```
-
-  Neither check is automated. The other boxes below still apply before the tag.
+Create the tag last, after every "Before the tag" box below (see "Tag (last step)").
 
 ## Prereleases (alpha, beta)
 
@@ -53,3 +46,16 @@ Other checks:
 - [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
 - [ ] Support matrix updated (`docs/support-matrix.md`)
 - [ ] Release notes: upstream version, breaking changes, migration notes
+
+## Tag (last step, after every "Before the tag" box)
+
+Pushing the tag publishes the release. Create it yourself as a signed tag (GPG or SSH signing, set up once with `git config user.signingkey`), and check it before you push it:
+
+```sh
+git fetch origin
+git tag -s v<version> <merge-commit> -m "Release v<version>"
+git tag -v v<version>   # shows a good signature from your key
+git push origin v<version>
+```
+
+Neither the sign-off check nor the tag check is automated.

@@ -5,7 +5,7 @@ Thanks for helping. Keelson is a small project with strict rules, so please read
 Also read [`GOVERNANCE.md`](GOVERNANCE.md) (how decisions are made), [`MAINTAINERS.md`](MAINTAINERS.md) (who reviews) and [How Keelson is built](docs/how-keelson-is-built.md) (what AI agents do here and what a human signs off).
 
 ## Your first PR in 30 minutes
-You don't need Kind or a cluster for a docs or test change. `make verify` runs without a cluster. It needs network access only to fetch the pinned upstream manifests from GitHub.
+You don't need Kind or a cluster for a docs or test change. `make verify` runs without a cluster. It needs network access for the tool downloads and the pinned upstream fetch.
 
 1. Pick an issue labelled `good first issue`, or open one for the typo or gap you found.
 2. Docs and test changes get `plan-approved` quickly. A one-line plan on the issue is enough: which files you will change, and why.
@@ -14,7 +14,7 @@ You don't need Kind or a cluster for a docs or test change. `make verify` runs w
 
    ```sh
    make upstream-cache   # shallow clone of the pinned kubeflow/manifests into .cache/upstream/ (gitignored)
-   make verify           # about 3 to 4 minutes; if kustomize-check times out on a GitHub fetch, run it again
+   make verify           # about 5 minutes; if kustomize-check times out on a GitHub fetch, run it again
    ```
 
 5. Make your change, add `changes/<issue>.md` (one line, for example `docs: fix the Dex example in the AKS guide (#123)`), and run `make verify` again.

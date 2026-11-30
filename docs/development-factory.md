@@ -54,7 +54,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 ### 7. Release: `/release <version>`
 - Collects the `changes/*.md` fragments into `CHANGELOG.md` and bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed). The maintainer tags `v<version>` after the merge.
 - `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign and creates the GitHub release.
-- **Gate (human):** the maintainer merges the release PR and creates the tag, each with their own DCO sign-off (`docs/release-checklist.md`, "Human sign-off"; why: [How Keelson is built](how-keelson-is-built.md)).
+- **Gate (human):** the maintainer merges the release PR and creates a signed tag, with their own DCO sign-off on the merge (`docs/release-checklist.md`, "Human sign-off"; why: [How Keelson is built](how-keelson-is-built.md)).
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn

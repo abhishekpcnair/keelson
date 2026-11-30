@@ -9,7 +9,7 @@ Keelson is built with a lot of help from AI agents. This page says plainly what 
 | Plans, code, tests, docs and pull request text | Drafted by AI agents (Claude Code sessions) |
 | First review of each pull request | A separate AI reviewer agent, in a fresh context that never sees the builder's reasoning |
 | Approving a plan (`plan-approved` label) | A human maintainer, or an advisor agent under a written delegation (see below) |
-| Merging a pull request | A human maintainer |
+| Merging a pull request into `main` | A human maintainer. Agents may merge into `integration/*` branches, which reach `main` only through a pull request a maintainer merges |
 | Tagging and publishing a release | A human maintainer only |
 | Filing issues on upstream projects, licensing, public posts | A human maintainer only |
 
@@ -17,7 +17,7 @@ The maintainers are listed in [`MAINTAINERS.md`](../MAINTAINERS.md). Decisions f
 
 ## Delegated decisions
 
-For some stretches of work the maintainer delegates plan approvals and design calls to an advisor agent. Each delegation and each decision is recorded in [`docs/decisions/`](decisions/) and posted on the affected issue. Example: [`2026-11-29-advisor-run-to-v0.3.md`](decisions/2026-11-29-advisor-run-to-v0.3.md). The maintainer can reverse any of them. Tags are never delegated.
+For some stretches of work the maintainer delegates plan approvals and design calls to an advisor agent. Each delegation is recorded in [`docs/decisions/`](decisions/). Each decision is recorded there or on the affected issue. Example: [`2026-11-29-advisor-run-to-v0.3.md`](decisions/2026-11-29-advisor-run-to-v0.3.md). The maintainer can reverse any of them. Tags are never delegated.
 
 ## Sign-off
 
@@ -25,7 +25,7 @@ Every commit carries a DCO `Signed-off-by` line (`git commit -s`). A sign-off by
 - the merge of the release pull request, and
 - the release tag.
 
-[`release-checklist.md`](release-checklist.md) has the exact steps. Commits drafted by agents before this rule existed carry only an agent's sign-off. They are covered by the maintainer's sign-off on the release that ships them.
+[`release-checklist.md`](release-checklist.md) has the exact steps. Commits drafted by agents carry an agent's sign-off. The maintainer takes responsibility for them by merging them and by signing off the release merge and tag.
 
 ## What machines check
 

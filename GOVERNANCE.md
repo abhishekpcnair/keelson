@@ -10,11 +10,11 @@ Keelson is a small project with one maintainer today. This page says how decisio
 
 ## How decisions are made
 
-**Day-to-day changes use lazy consensus.** A plan posted on an issue is accepted when a maintainer adds the `plan-approved` label and nobody raises a blocking objection on the issue. A pull request merges when a maintainer approves it and CI is green. Silence is not a veto, but an objection on the issue must be answered before the work moves on.
+**Day-to-day changes use lazy consensus.** A plan posted on an issue is accepted when a maintainer, or an advisor agent under a recorded delegation, adds the `plan-approved` label and nobody raises a blocking objection on the issue. A pull request merges when a maintainer merges it with CI green. Silence is not a veto, but an objection on the issue must be answered before the work moves on.
 
-**Changes that bend a design principle need an ADR.** Write it in [`docs/adr/`](docs/adr/) from the [template](docs/adr/0000-template.md) and open a pull request. An ADR is accepted when a maintainer merges it with `Status: accepted`. The issue is labelled `needs-adr` until then. Example: [ADR 0005](docs/adr/0005-helm-sources-for-non-kubeflow-charts.md) allows upstream Helm charts for components that are not Kubeflow's own.
+**Changes that bend a design principle need an ADR.** Write it in [`docs/adr/`](docs/adr/) from the [template](docs/adr/0000-template.md) and open a pull request. An ADR pull request stays open for at least a week. It is accepted when a maintainer merges it with `Status: accepted`. The issue is labelled `needs-adr` until then. Example: [ADR 0005](docs/adr/0005-helm-sources-for-non-kubeflow-charts.md) allows upstream Helm charts for components that are not Kubeflow's own.
 
-**Delegated decisions are recorded.** The maintainer can delegate a set of decisions for a fixed task, for example to an advisor agent. Each delegation and every decision under it is written down in [`docs/decisions/`](docs/decisions/) and posted on the issue it affects. The maintainer can reverse any of them. Some actions are never delegated: tagging a release, licensing, publishing posts under the maintainer's name, and filing issues on upstream projects.
+**Delegated decisions are recorded.** The maintainer can delegate a set of decisions for a fixed task, for example to an advisor agent. Each delegation is written down in [`docs/decisions/`](docs/decisions/). Each decision under it is recorded there or on the issue it affects. The maintainer can reverse any of them. Some actions are never delegated: tagging a release, licensing, publishing posts under the maintainer's name, and filing issues on upstream projects.
 
 **When maintainers disagree,** they discuss it on the issue. If they still disagree after a week, the lead maintainer decides and writes down why on the issue.
 
@@ -30,10 +30,10 @@ A maintainer can step down at any time with a pull request that moves them to an
 
 ## When a maintainer is unavailable
 
-- Nothing merges or releases without a human maintainer. Agents and bots don't fill the gap.
+- Nothing merges to `main` or is released without a human maintainer. Agents and bots don't fill the gap. Agents may merge into `integration/*` branches, but those reach `main` only through a pull request a maintainer merges.
 - Pull requests and issues wait. CI and the weekly upstream check keep running, so the backlog stays visible.
 - A maintainer who expects to be away for more than two weeks says so on a pinned issue.
-- Security reports still go through [`SECURITY.md`](SECURITY.md). If a report gets no answer in 7 days, the reporter may disclose it after a further 30 days.
+- Security reports still go through [`SECURITY.md`](SECURITY.md). It has the response times.
 - If the project has had no maintainer activity for 90 days, treat it as unmaintained. Keelson is Apache-2.0, so anyone may fork it. Please give the fork a different name. Because Keelson only wraps pinned upstream manifests, a user can also move to upstream's own install method at the same Kubeflow tag.
 
 ## Changing this document
