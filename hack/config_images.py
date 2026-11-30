@@ -114,9 +114,9 @@ def extract(module, docs, table=CONFIG_IMAGES):
             if isinstance(base, str) and base and ver == tag:
                 floating.setdefault(f"{base}:{ver}", []).append(f"{obj} {loc} + {ver_loc}")
             elif isinstance(ver, str) and PINNED.fullmatch(ver) and isinstance(base, str) and base:
-                errors.append(f"{obj} {ver_loc} is {ver!r}: the default is pinned now; move {loc} to `fields` {fix}")
+                errors.append(f"{obj} {ver_loc} is {ver!r}: the default is pinned now; list the joined {loc}:{ver_loc} image in `fields` (needs a pair entry in extract(), own issue) {fix}")
             else:
-                errors.append(f"{obj} {loc} is {base!r} and {ver_loc} is {ver!r}, not {tag!r}: the floating default changed {fix}")
+                errors.append(f"{obj} {loc} is {base!r} and {ver_loc} is {ver!r}, not {tag!r}: the floating entry changed {fix}")
         for key, want in offs.get(obj, {}).items():
             have = tree.get(key) if isinstance(tree, dict) else None
             for f, value in want.items():

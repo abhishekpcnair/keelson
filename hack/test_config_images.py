@@ -108,13 +108,13 @@ class Extract(unittest.TestCase):
 
     def test_floating_pinned_now(self):
         self.assertFails(build(lambda d: d["explainers"]["art"].update(defaultImageVersion="v0.21.0")),
-                         "pinned now", "move explainers.art.image to `fields`")
+                         "pinned now", "needs a pair entry in extract()")
 
     def test_floating_changed_to_empty_or_another_floating_tag(self):
         for tag in ("", "nightly"):
             errs = errors(build(lambda d: d["explainers"]["art"].update(defaultImageVersion=tag)))
             self.assertEqual(len(errs), 1, errs)
-            self.assertIn("floating default changed", errs[0])
+            self.assertIn("floating entry changed", errs[0])
 
     def test_floating_name_comes_from_the_build(self):
         _, floating, errs = c.extract("kserve", build(lambda d: d["explainers"]["art"].update(image="kserve/art2")))
@@ -130,10 +130,13 @@ class Extract(unittest.TestCase):
             "imageConfig": {"values": [{"id": "a", "spec": {"image": "ghcr.io/k/nb:1"}}]}}}}}
         self.assertEqual(errors(build(extra=[wsk])), [])
 
-    def test_kustomize_check_guards_every_row(self):
-        import kustomize_check
-        self.assertLessEqual(set(c.CONFIG_IMAGES), kustomize_check.GUARDED_MODULES)
-
+    def test_kustomize_check_guards_every_row_and_fails_closed(self):
+        import kustomize_check as kc
+        self.assertLessEqual(set(c.CONFIG_IMAGES), kc.GUARDED_MODULES)
+        errs = kc.unguarded(set())
+        self.assertTrue(any("hack/config_images.py" in e and "module kserve" in e for e in errs), errs)
+        self.assertTrue(any("hack/unpublished_images.py" in e and "module kserve" in e for e in errs), errs)
+        self.assertEqual(kc.unguarded(kc.GUARDED_MODULES), [])
 
 
 if __name__ == "__main__":

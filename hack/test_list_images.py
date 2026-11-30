@@ -164,6 +164,7 @@ class ConfigFound(unittest.TestCase):
         self.assertEqual(errs, ["kserve: config image 'ghcr.io/fork/storage-initializer:v1' is not in the "
                                 "upstream build (rule 2: no forked images)"])
 
+
 AMD64 = "sha256:" + "a" * 64
 INDEX = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",
                     "manifests": [{"digest": AMD64, "platform": {"os": "linux", "architecture": "amd64"}}]}).encode()

@@ -171,7 +171,14 @@ def checked_apps(rendered: pathlib.Path):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
-def check_unpublished(where, built: str, errors, guarded):
+def unguarded(guarded):
+    """Errors for each guard table row whose module no scenario built, so the guards fail closed."""
+    tables = (("hack/unpublished_images.py", UNPUBLISHED_MODULES), ("hack/config_images.py", set(config_images.CONFIG_IMAGES)))
+    return [f"{f}: no scenario built module {m} with its patches, so its guard did not run"
+            for f, mods in tables for m in sorted(mods - guarded)]
+
+
+def check_image_guards(where, built: str, errors, guarded):
     """Run the unpublished and config image guards on one module's build (with its patches)."""
     module = where.split(":")[-1]
     if module in GUARDED_MODULES:
@@ -346,7 +353,7 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
-                check_unpublished(where, base, errors, guarded)
+                check_image_guards(where, base, errors, guarded)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -368,12 +375,9 @@ def main():
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
             if rc == 0:
-                check_unpublished(where, out, errors, guarded)
+                check_image_guards(where, out, errors, guarded)
             checked += 1
-    for module in sorted(UNPUBLISHED_MODULES - guarded):
-        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
-    for module in sorted(set(config_images.CONFIG_IMAGES) - guarded):
-        errors.append(f"hack/config_images.py: no scenario built module {module} with its patches, so its guard did not run")
+    errors += unguarded(guarded)
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {len(errors)} problem(s)")
