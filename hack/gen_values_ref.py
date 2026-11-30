@@ -300,22 +300,27 @@ def build(schema, table=None):
         "",
     ]
     tops = sorted({r[0].split(".")[0].split("[")[0] for r in out})
+    placed = False
     for top in tops:
         lines += [f"## `{top}`", "", "| Key | Type | Default | Allowed | Description |", "|---|---|---|---|---|"]
         for p, typ, default, allow, desc in sorted(r for r in out if r[0].split(".")[0].split("[")[0] == top):
             lines.append(f"| {code(p)} | {md(typ)} | {md(default)} | {allow} | {md(desc)} |")
         lines.append("")
         if top == "modules" and table:
+            placed = True
             lines += [
                 "## Module stability",
                 "",
                 "Each module file in `charts/keelson/modules/` sets `stability`. It is not a values key.",
                 "Default is the module's state when you don't set `modules.<name>.enabled`.",
+                "Some Keelson components are on but render nothing until their values are set (`profiles`, `tls.issuer`, `profiles[].mlflow`).",
                 "See [Stability](../modules/README.md#stability).",
                 "",
                 *table,
                 "",
             ]
+    if table and not placed:
+        fail("schema has no top-level `modules` property, so the module stability table has nowhere to go")
     if rl:
         lines += ["## Rules", "", "The chart fails to render when one of these rules is broken.", ""]
         lines += [f"- {r}" for r in rl]

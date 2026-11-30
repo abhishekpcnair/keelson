@@ -292,10 +292,6 @@ class CheckResourceTest(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CheckModules(unittest.TestCase):
     """M1: every module file has `stability: experimental` or `stability: ga` (#190)."""
 
@@ -385,3 +381,7 @@ class CheckModules(unittest.TestCase):
         ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
         self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
+if __name__ == "__main__":
+    unittest.main()

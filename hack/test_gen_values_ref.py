@@ -113,6 +113,13 @@ class ModuleTable(unittest.TestCase):
         self.assertEqual([t for _, t in sorted(first.items())], [t for _, t in sorted(second.items())])
 
 
+    def test_schema_without_modules_fails(self):
+        tree = Tree(TWO)
+        (tree.root / "schema.json").write_text(g.json.dumps({"type": "object", "properties": {"zeta": SCHEMA["properties"]["zeta"]}}))
+        out, err = run(tree)
+        self.assertIsNone(out)
+        self.assertIn("no top-level `modules`", err)
+
 class Check(unittest.TestCase):
     def main(self, tree, *args):
         r = tree.root
