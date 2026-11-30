@@ -6,7 +6,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import check_downloads  # noqa: E402
 
-FLAGS = "--retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20"
+FLAGS = "--retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300"
 GOOD = f'curl -fsSLO {FLAGS} "https://example.test/x.tar.gz"\necho "abc  x.tar.gz" | sha256sum -c\n'
 
 
@@ -55,11 +55,44 @@ class CheckText(unittest.TestCase):
                 '  || die "$(ksn KSN-003 "could not download")"\ngot="$(sha256 "$t")"\n')
         self.assertEqual(self.codes(text), [])
 
+    def test_fail_flag_after_pipe_does_not_count(self):
+        # "-xzf" belongs to tar, not curl.
+        text = f"curl -sSL {FLAGS} https://e.test/x.tgz | tar -xzf -\nsha256sum -c s\n"
+        errs = check_downloads.check_text("f", text)
+        self.assertEqual([e.split()[0] for e in errs], ["D2"])
+        self.assertIn("-f", errs[0])
+
+    def test_flags_after_semicolon_do_not_count(self):
+        text = 'curl -fsSL "https://e.test/x" -o x; echo "--retry 5 --retry-all-errors"\nsha256sum -c s\n'
+        self.assertEqual(self.codes(text), ["D2"])
+
+    def test_makefile_recipe_at_prefix(self):
+        self.assertEqual(self.codes("\t@curl -sSL https://e.test/x -o x\n"), ["D2", "D3"])
+
+    def test_missing_max_time(self):
+        flags = FLAGS.replace(" --max-time 300", "")
+        errs = check_downloads.check_text("f", f"curl -fsSL {flags} -o x u\nsha256sum -c s\n")
+        self.assertEqual(len(errs), 1)
+        self.assertIn("--max-time", errs[0])
+
+    def test_flags_on_continuation_line(self):
+        text = f'curl -fsSL \\\n  {FLAGS} \\\n  "https://e.test/x" -o x\nsha256sum -c s\n'
+        self.assertEqual(self.codes(text), [])
+
+    def test_continuation_reports_first_line(self):
+        errs = check_downloads.check_text("f", "true\ncurl -sSL \\\n  https://e.test/x -o x\n")
+        self.assertTrue(errs[0].startswith("D2 f:2:"), errs)
+
+    def test_localhost_elsewhere_is_not_a_probe(self):
+        text = f"curl -sSL {FLAGS} https://e.test/x --noproxy localhost -o x\nsha256sum -c s\n"
+        self.assertEqual(self.codes(text), ["D2"])
+
     def test_wget_rejected(self):
         self.assertEqual(self.codes("wget -q https://e.test/x\nsha256sum -c s\n"), ["D1"])
 
     def test_comments_and_curl_mentions_ignored(self):
         text = "# curl -fsSL https://e.test/x | sha256sum\necho 'need curl on PATH'\nfor bin in kind kubectl curl \"$provider\"; do :; done\n"
+        text += 'h="$(curl --help all; curl --help)"\ndie "found: $(curl --version | head -1)"\n'
         self.assertEqual(self.codes(text), [])
 
 

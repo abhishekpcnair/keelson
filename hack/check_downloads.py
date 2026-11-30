@@ -2,12 +2,13 @@
 """Check that every tool download retries and is checked against a pinned sha256 (#208).
 
 Scans .github/workflows/*.yaml, hack/*.sh, hack/lib/*.sh and the Makefile. Test scripts
-(hack/test_*) and comment lines are skipped, and so are local probes (a curl to localhost or
-127.0.0.1, or one that writes to /dev/null): they download nothing. For each other line that
-runs curl or wget:
+(hack/test_*) and comment lines are skipped, and so are local probes (a curl whose URL is
+localhost or 127.0.0.1, or one that writes to /dev/null): they download nothing. Lines that end
+in a backslash are joined first. Only the curl command itself is checked: the text after the
+first unquoted |, ||, && or ; belongs to another command. For each line that runs curl or wget:
   D1 FAIL  wget is used. Use curl, so every download has the same retry flags.
   D2 FAIL  the curl call lacks one of: -f (or --fail), --retry 5, --retry-all-errors,
-           --retry-delay, --connect-timeout. Without -f an HTTP error is not an error, so
+           --retry-delay, --connect-timeout, --max-time. Without -f an HTTP error is not an error, so
            curl would neither retry it nor stop.
   D3 FAIL  no sha256 check (sha256sum, shasum or a sha256 helper) within the next
            WINDOW lines, so the download could be used unverified.
@@ -22,13 +23,14 @@ import re
 import sys
 
 WINDOW = 4
-# A curl call: "curl" then a flag or a URL. "for bin in kind curl ..." is not a call.
-CURL = re.compile(r"(^|[\s;&|(`$])curl\s+(-|[\"']?https?://)")
-WGET = re.compile(r"(^|[\s;&|(`$])wget\s")
+# A curl call: "curl" then a flag or a URL. "for bin in kind curl ..." is not a call, and
+# neither is "curl --help" or "curl --version". "@" is a Makefile recipe prefix ("\t@curl ...").
+CURL = re.compile(r"(^|[\s;&|(`$@])curl\s+(?!--(help|version)\b)(-|[\"']?https?://)")
+WGET = re.compile(r"(^|[\s;&|(`$@])wget\s")
 SHA = re.compile(r"sha256sum|shasum|\bsha256 ")
 FAIL_FLAG = re.compile(r"\s-[a-zA-Z]*f[a-zA-Z]*\s|--fail\b")
-PROBE = re.compile(r"localhost|127\.0\.0\.1|-o /dev/null")
-REQUIRED = ["--retry 5", "--retry-all-errors", "--retry-delay", "--connect-timeout"]
+PROBE = re.compile(r"[\"']?https?://(localhost|127\.0\.0\.1)[:/\"']|-o /dev/null")
+REQUIRED = ["--retry 5", "--retry-all-errors", "--retry-delay", "--connect-timeout", "--max-time"]
 
 
 def files(repo: pathlib.Path):
@@ -41,27 +43,59 @@ def files(repo: pathlib.Path):
     return out
 
 
+def logical_lines(lines):
+    """Yield (first index, last index, text) with backslash-continued lines joined."""
+    i = 0
+    while i < len(lines):
+        first, parts = i, []
+        while True:
+            line = lines[i].rstrip()
+            if line.endswith("\\") and i + 1 < len(lines):
+                parts.append(line[:-1])
+                i += 1
+                continue
+            parts.append(line)
+            break
+        yield first, i, " ".join(p.strip() for p in parts)
+        i += 1
+
+
+def command_only(text: str) -> str:
+    """Cut text at the first |, ||, && or ; outside quotes."""
+    quote = None
+    for j, c in enumerate(text):
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+        elif c in "|;" or text.startswith("&&", j):
+            return text[:j]
+    return text
+
+
 def check_text(name: str, text: str):
     errors = []
     lines = text.splitlines()
-    for i, line in enumerate(lines):
-        code = line.strip()
+    for first, last, code in logical_lines(lines):
         if code.startswith("#"):
             continue
-        where = f"{name}:{i + 1}"
-        if PROBE.search(code):
-            continue
+        where = f"{name}:{first + 1}"
         if WGET.search(code):
             errors.append(f"D1 {where}: wget is used; use curl with the retry flags")
             continue
-        if not CURL.search(code):
+        m = CURL.search(code)
+        if not m:
             continue
-        missing = [f for f in REQUIRED if f not in code]
-        if not FAIL_FLAG.search(code + " "):
+        cmd = command_only(code[m.start():].lstrip(";&|(`$@ \t"))
+        if PROBE.search(cmd):
+            continue
+        missing = [f for f in REQUIRED if f not in cmd]
+        if not FAIL_FLAG.search(cmd + " "):
             missing.insert(0, "-f")
         if missing:
             errors.append(f"D2 {where}: curl is missing {', '.join(missing)}")
-        if not any(SHA.search(l) for l in lines[i:i + 1 + WINDOW]):
+        if not any(SHA.search(l) for l in lines[first:last + 1 + WINDOW]):
             errors.append(f"D3 {where}: no sha256 check within {WINDOW} lines of the download")
     return errors
 
