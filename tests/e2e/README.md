@@ -18,6 +18,8 @@ A full Kubeflow install needs about 16 GB of RAM. On a smaller machine, run only
 
 Scripts that create state in the cluster or start a process register the cleanup with `on_exit <command>` (from `lib.sh`). Each call adds to one list, and all the commands run in reverse order when the script exits, even on failure. Example: `on_exit 'kubectl delete -f "$fixture" --ignore-not-found'` before the `apply`.
 
+Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: the first `on_exit` call replaces it, and `port_forward_gateway` calls `on_exit` (#226). A cleanup function reads the exit code from `E2E_EXIT_RC`, not `$?`, and doesn't call `exit`; the shell exits with `E2E_EXIT_RC` after the last command. `tests/e2e/test_lib_exit.sh` (run by `make rules`) checks this.
+
 ## Environment variables
 
 | Variable | Default | Meaning |

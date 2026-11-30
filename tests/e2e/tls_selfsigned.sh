@@ -55,17 +55,15 @@ diagnostics() {
   kubectl -n istio-system logs -l app=istio-ingressgateway --all-containers --tail=200 >"$d/istio-ingressgateway.log" 2>&1 || true
   kubectl -n istio-system get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
 }
-cleanup() {
-  local rc=$?
-  trap - EXIT
-  if (( rc != 0 )); then diagnostics; fi
+cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
+  if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   if [[ -n "${pf:-}" ]]; then kill "$pf" 2>/dev/null || true; fi
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi
   if [[ -n "${body:-}" ]]; then rm -f "$body"; fi
   helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
   # MODULES=tls installed keelson-tls itself: it stays, and so do its Certificate and Secret.
-  if [[ "$installed_issuer" == selfsigned || "$installed_issuer" == letsencrypt ]]; then exit "$rc"; fi
+  if [[ "$installed_issuer" == selfsigned || "$installed_issuer" == letsencrypt ]]; then return 0; fi
   # The keelson-tls Application goes away without a cascade, so delete what it made.
   for _ in $(seq 1 60); do
     kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-tls >/dev/null 2>&1 || break
@@ -73,9 +71,8 @@ cleanup() {
   done
   kubectl -n istio-system delete certificates.cert-manager.io keelson-tls --ignore-not-found >/dev/null 2>&1 || true
   kubectl -n istio-system delete secret keelson-tls --ignore-not-found >/dev/null 2>&1 || true
-  exit "$rc"
 }
-trap cleanup EXIT
+on_exit cleanup
 
 # 1. Upgrade the release with the scenario. The component Application needs the chart under test.
 self_source=()

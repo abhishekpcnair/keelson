@@ -78,7 +78,8 @@ kubectl get workspacekind jupyterlab >/dev/null 2>&1 && ok "WorkspaceKind jupyte
   || fail "WorkspaceKind jupyterlab missing (is workspaces.kinds empty?)"
 
 # 3. Start a Workspace and wait for Running (the #2 health mapping uses the same field).
-trap 'kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1 || true' EXIT
+# shellcheck disable=SC2016  # expanded at exit, on purpose
+on_exit 'kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1'
 kubectl apply -f "$FIXTURE" >/dev/null
 # The controller sets state Error on any Warning event of the Workspace Pod. A normal start has one:
 # the readiness probe fails (HTTP 500) until the server is up. So Error is final only if it lasts
@@ -104,11 +105,11 @@ elapsed=$(( $(date +%s) - start ))
 
 # 4. Upstream's API authorization test. It calls localhost:8080, so forward the gateway first.
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's workspaces_test.sh uses localhost:8080; unset GATEWAY_PORT"
-port_forward_gateway
-# port_forward_gateway replaced our EXIT trap: stop the forward and delete the test Workspace.
-# The upstream output has unredacted tokens: the trap deletes it on every exit.
+port_forward_gateway   # its on_exit command stops the forward
+# The upstream output has unredacted tokens: delete it on every exit.
 WS_API_LOG="$(mktemp)"
-trap 'kill "$E2E_PF_PID" 2>/dev/null || true; rm -f "$WS_API_LOG"; kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1 || true' EXIT
+# shellcheck disable=SC2016  # expanded at exit, on purpose
+on_exit 'rm -f "$WS_API_LOG"'
 if bash "$UP/tests/workspaces_test.sh" "$PROFILE" >"$WS_API_LOG" 2>&1; then
   ok "workspaces API: 200 for default-editor, 403 otherwise"
 else
