@@ -25,9 +25,9 @@ Checked on 2026-11-30 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|
-| `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the registry, then failed at signing. That chart is not signed and has no GitHub release. |
-| `v0.1.0` | Prepared on `main` (`Chart.yaml` says `0.1.0`). Not tagged or published yet. The `e2e` workflow passes on `main` on Kind. |
-| `v0.2`, `v0.3` | In integration branches, not on `main`. They add opt-in KServe, Knative, Katib, Trainer, MLflow and Model Registry modules. Not yet verified end to end. |
+| `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the public registry, then failed at signing. That chart is not signed and has no GitHub release. |
+| `v0.1.0` | Prepared on `main` (`Chart.yaml` says `0.1.0`). Not tagged or published yet. The `e2e` workflow last passed on `main` at `e755d3e` ([run 46517177565](https://github.com/abhishekpcnair/keelson/actions/runs/46517177565)). The next runs, on `7193258`, failed while `make kind-up` pulled an image (HTTP 429 from `public.ecr.aws`). Check the e2e badge for the current state. |
+| `v0.2` and later | In integration branches, not on `main`. They add opt-in KServe, Knative, Katib, Trainer, MLflow and Model Registry modules. Not yet verified end to end. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
@@ -39,7 +39,8 @@ What the chart on `main` installs, and how far each part is tested. "CI e2e" mea
 |---|---|---|
 | Modules | Core: cert-manager, Istio, oauth2-proxy, Dex, Kubeflow namespace, roles and Istio resources | CI e2e |
 | Modules | Central dashboard and profile controller | CI e2e |
-| Modules | Profiles from `profiles[]` (owner, contributors, viewers) | CI e2e |
+| Modules | Profiles from `profiles[]` (owner, contributors) | CI e2e |
+| Modules | Profile viewers (`profiles[].viewers`) | Not yet verified end to end |
 | Modules | Pipelines, with bundled MySQL and SeaweedFS | CI e2e (runs upstream's pipeline test) |
 | Modules | Workspaces (Notebooks v2) and sample WorkspaceKinds | CI e2e |
 | Modules | Pipelines on your own MySQL (`database.mode: external`) | Not yet verified end to end |
@@ -56,7 +57,15 @@ The [support matrix](docs/support-matrix.md) lists the tested Kubernetes, ArgoCD
 
 ## Try it on Kind
 
-You need Docker, `kind`, `kubectl`, `helm`, `make` and `python3`, and about 16 GB of RAM for Docker. The [Kind quickstart](docs/quickstart-kind.md) lists the versions.
+You need Docker, `kind`, `kubectl`, `helm`, `make` and `python3`, and about 16 GB of RAM and 35 GB of free disk for Docker. The [Kind quickstart](docs/quickstart-kind.md) lists the versions.
+
+On Linux (and WSL), first raise the inotify limits, or `make kind-up` stops:
+
+```sh
+sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+```
+
+Then:
 
 ```sh
 git clone https://github.com/abhishekpcnair/keelson.git && cd keelson
@@ -67,7 +76,7 @@ E2E_INSTALL=root-app KEEP=1 make e2e MODULES=core
 The last command installs Keelson through a root Application, waits until every Application is Healthy and runs the smoke tests.
 It then keeps the gateway open on `http://localhost:8080`. Log in as `user@example.com` with password `12341234` (Kind only).
 
-In CI, `make kind-up` and `make e2e` take about 16.5 minutes on a runner with 16 GB RAM and 4 CPUs.
+In CI, `make kind-up` and `make e2e` take about 16 minutes for the `profiles` scope ([run 46517177565](https://github.com/abhishekpcnair/keelson/actions/runs/46517177565)) on a runner with 16 GB RAM and 4 CPUs. `core` is a subset of that scope.
 Time on a laptop is not yet measured.
 The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-down` deletes the cluster.
 
