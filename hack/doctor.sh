@@ -12,6 +12,8 @@
 #   UPSTREAM_TAG                kubeflow/manifests tag (default: upstream.manifestsRef in values.yaml)
 #   DOCTOR_PROC_VERSION         file read to detect WSL (default /proc/version; tests override it)
 #   DOCTOR_PORT                 port to check (default 8080; tests override it)
+#   DOCTOR_FOR                  "kind-up" (set by make kind-up) turns the python3 venv FAIL into a warning,
+#                               because only make e2e needs a virtual environment
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -40,7 +42,10 @@ if need kind "install kind: https://kind.sigs.k8s.io/docs/user/quick-start/#inst
     warn "kind ${have_kind:-unknown}: minimum unknown, the upstream cache for $tag is missing" "make upstream-cache"
   else
     want_kind="$(upstream_kind_version "$upstream_script")"
-    if [[ -z "$have_kind" ]]; then
+    if [[ -z "$want_kind" ]]; then
+      # An empty minimum would sort first and pass every version, so say so instead.
+      warn "kind ${have_kind:-unknown}: could not read KIND_VERSION from $UPSTREAM_SCRIPT_REL at $tag" "update upstream_kind_version in hack/lib/prereqs.sh"
+    elif [[ -z "$have_kind" ]]; then
       fail "kind: could not parse 'kind version'" "install kind $want_kind or newer"
     elif version_at_least "$want_kind" "$have_kind"; then
       ok "kind $have_kind (upstream uses $want_kind)"
@@ -69,25 +74,33 @@ if need helm "install Helm 4: https://helm.sh/docs/intro/install/"; then
 fi
 need git "install git (Debian and Ubuntu: sudo apt install git)" && ok "git"
 need curl "install curl (Debian and Ubuntu: sudo apt install curl)" && ok "curl"
+# kind-up.sh checks the ArgoCD manifest's checksum with one of these.
+if have sha256sum || have shasum; then ok "sha256sum or shasum"
+else fail "sha256sum or shasum: not on PATH" "install coreutils (Debian and Ubuntu: sudo apt install coreutils)"; fi
 if need python3 "install Python 3 (Debian and Ubuntu: sudo apt install python3 python3-venv)"; then
   # Debian and Ubuntu ship venv without ensurepip unless python3-venv is installed, so 'venv' fails.
+  venv_msg="python3 cannot make a virtual environment (make e2e needs one)"
+  venv_fix="sudo apt install python3-venv (or your OS's venv package)"
   if python3 -c 'import venv, ensurepip' >/dev/null 2>&1; then ok "python3 with the venv module"
-  else fail "python3 cannot make a virtual environment (make e2e needs one)" "sudo apt install python3-venv (or your OS's venv package)"; fi
+  elif [[ "${DOCTOR_FOR:-}" == kind-up ]]; then warn "$venv_msg" "$venv_fix"
+  else fail "$venv_msg" "$venv_fix"; fi
 fi
 
 # Container runtime: running, memory, disk under its data root.
+# A hung daemon must not hang doctor, so 'info' gets a 10 second limit where timeout(1) exists.
+info() { if have timeout; then timeout 10 "$provider" info "$@"; else "$provider" info "$@"; fi; }
 if need "$provider" "install Docker or Podman; for Podman set KIND_EXPERIMENTAL_PROVIDER=podman"; then
   if [[ "$provider" == podman ]]; then fmt_mem='{{.Host.MemTotal}}' fmt_root='{{.Store.GraphRoot}}'
   else fmt_mem='{{.MemTotal}}' fmt_root='{{.DockerRootDir}}'; fi
-  if ! "$provider" info >/dev/null 2>&1; then
-    fail "$provider is installed but not running" "start $provider (Docker Desktop, or: sudo systemctl start $provider)"
+  if ! info >/dev/null 2>&1; then
+    fail "$provider is installed but not running (or did not answer in 10 seconds)" "start $provider (Docker Desktop, or: sudo systemctl start $provider)"
   else
     ok "$provider is running"
-    mem="$("$provider" info --format "$fmt_mem" 2>/dev/null)"
+    mem="$(info --format "$fmt_mem" 2>/dev/null)"
     if [[ "$mem" =~ ^[0-9]+$ ]] && (( mem >= MIN_MEM_GB * 1000000000 )); then ok "$provider memory $((mem / 1000000000)) GB"
     elif [[ "$mem" =~ ^[0-9]+$ ]]; then warn "$provider memory $((mem / 1000000000)) GB, below the $MIN_MEM_GB GB a full install needs (make e2e MODULES=core needs less)" "give $provider more memory (Docker Desktop: Settings, Resources; WSL: see the .wslconfig snippet below)"
     else warn "$provider memory: could not read it"; fi
-    data_root="$("$provider" info --format "$fmt_root" 2>/dev/null)"
+    data_root="$(info --format "$fmt_root" 2>/dev/null)"
     free_kb="$(df -Pk "$data_root" 2>/dev/null | awk 'NR==2{print $4}')"
     if [[ ! "$free_kb" =~ ^[0-9]+$ ]]; then warn "disk: could not read free space under '${data_root:-the data root}' (it may be inside a VM)"
     elif (( free_kb >= MIN_DISK_GB * 1000000 )); then ok "disk $((free_kb / 1000000)) GB free under $data_root"
@@ -95,8 +108,9 @@ if need "$provider" "install Docker or Podman; for Podman set KIND_EXPERIMENTAL_
   fi
 fi
 
-# Port 8080: a connect succeeds only when something listens there.
-if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+# Port 8080: a connect succeeds only when something listens there. Try IPv4 and IPv6 loopback,
+# because kubectl port-forward binds both.
+if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null || (exec 3<>"/dev/tcp/::1/$PORT") 2>/dev/null; then
   warn "port $PORT is in use; make e2e and the quickstart port-forward need it" "stop what listens on it (Linux: ss -ltnp 'sport = :$PORT')"
 else
   ok "port $PORT is free"

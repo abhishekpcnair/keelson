@@ -58,7 +58,7 @@ if [[ "$(uname -s)" == "Linux" ]]; then
       die "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
   sudo sysctl fs.inotify.max_user_instances=$INOTIFY_MIN_INSTANCES
   sudo sysctl fs.inotify.max_user_watches=$INOTIFY_MIN_WATCHES
-To keep them after a restart, put the same two settings in /etc/sysctl.d/99-kind.conf.
+To keep them after a restart, put the same two settings in /etc/sysctl.d/99-keelson.conf.
 Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway."
     fi
   fi

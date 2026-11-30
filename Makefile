@@ -81,7 +81,7 @@ doctor: ## Check the prerequisites for kind-up and e2e (tools, Docker memory, di
 	UPSTREAM_TAG=$(TAG) hack/doctor.sh
 
 kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
-	UPSTREAM_TAG=$(TAG) hack/doctor.sh
+	DOCTOR_FOR=kind-up UPSTREAM_TAG=$(TAG) hack/doctor.sh
 	UPSTREAM_TAG=$(TAG) hack/kind-up.sh
 
 kind-down: ## Delete Kind cluster 'keelson'
