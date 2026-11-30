@@ -4,6 +4,7 @@
 
 Before the tag:
 - [ ] `main` CI green: verify, and the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`)
+- [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (`tests/e2e/README.md`, "Release matrix"). Add the `e2e-release` label to the release PR; it runs the default scopes of the release branch. If the base branch changed after that run, run the matrix again on the merged commit by hand, with the same scopes: `gh workflow run e2e.yaml --ref main -f scopes='<JSON list>'`. This is the release's e2e gate. `profiles:helm` includes `groups.sh`: check its `comma-caveat` line against `docs/configuration/profiles.md`
 - [ ] The `release` workflow dry run is green on the latest commit that touched it (it runs on pull requests, and with `gh workflow run release.yaml --ref main`)
 - [ ] Support matrix is current (`docs/support-matrix.md`)
 
@@ -18,22 +19,22 @@ After every release:
 ## Minor and major releases
 
 Before the tag:
+- [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (see Prereleases)
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
 
 After the release:
 - [ ] The `sbom` job is green and `sbom.tar.gz` is attached to the release. If the `sbom` job fails on a tag, re-run the failed job (`gh run rerun <run-id> --failed`). The upload uses `--clobber`, so a re-run replaces the archive
 - [ ] `cosign verify-attestation --type cyclonedx` on the chart passes (see the README). The count of attestations is the number of unique images in `images.json` (`modules`), or more after a re-run of the job. A re-run attests every SBOM again, so expect duplicate attestations of the same SBOMs
-
-Other checks:
-- [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
-- [ ] Groups on Kind, by hand (CI does not run it): `make e2e MODULES=profiles && tests/e2e/groups.sh` passes. Check its `comma-caveat` line against `docs/configuration/profiles.md`
-- [ ] AKS manual test with the `aks-entra-external` scenario:
-  - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` from the release candidate
+- [ ] AKS manual test with the `aks-entra-external` scenario. It is a post-release check, not a gate for the tag; open an issue for a failure:
+  - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` of the released chart
   - [ ] Groups (#66): add a profile with `groups` and `auth.serviceAccountIssuers` from the AKS OIDC issuer (`docs/guides/aks.md` section 8). Log in with Entra ID as a member of that group and open Workspaces in the namespace
   - [ ] Create a workspace; run the sample pipeline; artifacts land in the external object store
   - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps
   - [ ] Let's Encrypt staging issuance (#23): `tls.issuer: letsencrypt`, `acme.server: staging`, Azure DNS. The `Certificate` `keelson-tls` gets Ready, and `curl -k https://<domain>/` shows a certificate from the staging CA. CI can't test this: it has no public DNS
   - [ ] Let's Encrypt with Workload Identity (#150): `tls.acme.dns01.azureDNS.workloadIdentity` on a cluster with `--enable-workload-identity`. The controller pod has `AZURE_FEDERATED_TOKEN_FILE`, and the `Certificate` `keelson-tls` gets Ready. Not yet verified end to end
+
+Other checks:
+- [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
 - [ ] Support matrix updated (`docs/support-matrix.md`)
 - [ ] Release notes: upstream version, breaking changes, migration notes
