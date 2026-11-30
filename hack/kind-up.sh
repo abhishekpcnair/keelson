@@ -98,11 +98,6 @@ source "$ROOT/hack/lib/rollout_diagnostics.sh"
 PREPULL_PROVIDER="$provider"
 # shellcheck source=hack/lib/prepull.sh
 source "$ROOT/hack/lib/prepull.sh"
-# Error codes (#212), when present: the pre-pull failure then carries KSN-002.
-if [[ -f "$ROOT/hack/lib/ksn.sh" ]]; then
-  # shellcheck source=/dev/null
-  source "$ROOT/hack/lib/ksn.sh"
-fi
 rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
 # 2. Cluster.
@@ -180,7 +175,9 @@ got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
 # public.ecr.aws rate-limits anonymous pulls (429), so pull with retries first (#228).
-prepull_images "$argocd_tmp" "$CLUSTER_NAME"
+PREPULL_TMPDIR="$tmp_dir"
+prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
+  || die "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries (registry rate limit or network?). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun."
 prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
@@ -202,9 +199,6 @@ else
   got="$(sha256 "$ms_tmp")"
   [[ "$got" == "$METRICS_SERVER_SHA256" ]] \
     || die "metrics-server $METRICS_SERVER_VERSION components.yaml sha256 is $got, expected $METRICS_SERVER_SHA256. The release asset may have changed, or METRICS_SERVER_SHA256 wasn't bumped with METRICS_SERVER_VERSION."
-  # registry.k8s.io pulls have hung on WSL; same retries as ArgoCD (#228).
-  prepull_images "$ms_tmp" "$CLUSTER_NAME"
-  prefer_local_images "$ms_tmp"
   k apply --server-side --force-conflicts -f "$ms_tmp" >/dev/null
 fi
 # purpose: Kind kubelets serve self-signed certs, so metrics-server must skip kubelet TLS verification.
