@@ -2,7 +2,7 @@
 
 ## v0.2.0
 
-Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. Not yet verified end to end; see the release PR for the owner's e2e list.
+Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. The add-on modules (knative, kserve, katib, trainer) pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI; knative and kserve also passed on a local Kind run. AKS is a post-release check.
 
 ### Features
 
@@ -17,6 +17,8 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 ### Fixes
 
 - the release image list and SBOMs cover the opt-in add-on modules (`hack/release-values.yaml`) (#165)
+- the kserve smoke test accepts only the 404 that upstream test 5 gets on base, and re-runs once on the test 2b policy race (#262)
+- the release sbom job frees runner disk, gives each scan its own temp dir, and prints syft's stderr tail and the free disk when a scan fails (#266)
 
 ### Docs
 
