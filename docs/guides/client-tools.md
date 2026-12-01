@@ -5,7 +5,7 @@ the KFP SDK, Kale and the Kubeflow SDK.
 
 Keelson installs nothing for these tools. They are `pip` packages that you install in your own Workspace.
 Each section is a documented recipe, not tested in CI. None of the steps are verified end to end yet.
-A manual run on Kind is tracked in [#185](https://github.com/abhishekpcnair/keelson/issues/185).
+A manual run on Kind is owed and listed in [#185](https://github.com/abhishekpcnair/keelson/issues/185).
 
 ## Versions
 
@@ -18,7 +18,7 @@ Pin every package. These are the versions for upstream Kubeflow `26.10.0`.
 | `kubeflow-trainer-api` | `2.4.0` | Upstream's `tests/trainer_test.sh`. Trainer is `v2.4.0`. |
 | `kubeflow-kale` | `2.3.0` | The newest Kale release on 2026-12-01. It needs `kfp[kubernetes]>=2.16.0` and Python 3.11 or newer. Upstream does not test Kale. |
 
-`pip install --dry-run` resolves all five pins together (checked on 2026-12-01 with Python 3.13, without a cluster).
+`pip install --dry-run` resolves all five pins together (checked on 2026-12-01 with Python 3.12 and 3.13, without a cluster).
 `kfp==2.18.0` then pulls `kfp-server-api` `2.18.2`, because `kfp` asks only for `>=2.18.0` of it.
 
 The default image of the `jupyterlab` WorkspaceKind is `ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.11.1`.
@@ -35,6 +35,7 @@ pip install --user kfp==2.18.0 kfp-kubernetes==2.18.0 kubeflow==0.4.1 kubeflow-t
 
 `--user` installs into `/home/jovyan/.local`. The home volume keeps it when the Workspace restarts.
 Stop and start the Workspace once, so that JupyterLab loads the Kale extension.
+If you change the Workspace to an image with a different Python version, run the `pip` line again.
 
 The Workspace needs network access to PyPI.
 
@@ -77,6 +78,7 @@ In the Kubeflow dashboard, open **Pipelines**, choose **Upload pipeline**, and u
 Then create a run in your namespace.
 
 Set `base_image` to a pinned tag. Without it, KFP picks a default image for you.
+The step installs `kfp` from PyPI when it starts, so step Pods need network access to PyPI.
 
 ## Kale: turn a notebook into a pipeline
 
@@ -85,14 +87,15 @@ The cell tags are `imports`, `functions`, `pipeline-parameters`, `pipeline-metri
 You can tag cells in the Kale panel in the left sidebar.
 
 Each pipeline step runs in a container image. Kale's default is `python:3.12`, which is not pinned.
-Set a pinned image, then compile from a terminal in the Workspace:
+Set a pinned image, then compile from a terminal in the Workspace, in the notebook's folder:
 
 ```sh
+cd "$(dirname my-notebook.ipynb)"
 export KALE_DEFAULT_BASE_IMAGE=python:3.12.13-slim
 ~/.local/bin/kale --nb my-notebook.ipynb --pipeline_name my-notebook
 ```
 
-Kale writes `.kale/my-notebook.kale.py` and `.kale/my-notebook.pipeline.yaml` next to the notebook.
+Kale writes `.kale/my-notebook.kale.py` and `.kale/my-notebook.pipeline.yaml` in the current directory.
 Upload `.kale/my-notebook.pipeline.yaml` in the Pipelines web app, as in the KFP example.
 The file browser hides `.kale`. Copy the file out first: `cp .kale/my-notebook.pipeline.yaml .`.
 
@@ -107,13 +110,14 @@ They fail with the default WorkspaceKind. See [What the default Workspace can re
 This needs the `trainer` module. See [Trainer](../modules/trainer.md).
 
 Give the Workspace's ServiceAccount the `kubeflow-trainer-edit` role in your namespace.
+Start the Workspace first: its status reports the ServiceAccount name.
 Run this outside the Workspace, as someone who can create RoleBindings there (on Kind, your own `kubectl`):
 
 ```sh
 NS=kubeflow-user-example-com
 WS=my-workspace
-SA="$(kubectl -n "$NS" get pods -l workspaces.kubeflow.org/workspace-name="$WS" \
-  -o jsonpath='{.items[0].spec.serviceAccountName}')"
+SA="$(kubectl -n "$NS" get workspace "$WS" -o jsonpath='{.status.podTemplatePod.serviceAccountName}')"
+test -n "$SA"
 kubectl -n "$NS" create rolebinding "$WS-trainer-edit" \
   --clusterrole=kubeflow-trainer-edit --serviceaccount="$NS:$SA"
 ```
@@ -135,11 +139,12 @@ job = client.train(
     runtime=client.get_runtime("torch-distributed"),
     trainer=CustomTrainer(func=train, num_nodes=1),
 )
-client.wait_for_job_status(job)
+client.wait_for_job_status(job, timeout=1800)
 ```
 
 The client uses the Workspace's ServiceAccount and namespace.
 The `torch-distributed` runtime pulls `pytorch/pytorch:2.15.0-cuda13.4-cudnn9-runtime`, which is several GB.
+The first run is slow because of this pull. That is why the example waits up to 1800 seconds.
 
 ## When upstream moves
 
