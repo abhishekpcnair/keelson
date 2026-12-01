@@ -1,0 +1,11 @@
+# kserve-domain: the kserve scenario with `domain` (#164). Knative's config-domain and
+# KServe's ingressDomain use the domain; urlScheme is http (tls.issuer none).
+platform: kind
+domain: kubeflow.example.com
+tls:
+  issuer: none
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}

@@ -9,8 +9,16 @@ when tls.issuer is none. Empty when domain is empty. Shared with #6.
 */}}
 {{- define "keelson.domain.url" -}}
 {{- with .Values.domain -}}
-{{- printf "%s://%s" (ternary "http" "https" (eq (($.Values.tls).issuer | default "none") "none")) . -}}
+{{- printf "%s://%s" (include "keelson.domain.scheme" $) . -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+keelson.domain.scheme: `http` when tls.issuer is none, else `https`. Call with
+the root. The one scheme rule for keelson.domain.url and KServe's urlScheme (#164).
+*/}}
+{{- define "keelson.domain.scheme" -}}
+{{- ternary "http" "https" (eq ((.Values.tls).issuer | default "none") "none") -}}
 {{- end -}}
 
 {{/*
@@ -59,6 +67,10 @@ domain is empty. skip is true only for keelson-tls when there is nothing to issu
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWIPod" .) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "cert-manager")) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.certManagerWISA" .) "target" (dict "version" "v1" "kind" "ServiceAccount" "name" "cert-manager")) -}}
 {{- end -}}
+{{- else if eq .module.name "knative-serving" -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.knativeDomain" (dict "domain" $v.domain)) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "config-domain")) -}}
+{{- else if eq .module.name "kserve" -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.domain.kserveIngress" (dict "domain" $v.domain "scheme" (include "keelson.domain.scheme" .root))) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "inferenceservice-config")) -}}
 {{- end -}}
 {{- end -}}
 {{- dict "patches" $patches "skip" $skip | toYaml -}}
@@ -138,4 +150,60 @@ metadata:
   name: cert-manager
   annotations:
     azure.workload.identity/client-id: {{ .clientID | quote }}
+{{- end -}}
+
+{{/*
+keelson.translate.domain.knativeDomain: Knative Service URLs become
+<name>.<namespace>.<domain>. Call with (dict "domain" ...). Knative picks the
+first key in sort order, so upstream's example.com must go (#164).
+*/}}
+{{- define "keelson.translate.domain.knativeDomain" -}}
+# purpose: Knative Service URLs use `domain`, not upstream's example.com
+# upstream: none
+# remove-when: never (Keelson intent: domain)
+- op: remove
+  path: /data/example.com
+- op: add
+  path: /data/{{ .domain }}
+  value: ""
+{{- end -}}
+
+{{/*
+keelson.kserve.upstreamIngress: the `ingress` value of ConfigMap
+inferenceservice-config, as upstream's applications/kserve/kserve/kustomization.yaml
+patch sets it at 26.10.0 (13 keys). Keep identical: make kustomize-check fails on drift.
+*/}}
+{{- define "keelson.kserve.upstreamIngress" -}}
+disableHTTPRouteTimeout: false
+enableGatewayApi: false
+kserveIngressGateway: kserve/kserve-ingress-gateway
+ingressGateway: kubeflow/kubeflow-gateway
+localGateway: knative-serving/knative-local-gateway
+localGatewayService: knative-local-gateway.istio-system.svc.cluster.local
+ingressDomain: example.com
+ingressClassName: istio
+domainTemplate: {{ "{{ .Name }}-{{ .Namespace }}.{{ .IngressDomain }}" | quote }}
+urlScheme: http
+disableIstioVirtualHost: false
+disableIngressCreation: false
+pathTemplate: {{ "/serving/{{ .Namespace }}/{{ .Name }}" | quote }}
+{{- end -}}
+
+{{/*
+keelson.translate.domain.kserveIngress: upstream's KServe `ingress` value with
+ingressDomain = domain and urlScheme from tls.issuer. Call with (dict "domain"
+... "scheme" ...). ingressDomain is the path-based route host and the
+Standard-mode host <name>-<namespace>.<domain> (#164).
+*/}}
+{{- define "keelson.translate.domain.kserveIngress" -}}
+{{- $ingress := include "keelson.kserve.upstreamIngress" . | fromYaml -}}
+{{- $_ := set $ingress "ingressDomain" .domain -}}
+{{- $_ = set $ingress "urlScheme" .scheme -}}
+# purpose: KServe URLs (path-based route host, Standard-mode host, status URL scheme) use `domain` and tls.issuer
+# upstream: none
+# remove-when: never (Keelson intent: domain). Restates upstream's whole `ingress` value: make kustomize-check guards the other keys
+- op: replace
+  path: /data/ingress
+  value: |-
+    {{- toPrettyJson $ingress | nindent 4 }}
 {{- end -}}

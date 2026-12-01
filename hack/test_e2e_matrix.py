@@ -91,6 +91,11 @@ class Build(unittest.TestCase):
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
 
+    def test_kserve_domain_check(self):
+        got = m.build(["kserve:helm", "kserve:root-app"], self.mods)["include"]
+        self.assertEqual(got[0]["checks"], "tests/e2e/kserve_domain.sh")
+        self.assertEqual(got[1]["checks"], "")
+
     def test_upgrade(self):
         got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
         self.assertEqual(got[0], {"scope": "upgrade:root-app", "module": "profiles", "install": "root-app",

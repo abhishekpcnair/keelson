@@ -15,6 +15,11 @@ Dex drift guard: when a patch replaces the Dex config.yaml, every key except
 DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
 the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
 
+KServe ingress guard (#164): when a patch changes the `ingress` JSON of ConfigMap
+inferenceservice-config, it must keep upstream's key set and every value except
+KSERVE_INGRESS_MANAGED, so an upstream bump that changes a key fails here
+(update keelson.kserve.upstreamIngress).
+
 Dex issuer guard (#257): every connector redirectURI must be the Dex issuer + /callback, and
 the dex-jwt RequestAuthentication and oauth2-proxy must expect the issuer that Dex signs with.
 
@@ -72,6 +77,7 @@ import unpublished_images  # noqa: E402
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
+KSERVE_INGRESS_MANAGED = {"ingressDomain", "urlScheme"}  # keys Keelson may change (#164)
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
@@ -260,6 +266,37 @@ def check_dex_config(where, base: str, patched: str, errors):
     for k in sorted((set(up) | set(ours)) - managed):
         if ours.get(k) != up.get(k):
             errors.append(f"{where}: Dex config key '{k}' differs from upstream (update keelson.dex.upstreamConfig)")
+
+
+def kserve_ingress(manifests: str):
+    """The raw `ingress` string of ConfigMap inferenceservice-config, or None."""
+    for doc in yaml.safe_load_all(manifests):
+        if isinstance(doc, dict) and doc.get("kind") == "ConfigMap" and \
+                (doc.get("metadata") or {}).get("name") == "inferenceservice-config":
+            return (doc.get("data") or {}).get("ingress")
+    return None
+
+
+def check_kserve_ingress(where, base: str, patched: str, errors):
+    """A patched KServe `ingress` keeps upstream's keys and all values except KSERVE_INGRESS_MANAGED."""
+    import json
+    raw_up, raw_ours = kserve_ingress(base), kserve_ingress(patched)
+    if raw_up is None or raw_ours is None or raw_up == raw_ours:
+        return
+    try:
+        up, ours = json.loads(raw_up), json.loads(raw_ours)
+    except ValueError as e:
+        errors.append(f"{where}: KServe ingress value is not valid JSON ({e}) (update keelson.kserve.upstreamIngress)")
+        return
+    if not isinstance(up, dict) or not isinstance(ours, dict):
+        errors.append(f"{where}: KServe ingress value is not a JSON object (update keelson.kserve.upstreamIngress)")
+        return
+    if set(ours) != set(up):
+        errors.append(f"{where}: KServe ingress keys differ from upstream: extra {sorted(set(ours) - set(up))}, "
+                      f"missing {sorted(set(up) - set(ours))} (update keelson.kserve.upstreamIngress)")
+    for k in sorted((set(up) & set(ours)) - KSERVE_INGRESS_MANAGED):
+        if ours[k] != up[k]:
+            errors.append(f"{where}: KServe ingress key '{k}' differs from upstream (update keelson.kserve.upstreamIngress)")
 
 
 def oauth2_proxy_issuers(built: str):
@@ -595,6 +632,7 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
+                check_kserve_ingress(where, base, out, errors)
                 file = where.split(":")[0]
                 if (cfg := dex_config(out)) and cfg.get("issuer") != (dex_config(base) or {}).get("issuer"):
                     issuers.setdefault(file, {})["dex"] = cfg["issuer"]

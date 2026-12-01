@@ -39,6 +39,7 @@ CHECKS = {
     "profiles:helm": ["tests/e2e/pss.sh", "tests/e2e/auth_oidc.sh", "tests/e2e/groups.sh"],
     "profiles:root-app": ["tests/e2e/pss.sh"],
     "tls:helm": ["tests/e2e/tls_selfsigned.sh"],
+    "kserve:helm": ["tests/e2e/kserve_domain.sh"],  # #164: after kserve.sh, which makes the test profile
 }
 # Modules whose images don't fit the runner's free disk next to Kubeflow.
 FREE_DISK = ("mlflow", "hub")

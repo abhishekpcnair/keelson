@@ -83,7 +83,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.2 Layer 2: translation
 Helpers in `templates/_translate_*.tpl` turn intent into inline `spec.source.kustomize.patches` (for Kustomize sources) or `helm.valuesObject` (for Helm sources). Examples:
-- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). With connectors, the Dex issuer is `<domain URL>/dex`, so it matches the `redirectURI`; without them it stays in-cluster (#5, #257).
+- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6), Knative `config-domain`, KServe `ingressDomain` (#164). With connectors, the Dex issuer is `<domain URL>/dex`, so it matches the `redirectURI`; without them it stays in-cluster (#5, #257).
 - `auth.connectors[]` → Dex `config.yaml` connectors
 - `profiles[]` → `Profile` resources plus contributor RoleBindings (rendered into a `keelson-profiles` Application)
 - `storage.remoteSync` → a sidecar on upstream's SeaweedFS that copies objects to a remote store (v0.2, ADR 0007)

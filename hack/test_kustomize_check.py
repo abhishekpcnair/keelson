@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import unittest
@@ -359,6 +360,51 @@ spec: {template: {spec: {containers: [{name: p, env: %s}]}}}
 """
 ENV = '[{name: OAUTH2_PROXY_OIDC_ISSUER_URL, value: "%s"}]' % PUBLIC
 KEYS = UP["issuer"] + "/keys"
+
+
+def isvc_cm(ingress):
+    raw = ingress if isinstance(ingress, str) else json.dumps(ingress)
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"},
+                           "data": {"ingress": raw}})
+
+
+KSERVE_UP = {"ingressGateway": "kubeflow/kubeflow-gateway", "ingressDomain": "example.com", "urlScheme": "http",
+             "pathTemplate": "/serving/{{ .Namespace }}/{{ .Name }}"}
+
+
+class KServeIngress(unittest.TestCase):
+    """#164: a patched KServe ingress keeps upstream's keys and values, except ingressDomain and urlScheme."""
+
+    def check(self, ingress):
+        errors = []
+        kc.check_kserve_ingress("m.yaml:kserve", isvc_cm(KSERVE_UP), isvc_cm(ingress), errors)
+        return errors
+
+    def test_only_managed_keys_changed_passes(self):
+        self.assertEqual(self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", urlScheme="https")), [])
+
+    def test_extra_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", newKey=True))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("extra ['newKey']", errors[0])
+
+    def test_missing_key_fails(self):
+        cfg = dict(KSERVE_UP, ingressDomain="kubeflow.example.com")
+        del cfg["pathTemplate"]
+        errors = self.check(cfg)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing ['pathTemplate']", errors[0])
+
+    def test_changed_unmanaged_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", ingressGateway="kubeflow/other"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'ingressGateway'", errors[0])
+
+    def test_not_json_or_not_object_is_an_error(self):
+        for bad in ("{not json", "[1, 2]"):
+            errors = self.check(bad)
+            self.assertEqual(len(errors), 1, bad)
+            self.assertIn("update keelson.kserve.upstreamIngress", errors[0])
 
 
 class OAuth2ProxyIssuers(unittest.TestCase):
