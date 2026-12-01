@@ -16,7 +16,7 @@ cat >"$tmp/bin/kubectl" <<'STUB'
 args="$*"
 case "$args" in
   *"-n kubeflow get "*) exit 1 ;;
-  *"mysqladmin"*"ping"*)
+  *"mysqladmin"*"--protocol=TCP"*"ping"*)
     n=$(( $(cat "$STUB_DIR/pings" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$STUB_DIR/pings"
     if (( n <= PINGS_FAIL )); then echo "mysqladmin: connect to server at 'localhost' failed" >&2; exit 1; fi
     echo "mysqld is alive" ;;

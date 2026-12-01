@@ -43,7 +43,9 @@ if [[ "${1:-}" == check ]]; then
   start=$SECONDS
   deadline=$(( start + wait_s ))
   waited=0
-  until timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysqladmin -uroot ping >/dev/null 2>&1; do
+  # TCP to 127.0.0.1, not the Unix socket: upstream's hardened mysql container has no
+  # /var/run/mysqld/mysqld.sock ("ERROR 2002"), although mysqld serves TCP (Pipelines uses it).
+  until timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysqladmin -h127.0.0.1 --protocol=TCP -uroot ping >/dev/null 2>&1; do
     (( SECONDS + 5 < deadline )) || fail "mysqld on mysql.$NS did not answer mysqladmin ping in $(( SECONDS - start ))s (limit ${wait_s}s)"
     waited=1
     sleep 5
@@ -52,7 +54,7 @@ if [[ "${1:-}" == check ]]; then
     log "mysqld on mysql.$NS answered after $(( SECONDS - start ))s"
     mysql_pods " after the wait"
   fi
-  dbs="$(timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
+  dbs="$(timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -h127.0.0.1 --protocol=TCP -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
   for db in mlpipeline cachedb kfp_metadata; do
     grep -qx "$db" <<<"$dbs" || fail "database $db is missing on mysql.$NS (found: $(tr '\n' ' ' <<<"$dbs"))"
   done
