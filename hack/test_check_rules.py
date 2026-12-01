@@ -161,15 +161,27 @@ class CheckWorkflows(unittest.TestCase):
     # The SLSA generator is the one exemption: its README says it MUST be called by tag (#243).
     GEN = "slsa-framework/slsa-github-generator/.github/workflows/generator_{}_slsa3.yml"
 
+    def run_rel(self, text):
+        # The exemption holds only in release.yaml, the file whose tag check reads it.
+        return self.run_w1(text, "release.yaml")
+
     def test_slsa_generators_pass_at_exact_tag(self):
         text = (f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@v2.1.0 # v2.1.0\n"
                 f"  b:\n    uses: {self.GEN.format('container')}@v2.1.0\n")
-        self.assertEqual(self.run_w1(text), ([], 2))
+        self.assertEqual(self.run_rel(text), ([], 2))
+
+    def test_slsa_generator_in_other_workflow_fails(self):
+        # The tag check in release.yaml reads only that file, so other files get no exemption.
+        for name in ("ci.yaml", "other.yml"):
+            with self.subTest(name=name):
+                errors, _ = self.run_w1(f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@v2.1.0 # v2.1.0\n", name)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("not pinned", errors[0])
 
     def test_slsa_generator_short_branch_or_prerelease_tag_fails(self):
         for ref in ("v2", "v2.1", "main", "v2.1.0-rc.3", "v2.1.0.1", "2.1.0"):
             with self.subTest(ref=ref):
-                errors, _ = self.run_w1(f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@{ref}\n")
+                errors, _ = self.run_rel(f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@{ref}\n")
                 self.assertEqual(len(errors), 1)
                 self.assertIn("not pinned", errors[0])
 
@@ -178,18 +190,18 @@ class CheckWorkflows(unittest.TestCase):
                      "slsa-framework/slsa-github-generator/actions/generator/generic/create-base64-subjects-from-file",
                      "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yaml"):
             with self.subTest(path=path):
-                self.assertEqual(len(self.run_w1(f"jobs:\n  a:\n    uses: {path}@v2.1.0 # v2.1.0\n")[0]), 1)
+                self.assertEqual(len(self.run_rel(f"jobs:\n  a:\n    uses: {path}@v2.1.0 # v2.1.0\n")[0]), 1)
 
     def test_other_repo_with_generator_path_by_tag_fails(self):
         for owner in ("evil", "xslsa-framework", "slsa-framework/x"):
             with self.subTest(owner=owner):
                 ref = f"{owner}/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
-                self.assertEqual(len(self.run_w1(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n")[0]), 1)
+                self.assertEqual(len(self.run_rel(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n")[0]), 1)
 
     def test_slsa_generator_by_sha_keeps_normal_w1(self):
         ref = f"{self.GEN.format('generic')}@{SHA}"
-        self.assertEqual(self.run_w1(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n"), ([], 1))
-        errors, _ = self.run_w1(f"jobs:\n  a:\n    uses: {ref}\n")
+        self.assertEqual(self.run_rel(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n"), ([], 1))
+        errors, _ = self.run_rel(f"jobs:\n  a:\n    uses: {ref}\n")
         self.assertEqual(len(errors), 1)
         self.assertIn("tag comment", errors[0])
 

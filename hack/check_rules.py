@@ -383,6 +383,7 @@ PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 TAG_COMMENT = re.compile(r"#\s*v?\d")
 # The W1 exemption for the SLSA generators (#243): the whole uses: value, an exact vX.Y.Z tag.
+# Only in release.yaml, because its tag check reads only that file.
 SLSA_GENERATOR = re.compile(
     r"slsa-framework/slsa-github-generator/\.github/workflows/"
     r"generator_(?:generic|container)_slsa3\.yml@v[0-9]+\.[0-9]+\.[0-9]+")
@@ -401,7 +402,8 @@ def check_workflows(wdir: pathlib.Path, errors):
             for m in USES_RE.finditer(line):
                 checked += 1
                 ref = m.group(1)
-                if ref.startswith("./") or PINNED_DOCKER.match(ref) or SLSA_GENERATOR.fullmatch(ref):
+                slsa = f.name == "release.yaml" and SLSA_GENERATOR.fullmatch(ref)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref) or slsa:
                     continue
                 if not PINNED_ACTION.match(ref):
                     errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")

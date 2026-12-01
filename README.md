@@ -125,7 +125,7 @@ Releases carry SLSA v1 build provenance as follows:
 | `0.4.x` | SLSA v1, Build L2 (`gh attestation verify`) |
 | from `0.5.0` | SLSA v1, Build L3 (`slsa-verifier`), not yet verified on a tagged release; the L2 attestations are also kept |
 
-Each release has two provenance files: one for the chart archive on the GitHub release, and one for the chart digest on ghcr.io.
+From `0.4.0`, each provenance level covers two subjects: the chart archive on the GitHub release and the chart digest on ghcr.io. From `0.5.0`, the L3 archive provenance is the release asset `keelson-<version>.tgz.intoto.jsonl`.
 
 The L3 provenance is made in separate jobs by [`slsa-github-generator`](https://github.com/slsa-framework/slsa-github-generator). The release job's steps can't reach its signing identity. Check it with [`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier) `v2.7.1`. For the archive on the GitHub release:
 

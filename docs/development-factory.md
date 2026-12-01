@@ -64,7 +64,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ## Workflow rules
 - Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.
-- The one exception is `slsa-github-generator` (#243): its two generator workflows are pinned by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks that tag. A bump of that tag (by Dependabot or by hand) must also update `SLSA_GENERATOR_SHA` in `release.yaml`, or the release dry run fails.
+- The one exception is `slsa-github-generator` (#243): its two generator workflows are pinned by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks that tag. A bump of that tag (by Dependabot or by hand) must also update `SLSA_GENERATOR_SHA` in `release.yaml`, or the release dry run fails at the tag check. On a Dependabot or fork pull request, GitHub may instead refuse the workflow when the run starts, because the generators' jobs ask for `id-token: write`; this is not yet verified end to end.
 - Grant no write scope at workflow level. Grant it on the job that needs it. A dry run (a pull request or a manual run) gets a read-only token.
 - `scorecard.yaml` runs OpenSSF Scorecard weekly, on push to `main` and on branch-protection changes, and publishes the results.
 
