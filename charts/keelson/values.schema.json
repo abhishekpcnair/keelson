@@ -74,14 +74,18 @@
         },
         "extraConfig": {
           "type": "object",
-          "propertyNames": { "pattern": "^[A-Za-z0-9_]+$", "not": { "pattern": "(?i)secret|password|token|key" } },
-          "description": "Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only."
+          "propertyNames": { "pattern": "^[A-Za-z0-9_]+$", "not": { "pattern": "(?i)secret|password|token|key|^redirectURI$" } },
+          "description": "Unsupported. Merged last into the connector config. No secret-like keys, no redirectURI (Keelson sets it from the Dex issuer). ASCII letters, digits and _ only."
         }
       },
       "allOf": [
         {
           "if": { "properties": { "type": { "const": "oidc" } } },
-          "then": { "required": ["issuer"], "propertyNames": { "not": { "enum": ["tenant", "allowedGroups", "onlySecurityGroups", "groupNameFormat", "emailToLowercase", "orgs", "teamNameField", "useLoginAsID", "enterprise"] } } }
+          "then": {
+            "required": ["issuer"],
+            "propertyNames": { "not": { "enum": ["tenant", "allowedGroups", "onlySecurityGroups", "groupNameFormat", "emailToLowercase", "orgs", "teamNameField", "useLoginAsID", "enterprise"] } },
+            "properties": { "extraConfig": { "propertyNames": { "not": { "pattern": "(?i)^issuer$" } } } }
+          }
         },
         {
           "if": { "properties": { "type": { "const": "microsoft" } } },
@@ -470,7 +474,8 @@
             "chart": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Chart name in the registry." },
             "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." }
           }
-        }
+        },
+        "dexIssuer": { "type": "string", "pattern": "^https?://[^/\\s]+/dex$", "description": "Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set." }
       }
     },
     "component": {

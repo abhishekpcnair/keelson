@@ -2,6 +2,8 @@ import pathlib
 import sys
 import unittest
 
+import yaml
+
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import kustomize_check as kc  # noqa: E402
 
@@ -141,6 +143,97 @@ class KindServiceAccountIssuers(unittest.TestCase):
         self.assertIn("no RequestAuthentication", kc.check_kind_sa_issuers([("https://a", "http://j/a")], "kind: ConfigMap\nmetadata: {name: x}\n")[0])
 
 
+def dex_cm(cfg):
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "dex"},
+                           "data": {"config.yaml": yaml.safe_dump(cfg)}})
+
+
+UP = {"issuer": "http://dex.auth.svc.cluster.local:5556/dex", "enablePasswordDB": True}
+PUBLIC = "https://kubeflow.example.com/dex"
+
+
+def connector(uri):
+    return {"type": "oidc", "id": "corp", "config": {"redirectURI": uri}}
+
+
+class DexIssuer(unittest.TestCase):
+    """#257: with connectors, Dex uses the public issuer and each redirectURI is issuer + /callback."""
+
+    def check(self, cfg):
+        errors = []
+        kc.check_dex_config("m.yaml:dex", dex_cm(UP), dex_cm(cfg), errors)
+        return errors
+
+    def test_public_issuer_with_connectors_passes(self):
+        self.assertEqual(self.check(dict(UP, issuer=PUBLIC, connectors=[connector(PUBLIC + "/callback")])), [])
+
+    def test_redirect_uri_on_another_host_fails(self):
+        errors = self.check(dict(UP, issuer=PUBLIC, connectors=[connector("https://other.example.com/dex/callback")]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("redirectURI", errors[0])
+
+    def test_in_cluster_issuer_with_public_redirect_fails(self):
+        self.assertEqual(len(self.check(dict(UP, connectors=[connector(PUBLIC + "/callback")]))), 1)
+
+    def test_changed_issuer_without_connectors_fails(self):
+        self.assertIn("'issuer'", self.check(dict(UP, issuer=PUBLIC, enablePasswordDB=False))[0])
+
+
+OAUTH2_PROXY = """
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata: {name: dex-jwt}
+spec: {jwtRules: [{issuer: %s, jwksUri: %s}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: oauth2-proxy-abc}
+data:
+  oauth2_proxy.cfg: |
+    provider = "oidc"
+    oidc_issuer_url = "http://dex.auth.svc.cluster.local:5556/dex"
+    oidc_jwks_url = "http://dex.auth.svc.cluster.local:5556/dex/keys"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oauth2-proxy}
+spec: {template: {spec: {containers: [{name: p, env: %s}]}}}
+"""
+ENV = '[{name: OAUTH2_PROXY_OIDC_ISSUER_URL, value: "%s"}]' % PUBLIC
+KEYS = UP["issuer"] + "/keys"
+
+
+class OAuth2ProxyIssuers(unittest.TestCase):
+    def issuers(self, jwt, env, jwks=KEYS):
+        return kc.oauth2_proxy_issuers(OAUTH2_PROXY % (jwt, jwks, env))
+
+    def errors(self, *args, **kw):
+        errors = []
+        kc.check_dex_issuers("m.yaml", PUBLIC, self.issuers(*args, **kw), errors)
+        return errors
+
+    def test_env_overrides_the_config_file(self):
+        self.assertEqual(self.issuers(PUBLIC, ENV), {"jwt": PUBLIC, "jwksUri": KEYS, "proxy": PUBLIC, "jwks": KEYS})
+
+    def test_config_file_without_env(self):
+        self.assertEqual(self.issuers(PUBLIC, "[]")["proxy"], UP["issuer"])
+
+    def test_matching_issuers_pass(self):
+        self.assertEqual(self.errors(PUBLIC, ENV), [])
+
+    def test_in_cluster_dex_jwt_and_config_fail(self):
+        self.assertEqual(len(self.errors(UP["issuer"], "[]")), 2)
+
+    def test_jwks_uri_other_than_oauth2_proxy_fails(self):
+        errors = self.errors(PUBLIC, ENV, jwks=PUBLIC + "/keys")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("oidc_jwks_url", errors[0])
+
+    def test_no_oauth2_proxy_build_fails(self):
+        errors = []
+        kc.check_dex_issuers("m.yaml", PUBLIC, None, errors)
+        self.assertIn("no oauth2-proxy build", errors[0])
+
+
 if __name__ == "__main__":
     unittest.main()
-

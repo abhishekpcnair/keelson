@@ -1,6 +1,6 @@
 {{/*
 Translation: `domain` + `tls` (design 0001 §5.2). Turns intent into inline
-Kustomize patches. The Dex issuer stays the upstream in-cluster URL (#5).
+Kustomize patches. The Dex issuer is in keelson.dex.issuer (#257).
 */}}
 
 {{/*

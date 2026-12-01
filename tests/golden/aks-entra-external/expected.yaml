@@ -296,7 +296,7 @@ spec:
                 name: Entra ID
                 type: microsoft
               enablePasswordDB: false
-              issuer: http://dex.auth.svc.cluster.local:5556/dex
+              issuer: https://kubeflow.example.com/dex
               logger:
                 format: text
                 level: debug
@@ -330,7 +330,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/dex-config: "dfdc13296c315cf4e810383c59aa00d8d9e7d2c5fd6198f82b11ca154650c3ff"
+                  keelson.io/dex-config: "d53bc4053e50de8ae385f41d549c469cf13ada628ee47e4798679e60cec1de7b"
               spec:
                 containers:
                   - name: dex
@@ -450,6 +450,38 @@ spec:
           - op: replace
             path: /spec/template/spec/containers/0/env/2/valueFrom/secretKeyRef/name
             value: "oauth2-proxy-cookie"
+        target:
+          group: apps
+          kind: Deployment
+          name: oauth2-proxy
+          version: v1
+      - patch: |-
+          # purpose: the gateway accepts Dex tokens from the public issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: test
+            path: /spec/jwtRules/0/issuer
+            value: "http://dex.auth.svc.cluster.local:5556/dex"
+          - op: replace
+            path: /spec/jwtRules/0/issuer
+            value: "https://kubeflow.example.com/dex"
+          - op: add
+            path: /spec/jwtRules/0/jwksUri
+            value: "http://dex.auth.svc.cluster.local:5556/dex/keys"
+        target:
+          group: security.istio.io
+          kind: RequestAuthentication
+          name: dex-jwt
+          version: v1beta1
+      - patch: |-
+          # purpose: oauth2-proxy expects the public Dex issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: add
+            path: /spec/template/spec/containers/0/env/-
+            value:
+              name: OAUTH2_PROXY_OIDC_ISSUER_URL
+              value: "https://kubeflow.example.com/dex"
         target:
           group: apps
           kind: Deployment
