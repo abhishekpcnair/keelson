@@ -13,7 +13,7 @@ Steps:
 2. Read `CLAUDE.md` (hard rules) and the relevant sections of `docs/design/0001-architecture.md`.
 3. Check, and report each item as pass/fail with file:line:
    - Does the change match the approved plan? Note any additions that weren't in the plan.
-   - Issue branch only: is it cut from the stated base, with no merge from another issue branch? A merge of the base into the branch is a pass.
+   - Issue branch only: is it cut from the stated base, with no merge from another issue branch? A merge of the base into the branch is a pass. Run `git log --merges --format='%h %p %s' origin/<base>..origin/<branch>`; each merge's second parent must be reachable from `origin/<base>` (`git merge-base --is-ancestor <parent> origin/<base>`).
    - Hard rules: no copied upstream templates, no forked or unpinned images or sources, a patch header on every patch, no inline secrets.
    - Is the schema updated for every new values key, with sensible defaults and validation?
    - Does the golden diff make sense for the change (no unrelated churn)?
