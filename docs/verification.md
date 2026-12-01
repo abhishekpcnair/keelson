@@ -46,11 +46,11 @@ Move a page's marker away when its note reaches `main`.
 | Profile viewers (`profiles[].viewers`) (#9) | `README.md` | Add a viewer to a profile; the viewer can read but not change its resources | helm | | | | `pending-owner-run` |
 | External MySQL for Pipelines (#39) | `README.md` | `make e2e MODULES=external-mysql` | helm | | | | `pending-owner-run` |
 | Self-signed TLS (#23) | `README.md` | `make e2e MODULES=tls && tests/e2e/tls_selfsigned.sh` | helm | | | | `pending-owner-run` |
-| Quickstart step 3: root Application with a git source (#143) | `docs/quickstart-kind.md` | Follow `docs/quickstart-kind.md` step 3 on a release commit | root-app (git) | | | | `pending-owner-run` |
+| Quickstart "Install Keelson": root Application with a git source (#143) | `docs/quickstart-kind.md` | Follow `docs/quickstart-kind.md`, "What `make demo` does" > "Install Keelson", on a release commit | root-app (git) | | | | `pending-owner-run` |
 | `make kind-up` diagnostics when a rollout fails (#145) | `tests/e2e/README.md` | Make a rollout fail in `make kind-up`; check `.cache/e2e/diagnostics/kind-up/`. Offline test: `hack/test_kind_up_diagnostics.sh` | n/a | | | | `pending-owner-run` |
 | `make kind-up` stops on low inotify limits (#182) | | Lower `fs.inotify.max_user_instances`, run `make kind-up`, expect a stop with the limits in the message. Laptop only | n/a | | | | `pending-owner-run` |
-| `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195) | `docs/quickstart-kind.md` *(feat/195-make-doctor)* | On WSL: `make doctor`; apply the printed `.wslconfig` and `/etc/sysctl.d/99-keelson.conf`; `wsl --shutdown`; `make doctor` again shows no `FAIL` | n/a | | | | `pending-owner-run` |
-| `make demo`: clone to a running workspace and a finished pipeline run (#196) | `docs/quickstart-kind.md` *(feat/196-make-demo)* | On WSL: `make kind-down; make demo` ends with the banner; workspace `test` in `kubeflow-user-example-com` is `Running`; a second `make demo` ends with the banner; `make demo-stop` | helm | | | | `pending-owner-run` |
+| `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195) | `docs/quickstart-kind.md` *(integration)* | On WSL: `make doctor`; apply the printed `.wslconfig` and `/etc/sysctl.d/99-keelson.conf`; `wsl --shutdown`; `make doctor` again shows no `FAIL` | n/a | | | | `pending-owner-run` |
+| `make demo`: clone to a running workspace and a finished pipeline run (#196) | `docs/quickstart-kind.md` *(integration)* | On WSL: `make kind-down; make demo` ends with the banner; workspace `test` in `kubeflow-user-example-com` is `Running`; a second `make demo` ends with the banner; `make demo-stop` | helm | | | | `pending-owner-run` |
 
 ### Kind (v0.2 and v0.3 modules)
 

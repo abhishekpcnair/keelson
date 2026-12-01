@@ -64,9 +64,9 @@ kd() { kubectl --request-timeout=20s "$@"; }
 if helm status keelson -n "$ARGOCD_NS" >/dev/null 2>&1; then
   fail "a Helm release 'keelson' exists (from make e2e?); the root Application cannot take it over. Run 'make kind-down' first."
 fi
-# The quickstart's step 3 root Application manages the same children. Two automated roots would fight.
+# The quickstart's root Application ("Install Keelson") manages the same children. Two automated roots would fight.
 if kd -n "$ARGOCD_NS" get applications.argoproj.io keelson >/dev/null 2>&1; then
-  fail "an Application 'keelson' exists (quickstart step 3?); it manages the same Applications as keelson-root. Run 'make kind-down' first."
+  fail "an Application 'keelson' exists (quickstart "Install Keelson"?); it manages the same Applications as keelson-root. Run 'make kind-down' first."
 fi
 # shellcheck disable=SC2016  # expanded at exit, on purpose
 on_exit 'if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null; fi'
@@ -128,7 +128,7 @@ fi
 # port_forward_gateway from tests/e2e/lib.sh, but kept running after the script exits.
 stop_port_forward
 if curl -s -o /dev/null "http://localhost:$GATEWAY_PORT/"; then
-  fail "port $GATEWAY_PORT is in use; stop the other port-forward (quickstart step 5 or KEEP=1 make e2e)"
+  fail "port $GATEWAY_PORT is in use; stop the other port-forward (quickstart "Open the dashboard" or KEEP=1 make e2e)"
 fi
 svc="$(kubectl get svc -n istio-system -l app=istio-ingressgateway -o jsonpath='{.items[0].metadata.name}')"
 nohup kubectl --context "$CONTEXT" port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:80" \
