@@ -19,6 +19,8 @@ on:
       - hack/unpublished_images.py
       - hack/release-values.yaml
       - hack/release_notes.py
+      - hack/cosign_retry.sh
+      - hack/sbom_attest.sh
       - charts/keelson/Chart.yaml
 permissions:
   contents: write
@@ -124,8 +126,9 @@ jobs:
       - name: Sign and attest the image list (keyless)
         if: env.DRY_RUN == 'false'
         run: |
-          cosign sign --yes "${{ steps.push.outputs.ref }}"
-          cosign attest --yes --type custom --predicate dist/images.json "${{ steps.push.outputs.ref }}"
+          # hack/cosign_retry.sh: the same cosign call, retried on a Rekor or Fulcio outage (#278).
+          hack/cosign_retry.sh sign --yes "${{ steps.push.outputs.ref }}"
+          hack/cosign_retry.sh attest --yes --type custom --predicate dist/images.json "${{ steps.push.outputs.ref }}"
       - name: Dry run only, sign and attest with a throwaway key
         if: env.DRY_RUN == 'true'
         env:
@@ -136,8 +139,8 @@ jobs:
           # cosign v3 signs with the public-good signing config by default, which includes the
           # Rekor log. Turn that off, so a dry run writes nothing public.
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
-          cosign sign --yes "${flags[@]}" "$ref"
-          cosign attest --yes "${flags[@]}" --type custom --predicate dist/images.json "$ref"
+          hack/cosign_retry.sh sign --yes "${flags[@]}" "$ref"
+          hack/cosign_retry.sh attest --yes "${flags[@]}" --type custom --predicate dist/images.json "$ref"
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify "${verify[@]}" "$ref"
           cosign verify-attestation "${verify[@]}" --type custom "$ref"
@@ -223,19 +226,27 @@ jobs:
         run: hack/sbom.sh dist/images.json sbom 6 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Pack the SBOMs
         run: tar czf sbom.tar.gz sbom
-      - name: Attest each SBOM to the chart digest (keyless) and attach the archive
+      - name: Attach the SBOM archive to the release
+        # Before attesting, so a Rekor outage cannot cost the archive (#278).
+        if: env.DRY_RUN == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # --clobber: a re-run of this job after a failure replaces the archive (#141).
+          gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz --clobber
+      - name: Attest each SBOM to the chart digest (keyless)
         if: env.DRY_RUN == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ needs.publish.outputs.ref }}
         run: |
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # One attestation for each unique image (unique.txt), not for each module copy.
-          while read -r f; do
-            cosign attest --yes --type cyclonedx --predicate "sbom/$f" "$REF"
-          done < sbom/unique.txt
-          # --clobber: a re-run of this job after a failure replaces the archive (#141).
-          gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz --clobber
+          # One attestation for each unique image (unique.txt), not for each module copy. A re-run
+          # skips the SBOMs this workflow's identity already attested (#278).
+          # GITHUB_REF is the tag. `gh run rerun` keeps it, so a re-run matches its own earlier
+          # attestations. Do not change the re-run into a dispatch from main.
+          export COSIGN_VERIFY_FLAGS="--certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml@${GITHUB_REF}"
+          hack/sbom_attest.sh "$REF" sbom
       - name: Dry run only, attest with a throwaway key to a local registry
         if: env.DRY_RUN == 'true'
         env:
@@ -249,8 +260,13 @@ jobs:
           ref="localhost:5000/charts/keelson@${digest}"
           cosign generate-key-pair
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
-          while read -r f; do
-            cosign attest --yes "${flags[@]}" --type cyclonedx --predicate "sbom/$f" "$ref"
-          done < sbom/unique.txt
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
-          cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l
+          export COSIGN_ATTEST_FLAGS="${flags[*]}" COSIGN_VERIFY_FLAGS="${verify[*]}"
+          # Twice: the second pass must find every SBOM attested and attest none (#278).
+          hack/sbom_attest.sh "$ref" sbom
+          hack/sbom_attest.sh "$ref" sbom | tee second.txt
+          grep -q '^sbom: attested=0 ' second.txt || { echo "the second pass attested again"; exit 1; }
+          want=$(wc -l < sbom/unique.txt)
+          got=$(cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l)
+          echo "attestations: $got, unique images: $want"
+          [ "$got" -eq "$want" ] || { echo "the attestation count is not the unique image count"; exit 1; }
