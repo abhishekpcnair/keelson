@@ -18,7 +18,7 @@ modules:
 It installs upstream's `applications/hub/overlays/model-catalog` into `kubeflow`:
 - the catalog server (`Deployment/model-catalog-server`) and its Service;
 - the demo model, MCP and skill lists, as ConfigMaps;
-- a PostgreSQL StatefulSet on an `emptyDir`. Its data is lost on restart; the server reads the lists again.
+- a PostgreSQL StatefulSet on an `emptyDir`, unless you use your own server (below). Its data is lost on restart; the server reads the lists again.
 
 It has no gateway route. Other Kubeflow components call it inside the cluster.
 
@@ -36,8 +36,29 @@ image in any built Application has no tag.
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
-real Hugging Face key or database password yet: ArgoCD reverts edits to upstream Secrets. See #288
-for the key and #169 for the database.
+real Hugging Face key yet: ArgoCD reverts edits to upstream Secrets. See #288.
+
+### Model Catalog: production database
+
+Use your own PostgreSQL server. The keys are the same as for the registry (below), but the Secret
+goes in namespace `kubeflow`:
+
+```yaml
+hub:
+  modelCatalog:
+    database:
+      mode: external
+      external:
+        host: pg.example.internal
+        database: model_catalog          # must exist; the server creates its own tables
+        secretRef: { name: catalog-db }  # in namespace kubeflow; keys username, password
+```
+
+The server reads the connection from `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE`, `PGUSER` and
+`PGPASSWORD`. Keelson sets them, and deletes the bundled StatefulSet, Service and Secret
+`model-catalog-postgres`. There is no data to move: the bundled database is on an `emptyDir`, and
+the server reads its lists again. Catalog database traffic goes through the Istio sidecar as plain
+TCP. TLS works as for the registry (see "TLS to the database"). This is not yet verified end to end.
 
 ## Model Registry (`model-registry`)
 

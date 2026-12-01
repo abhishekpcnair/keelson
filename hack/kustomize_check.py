@@ -459,7 +459,13 @@ HUB_DB = {
                     "Secret/model-registry-db-secrets", "ConfigMap/model-registry-db-parameters"},
         "left": ("model-registry-db-secrets", "model-registry-db-parameters", "$(POSTGRES_"),
     },
+    "model-catalog": {
+        "deployment": CATALOG_DEPLOYMENT, "container": "catalog",
+        "bundled": {"StatefulSet/model-catalog-postgres", "Service/model-catalog-postgres", "Secret/model-catalog-postgres"},
+        "left": ("model-catalog-postgres",),
+    },
 }
+CATALOG_PG_ENV = ["PGHOST", "PGUSER", "PGPASSWORD"]  # the catalog server's PG* env at the tag
 REGISTRY_ENV_FROM = ["model-registry-configmap", "model-registry-db-secrets", "model-registry-db-parameters"]
 REGISTRY_DSN = "--embedmd-database-dsn="
 PORT_ANNOTATION = "traffic.sidecar.istio.io/excludeOutboundPorts"
@@ -494,6 +500,10 @@ def check_hub_external_db(where, module, base: str, patched: str, errors):
             errors.append(f"{where}: upstream {dep} database wiring changed: envFrom {env_from}, env {b.get('env')}, "
                           f"args {args}; expected envFrom {REGISTRY_ENV_FROM}, no env, the DSN at args[4] "
                           f"(update keelson.translate.hub.registryDb)")
+    pg_env = [e.get("name") for e in b.get("env") or [] if str(e.get("name")).startswith("PG")]
+    if module == "model-catalog" and pg_env != CATALOG_PG_ENV:
+        errors.append(f"{where}: upstream {dep} PG* env is {pg_env}, expected {CATALOG_PG_ENV} "
+                      f"(update keelson.translate.hub.catalogDb)")
     removed = _ids(base) - _ids(patched)
     if removed != spec["bundled"]:
         errors.append(f"{where}: database.mode external must remove exactly {sorted(spec['bundled'])}; "

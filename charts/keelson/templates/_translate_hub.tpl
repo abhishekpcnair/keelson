@@ -19,6 +19,8 @@ user's PostgreSQL server. The DSN argument holds no credentials; pgx reads them 
 PGPASSWORD, which come from the user's Secret (hard rule 6). A delete patch removes the 5 bundled
 database objects, PVC metadata-postgres included. `make kustomize-check` fails if a bump changes
 the server's database wiring, or if any object still reads the bundled database.
+hub.modelCatalog.database.mode external: the catalog server reads only PG* variables. One patch
+sets them, and a delete patch removes the 3 model-catalog-postgres objects.
 Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace: <ns>}`.
 */}}
 {{- define "keelson.translate.hub" -}}
@@ -26,6 +28,12 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 {{- $out := dict -}}
 {{- if eq .module.name "model-catalog" -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.catalogDemo" .) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "model-catalog-server")) -}}
+{{- $db := dig "modelCatalog" "database" (dict) (.root.Values.hub | default dict) -}}
+{{- if eq ($db.mode | default "bundled") "external" -}}
+{{- $ext := include "keelson.translate.hub.external" (dict "db" $db "key" "hub.modelCatalog.database") | fromYaml -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.catalogDb" $ext) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "model-catalog-server")) -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.catalogDbDelete" .) "target" (dict "name" "^model-catalog-postgres$")) -}}
+{{- end -}}
 {{- else if eq .module.name "model-registry" -}}
 {{- $p := dig "modelRegistry" "profile" "" (.root.Values.hub | default dict) -}}
 {{- if not $p -}}{{- fail "hub.modelRegistry.profile is required when modules.model-registry.enabled is true" -}}{{- end -}}
@@ -144,6 +152,46 @@ matches the 5 objects by name only. Kinds differ, so the patch names none.
 */}}
 {{- define "keelson.translate.hub.registryDbDelete" -}}
 # purpose: remove the bundled registry PostgreSQL (Deployment, Service, PVC metadata-postgres, Secret, ConfigMap) when hub.modelRegistry.database.mode is external
+# upstream: none
+# remove-when: upstream's hub overlays take the PostgreSQL connection from a user Secret
+$patch: delete
+apiVersion: v1
+kind: Unused
+metadata:
+  name: unused
+{{- end -}}
+
+{{- define "keelson.translate.hub.catalogDb" -}}
+# purpose: model-catalog uses the user's PostgreSQL server, with the user name and password from Secret {{ .secret }} (hub.modelCatalog.database external)
+# upstream: none
+# remove-when: upstream's hub overlays take the PostgreSQL connection from a user Secret
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: model-catalog-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: catalog
+          env:
+            {{- $vars := list (list "PGHOST" .host) (list "PGPORT" .port) (list "PGDATABASE" .database) (list "PGSSLMODE" .sslMode) }}
+            {{- if eq .sslMode "verify-full" }}{{ $vars = append $vars (list "PGSSLROOTCERT" "system") }}{{ end }}
+            {{- range $vars }}
+            - name: {{ index . 0 }}
+              value: {{ index . 1 | quote }}
+            {{- end }}
+            {{- range $e := list (list "PGUSER" .user) (list "PGPASSWORD" .password) }}
+            - name: {{ index $e 0 }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.secret | quote }}
+                  key: {{ index $e 1 | quote }}
+            {{- end }}
+{{- end -}}
+
+{{- define "keelson.translate.hub.catalogDbDelete" -}}
+# purpose: remove the bundled catalog PostgreSQL (StatefulSet, Service and Secret model-catalog-postgres) when hub.modelCatalog.database.mode is external
 # upstream: none
 # remove-when: upstream's hub overlays take the PostgreSQL connection from a user Secret
 $patch: delete

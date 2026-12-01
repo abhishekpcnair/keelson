@@ -115,6 +115,18 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `hub` | object | — | — | Kubeflow Hub modules (model-catalog, model-registry). Both are off by default. |
+| `hub.modelCatalog` | object | — | — | The Model Catalog. |
+| `hub.modelCatalog.database` | object | — | — | The catalog database. The Secret goes in namespace kubeflow. |
+| `hub.modelCatalog.database.external` | object | — | — | Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required. |
+| `hub.modelCatalog.database.external.database` | string | — | max length 63; pattern `^[A-Za-z0-9_]+$` | Database name. It must exist, and the user must be able to create tables in it. |
+| `hub.modelCatalog.database.external.host` | string | — | max length 253; pattern `^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$` | Host name or IPv4 address of the PostgreSQL server. No scheme, user, port or path. |
+| `hub.modelCatalog.database.external.port` | integer | 5432 | 1 to 65535 | PostgreSQL port. |
+| `hub.modelCatalog.database.external.secretRef` | object | — | — | Secret with the PostgreSQL user name and password, in the module's namespace. Keelson never creates it. |
+| `hub.modelCatalog.database.external.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(model-registry-db-secrets\|model-catalog-postgres)$` | Secret name. Not model-registry-db-secrets or model-catalog-postgres: those are upstream's Secrets with public literals. |
+| `hub.modelCatalog.database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
+| `hub.modelCatalog.database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
+| `hub.modelCatalog.database.external.sslMode` | string | "require" | one of `disable`, `require`, `verify-full` | disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image. |
+| `hub.modelCatalog.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects, and with them any data in them. |
 | `hub.modelRegistry` | object | — | — | The one Model Registry instance. |
 | `hub.modelRegistry.database` | object | — | — | The registry database. The Secret goes in the profile namespace. |
 | `hub.modelRegistry.database.external` | object | — | — | Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required. |

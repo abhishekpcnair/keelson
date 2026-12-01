@@ -616,6 +616,14 @@
             },
             "database": { "$ref": "#/$defs/hubDatabase", "description": "The registry database. The Secret goes in the profile namespace." }
           }
+        },
+        "modelCatalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The Model Catalog.",
+          "properties": {
+            "database": { "$ref": "#/$defs/hubDatabase", "description": "The catalog database. The Secret goes in namespace kubeflow." }
+          }
         }
       }
     },

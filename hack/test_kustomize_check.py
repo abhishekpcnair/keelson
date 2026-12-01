@@ -172,6 +172,39 @@ spec:
         self.assertFalse(kc.hub_external_db("model-registry", [{"target": {"name": "model-registry"}, "patch": "- op: replace"}]))
         self.assertFalse(kc.hub_external_db("pipelines", [delete]))
 
+
+class HubExternalCatalogDb(unittest.TestCase):
+    SERVER = """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-catalog-server}
+spec: {template: {spec: {containers: [{name: catalog, env: [%s]}]}}}
+"""
+    BUNDLED = "\n---\n".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}"
+                              for k in sorted(kc.HUB_DB["model-catalog"]["bundled"]))
+    BASE = SERVER % ("{name: PGHOST, value: model-catalog-postgres}, "
+                     "{name: PGUSER, valueFrom: {secretKeyRef: {name: model-catalog-postgres, key: POSTGRES_USER}}}, "
+                     "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: model-catalog-postgres, key: POSTGRES_PASSWORD}}}") + "---\n" + BUNDLED
+    CLEAN = SERVER % ("{name: PGHOST, value: pg.example}, {name: PGUSER, valueFrom: {secretKeyRef: {name: catalog-db, key: username}}}, "
+                      "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: catalog-db, key: password}}}")
+
+    def run_check(self, base, patched):
+        kc.check_hub_external_db("hub:model-catalog", "model-catalog", base, patched, errors := [])
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.run_check(self.BASE, self.CLEAN), [])
+
+    def test_env_still_reading_bundled_secret_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace("name: catalog-db, key: password", "name: model-catalog-postgres, key: x"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still names the bundled database", errors[0])
+
+    def test_new_upstream_pg_variable_fails(self):
+        errors = self.run_check(self.BASE.replace("{name: PGHOST,", "{name: PGSSLMODE, value: x}, {name: PGHOST,"), self.CLEAN)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("PG* env", errors[0])
+
 M2M = """
 apiVersion: security.istio.io/v1beta1
 kind: RequestAuthentication

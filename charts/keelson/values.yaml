@@ -114,6 +114,9 @@ hub:
       mode: bundled
       # external: { host: pg.example.internal, port: 5432, database: model_registry,
       #             sslMode: require, secretRef: { name: registry-db } }   # Secret in the profile namespace
+  modelCatalog:
+    database:   # the same keys; the Secret goes in namespace kubeflow
+      mode: bundled
 # Turn modules on or off by name: `modules.<name>.enabled`. Defaults come from
 # charts/keelson/modules/<name>.yaml (defaultEnabled). See docs/modules/README.md.
 modules: {}
