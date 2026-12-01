@@ -40,7 +40,7 @@ sudo sysctl fs.inotify.max_user_instances=2280
 sudo sysctl fs.inotify.max_user_watches=1255360
 ```
 
-To keep them after a restart, put the same two settings in `/etc/sysctl.d/99-kind.conf`.
+To keep them after a restart, put the same two settings in `/etc/sysctl.d/99-keelson.conf`.
 On WSL, run the commands inside the WSL distribution.
 `KIND_UP_ALLOW_LOW_INOTIFY=1 make kind-up` creates the cluster anyway, but expect the install to time out (KSN-004).
 

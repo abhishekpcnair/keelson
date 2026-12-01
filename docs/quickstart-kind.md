@@ -37,6 +37,33 @@ git clone https://github.com/abhishekpcnair/keelson.git
 cd keelson
 ```
 
+Check your machine. Fix every `FAIL` before step 2:
+
+```sh
+make doctor
+```
+
+It needs no cluster and takes a few seconds.
+It changes nothing. It prints one line per check, and a `fix:` line under each problem:
+
+```text
+ok    kind v0.33.0 (upstream uses v0.33.0)
+warn  docker memory 8 GB, below the 16 GB a full install needs (make e2e MODULES=core needs less)
+      fix: give docker more memory (Docker Desktop: Settings, Resources; WSL: see the .wslconfig snippet below)
+FAIL  inotify instances=128 watches=128412, below upstream's 2280 and 1255360: istio-cni-node crash-loops
+      fix: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+```
+
+It checks kind, kubectl, helm, git, curl, python3 and `sha256sum` (or `shasum`), and their versions where it matters. It also checks that Docker or Podman runs, the memory Docker has (16 GB),
+the free disk under Docker's data root (35 GB), that port 8080 is free, and the inotify limits.
+A `FAIL` makes it exit with an error. A `warn` does not: a smaller install, such as `make e2e MODULES=core`, can still work.
+`make kind-up` runs `make doctor` first and stops on a `FAIL`. `KIND_UP_ALLOW_LOW_INOTIFY=1` turns the inotify `FAIL` into a `warn` in both.
+From `make kind-up`, a missing Python `venv` module is a `warn`, because only `make e2e` needs it.
+`make kind-up` fetches the upstream cache before doctor runs, so a missing `git`, `python3` or PyYAML shows a plain error there. Run `make doctor` on its own first.
+
+On WSL, `make doctor` also prints a `.wslconfig` memory setting and an `/etc/sysctl.d/99-keelson.conf` file.
+Use them: `sysctl -w` is lost after `wsl --shutdown`. The WSL output is not yet verified end to end.
+
 ## 2. Create the cluster
 
 ```sh

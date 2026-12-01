@@ -28,7 +28,8 @@ METRICS_SERVER_SHA256="3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd
 CLUSTER_NAME="${CLUSTER_NAME:-keelson}"
 CONTEXT="kind-${CLUSTER_NAME}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UPSTREAM_SCRIPT_REL="tests/install_KinD_create_KinD_cluster_install_kustomize.sh"
+# shellcheck source=hack/lib/prereqs.sh
+source "$ROOT/hack/lib/prereqs.sh"   # UPSTREAM_SCRIPT_REL, version and inotify checks (shared with hack/doctor.sh)
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -57,19 +58,19 @@ else
 fi
 
 if [[ "$(uname -s)" == "Linux" ]]; then
-  # Values from the upstream README prerequisites.
-  inst="$(sysctl -n fs.inotify.max_user_instances 2>/dev/null || echo 0)"
-  watches="$(sysctl -n fs.inotify.max_user_watches 2>/dev/null || echo 0)"
+  # Values from the upstream README prerequisites (hack/lib/prereqs.sh).
+  read_inotify
+  inst="$inotify_instances" watches="$inotify_watches"
   # Below these limits istio-cni-node crash-loops on Kind ("too many open files"), and the mesh
   # workloads never get Healthy. CI raises them (.github/workflows/e2e.yaml) before kind-up.
-  if (( inst < 2280 || watches < 1255360 )); then
+  if inotify_low; then
     if [[ "${KIND_UP_ALLOW_LOW_INOTIFY:-}" == "1" ]]; then
       log "warning: inotify limits are low (instances=$inst, watches=$watches); continuing (KIND_UP_ALLOW_LOW_INOTIFY=1)"
     else
       die "$(ksn KSN-001 "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
-  sudo sysctl fs.inotify.max_user_instances=2280
-  sudo sysctl fs.inotify.max_user_watches=1255360
-To keep them after a restart, put the same two settings in /etc/sysctl.d/99-kind.conf.
+  sudo sysctl fs.inotify.max_user_instances=$INOTIFY_MIN_INSTANCES
+  sudo sysctl fs.inotify.max_user_watches=$INOTIFY_MIN_WATCHES
+To keep them after a restart, put the same two settings in /etc/sysctl.d/99-keelson.conf.
 Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway.")"
     fi
   fi
@@ -77,11 +78,11 @@ fi
 
 # Pins from the upstream test script at the pinned tag.
 # The tag comes from upstream.manifestsRef in values.yaml (the same key the Makefile reads).
-tag="${UPSTREAM_TAG:-$(awk '/^upstream:/{u=1; next} /^[^[:space:]#]/{u=0} u && $1=="manifestsRef:"{gsub(/"/,"",$2); print $2; exit}' "$ROOT/charts/keelson/values.yaml")}"
+tag="${UPSTREAM_TAG:-$(upstream_tag "$ROOT")}"
 upstream_script="$ROOT/.cache/upstream/$tag/$UPSTREAM_SCRIPT_REL"
 want_kind=""
 if [[ -n "$tag" && -f "$upstream_script" ]]; then
-  want_kind="$(sed -nE 's/^KIND_VERSION="(v[0-9.]+)".*/\1/p' "$upstream_script" | head -n1)"
+  want_kind="$(upstream_kind_version "$upstream_script")"
   if [[ -z "${KIND_NODE_IMAGE:-}" ]]; then
     KIND_NODE_IMAGE="$(sed -nE 's/^KIND_NODE_IMAGE="\$\{KIND_NODE_IMAGE:-([^}]+)\}".*/\1/p' "$upstream_script" | head -n1)"
   fi
@@ -91,9 +92,9 @@ fi
 # If the upstream cache is missing (for example, with a KIND_NODE_IMAGE override), there is no
 # upstream KIND_VERSION to compare against, so this check is skipped.
 if [[ -n "$want_kind" ]]; then
-  have_kind="$(kind version | sed -nE 's/^kind (v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p')"
+  have_kind="$(installed_kind_version)"
   [[ -n "$have_kind" ]] || die "could not parse 'kind version' output; kind $want_kind or newer is required"
-  if [[ "$(printf '%s\n' "$want_kind" "$have_kind" | sort -V | head -n1)" != "$want_kind" ]]; then
+  if ! version_at_least "$want_kind" "$have_kind"; then
     die "kind $have_kind is older than upstream's $want_kind; upgrade kind and rerun"
   fi
 fi
