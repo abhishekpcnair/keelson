@@ -17,13 +17,14 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 | Reviewer | The `reviewer` subagent (fresh context) | An independent check against the design rules and the PR checklist |
 | Scout | The `upstream-scout` subagent | Reading upstream changes and summarising their impact |
 | Gatekeeper | GitHub Actions | Lint, schema, golden, rules, e2e |
-| Intake bot | `upstream-watch.yaml` | Opening `upstream-bump` issues |
+| Intake bot | `upstream-watch.yaml` | Opening `upstream-bump` issues and the weekly image issue |
 
 ## Stages
 
 ### 0. Intake
 - Every piece of work starts as a GitHub issue, opened from a template: `feature`, `bug` or `upstream-bump`.
 - `upstream-watch.yaml` opens `upstream-bump` issues automatically when `kubeflow/manifests` gets a new release tag.
+- Each week it also asks each registry for every pinned image (#211). When an image does not resolve, it opens one issue labelled `type/upstream` and `module/release`, comments on it each week, and closes it when every image resolves again.
 
 ### 1. Triage: `/triage <issue>`
 - Classifies the issue (`type/*`, `module/*`, `size/S|M|L`), checks it against the goals and non-goals in the design doc, and proposes a milestone.

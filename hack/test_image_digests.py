@@ -76,6 +76,34 @@ class ParseRef(unittest.TestCase):
                 d.parse_ref(image)
 
 
+class ParseDigestRef(unittest.TestCase):
+    def test_tag_and_digest(self):
+        self.assertEqual(d.parse_digest_ref("gcr.io/knative-releases/x/queue:v1@sha256:" + "c" * 64),
+                         ("gcr.io", "knative-releases/x/queue", "sha256:" + "c" * 64))
+
+    def test_docker_hub_digest_only(self):
+        self.assertEqual(d.parse_digest_ref("mysql@sha256:" + "c" * 64),
+                         ("registry-1.docker.io", "library/mysql", "sha256:" + "c" * 64))
+
+    def test_bad_digest_is_an_error(self):
+        with self.assertRaises(d.ResolveError):
+            d.parse_digest_ref("ghcr.io/x/y@sha256:abc")
+
+
+class CheckPinned(unittest.TestCase):
+    IMAGE = "ghcr.io/x/y:1@sha256:" + "c" * 64
+
+    def test_served_digest_passes(self):
+        calls = []
+        d.check_pinned(self.IMAGE, lambda url, headers: (calls.append(url), (200, {}, b"{}"))[1])
+        self.assertEqual(calls, ["https://ghcr.io/v2/x/y/manifests/sha256:" + "c" * 64])
+
+    def test_missing_digest_fails_with_status(self):
+        with self.assertRaises(d.ResolveError) as cm:
+            d.check_pinned(self.IMAGE, lambda url, headers: (404, {}, b""))
+        self.assertEqual(cm.exception.status, 404)
+
+
 class RepositoryOf(unittest.TestCase):
     def test_drops_only_the_tag(self):
         self.assertEqual(d.repository_of("localhost:5000/x/y:1"), "localhost:5000/x/y")
