@@ -1,0 +1,13 @@
+Test 3 KServe UI (unauthorized): HTTP 403 | {"log":"User 'system:serviceaccount:default:default' is not authorized to list serving.kserve.io/v1beta1/inferenceservices in namespace 'kubeflow-user-example-com'","status":403,"success":false,"user"
+KServe UI: Token from unauthorized ServiceAccount cannot list InferenceServices in kubeflow-user-example-com namespace.
+service.serving.knative.dev/secure-model-predictor created
+service.serving.knative.dev/secure-model-predictor condition met
+Test 4 Knative Service (no token): HTTP 403 | RBAC: access denied
+Test 4 Knative Service (invalid token): HTTP 401 | Jwt is not in the form of Header.Payload.Signature with two dots and 3 sections
+Forwarding from 127.0.0.1:8081 -> 8080
+Forwarding from [::1]:8081 -> 8080
+Handling connection for 8081
+Test 5 cluster-local (with token): HTTP 404 | 
+Handling connection for 8081
+Test 5 cluster-local (no token): HTTP 404 | 
+FAIL: Cluster-local-gateway unauthenticated access should return 403, got 404

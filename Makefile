@@ -64,6 +64,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_check_downloads.py
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
+	tests/e2e/test_kserve_classify.sh
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
