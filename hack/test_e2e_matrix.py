@@ -14,6 +14,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUN_SH = """case "$MODULES" in
   core) SCENARIO=a ;;
   profiles) SCENARIO=b ;;
+  lite) SCENARIO=g ;;
   # a comment line
   external-mysql) SCENARIO=c ;;
   tls) SCENARIO=d ;;
@@ -33,13 +34,20 @@ to_seconds() {
 class RunShModules(unittest.TestCase):
     def test_case_labels(self):
         self.assertEqual(m.run_sh_modules(RUN_SH),
-                         {"core", "profiles", "external-mysql", "tls", "kserve", "mlflow"})
+                         {"core", "profiles", "lite", "external-mysql", "tls", "kserve", "mlflow"})
 
     def test_this_repo_has_the_main_defaults(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
         for s in m.DEFAULTS["main"]:
             self.assertIn(s.split(":")[0].replace("upgrade", "profiles"), mods)
+
+    def test_this_repo_has_lite(self):
+        # #205: MODULES=lite installs the kind-lite golden scenario.
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            text = f.read()
+        self.assertIn("lite", m.run_sh_modules(text))
+        self.assertIn("lite) SCENARIO=\"$E2E_ROOT/tests/golden/kind-lite/values.yaml\"", text)
 
 
 class Defaults(unittest.TestCase):
@@ -52,6 +60,10 @@ class Defaults(unittest.TestCase):
         self.assertEqual(m.DEFAULTS["integration/v0.3"][12:],
                          ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app", "upgrade:root-app"])
         self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
+        # integration/v0.5 keeps every v0.4 scope and adds the two lite scopes (#205).
+        v04, v05 = m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.5"]
+        self.assertEqual(v05[:-1], v04[:-1] + ["lite:helm", "lite:root-app"])
+        self.assertEqual(v05[-1], "upgrade:root-app")
         for scopes in m.DEFAULTS.values():
             self.assertEqual(scopes.count("upgrade:root-app"), 1)
 
@@ -90,6 +102,13 @@ class Build(unittest.TestCase):
         self.assertTrue(got[3]["free_disk"])
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
+
+    def test_lite(self):
+        got = m.build(["lite:helm", "lite:root-app"], self.mods)["include"]
+        self.assertEqual(got[0], {"scope": "lite:helm", "module": "lite", "install": "helm",
+                                  "checks": "tests/e2e/pss.sh", "free_disk": False, "timeout": "30m",
+                                  "upgrade": False, "fetch_depth": 1, "name": "lite-helm"})
+        self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
 
     def test_upgrade(self):
         got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
@@ -156,6 +175,16 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(out, "")
         self.assertIn("::error::module 'knative'", err)
+
+    def test_pr_v05(self):
+        rc, out, _ = self.run_main("--event", "pull_request", "--base", "integration/v0.5", "--head", "feat/205")
+        # RUN_SH has no knative: the v0.5 list fails like v0.2's. The real run.sh has every module.
+        self.assertEqual(rc, 1)
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            mods = m.run_sh_modules(f.read())
+        scopes = [e["scope"] for e in m.build(m.DEFAULTS["integration/v0.5"], mods)["include"]]
+        self.assertIn("lite:helm", scopes)
+        self.assertIn("lite:root-app", scopes)
 
     def test_bad_timeout(self):
         rc, _, err = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',

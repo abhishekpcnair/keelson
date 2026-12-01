@@ -26,6 +26,7 @@ The scripts never download tools and never use `sudo`.
 
 Plan for RAM. This install needs about 16 GB for Docker: Pipelines alone needs about 3.5 GiB of RAM and 35 GB of disk.
 CI runs it on a runner with 16 GB RAM and 4 CPUs.
+On a smaller machine, see [Smaller machines: the lite profile](#smaller-machines-the-lite-profile).
 On Linux, `make kind-up` stops when the inotify limits are below upstream's values (`fs.inotify.max_user_instances=2280`, `fs.inotify.max_user_watches=1255360`) and prints the `sysctl` commands. Below them, `istio-cni-node` crash-loops and the install never gets Healthy.
 
 On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
@@ -245,6 +246,48 @@ KEEP=1 make e2e MODULES=core
 ```
 
 If a check fails, the script writes logs to `.cache/e2e/diagnostics/`.
+
+## Smaller machines: the lite profile
+
+The lite profile is for smaller machines, such as an 8 to 12 GB laptop, or WSL, where the VM gets half of the
+host's RAM by default. Memory is not yet measured (see [Memory](#memory) below).
+
+It leaves out one module: Pipelines. Everything else is as in step 3. Step 8 does not apply.
+
+To install it, add `modules.pipelines.enabled: false` to the values of the step 3 root Application:
+
+```yaml
+      valuesObject:
+        platform: kind
+        modules:
+          pipelines:
+            enabled: false
+```
+
+Then follow steps 4 to 7. Step 6 still makes the profile by hand.
+
+To run the checks in one command instead:
+
+```sh
+make e2e MODULES=lite
+```
+
+`make e2e MODULES=lite` does not install the values above. It installs
+[`tests/golden/kind-lite/values.yaml`](../tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
+the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
+The CI release matrix runs that file too. After its checks pass, it prints the memory the cluster uses.
+
+### Memory
+
+Not yet measured. This page will give the measured figures, with the date and the run, once there is a
+green `lite` run in CI and a run on an 8 to 12 GB WSL machine. Until then, there is no estimate here.
+
+### Known limit
+
+The dashboard menu still shows the Pipelines entries, and they open an error page. Ignore them.
+[#216](https://github.com/abhishekpcnair/keelson/issues/216) will hide menu entries of disabled modules.
+
+The lite profile is not yet verified end to end.
 
 ## Clean up
 
