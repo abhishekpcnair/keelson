@@ -32,6 +32,11 @@ Hub catalog guard (#162): the unpatched model-catalog build has exactly one init
 Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
 --performance-metrics arg.
 
+Hub external database guard (#169): with hub.<module>.database.mode external, exactly the bundled
+PostgreSQL objects are gone, nothing names them, PGUSER and PGPASSWORD come from a secretKeyRef, and
+the registry DSN has no credentials and the sidecar port exclusion's port. The unpatched server's
+database wiring must be what the patch expects, so a bump that changes it fails here.
+
 Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
 ClusterRoleBinding subject in the build is in that namespace.
 
@@ -445,6 +450,72 @@ def check_model_catalog(where, base: str, patched: str, errors):
         errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
 
 
+# Hub external database guard (#169), per module: the server Deployment and container, the
+# bundled objects the delete patch removes, and the names no object may still contain.
+HUB_DB = {
+    "model-registry": {
+        "deployment": "model-registry-deployment", "container": "rest-container",
+        "bundled": {"Deployment/model-registry-db", "Service/model-registry-db", "PersistentVolumeClaim/metadata-postgres",
+                    "Secret/model-registry-db-secrets", "ConfigMap/model-registry-db-parameters"},
+        "left": ("model-registry-db-secrets", "model-registry-db-parameters", "$(POSTGRES_"),
+    },
+}
+REGISTRY_ENV_FROM = ["model-registry-configmap", "model-registry-db-secrets", "model-registry-db-parameters"]
+REGISTRY_DSN = "--embedmd-database-dsn="
+PORT_ANNOTATION = "traffic.sidecar.istio.io/excludeOutboundPorts"
+
+
+def hub_external_db(module, patches):
+    """True when the patches include the hub.<module>.database.mode external delete patch (#169)."""
+    return module in HUB_DB and any(
+        "$patch: delete" in p.get("patch", "") and
+        any(n.split("/")[1] in str((p.get("target") or {}).get("name", "")) for n in HUB_DB[module]["bundled"])
+        for p in patches)
+
+
+def _container(text: str, deployment: str, name: str):
+    d = _deployment(text, deployment)
+    return d, next((c for c in (_containers(d) if d else []) if c.get("name") == name), None)
+
+
+def check_hub_external_db(where, module, base: str, patched: str, errors):
+    """Hub external database guard (#169). See the module docstring."""
+    spec = HUB_DB[module]
+    dep, name = spec["deployment"], spec["container"]
+    _, b = _container(base, dep, name)
+    d, p = _container(patched, dep, name)
+    if b is None or p is None:
+        errors.append(f"{where}: no container {name} in Deployment/{dep} in the build")
+        return
+    if module == "model-registry":
+        env_from = [(e.get("configMapRef") or e.get("secretRef") or {}).get("name") for e in b.get("envFrom") or []]
+        args = b.get("args") or []
+        if env_from != REGISTRY_ENV_FROM or b.get("env") or len(args) != 5 or not str(args[4]).startswith(REGISTRY_DSN):
+            errors.append(f"{where}: upstream {dep} database wiring changed: envFrom {env_from}, env {b.get('env')}, "
+                          f"args {args}; expected envFrom {REGISTRY_ENV_FROM}, no env, the DSN at args[4] "
+                          f"(update keelson.translate.hub.registryDb)")
+    removed = _ids(base) - _ids(patched)
+    if removed != spec["bundled"]:
+        errors.append(f"{where}: database.mode external must remove exactly {sorted(spec['bundled'])}; "
+                      f"missing {sorted(spec['bundled'] - removed)}, unexpected {sorted(removed - spec['bundled'])}")
+    for doc in _docs(patched):
+        if found := [s for s in spec["left"] if s in yaml.safe_dump(doc)]:
+            errors.append(f"{where}: {_id(doc)} still names the bundled database ({', '.join(found)}) "
+                          f"after the database.mode external patches")
+    env = {e.get("name"): e for e in p.get("env") or []}
+    for var in ("PGUSER", "PGPASSWORD"):
+        if not ((env.get(var) or {}).get("valueFrom") or {}).get("secretKeyRef"):
+            errors.append(f"{where}: {dep} container {name} has no {var} from a secretKeyRef")
+    if module == "model-registry":
+        dsn = next((str(a)[len(REGISTRY_DSN):] for a in p.get("args") or [] if str(a).startswith(REGISTRY_DSN)), "")
+        m = re.match(r"^postgresql://([^/@]+):([0-9]+)/", dsn)
+        if "@" in dsn or not m:
+            errors.append(f"{where}: {dep} DSN {dsn!r} must be postgresql://<host>:<port>/... with no credentials")
+        ann = ((((d.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("annotations") or {}).get(PORT_ANNOTATION)
+        if m and str(ann) != m.group(2):
+            errors.append(f"{where}: {dep} annotation {PORT_ANNOTATION} is {ann!r}, the DSN port is {m.group(2)}")
+
+
 # Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
 # missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
 # "in namespace None". Add kinds when a new module uses kustomize.namespace.
@@ -604,6 +675,8 @@ def main():
                     check_external_db(where, base, out, errors)
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
+                if hub_external_db(where.split(":")[-1], patches):
+                    check_hub_external_db(where, where.split(":")[-1], base, out, errors)
             if rc == 0:
                 check_final(where, src, out, errors)
                 check_unpublished(where, out, errors, guarded)

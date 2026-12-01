@@ -116,6 +116,62 @@ spec: {template: {spec: {containers: [{name: server, env: [{name: DBCONFIG_USER,
         self.assertFalse(kc.external_db([{"target": {"name": "pipeline-install-config"}, "patch": "data: {}"}]))
 
 
+
+class HubExternalDb(unittest.TestCase):
+    DSN = "--embedmd-database-dsn=postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable"
+    SERVER = """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-registry-deployment}
+spec:
+  template:
+    metadata: {annotations: {traffic.sidecar.istio.io/excludeOutboundPorts: "%s"}}
+    spec: {containers: [{name: rest-container, args: [a, b, c, d, "%s"], env: %s, envFrom: %s}]}
+"""
+    BUNDLED = "\n---\n".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}"
+                              for k in sorted(kc.HUB_DB["model-registry"]["bundled"]))
+    ENV_FROM = ("[{configMapRef: {name: model-registry-configmap}}, {secretRef: {name: model-registry-db-secrets}}, "
+                "{configMapRef: {name: model-registry-db-parameters}}]")
+    ENV = ("[{name: PGUSER, valueFrom: {secretKeyRef: {name: registry-db, key: username}}}, "
+           "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: registry-db, key: password}}}]")
+    BASE = SERVER % ("5432", DSN, "[]", ENV_FROM) + "---\n" + BUNDLED
+    CLEAN = SERVER % ("6543", "--embedmd-database-dsn=postgresql://pg.example:6543/r?sslmode=require", ENV,
+                      "[{configMapRef: {name: model-registry-configmap}}]")
+
+    def run_check(self, base, patched):
+        kc.check_hub_external_db("hub:model-registry", "model-registry", base, patched, errors := [])
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.run_check(self.BASE, self.CLEAN), [])
+
+    def test_bundled_pvc_left_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN + "---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: metadata-postgres}\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("PersistentVolumeClaim/metadata-postgres", errors[0])
+
+    def test_annotation_port_other_than_dsn_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace('"6543"', '"5432"'))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("the DSN port is 6543", errors[0])
+
+    def test_credentials_in_dsn_fail(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace("pg.example", "u:p@pg.example"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("no credentials", errors[0])
+
+    def test_upstream_env_added_at_bump_fails(self):
+        base = self.SERVER % ("5432", self.DSN, "[{name: X, value: y}]", self.ENV_FROM) + "---\n" + self.BUNDLED
+        errors = self.run_check(base, self.CLEAN)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("database wiring changed", errors[0])
+
+    def test_only_with_the_delete_patch(self):
+        delete = {"target": {"name": "^(model-registry-db|metadata-postgres)$"}, "patch": "$patch: delete\n"}
+        self.assertTrue(kc.hub_external_db("model-registry", [delete]))
+        self.assertFalse(kc.hub_external_db("model-registry", [{"target": {"name": "model-registry"}, "patch": "- op: replace"}]))
+        self.assertFalse(kc.hub_external_db("pipelines", [delete]))
+
 M2M = """
 apiVersion: security.istio.io/v1beta1
 kind: RequestAuthentication

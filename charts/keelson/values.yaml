@@ -108,6 +108,12 @@ database:
 hub:
   modelRegistry:
     profile: ""
+    # bundled: upstream's PostgreSQL pod and PVC (not for production). external: your PostgreSQL
+    # server (#169). Switching deletes the bundled database and its data.
+    database:
+      mode: bundled
+      # external: { host: pg.example.internal, port: 5432, database: model_registry,
+      #             sslMode: require, secretRef: { name: registry-db } }   # Secret in the profile namespace
 # Turn modules on or off by name: `modules.<name>.enabled`. Defaults come from
 # charts/keelson/modules/<name>.yaml (defaultEnabled). See docs/modules/README.md.
 modules: {}

@@ -36,7 +36,8 @@ image in any built Application has no tag.
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
-real Hugging Face key or database password yet: ArgoCD reverts edits to upstream Secrets. See #169.
+real Hugging Face key or database password yet: ArgoCD reverts edits to upstream Secrets. See #288
+for the key and #169 for the database.
 
 ## Model Registry (`model-registry`)
 
@@ -103,3 +104,64 @@ no policy yet (#173). This is not yet verified end to end.
 - The bundled PostgreSQL uses upstream's literal Secret `model-registry-db-secrets` (`root`/`test`).
   Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 - The UI requests 500m CPU and 2Gi of memory. On Kind, run it without other add-on modules.
+
+### Model Registry: production database
+
+**Switching an existing registry to `mode: external` deletes the bundled PostgreSQL and its PVC
+`metadata-postgres`, and all registry data with them. Back up the data first (below).**
+
+```yaml
+hub:
+  modelRegistry:
+    profile: ml-team
+    database:
+      mode: external
+      external:
+        host: pg.example.internal
+        port: 5432                       # default 5432
+        database: model_registry         # must exist
+        sslMode: require                 # disable | require (default) | verify-full
+        secretRef: { name: registry-db } # in the profile namespace; keys username, password
+```
+
+Create the database first, and make the user its owner. The server creates its own tables:
+
+```sql
+CREATE DATABASE model_registry OWNER registry;
+```
+
+Create the Secret in the profile namespace once the profile controller has made it, for example
+with your secrets tool. Until then the registry pod waits with `CreateContainerConfigError`.
+
+```sh
+kubectl -n ml-team create secret generic registry-db \
+  --from-literal=username=registry --from-literal=password='<password>'
+```
+
+The server's connection string holds no user name or password. The server reads them from
+`PGUSER` and `PGPASSWORD`, which come from your Secret (`usernameKey` and `passwordKey` change the
+key names). Keelson deletes the bundled PostgreSQL: its Deployment, Service, PVC, Secret and
+ConfigMap. Rendering fails if `host`, `database` or `secretRef.name` is missing. After you change
+the password, restart the server: `kubectl -n ml-team rollout restart deploy/model-registry-deployment`.
+Database traffic skips the Istio sidecar, as upstream sets it up. With
+`outboundTrafficPolicy: REGISTRY_ONLY`, add a ServiceEntry for the database host.
+
+Move the data from the bundled database before you switch. Stop writes to the registry, then dump
+the bundled database and load it into your server:
+
+```sh
+kubectl -n ml-team exec deploy/model-registry-db -- \
+  sh -c 'pg_dump --no-owner -U "$POSTGRES_USER" "$POSTGRES_DB"' > registry.sql
+psql "host=pg.example.internal dbname=model_registry user=registry sslmode=require" -f registry.sql
+```
+
+This is not yet verified end to end.
+
+### TLS to the database
+
+- `disable`: no TLS. Use it only inside a trusted network.
+- `require` (the default): the connection is encrypted, but the server certificate is not checked.
+- `verify-full`: the certificate and host name are checked against the public CAs in the server
+  image. A private CA is not supported yet.
+
+Neither TLS mode is verified end to end. `verify-full` was checked by reading the pgx source only.

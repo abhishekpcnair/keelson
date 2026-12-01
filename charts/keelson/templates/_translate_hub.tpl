@@ -13,6 +13,12 @@ model-registry: one instance, in the profile named by hub.modelRegistry.profile.
 writes four hosts as literal text in kubeflow-user-example-com; four patches point them at the
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
+
+hub.modelRegistry.database.mode external (#169): one JSON6902 patch points the server at the
+user's PostgreSQL server. The DSN argument holds no credentials; pgx reads them from PGUSER and
+PGPASSWORD, which come from the user's Secret (hard rule 6). A delete patch removes the 5 bundled
+database objects, PVC metadata-postgres included. `make kustomize-check` fails if a bump changes
+the server's database wiring, or if any object still reads the bundled database.
 Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace: <ns>}`.
 */}}
 {{- define "keelson.translate.hub" -}}
@@ -37,6 +43,12 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 {{- $ctx := dict "profile" $p "path" (index $h 2) "host" (printf "%s.%s.svc.cluster.local" (index $h 3) $p) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryHost" $ctx) "target" (dict "group" "networking.istio.io" "version" "v1alpha3" "kind" (index $h 0) "name" (index $h 1))) -}}
 {{- end -}}
+{{- end -}}
+{{- $db := dig "modelRegistry" "database" (dict) (.root.Values.hub | default dict) -}}
+{{- if eq ($db.mode | default "bundled") "external" -}}
+{{- $ext := include "keelson.translate.hub.external" (dict "db" $db "key" "hub.modelRegistry.database") | fromYaml -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDb" $ext) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "model-registry-deployment")) -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDbDelete" .) "target" (dict "name" "^(model-registry-db|model-registry-db-secrets|model-registry-db-parameters|metadata-postgres)$")) -}}
 {{- end -}}
 {{- end -}}
 {{- $_ := set $out "patches" $patches -}}
@@ -68,4 +80,75 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
   path: /spec/template/spec/containers/0/args/0
 - op: remove
   path: /spec/template/spec/initContainers
+{{- end -}}
+
+{{/*
+keelson.translate.hub.external: checks a hub.*.database in mode external (the schema can't: the keys
+are ignored while the module is off). Returns YAML {host, port, database, sslMode, secret, user, password}.
+*/}}
+{{- define "keelson.translate.hub.external" -}}
+{{- $ext := .db.external | default dict -}}
+{{- range $k := list (list "host" $ext.host) (list "database" $ext.database) (list "secretRef.name" (dig "secretRef" "name" "" $ext)) -}}
+{{- if not (index $k 1) -}}{{- fail (printf "%s.external.%s is required when %s.mode is external" $.key (index $k 0) $.key) -}}{{- end -}}
+{{- end -}}
+{{- dict "host" $ext.host "port" ($ext.port | default 5432 | toString) "database" $ext.database "sslMode" ($ext.sslMode | default "require") "secret" $ext.secretRef.name "user" (dig "secretRef" "usernameKey" "username" $ext) "password" (dig "secretRef" "passwordKey" "password" $ext) | toYaml -}}
+{{- end -}}
+
+{{- define "keelson.translate.hub.registryDb" -}}
+# purpose: model-registry uses the user's PostgreSQL server, with the user name and password from Secret {{ .secret }} (hub.modelRegistry.database external)
+# upstream: none
+# remove-when: upstream's hub overlays take the PostgreSQL connection from a user Secret
+- op: test
+  path: /spec/template/spec/containers/0/name
+  value: rest-container
+- op: test
+  path: /spec/template/metadata/annotations/traffic.sidecar.istio.io~1excludeOutboundPorts
+  value: "5432"
+- op: replace
+  path: /spec/template/metadata/annotations/traffic.sidecar.istio.io~1excludeOutboundPorts
+  value: {{ .port | quote }}
+- op: test
+  path: /spec/template/spec/containers/0/envFrom/2/configMapRef/name
+  value: model-registry-db-parameters
+- op: remove
+  path: /spec/template/spec/containers/0/envFrom/2
+- op: test
+  path: /spec/template/spec/containers/0/envFrom/1/secretRef/name
+  value: model-registry-db-secrets
+- op: remove
+  path: /spec/template/spec/containers/0/envFrom/1
+- op: test
+  path: /spec/template/spec/containers/0/args/4
+  value: "--embedmd-database-dsn=postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable"
+- op: replace
+  path: /spec/template/spec/containers/0/args/4
+  value: {{ printf "--embedmd-database-dsn=postgresql://%s:%s/%s?sslmode=%s%s" .host .port .database .sslMode (ternary "&sslrootcert=system" "" (eq .sslMode "verify-full")) | quote }}
+- op: test
+  path: /spec/template/spec/containers/0/env
+  value: []
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+    {{- range $e := list (list "PGUSER" .user) (list "PGPASSWORD" .password) }}
+    - name: {{ index $e 0 }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ $.secret | quote }}
+          key: {{ index $e 1 | quote }}
+    {{- end }}
+{{- end -}}
+
+{{/*
+keelson.translate.hub.registryDbDelete: the PVC, Secret and ConfigMap have no labels, so the target
+matches the 5 objects by name only. Kinds differ, so the patch names none.
+*/}}
+{{- define "keelson.translate.hub.registryDbDelete" -}}
+# purpose: remove the bundled registry PostgreSQL (Deployment, Service, PVC metadata-postgres, Secret, ConfigMap) when hub.modelRegistry.database.mode is external
+# upstream: none
+# remove-when: upstream's hub overlays take the PostgreSQL connection from a user Secret
+$patch: delete
+apiVersion: v1
+kind: Unused
+metadata:
+  name: unused
 {{- end -}}
