@@ -36,6 +36,11 @@ staticClients:
   secretEnv: OIDC_CLIENT_SECRET
 {{- end -}}
 
+{{/* keelson.dex.hasConnectors: "true" when auth.dex.connectors is set, else empty. Call with the root. */}}
+{{- define "keelson.dex.hasConnectors" -}}
+{{- if dig "dex" "connectors" list (.Values.auth | default dict) -}}true{{- end -}}
+{{- end -}}
+
 {{/*
 keelson.dex.issuer: the Dex issuer. Call with the root. With connectors it is
 <domain URL>/dex, so it matches each connector's redirectURI (#257, as upstream's
@@ -45,7 +50,7 @@ Application gets the parent's value in keelson.dexIssuer (source.dexIssuer).
 {{- define "keelson.dex.issuer" -}}
 {{- if and .Values.component (.Values.keelson).dexIssuer -}}
 {{- .Values.keelson.dexIssuer -}}
-{{- else if dig "dex" "connectors" list (.Values.auth | default dict) -}}
+{{- else if include "keelson.dex.hasConnectors" . -}}
 {{- $url := include "keelson.domain.url" . -}}
 {{- if not $url -}}{{- fail "auth.dex.connectors: set domain; the Dex issuer must be the public URL of the connector redirectURI" -}}{{- end -}}
 {{- printf "%s/dex" $url -}}

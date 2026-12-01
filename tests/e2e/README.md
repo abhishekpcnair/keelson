@@ -85,7 +85,7 @@ On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At
 
 `groups.sh` runs after `make e2e MODULES=profiles`, on the same cluster. It needs the `keelson.selfSource` override that `run.sh` sets for that scope.
 1. `idp-keycloak.sh` starts upstream's test Keycloak from `.cache/upstream/<tag>/tests/keycloak` (`keycloak.yaml` and `realm.json` only). It adds a throwaway admin with a random password, and uses the admin API to allow the Dex callback and turn off PKCE for the client.
-2. The release is upgraded with `tests/e2e/scenarios/groups/values.yaml`: a Dex `oidc` connector to Keycloak, and a profile `keelson-e2e-groups` with `groups: [kubeflow-users]` and another owner.
+2. The release is upgraded with `tests/e2e/scenarios/groups/values.yaml`: a Dex `oidc` connector to Keycloak, and a profile `keelson-e2e-groups` with `groups: [kubeflow-users]` and another owner. The script waits until the oauth2-proxy Deployment has `OAUTH2_PROXY_OIDC_ISSUER_URL=http://kubeflow.example.com/dex` and its Application is `Synced/Healthy` (#257).
 3. `kubectl auth can-i create pods` is `yes` for `user@example.com` with the group, and `no` without it.
 4. m2m: a pod in the namespace (the registry image from `registry.yaml`, pinned by digest) calls itself through its Service. A malformed token must get `401`. A service-account token must not.
 5. `groups.py` logs in through Dex and Keycloak. The Workspaces API gives `200`, and the dashboard does not list the namespace (the documented caveat).

@@ -5,7 +5,7 @@
 #   1. Start upstream's test Keycloak (idp-keycloak.sh). Upgrade the release with
 #      tests/e2e/scenarios/groups/values.yaml: a Dex oidc connector to Keycloak, and a profile
 #      keelson-e2e-groups with groups [kubeflow-users] and a different owner.
-#   2. Wait for the group resources and the new Dex config.
+#   2. Wait for the group resources, the new Dex config, and oauth2-proxy with the public Dex issuer (#257).
 #   3. RBAC: the group member may create pods; the same user without the group may not.
 #   4. m2m: a service-account token to a workload in the namespace does not get 401.
 #   5. groups.py: log in through Dex and Keycloak; Workspaces gives 200; the dashboard does not
@@ -50,7 +50,8 @@ diagnostics() {
   kubectl -n auth logs -l app=dex --all-containers --tail=500 >"$d/dex.log" 2>&1 || true
   kubectl -n "$KEYCLOAK_NS" logs deployment/keycloak --tail=500 >"$d/keycloak.log" 2>&1 || true
   kubectl -n "$NS" logs "deployment/$M2M" -c istio-proxy --tail=200 >"$d/m2m-istio-proxy.log" 2>&1 || true
-  kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex -o yaml >"$d/applications.yaml" 2>&1 || true
+  kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --tail=500 >"$d/oauth2-proxy.log" 2>&1 || true
+  kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex oauth2-proxy -o yaml >"$d/applications.yaml" 2>&1 || true
 }
 cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
@@ -73,6 +74,11 @@ wait_for() {  # wait_for <seconds> <description> <command...>
   done
 }
 app_ok() { [[ "$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}')" == Synced/Healthy ]]; }
+# With connectors the Dex issuer is public (#257); oauth2-proxy gets it as an env var.
+proxy_issuer_ok() {
+  [[ "$(kubectl -n oauth2-proxy get deploy oauth2-proxy \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OAUTH2_PROXY_OIDC_ISSUER_URL")].value}')" == "http://$DOMAIN/dex" ]]
+}
 
 # 1. Keycloak, the Dex client Secret, and the upgrade.
 log "1/6 Starting Keycloak and upgrading Keelson with the groups scenario"
@@ -83,13 +89,15 @@ kubectl -n auth create secret generic "$DEX_SECRET" \
 helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$SCENARIO" >/dev/null
 
 # 2. The group resources exist and Dex runs the new config.
-log "2/6 Waiting for the namespace $NS, its group resources and the Dex config"
+log "2/6 Waiting for the namespace $NS, its group resources, the Dex config and oauth2-proxy"
 wait_for 600 "namespace $NS" kubectl get namespace "$NS"
 wait_for 300 "RequestAuthentication keelson-groups" kubectl -n "$NS" get requestauthentications.security.istio.io keelson-groups
 wait_for 300 "AuthorizationPolicy keelson-groups" kubectl -n "$NS" get authorizationpolicies.security.istio.io keelson-groups
 wait_for 300 "keelson-profiles Synced/Healthy" app_ok keelson-profiles
 wait_for 300 "dex Synced/Healthy" app_ok dex
 kubectl -n auth rollout status deployment/dex --timeout=300s >/dev/null || fail "the dex rollout did not finish in 300s"
+wait_for 300 "oauth2-proxy OAUTH2_PROXY_OIDC_ISSUER_URL=http://$DOMAIN/dex" proxy_issuer_ok
+wait_for 300 "oauth2-proxy Synced/Healthy" app_ok oauth2-proxy
 kubectl -n oauth2-proxy rollout status deployment/oauth2-proxy --timeout=300s >/dev/null || fail "the oauth2-proxy rollout did not finish in 300s"
 
 # 3. RBAC through the group RoleBinding only.

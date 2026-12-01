@@ -234,4 +234,7 @@ kubectl -n cert-manager delete secret keelson-letsencrypt-staging
 - Without Dex connectors, the Dex issuer stays the upstream in-cluster URL
   (`http://dex.auth.svc.cluster.local:5556/dex`). Browser logins use relative redirects, so
   they work on any hostname. With connectors, the issuer is `<domain URL>/dex`; see
-  [Authentication](authentication.md#how-it-works).
+  [Authentication](authentication.md#how-it-works). Then changing `domain`, or `tls.issuer`
+  between `none` and a TLS issuer, changes the issuer: users log in again, machine-to-machine
+  Dex tokens stop working, you update the redirect URI at your identity provider, and connector
+  logins work only on the `domain` host.

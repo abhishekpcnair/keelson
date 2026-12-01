@@ -211,8 +211,8 @@ Call with (dict "root" $ "module" $m).
 {{- $_ := set $node (last $parts) (deepCopy $v) -}}
 {{- end -}}
 {{- /* source.dexIssuer (#257): the parent's Dex issuer, only when connectors make it public. */ -}}
-{{- if and .module.source.dexIssuer (dig "dex" "connectors" list ($.root.Values.auth | default dict)) -}}
-{{- $_ := set $out "keelson" (dict "dexIssuer" (include "keelson.dex.issuer" $.root)) -}}
+{{- if and .module.source.dexIssuer (include "keelson.dex.hasConnectors" $.root) -}}
+{{- $_ := set $out "keelson" (merge (dict "dexIssuer" (include "keelson.dex.issuer" $.root)) ($out.keelson | default dict)) -}}
 {{- end -}}
 {{- toYaml $out -}}
 {{- end -}}

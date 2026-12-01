@@ -40,7 +40,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].enterprise.rootCASecretRef` | object | — | — | Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.key` | string | "ca.crt" | pattern `^[-._a-zA-Z0-9]+$` | Key of the PEM CA certificate in the Secret. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
-| `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key` | Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only. |
+| `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key\|^redirectURI$` | Unsupported. Merged last into the connector config. No secret-like keys, no redirectURI (Keelson sets it from the Dex issuer). ASCII letters, digits and _ only. |
 | `auth.dex.connectors[].groupNameFormat` | string | "name" | one of `name`, `id` | microsoft: return groups as names or as object IDs. |
 | `auth.dex.connectors[].groupsClaim` | string | "groups" | min length 1 | oidc: claim that Dex reads groups from. |
 | `auth.dex.connectors[].id` | string, required | — | max length 63; pattern `^[a-z0-9-]+$` | Unique. Also names the Dex env vars. |
@@ -115,7 +115,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `keelson` | object | — | — | Settings for Keelson's own chart, used by component Applications (ADR 0004). |
-| `keelson.dexIssuer` | string | — | — | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
+| `keelson.dexIssuer` | string | — | pattern `^https?://[^/\s]+/dex$` | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
 | `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). |
 | `keelson.selfSource.chart` | string, required | — | pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Chart name in the registry. |
 | `keelson.selfSource.repoURL` | string, required | — | pattern `^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$` | OCI registry path, no scheme (e.g. ghcr.io/org/charts). |
@@ -213,6 +213,6 @@ The chart fails to render when one of these rules is broken.
 - If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
 - If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `clientID`, `tenantID`, `clientSecretRef`.
 - If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
-- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].issuer` is set.
+- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^issuer$`; `auth.dex.connectors[].issuer` is set.
 - If `auth.dex.connectors[].type` is `microsoft`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(tenant\|groups\|useGroupsAsWhitelist)$`; `auth.dex.connectors[].tenant` is set.
 - If `auth.dex.connectors[].type` is `github`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(orgs?\|hostName\|rootCA)$`; `auth.dex.connectors[].orgs` is set.

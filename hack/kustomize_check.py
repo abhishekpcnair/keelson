@@ -202,32 +202,49 @@ def check_dex_config(where, base: str, patched: str, errors):
 
 
 def oauth2_proxy_issuers(built: str):
-    """(dex-jwt RequestAuthentication issuer, oauth2-proxy OIDC issuer) in an oauth2-proxy build, or None."""
-    jwt = cfg = env = None
+    """The Dex issuer and keys URL that an oauth2-proxy build expects, or None without dex-jwt.
+
+    Keys: jwt and jwksUri (RequestAuthentication dex-jwt), proxy (OAUTH2_PROXY_OIDC_ISSUER_URL,
+    else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
+    """
+    out, env = {}, None
     for d in yaml.safe_load_all(built):
         if not isinstance(d, dict):
             continue
         name = (d.get("metadata") or {}).get("name", "")
         if d.get("kind") == "RequestAuthentication" and name == "dex-jwt":
-            jwt = ((d.get("spec") or {}).get("jwtRules") or [{}])[0].get("issuer")
+            rule = ((d.get("spec") or {}).get("jwtRules") or [{}])[0]
+            out.update(jwt=rule.get("issuer"), jwksUri=rule.get("jwksUri"))
         elif d.get("kind") == "ConfigMap" and "oauth2_proxy.cfg" in (d.get("data") or {}):
-            m = re.search(r'^oidc_issuer_url\s*=\s*"([^"]*)"', d["data"]["oauth2_proxy.cfg"], re.M)
-            cfg = m.group(1) if m else None
+            for key, cfg_key in (("proxy", "oidc_issuer_url"), ("jwks", "oidc_jwks_url")):
+                m = re.search(rf'^{cfg_key}\s*=\s*"([^"]*)"', d["data"]["oauth2_proxy.cfg"], re.M)
+                out[key] = m.group(1) if m else None
         elif d.get("kind") == "Deployment" and name == "oauth2-proxy":
             for e in d["spec"]["template"]["spec"]["containers"][0].get("env") or []:
                 if e.get("name") == "OAUTH2_PROXY_OIDC_ISSUER_URL":
                     env = e.get("value")
-    return None if jwt is None else (jwt, env or cfg)
+    if "jwt" not in out:
+        return None
+    if env:
+        out["proxy"] = env
+    return out
 
 
 def check_dex_issuers(where, dex_issuer, proxy, errors):
-    """The issuer Dex signs with must be the one the gateway and oauth2-proxy expect (#257)."""
+    """The issuer Dex signs with must be the one the gateway and oauth2-proxy expect (#257).
+
+    dex-jwt must fetch keys from the same in-cluster URL as oauth2-proxy (oidc_jwks_url).
+    """
     if proxy is None:
         errors.append(f"{where}: Dex issuer {dex_issuer} is patched, but no oauth2-proxy build checks dex-jwt")
         return
-    for what, got in zip(("RequestAuthentication dex-jwt issuer", "oauth2-proxy OIDC issuer"), proxy):
+    for what, got in (("RequestAuthentication dex-jwt issuer", proxy.get("jwt")),
+                      ("oauth2-proxy OIDC issuer", proxy.get("proxy"))):
         if got != dex_issuer:
             errors.append(f"{where}: {what} {got} differs from the Dex issuer {dex_issuer}")
+    if proxy.get("jwksUri") != proxy.get("jwks"):
+        errors.append(f"{where}: RequestAuthentication dex-jwt jwksUri {proxy.get('jwksUri')} "
+                      f"differs from oauth2-proxy oidc_jwks_url {proxy.get('jwks')}")
 
 
 def check_ignore_differences(where, built: str, entries, errors, path=None):
