@@ -176,8 +176,8 @@ EOF
 `platform: kind` selects the Kind overlays of the upstream manifests. Every other value has its default.
 
 CI installs through a root Application on every push to `main`, with the chart from a registry inside the cluster
-(`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](../tests/e2e/README.md)).
-`make demo` installs the same way: your local folder through that registry, with [`tests/golden/kind-core/values.yaml`](../tests/golden/kind-core/values.yaml), as a root Application named `keelson-root`.
+(`E2E_INSTALL=root-app`, see [`tests/e2e/README.md`](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md)).
+`make demo` installs the same way: your local folder through that registry, with [`tests/golden/kind-core/values.yaml`](https://github.com/abhishekpcnair/keelson/blob/main/tests/golden/kind-core/values.yaml), as a root Application named `keelson-root`.
 This install with a git source is not yet verified end to end.
 A plain `helm upgrade --install` of the chart can start Pipelines pods before Istio is ready ([Istio sidecar](modules/pipelines.md#istio-sidecar)); its status is in the [verification ledger](verification.md).
 

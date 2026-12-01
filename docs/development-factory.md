@@ -59,7 +59,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ### 8. Learn
 - When a reviewer finding or a CI failure happens twice, add a rule to `CLAUDE.md` → "Lessons", or a check to `hack/check_rules.py`.
-- Decisions that bend a design principle become ADRs in `docs/adr/`.
+- Decisions that bend a design principle become ADRs in `docs/adr/`. Add each new ADR, and each dated record in `docs/decisions/`, to `nav` in `mkdocs.yml`, or the strict docs build fails.
 
 ## Workflow rules
 - Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.

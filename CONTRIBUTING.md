@@ -44,6 +44,16 @@ Plan for RAM. A full Kubeflow install needs about 16 GB for Docker. `MODULES=cor
 
 If you remove a values key, narrow its type or enum, or change a default, add a row to [`docs/deprecations.md`](docs/deprecations.md). `make verify` runs `make schema-compat`, which compares the schema and defaults with the last release tag and fails without that row.
 
+## Docs site
+The pages in `docs/` also build into a site with mkdocs-material. `mkdocs.yml` sets the nav. A new page needs a nav entry, or the strict build fails. The versions are pinned with hashes in `requirements-docs.txt`; change `requirements-docs.in` and run `make docs-requirements` to re-pin.
+
+```sh
+make docs                # strict build into site/ (a broken link fails)
+make docs-serve          # preview on http://127.0.0.1:8000
+```
+
+CI builds the site on every pull request that touches the docs. Pushes to `main` deploy it to GitHub Pages.
+
 If you change rendered output, run `make golden` and **read the diff** before you commit it.
 
 ## Pull requests

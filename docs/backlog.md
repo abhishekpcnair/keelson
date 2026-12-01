@@ -26,3 +26,9 @@ Each issue goes through the factory: `/triage` → `/plan` → approve → `/imp
 | [#141](https://github.com/abhishekpcnair/keelson/issues/141) Kind-only image outside the SBOM set | Upstream pins `docker.io/bitnamisecure/kubectl` in `common/oauth2-proxy/components/cluster-jwks-proxy` (today `newTag: latest`). Then add a `platform: kind` render to the release image list. Check this at each upstream bump. |
 | [#146](https://github.com/abhishekpcnair/keelson/issues/146) Pipelines external MySQL over TLS | ML Metadata ships a MySQL client that checks the host name, or upstream ships MySQL TLS for `applications/pipeline`. Check this at each upstream bump. |
 | [#179](https://github.com/abhishekpcnair/keelson/issues/179) Unpublished KServe kernel-cache agent image | Upstream publishes `kserve/kserve-kernelcachenode-agent` at the pinned KServe tag, or drops the DaemonSet. Then remove its entry in `hack/unpublished_images.py`. `make kustomize-check` fails if the image or its node affinity changes. Check this at each upstream bump. |
+
+## Watch
+
+| Item | Act when |
+|---|---|
+| Docs toolchain: Material for MkDocs reaches end of life on 2027-05-05 (`requirements-docs.in`). `NO_MKDOCS_2_WARNING=1` hides the notice. | Before 2027-05-05: open an issue to evaluate Zensical, its successor. |
