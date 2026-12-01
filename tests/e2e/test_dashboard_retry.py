@@ -1,4 +1,4 @@
-"""Unit test of dashboard.get_env_info (#139). Run: python3 -m unittest tests/e2e/test_dashboard_retry.py"""
+"""Unit tests of dashboard.get_env_info (#139) and dashboard.route_to_port_forward (#230). Run: python3 -m unittest tests/e2e/test_dashboard_retry.py"""
 import contextlib
 import importlib.util
 import io
@@ -59,6 +59,22 @@ class GetEnvInfo(unittest.TestCase):
     def test_403_other_body_fails_at_once(self):
         r, n, sleeps = run(Resp(403, '{"error":"forbidden"}'))
         self.assertEqual((r.status_code, n, sleeps), (403, 1, []))
+
+
+class RouteToPortForward(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.gai = dashboard.route_to_port_forward(
+            "https://kubeflow.test:8080", getaddrinfo=lambda *a, **kw: self.calls.append((a, kw)) or "addr")
+
+    def test_domain_any_port_goes_to_the_port_forward(self):
+        self.gai("kubeflow.test", 443, 0, 1)
+        self.gai("kubeflow.test", 8080)
+        self.assertEqual([c[0] for c in self.calls], [("127.0.0.1", 8080, 0, 1), ("127.0.0.1", 8080)])
+
+    def test_other_hosts_are_untouched(self):
+        self.assertEqual(self.gai("pypi.org", 443), "addr")
+        self.assertEqual(self.calls, [(("pypi.org", 443), {})])
 
 
 if __name__ == "__main__":

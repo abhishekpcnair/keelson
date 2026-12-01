@@ -5,11 +5,12 @@
 #   1. Start upstream's test Keycloak (idp-keycloak.sh). Upgrade the release with
 #      tests/e2e/scenarios/groups/values.yaml: a Dex oidc connector to Keycloak, and a profile
 #      keelson-e2e-groups with groups [kubeflow-users] and a different owner.
-#   2. Wait for the group resources and the new Dex config.
+#   2. Wait for the group resources, the new Dex config, and oauth2-proxy with the public Dex issuer (#257).
 #   3. RBAC: the group member may create pods; the same user without the group may not.
 #   4. m2m: a service-account token to a workload in the namespace does not get 401.
-#   5. groups.py: log in through Dex and Keycloak; Workspaces gives 200; the dashboard does not
-#      list the namespace (the documented v0.1 caveat).
+#   5. groups.py: log in through Dex and Keycloak. Workspaces gives 403, an expected failure until
+#      #260; a client-sent kubeflow-groups header is not trusted; the dashboard does not list the
+#      namespace (the documented v0.1 caveat).
 #   6. Comma caveat (#28): add a second group to the user, log in again, and record the Workspaces
 #      status. The result is printed, not asserted: docs/configuration/profiles.md states it.
 # At the end it deletes the test objects and upgrades the release back to the values it had before.
@@ -50,23 +51,20 @@ diagnostics() {
   kubectl -n auth logs -l app=dex --all-containers --tail=500 >"$d/dex.log" 2>&1 || true
   kubectl -n "$KEYCLOAK_NS" logs deployment/keycloak --tail=500 >"$d/keycloak.log" 2>&1 || true
   kubectl -n "$NS" logs "deployment/$M2M" -c istio-proxy --tail=200 >"$d/m2m-istio-proxy.log" 2>&1 || true
-  kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex -o yaml >"$d/applications.yaml" 2>&1 || true
+  kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --tail=500 >"$d/oauth2-proxy.log" 2>&1 || true
+  kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex oauth2-proxy -o yaml >"$d/applications.yaml" 2>&1 || true
 }
-cleanup() {
-  local rc=$?
-  trap - EXIT
-  if (( rc != 0 )); then diagnostics; fi
+cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
+  if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   kubectl -n "$NS" delete deployment,service "$M2M" --ignore-not-found >/dev/null 2>&1 || true
   helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
   kubectl -n auth delete secret "$DEX_SECRET" --ignore-not-found >/dev/null 2>&1 || true
   keycloak_down
-  if [[ -n "${E2E_PF_PID:-}" ]]; then kill "$E2E_PF_PID" 2>/dev/null || true; fi
   # The Profile has Prune=false, so the namespace stays. It is test-only: delete it.
   kubectl delete profile "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  exit "$rc"
 }
-trap cleanup EXIT
+on_exit cleanup
 
 wait_for() {  # wait_for <seconds> <description> <command...>
   local secs="$1" what="$2"; shift 2
@@ -77,6 +75,11 @@ wait_for() {  # wait_for <seconds> <description> <command...>
   done
 }
 app_ok() { [[ "$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}')" == Synced/Healthy ]]; }
+# With connectors the Dex issuer is public (#257); oauth2-proxy gets it as an env var.
+proxy_issuer_ok() {
+  [[ "$(kubectl -n oauth2-proxy get deploy oauth2-proxy \
+    -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="OAUTH2_PROXY_OIDC_ISSUER_URL")].value}')" == "http://$DOMAIN/dex" ]]
+}
 
 # 1. Keycloak, the Dex client Secret, and the upgrade.
 log "1/6 Starting Keycloak and upgrading Keelson with the groups scenario"
@@ -87,13 +90,15 @@ kubectl -n auth create secret generic "$DEX_SECRET" \
 helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$SCENARIO" >/dev/null
 
 # 2. The group resources exist and Dex runs the new config.
-log "2/6 Waiting for the namespace $NS, its group resources and the Dex config"
+log "2/6 Waiting for the namespace $NS, its group resources, the Dex config and oauth2-proxy"
 wait_for 600 "namespace $NS" kubectl get namespace "$NS"
 wait_for 300 "RequestAuthentication keelson-groups" kubectl -n "$NS" get requestauthentications.security.istio.io keelson-groups
 wait_for 300 "AuthorizationPolicy keelson-groups" kubectl -n "$NS" get authorizationpolicies.security.istio.io keelson-groups
 wait_for 300 "keelson-profiles Synced/Healthy" app_ok keelson-profiles
 wait_for 300 "dex Synced/Healthy" app_ok dex
 kubectl -n auth rollout status deployment/dex --timeout=300s >/dev/null || fail "the dex rollout did not finish in 300s"
+wait_for 300 "oauth2-proxy OAUTH2_PROXY_OIDC_ISSUER_URL=http://$DOMAIN/dex" proxy_issuer_ok
+wait_for 300 "oauth2-proxy Synced/Healthy" app_ok oauth2-proxy
 kubectl -n oauth2-proxy rollout status deployment/oauth2-proxy --timeout=300s >/dev/null || fail "the oauth2-proxy rollout did not finish in 300s"
 
 # 3. RBAC through the group RoleBinding only.
@@ -117,7 +122,8 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 kubectl -n "$NS" create deployment "$M2M" --image="$image" --port=5000 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" expose deployment "$M2M" --port=5000 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" rollout status "deployment/$M2M" --timeout=300s >/dev/null || fail "deployment $M2M did not become ready"
-[[ "$(kubectl -n "$NS" get pods -l "app=$M2M" -o jsonpath='{.items[0].spec.containers[*].name}')" == *istio-proxy* ]] \
+# Istio injects istio-proxy as a native sidecar (an init container) or as a regular container.
+[[ " $(kubectl -n "$NS" get pods -l "app=$M2M" -o jsonpath='{.items[0].spec.initContainers[*].name} {.items[0].spec.containers[*].name}') " == *" istio-proxy "* ]] \
   || fail "the $M2M pod has no istio-proxy sidecar, so the RequestAuthentication is not tested"
 token="$(kubectl -n "$NS" create token default --duration=10m)"
 url="http://$M2M.$NS.svc.cluster.local:5000/v2/"
@@ -136,8 +142,8 @@ port_forward_gateway
 export KEELSON_GROUPS_NAMESPACE="$NS" KEELSON_GROUPS_DOMAIN="$DOMAIN" KEELSON_GROUPS_CONNECTOR=keycloak \
   KEELSON_GROUPS_USER="$KEYCLOAK_USER" KEELSON_GROUPS_PASSWORD="$KEYCLOAK_PASSWORD" \
   KEELSON_GROUPS_EMAIL="$KEYCLOAK_EMAIL" KEELSON_GROUPS_KEYCLOAK_HOST="$KEYCLOAK_HOST" \
-  KEELSON_GROUPS_KEYCLOAK_PORT="$KEYCLOAK_PORT"
-log "5/6 Login through Dex and Keycloak: Workspaces and the dashboard"
+  KEELSON_GROUPS_KEYCLOAK_PORT="$KEYCLOAK_PORT" KEELSON_GROUPS_GROUP="$GROUP"
+log "5/6 Login through Dex and Keycloak; Workspaces 403 is an expected failure (#260); no header spoofing"
 py "$E2E_ROOT/tests/e2e/groups.py" check
 log "6/6 Comma caveat (#28): $KEYCLOAK_USER in $GROUP and $SECOND_GROUP"
 keycloak_add_group "$SECOND_GROUP"

@@ -12,8 +12,11 @@ unpatched upstream build. An upstream rename then fails here instead of silently
 disabling the rule. A `/rules` entry on a ClusterRole also needs `aggregationRule`.
 
 Dex drift guard: when a patch replaces the Dex config.yaml, every key except
-DEX_MANAGED (and staticPasswords, when kept) must equal upstream's at the tag, so an upstream
-bump that changes them fails here instead of being silently overwritten.
+DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
+the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
+
+Dex issuer guard (#257): every connector redirectURI must be the Dex issuer + /callback, and
+the dex-jwt RequestAuthentication and oauth2-proxy must expect the issuer that Dex signs with.
 
 Kind issuer guard: the namespace RequestAuthentication for profiles with groups (#66)
 lists keelson.profiles.kindServiceAccountIssuers. Their issuer and jwksUri must equal the
@@ -248,9 +251,61 @@ def check_dex_config(where, base: str, patched: str, errors):
     if up is None or ours is None or up == ours:
         return
     managed = DEX_MANAGED - ({"staticPasswords"} if "staticPasswords" in ours else set())
+    if ours.get("connectors"):
+        managed |= {"issuer"}
+    for c in ours.get("connectors") or []:
+        uri = (c.get("config") or {}).get("redirectURI")
+        if uri != f"{ours.get('issuer')}/callback":
+            errors.append(f"{where}: Dex connector '{c.get('id')}' redirectURI {uri} is not the Dex issuer + /callback")
     for k in sorted((set(up) | set(ours)) - managed):
         if ours.get(k) != up.get(k):
             errors.append(f"{where}: Dex config key '{k}' differs from upstream (update keelson.dex.upstreamConfig)")
+
+
+def oauth2_proxy_issuers(built: str):
+    """The Dex issuer and keys URL that an oauth2-proxy build expects, or None without dex-jwt.
+
+    Keys: jwt and jwksUri (RequestAuthentication dex-jwt), proxy (OAUTH2_PROXY_OIDC_ISSUER_URL,
+    else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
+    """
+    out, env = {}, None
+    for d in yaml.safe_load_all(built):
+        if not isinstance(d, dict):
+            continue
+        name = (d.get("metadata") or {}).get("name", "")
+        if d.get("kind") == "RequestAuthentication" and name == "dex-jwt":
+            rule = ((d.get("spec") or {}).get("jwtRules") or [{}])[0]
+            out.update(jwt=rule.get("issuer"), jwksUri=rule.get("jwksUri"))
+        elif d.get("kind") == "ConfigMap" and "oauth2_proxy.cfg" in (d.get("data") or {}):
+            for key, cfg_key in (("proxy", "oidc_issuer_url"), ("jwks", "oidc_jwks_url")):
+                m = re.search(rf'^{cfg_key}\s*=\s*"([^"]*)"', d["data"]["oauth2_proxy.cfg"], re.M)
+                out[key] = m.group(1) if m else None
+        elif d.get("kind") == "Deployment" and name == "oauth2-proxy":
+            for e in d["spec"]["template"]["spec"]["containers"][0].get("env") or []:
+                if e.get("name") == "OAUTH2_PROXY_OIDC_ISSUER_URL":
+                    env = e.get("value")
+    if "jwt" not in out:
+        return None
+    if env:
+        out["proxy"] = env
+    return out
+
+
+def check_dex_issuers(where, dex_issuer, proxy, errors):
+    """The issuer Dex signs with must be the one the gateway and oauth2-proxy expect (#257).
+
+    dex-jwt must fetch keys from the same in-cluster URL as oauth2-proxy (oidc_jwks_url).
+    """
+    if proxy is None:
+        errors.append(f"{where}: Dex issuer {dex_issuer} is patched, but no oauth2-proxy build checks dex-jwt")
+        return
+    for what, got in (("RequestAuthentication dex-jwt issuer", proxy.get("jwt")),
+                      ("oauth2-proxy OIDC issuer", proxy.get("proxy"))):
+        if got != dex_issuer:
+            errors.append(f"{where}: {what} {got} differs from the Dex issuer {dex_issuer}")
+    if proxy.get("jwksUri") != proxy.get("jwks"):
+        errors.append(f"{where}: RequestAuthentication dex-jwt jwksUri {proxy.get('jwksUri')} "
+                      f"differs from oauth2-proxy oidc_jwks_url {proxy.get('jwks')}")
 
 
 def check_ignore_differences(where, built: str, entries, errors, path=None):
@@ -469,7 +524,7 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
-    errors, checked, trees, guarded = [], 0, {}, set()
+    errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -540,6 +595,11 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
+                file = where.split(":")[0]
+                if (cfg := dex_config(out)) and cfg.get("issuer") != (dex_config(base) or {}).get("issuer"):
+                    issuers.setdefault(file, {})["dex"] = cfg["issuer"]
+                if (proxy := oauth2_proxy_issuers(out)) is not None:
+                    issuers.setdefault(file, {})["proxy"] = proxy
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
                 if where.split(":")[-1] == "model-catalog":
@@ -558,6 +618,9 @@ def main():
             plain_built += 1
     for module in sorted(UNPUBLISHED_MODULES - guarded):
         errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
+    for file, i in sorted(issuers.items()):
+        if "dex" in i:
+            check_dex_issuers(file, i["dex"], i.get("proxy"), errors)
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "

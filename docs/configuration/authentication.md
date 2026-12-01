@@ -219,6 +219,8 @@ auth:
 `extraConfig` is merged last into the connector's Dex `config`. Keys that look like secrets
 (`secret`, `password`, `token`, `key`) are rejected. This also rejects some real Dex options, for
 example `userIDKey` and `userNameKey`. The error is `at '': 'not' failed`.
+`redirectURI` is rejected in any letter case, because Keelson sets it from the Dex issuer. For
+`oidc`, so is `issuer`: set the connector's `issuer` instead.
 
 ```yaml
         extraConfig:
@@ -229,5 +231,19 @@ example `userIDKey` and `userNameKey`. The error is `at '': 'not' failed`.
 
 Dex keeps its whole config in one string, so Keelson replaces upstream's `config.yaml` with the
 same content plus your connectors. Client IDs and secrets reach Dex as environment variables
-from your Secret. The Dex issuer stays the in-cluster URL. `make kustomize-check` fails if the
-upstream keys Keelson re-states ever drift from the pinned release.
+from your Secret. `make kustomize-check` fails if the upstream keys Keelson re-states ever
+drift from the pinned release.
+
+With connectors, the Dex issuer is your public URL plus `/dex`, for example
+`https://kubeflow.example.com/dex`. Each connector's `redirectURI` is that issuer plus
+`/callback`, and Dex accepts a login only when the two match. Keelson also sets the same issuer
+on the gateway's `dex-jwt` rule, on oauth2-proxy and on profile group access. They still fetch
+Dex's keys and tokens in-cluster. Without connectors, the issuer stays upstream's in-cluster URL.
+
+Turning connectors on or off changes the issuer. With connectors, changing `domain` or
+`tls.issuer` between `none` and a TLS issuer (http to https) changes it too. Then users log in
+again, machine-to-machine Dex tokens stop working, and you must update the allowed redirect URI
+at your identity provider. Connector logins work only on the `domain` host, not through a
+port-forward to `localhost`. `make kustomize-check` fails if a `redirectURI`, the `dex-jwt` issuer or
+the oauth2-proxy issuer differs from the Dex issuer. A connector login is not yet verified end
+to end.
