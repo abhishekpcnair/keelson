@@ -1,6 +1,6 @@
 # Deprecations and breaking values changes
 
-This page lists every values key that was removed, narrowed or given a new default since a release.
+This page lists every values key that was removed, narrowed or given a new default since a release. It also lists the released golden scenarios that `make verify` skips.
 Read it before you upgrade.
 
 `make verify` runs `hack/schema_compat.py`. It compares `values.schema.json` and `values.yaml` with the last release. That is the highest `v*` tag that is not newer than the chart version. It fails when:
@@ -17,6 +17,18 @@ A key in the first column of a row passes, and so do the keys below it. The row 
 To add an entry, write one row: the key, the release that changes it, what changed and what to do.
 
 The check does not cover `allOf`, `oneOf`/`anyOf`, `not`, `if`/`then`, `propertyNames`, `pattern`, `format`, length, `minimum`/`maximum`, item counts or `dependentRequired`. Do not rely on it for those. List such changes here by hand.
+
+## Released golden values
+
+`make verify` also renders each golden `values.yaml` from the last release with the current chart (`make golden-compat`). It fails if one no longer renders.
+
+A `golden/<scenario>` row in the table below skips that scenario. Like a key row, it counts only until the release in "Changed in" ships. A removed or narrowed key also needs its own key row. For example:
+
+```markdown
+| `golden/<scenario>` | v0.5.0 | The `profiles[].groups` shape changed (#NNN). The v0.4.0 values no longer render. | Use `{name, role}` entries. |
+```
+
+## Entries
 
 | Key | Changed in | What changed | What to do |
 |---|---|---|---|

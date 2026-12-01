@@ -7,12 +7,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes e2e e2e-upgrade kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat error-codes ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -28,6 +28,7 @@ schema: ## Check that the schema rejects bad values
 	done; exit $$fail
 
 # Each scenario: tests/golden/<name>/values.yaml → expected.yaml
+# The render command must stay the same as helm_render() in hack/golden_compat.py.
 golden: ## Regenerate golden snapshots (review the diff!)
 	@for d in $(GOLDEN_DIR)/*/; do [ -f $$d/values.yaml ] || continue; \
 	  echo "render $$d"; helm template keelson $(CHART) -f $$d/values.yaml > $$d/expected.yaml; done
@@ -100,6 +101,11 @@ values-ref-check: ## Fail if docs/reference/values.md or the docs/modules/README
 schema-compat: ## Fail on a removed key, narrowed type or enum, or changed default since the last release (#186)
 	python3 -m unittest hack/test_schema_compat.py
 	python3 hack/schema_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
+
+# Same base as schema-compat (SCHEMA_COMPAT_BASE overrides both). Skips: `golden/<scenario>` rows in docs/deprecations.md.
+golden-compat: ## Fail if a golden values.yaml from the last release no longer renders with the current chart (#240)
+	python3 -m unittest hack/test_golden_compat.py
+	python3 hack/golden_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
 
 error-codes: ## Check that every KSN-NNN code printed by a script is in docs/troubleshooting/codes.md, and the reverse
 	python3 -m unittest hack/test_check_error_codes.py
