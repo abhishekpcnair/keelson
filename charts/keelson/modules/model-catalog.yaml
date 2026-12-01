@@ -1,0 +1,13 @@
+name: model-catalog
+wave: 40
+source:
+  type: kustomize
+  path: applications/hub/overlays/model-catalog   # demo catalog data, bundled PostgreSQL (not for production)
+namespace: kubeflow
+namespaces: [kubeflow]
+dependsOn: [kubeflow-namespace, istio]
+defaultEnabled: false   # opt-in add-on
+# hub: drops the demo init container, whose busybox image has no tag (hard rule 3, #162).
+translations: [hub]
+smokeTest: tests/e2e/model-catalog.sh
+upstreamHelmChart: applications/hub/helm-catalog   # Draft; ADR 0002

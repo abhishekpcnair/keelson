@@ -6,18 +6,21 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: {{ .name }}
+  name: {{ .appName | default .name }}
   namespace: {{ $.Values.argocd.namespace }}
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: {{ .name }}
+    {{- with .instance }}
+    keelson.io/instance: {{ . }}
+    {{- end }}
   annotations:
     argocd.argoproj.io/sync-wave: {{ .wave | quote }}
 spec:
   {{- $merged := mustMergeOverwrite (deepCopy $spec) $override }}
   {{- /* Re-apply the pinned fields from the generated spec, whatever the merge did. */}}
   {{- $_ := set $merged "project" $spec.project }}
-  {{- if eq .source.type "keelson" }}
+  {{- if or (eq .source.type "keelson") (eq .source.type "helm") }}
   {{- $_ := set $merged "source" $spec.source }}
   {{- else }}
   {{- $_ := set $merged.source "repoURL" $spec.source.repoURL }}

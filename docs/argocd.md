@@ -55,7 +55,7 @@ spec:
   source:
     repoURL: https://github.com/abhishekpcnair/keelson
     path: charts/keelson
-    targetRevision: v0.2.0 # example: a Keelson release tag; never a branch
+    targetRevision: v0.3.0 # example: a Keelson release tag; never a branch
     helm:
       valuesObject:
         platform: kind             # only on Kind; leave it out on other clusters (default: generic)
@@ -90,6 +90,14 @@ The AppProject is at wave `-1000`. Modules follow these bands (design §6):
 | 29 | cluster-local-gateway (opt-in, ADR 0008) |
 | 30+ | other v0.2 modules |
 | 40 | katib (opt-in) |
+| 50 | mlflow: one Application `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009) |
+| 55 | keelson-mlflow (the MLflow routes; only when a profile has `mlflow.enabled`) |
+
+A per-profile module (ADR 0009) renders one Application per instance, all at the module's wave. Each has the label `keelson.io/instance: <profile>` next to `keelson.io/module`. List one module's instances with:
+
+```bash
+kubectl -n argocd get applications -l keelson.io/module=mlflow
+```
 
 A module's wave must be higher than the wave of every module in its `dependsOn`. Rendering fails otherwise:
 

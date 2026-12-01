@@ -1,0 +1,8 @@
+# expect: advanced.modules.mlflow.appSpecOverride.source: not allowed for a helm module
+# A helm module's chart and values come from the module file and its translation (ADR 0005, ADR 0009 point 6).
+advanced:
+  modules:
+    mlflow:
+      appSpecOverride:
+        source:
+          path: x

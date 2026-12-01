@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.3.0
+
+The `mlflow` and `hub` scopes pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI and on a local Kind run. AKS is a post-release check.
+
+### Features
+
+- an MLflow tracking server per profile with `profiles[].mlflow.enabled`, from the MLflow project's chart 3.18.0 (ADR 0005, ADR 0009), served at `/mlflow/<profile>/` through `kubeflow-gateway`. (#161)
+- opt-in Hub modules: `model-catalog` in kubeflow, and one `model-registry` instance in the profile named by `hub.modelRegistry.profile` (#162)
+
+### Known limits
+
+- Model Registry: any signed-in user can read and write models through `/api/model_registry/`, because upstream's AuthorizationPolicy admits all gateway traffic. Only the UI checks namespace access (#173). Do not treat Hub as ready for shared clusters until #173 is decided.
+- MLflow: every profile member can read, write and delete; there is no read-only viewer role yet. The default SQLite backend and PVC are not for production.
+
 ## v0.2.0
 
 Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. The add-on modules (knative, kserve, katib, trainer) pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI; knative and kserve also passed on a local Kind run. AKS is a post-release check.

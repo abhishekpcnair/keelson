@@ -10,6 +10,7 @@ as for `make kustomize-check`.
   N1 FAIL  a path writes to a namespace outside declared: the AppProject would block a sync.
   N1 WARN  declared - {namespace} has a namespace that no path of the module writes to.
   N0 FAIL  a module file is empty, not valid UTF-8 or YAML, not a mapping, or has no name or source.path.
+  A `keelson` component or a `helm` chart module has no source.path and is skipped (helm: with a NOTE).
 Exit 1 on any FAIL. Exit 2 if the upstream cache is missing, or kustomize cannot run or is not the pinned version.
 
 Usage:
@@ -113,7 +114,11 @@ def main():
             fails += 1
             continue
         # A keelson component (ADR 0004) has no upstream path; its namespaces come from the AppProject (namespacesFrom).
-        need_path = (m.get("source") or {}).get("type") != "keelson"
+        # A helm module (ADR 0005) has no path either: its namespaces are its instances' (ADR 0009) or `namespace`.
+        stype = (m.get("source") or {}).get("type")
+        need_path = stype not in ("keelson", "helm")
+        if stype == "helm" and m.get("name"):
+            print(f"NOTE {f}: helm chart source skipped (make helm-check renders it)")
         missing = [k for k, ok in (("name", m.get("name")), ("source.path", (m.get("source") or {}).get("path") or not need_path)) if not ok]
         if missing:
             for k in missing:

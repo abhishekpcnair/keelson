@@ -113,6 +113,18 @@ auth:
 
 istiod fetches the keys from `jwksUri`, without credentials and without the cluster CA. If you omit `jwksUri`, istiod reads the issuer's discovery document, which must be reachable the same way. If istiod can't fetch the keys, Istio rejects every service-account token from that issuer with `401`. On `platform: generic`, Keelson does not run the `cluster-jwks-proxy` that Kind uses. So use a public issuer URL. For example, on AKS enable the OIDC issuer (`az aks update --enable-oidc-issuer`) and use its URL; without it the issuer is the API server, which istiod can't read anonymously.
 
+## MLflow per profile
+A profile can have its own MLflow tracking server, at `/mlflow/<name>/`:
+
+```yaml
+profiles:
+  - name: team-vision
+    owner: alice@example.com
+    mlflow: { enabled: true }
+```
+
+Every member of the profile, viewers included, can read and write in it. The defaults (SQLite and a PVC) are not for production. See [MLflow](../modules/mlflow.md).
+
 ## Remove a profile
 Removing an entry does **not** delete the namespace or its data. `Profile`s have `Prune=false`, so ArgoCD shows them as needing a prune and keeps them.
 With `profiles: []`, Keelson renders no `keelson-profiles` Application. ArgoCD deletes that Application without a cascade, so the `Profile`s stay.

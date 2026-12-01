@@ -1,0 +1,13 @@
+# hub-example-profile: model-registry in upstream's own namespace, kubeflow-user-example-com (#162).
+# The Application has source.kustomize.namespace and CreateNamespace=false, and no host patches:
+# they would change nothing.
+platform: kind
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: kubeflow-user-example-com
+modules:
+  model-registry:
+    enabled: true

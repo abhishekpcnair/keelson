@@ -77,7 +77,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
-- One template iterates over the registry and renders an `Application` for each enabled module. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
+- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
 - An `AppProject` restricts source repos to an allowlist (upstream `kubeflow/manifests`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
@@ -155,8 +155,12 @@ advanced:
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
 | 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
 | 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
-| 40 | katib, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
 | 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
+| 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
+| 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |
+| 50 | mlflow (opt-in per profile) | not in `kubeflow/manifests`: MLflow's own chart `ghcr.io/mlflow/charts/mlflow` `3.18.0` (ADR 0005); one Application `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009) | v0.3 |
+| 55 | keelson-mlflow (Keelson-generated) | one VirtualService `mlflow` per opted-in profile, on `kubeflow/kubeflow-gateway` | v0.3 |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 
@@ -171,9 +175,11 @@ source:
   type: kustomize                 # kustomize | helm | keelson
   path: applications/pipeline/overlays
   # component: profiles; values: [profiles]   # when type=keelson (ADR 0004)
-  # helm: { repo: ..., chart: ..., version: ... }  # when type=helm
+  # helm: { repo: ..., chart: ..., version: X.Y.Z, digest: "sha256:..." }  # when type=helm (ADR 0005)
+  # values: { ... }               # helm only: static valuesObject; no image key (R5)
   # platformPaths: { kind: <path> }  # optional; chosen by values `platform`
-namespace: kubeflow               # Application destination namespace
+namespace: kubeflow               # Application destination namespace (not with instances)
+# instances: { from: profiles, enabledBy: mlflow.enabled }  # optional: one Application per profile (ADR 0009)
 namespaces: [kubeflow]            # every namespace the path writes to (AppProject allowlist)
 dependsOn: [dashboard, istio]
 defaultEnabled: true
@@ -182,6 +188,8 @@ smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
 upstreamHelmChart: applications/pipeline/helm  # tracked; switch when not Draft
 ```
+
+A translation helper may also return `namespace` (#162). The engine then moves the whole module there: destination, AppProject destinations, `source.kustomize.namespace`, and `CreateNamespace=false`. Only a `kustomize` module whose `namespaces` is exactly `[<namespace>]` may use it. Hub's `model-registry` is the only user.
 
 A module is accepted only if it has a golden test scenario, a smoke test (or a documented reason it has none), and a docs page.
 
@@ -247,7 +255,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 16. Roadmap
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
-- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy), Hub/Model Registry
+- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy; #161, ADR 0009), Hub/Model Registry
 - **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
 
 ## 17. Risks

@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|external-mysql|tls|knative|kserve|katib|trainer|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|tls|hub|knative|kserve|katib|trainer|all> [extra helm args...]
 #
 # docs/quickstart-kind.md documents the helm install below (the plain Helm alternative in its step 3)
 # and step 4 (wait) with the same commands. If you change them here, change the page too.
@@ -34,7 +34,13 @@ CHART="$E2E_ROOT/charts/keelson"
 case "$MODULES" in
   core) SCENARIO="$E2E_ROOT/tests/golden/kind-core/values.yaml" ;;
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
+  # mlflow (#161): two profiles with an MLflow server each. ArgoCD pulls the MLflow chart from
+  # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.0-full (large): set E2E_TIMEOUT=45m.
+  mlflow) SCENARIO="$E2E_ROOT/tests/golden/mlflow-profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
+  # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
+  # profiles.py and model-registry.sh use its hub.modelRegistry.profile (read below, in the venv).
+  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
   # knative: core plus the opt-in knative-serving and cluster-local-gateway modules (#156, ADR 0008).
   knative) SCENARIO="$E2E_ROOT/tests/golden/knative/values.yaml" ;;
   # kserve: the knative scenario plus the opt-in kserve and kserve-ui modules (#157, ADR 0008).
@@ -47,7 +53,7 @@ case "$MODULES" in
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls, knative, kserve, katib, trainer or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, mlflow, external-mysql, tls, hub, knative, kserve, katib, trainer or all)" ;;
 esac
 
 to_seconds() {
@@ -74,6 +80,11 @@ if [[ ! -x "$E2E_VENV/bin/python" ]]; then
   python3 -m venv "$E2E_VENV"
 fi
 "$E2E_VENV/bin/pip" install -q --disable-pip-version-check -r "$E2E_ROOT/tests/e2e/requirements.txt"
+if [[ "$MODULES" == hub ]]; then
+  PROFILE="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['hub']['modelRegistry']['profile'])" \
+    "$SCENARIO")" || fail "could not read hub.modelRegistry.profile from $SCENARIO"
+  export KEELSON_PROFILE="$PROFILE" PROFILE
+fi
 if [[ "$MODULES" == tls ]]; then
   py - "$E2E_ROOT/tests/golden/kind-core/values.yaml" "$E2E_ROOT/tests/e2e/scenarios/tls-selfsigned/values.yaml" >"$SCENARIO" <<'EOF'
 import sys, yaml
@@ -152,7 +163,7 @@ if [[ "$E2E_INSTALL" == root-app ]]; then
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$ARGOCD_NS'"
   self_source=()
-  if [[ "$MODULES" == profiles || "$MODULES" == tls ]]; then
+  if [[ "$MODULES" == profiles || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
     e2e_registry_push
     self_source=(--set "keelson.selfSource.repoURL=$E2E_REG_REPO" --set "keelson.selfSource.targetRevision=$E2E_CHART_VERSION")

@@ -1,0 +1,13 @@
+# The registry goes into a profile namespace, so it needs keelson-profiles (#162).
+# expect: depends on keelson-profiles, which is disabled
+profiles:
+  - name: ml-team
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team
+modules:
+  keelson-profiles:
+    enabled: false
+  model-registry:
+    enabled: true

@@ -1,0 +1,10 @@
+# artifacts.s3.endpointURL needs http:// or https:// (#161).
+# expect: /profiles/0/mlflow/artifacts/s3/endpointURL
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      artifacts:
+        destination: s3://bucket/mlflow
+        s3: {endpointURL: s3.example.com}
