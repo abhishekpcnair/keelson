@@ -14,6 +14,7 @@
 
 - Design: [`docs/design/0001-architecture.md`](docs/design/0001-architecture.md)
 - How we build it: [`docs/development-factory.md`](docs/development-factory.md)
+- Roadmap to v1.0: [`docs/roadmap.md`](docs/roadmap.md)
 - Backlog: [`docs/backlog.md`](docs/backlog.md)
 - Decisions: [`docs/adr/`](docs/adr/)
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
