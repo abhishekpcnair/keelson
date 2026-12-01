@@ -25,7 +25,7 @@ The check does not cover `allOf`, `oneOf`/`anyOf`, `not`, `if`/`then`, `property
 A `golden/<scenario>` row in the table below skips that scenario. Like a key row, it counts only until the release in "Changed in" ships. A removed or narrowed key also needs its own key row. For example:
 
 ```markdown
-| `golden/<scenario>` | v0.5.0 | The `profiles[].groups` shape changed (#NNN). The v0.4.0 values no longer render. | Use `{name, role}` entries. |
+| `golden/<scenario>` | v0.N.0 | `<key>` was removed (#NNN). The v0.(N-1).0 values no longer render. | <what to do> |
 ```
 
 ## Entries

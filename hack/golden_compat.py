@@ -16,7 +16,7 @@ golden-check covers the current output. It does not run kubeconform or check_rul
 Skips: a docs/deprecations.md row whose first column is `golden/<scenario>` skips that scenario.
 The row counts under the same rule as key rows in schema_compat.py: its "Changed in" version is newer
 than the base, or equals the chart version. It warns about an active row for a scenario that the base
-does not have, or for a scenario that renders fine.
+does not have, or for a scenario that renders fine. A row whose "Changed in" is not a version skips nothing.
 
 With no tag, or no tests/golden at the base, it prints SKIP and passes. When the CI variable is set,
 no tag is found (and no --base), or the base has no scenario with a values.yaml, it fails.
@@ -31,7 +31,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from schema_compat import DEPRECATIONS, active, chart_version, git, last_release  # noqa: E402
+from schema_compat import DEPRECATIONS, active, chart_version, git, last_release, version_key  # noqa: E402
 
 GOLDEN = "tests/golden"
 ROW = re.compile(r"`(golden/[A-Za-z0-9_.-]+)`")
@@ -54,7 +54,7 @@ def parse_golden_rows(text):
 def helm_render(root, values_file):
     """Render like the Makefile golden target. Keep the two commands the same.
 
-    Returns None on success, or helm's error text. Raises FileNotFoundError without helm.
+    Returns None on success, or helm's error text. Raises OSError (FileNotFoundError) without helm.
     """
     r = subprocess.run(["helm", "template", "keelson", "charts/keelson", "-f", str(values_file)],
                        cwd=root, capture_output=True, text=True)
@@ -100,7 +100,11 @@ def main(argv=None, render=helm_render):
         print(f"golden-compat: SKIP, {base} has no scenario with a values.yaml under {GOLDEN}")
         return 0
     dep = root / DEPRECATIONS
-    skips = active(parse_golden_rows(dep.read_text()), base, chart_ver) if dep.exists() else set()
+    rows = parse_golden_rows(dep.read_text()) if dep.exists() else {}
+    for key, changed in sorted(rows.items()):
+        if version_key(changed) is None:
+            print(f"golden-compat: WARN, row `{key}` has no version in 'Changed in' ({changed!r}); it skips nothing")
+    skips = active({k: v for k, v in rows.items() if version_key(v) is not None}, base, chart_ver)
     for key in sorted(skips):
         if key.split("/", 1)[1] not in found:
             print(f"golden-compat: WARN, {DEPRECATIONS} row `{key}` names no scenario at {base}")
@@ -114,11 +118,14 @@ def main(argv=None, render=helm_render):
             except FileNotFoundError:
                 print("golden-compat: FAIL, helm is not on PATH. Install helm to run this check.")
                 return 1
+            except OSError as e:
+                print(f"golden-compat: FAIL, could not run helm: {e}")
+                return 1
             row = f"golden/{name}"
-            if row in skips:
+            if row in skips and err is None:
+                print(f"golden-compat: WARN, {name} renders fine; the {DEPRECATIONS} row `{row}` is not needed")
+            elif row in skips:
                 skipped += 1
-                if err is None:
-                    print(f"golden-compat: WARN, {name} renders fine; the {DEPRECATIONS} row `{row}` is not needed")
                 print(f"golden-compat: SKIP {name} ({DEPRECATIONS} row `{row}`)")
             elif err is not None:
                 lines = err.strip().splitlines()[:5] or ["(no output)"]

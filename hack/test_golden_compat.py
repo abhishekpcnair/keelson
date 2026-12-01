@@ -156,7 +156,16 @@ class EndToEnd(unittest.TestCase):
         code, out = self.run_main()
         self.assertEqual(code, 0, out)
         self.assertIn("WARN, plain renders fine; the docs/deprecations.md row `golden/plain` is not needed", out)
+        self.assertIn("OK, 2 scenario(s) from v0.0.1 render, 0 skipped", out)
         self.assertIn("WARN, docs/deprecations.md row `golden/nope` names no scenario at v0.0.1", out)
+
+    def test_row_without_version_warns_and_skips_nothing(self):
+        self.rows("| `golden/old` | v0.5.0 (planned) | x | y |\n")
+        code, out = self.run_main(render=lambda root, f: "Error: bad" if f.name == "old.yaml" else None)
+        self.assertEqual(code, 1, out)
+        self.assertIn("golden-compat: WARN, row `golden/old` has no version in 'Changed in' ('v0.5.0 (planned)')", out)
+        self.assertNotIn("schema-compat:", out)
+        self.assertIn("old (from v0.0.1) no longer renders", out)
 
     def test_every_failure_listed(self):
         code, out = self.run_main(render=lambda root, f: "Error: bad\nline 2")
@@ -171,6 +180,12 @@ class EndToEnd(unittest.TestCase):
         code, out = self.run_main(render=missing)
         self.assertEqual(code, 1)
         self.assertIn("helm is not on PATH", out)
+
+        def denied(root, f):
+            raise PermissionError("helm: permission denied")
+        code, out = self.run_main(render=denied)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL, could not run helm: helm: permission denied", out)
 
     def test_base_without_scenarios(self):
         git(self.root, "rm", "-q", "tests/golden/old/values.yaml", "tests/golden/plain/values.yaml")
