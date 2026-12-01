@@ -381,6 +381,52 @@ def check_external_db(where, base: str, patched: str, errors):
         errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
 
 
+BUNDLED_KATIB_DB = {"Deployment/katib-mysql", "Service/katib-mysql", "PersistentVolumeClaim/katib-mysql",
+                    "Secret/katib-mysql-secrets"}
+KATIB_DB_ENV = {"DB_USER", "DB_PASSWORD", "KATIB_MYSQL_DB_HOST", "KATIB_MYSQL_DB_PORT", "KATIB_MYSQL_DB_DATABASE"}
+# Upstream's own external-database patch: its env names are the variables db-manager reads (#167).
+KATIB_EXTERNAL_DB_PATCH = "applications/katib/upstream/installs/katib-external-db/patches/db-manager.yaml"
+
+
+def katib_external_db(patches):
+    """True when the patches include the database.external.katib delete patch (#167)."""
+    return any("katib-mysql" in str((p.get("target") or {}).get("name", "")) and "$patch: delete" in p.get("patch", "")
+               for p in patches)
+
+
+def _db_manager_env(text: str):
+    """The env names of container katib-db-manager in Deployment katib-db-manager, or None."""
+    for d in _docs(text):
+        if _id(d) == "Deployment/katib-db-manager":
+            for c in _containers(d):
+                if c.get("name") == "katib-db-manager":
+                    return {e.get("name") for e in c.get("env") or []}
+    return None
+
+
+def check_katib_external_db(where, base: str, patched: str, upstream_patch: str, errors):
+    """database.external.katib guard (#167): exactly bundled Katib MySQL is gone, nothing reads it,
+    and db-manager sets the variables of upstream's installs/katib-external-db patch.
+
+    A new upstream DB variable, consumer or bundled object at a bump fails here."""
+    removed = _ids(base) - _ids(patched)
+    if removed != BUNDLED_KATIB_DB:
+        errors.append(f"{where}: database.external.katib must remove exactly {sorted(BUNDLED_KATIB_DB)}; "
+                      f"missing {sorted(BUNDLED_KATIB_DB - removed)}, unexpected {sorted(removed - BUNDLED_KATIB_DB)}")
+    for d in _docs(patched):
+        if "katib-mysql-secrets" in yaml.safe_dump(d):
+            errors.append(f"{where}: {_id(d)} still names katib-mysql-secrets")
+        for e in (e for c in _pod_containers(d) for e in c.get("env") or []):
+            if e.get("value") == "katib-mysql":
+                errors.append(f"{where}: {_id(d)} env {e.get('name')} still points at katib-mysql")
+    names, want = _db_manager_env(patched) or set(), _db_manager_env(upstream_patch)
+    if not KATIB_DB_ENV <= names:
+        errors.append(f"{where}: katib-db-manager lacks {sorted(KATIB_DB_ENV - names)}")
+    if want != names:
+        errors.append(f"{where}: upstream's {KATIB_EXTERNAL_DB_PATCH} sets {sorted(want or [])}, but "
+                      f"katib-db-manager has {sorted(names)} after the database.external.katib patches")
+
+
 def _containers(doc, key="containers"):
     spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or doc.get("spec") or {})
     return spec.get(key) or []
@@ -602,6 +648,8 @@ def main():
                     issuers.setdefault(file, {})["proxy"] = proxy
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+                if where.split(":")[-1] == "katib" and katib_external_db(patches):
+                    check_katib_external_db(where, base, out, (tree / KATIB_EXTERNAL_DB_PATCH).read_text(), errors)
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
             if rc == 0:

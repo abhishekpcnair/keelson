@@ -7,20 +7,23 @@
 # names. Upstream's MySQL has the user root with an empty password (MYSQL_ALLOW_EMPTY_PASSWORD),
 # so the Secret holds no secret: test only.
 #
-# Usage: tests/e2e/db-mysql.sh          start the server and the Secret (before the install)
-#        tests/e2e/db-mysql.sh check    after the install: bundled MySQL is gone, and KFP made its
-#                                       databases on the external server
+# Usage: tests/e2e/db-mysql.sh [katib]       before the install: the server and the Secret kfp-db
+#                                           (katib: the database katib and the Secret katib-db, #167)
+#        tests/e2e/db-mysql.sh check[-katib]  after the install: bundled (Katib) MySQL is gone, and KFP
+#                                           (Katib's db-manager) made its databases (table) on the server
 #
-# Environment: E2E_MYSQL_WAIT_S   check: how long to wait for mysqld to answer a ping (default 120)
+# Environment: E2E_MYSQL_WAIT_S   how long to wait for mysqld to answer a ping (default 120)
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 NS=e2e-db
-if [[ "${1:-}" == check ]]; then
-  for o in deployment/mysql secret/mysql-secret service/mysql; do
-    if kubectl -n kubeflow get "$o" >/dev/null 2>&1; then fail "bundled $o still exists in kubeflow"; fi
-  done
+MODE="${1:-start}"
+case "$MODE" in start|check|katib|check-katib) ;; *) fail "unknown mode '$MODE' (use check, katib or check-katib)" ;; esac
+# MODULES=katib-external-db (#167): check-katib compares db-manager's host with this scenario's.
+KATIB_SCENARIO="$E2E_ROOT/tests/golden/katib-external-mysql/values.yaml"
+# wait_mysqld: wait until mysqld on mysql.$NS answers a ping, and print evidence on failure.
+wait_mysqld() {
   # mysqld can restart (an OOM kill or an eviction) after the install: wait for it, and keep the
   # evidence in the job log when the check fails (#234).
   # k() bounds API calls with --request-timeout. That does not bound an exec stream, so the exec
@@ -54,11 +57,37 @@ if [[ "${1:-}" == check ]]; then
     log "mysqld on mysql.$NS answered after $(( SECONDS - start ))s"
     mysql_pods " after the wait"
   fi
-  dbs="$(timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -h127.0.0.1 --protocol=TCP -uroot -N -e 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
+}
+# sql <statement>: run one statement as root on mysql.$NS, print the rows without headers.
+sql() { timeout 30 kubectl -n "$NS" exec deploy/mysql -- mysql -h127.0.0.1 --protocol=TCP -uroot -N -e "$1"; }
+
+if [[ "$MODE" == check ]]; then
+  for o in deployment/mysql secret/mysql-secret service/mysql; do
+    if kubectl -n kubeflow get "$o" >/dev/null 2>&1; then fail "bundled $o still exists in kubeflow"; fi
+  done
+  wait_mysqld
+  dbs="$(sql 'SHOW DATABASES')" || fail "could not list databases on mysql.$NS"
   for db in mlpipeline cachedb kfp_metadata; do
     grep -qx "$db" <<<"$dbs" || fail "database $db is missing on mysql.$NS (found: $(tr '\n' ' ' <<<"$dbs"))"
   done
   log "external MySQL: bundled MySQL is gone; mlpipeline, cachedb and kfp_metadata are on mysql.$NS"
+  exit 0
+fi
+if [[ "$MODE" == check-katib ]]; then
+  for o in deployment/katib-mysql pvc/katib-mysql service/katib-mysql secret/katib-mysql-secrets; do
+    if kubectl -n kubeflow get "$o" >/dev/null 2>&1; then fail "bundled Katib $o still exists in kubeflow"; fi
+  done
+  spec="$(kubectl --request-timeout=20s -n kubeflow get deployment katib-db-manager -o json)" || fail "could not read deployment/katib-db-manager"
+  if grep -q katib-mysql-secrets <<<"$spec"; then fail "katib-db-manager still reads katib-mysql-secrets"; fi
+  want="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['database']['external']['host'])" "$KATIB_SCENARIO")"
+  host="$(py -c 'import json,sys;c=json.load(sys.stdin)["spec"]["template"]["spec"]["containers"];print(next((e.get("value","") for x in c if x["name"]=="katib-db-manager" for e in x.get("env",[]) if e["name"]=="KATIB_MYSQL_DB_HOST"),""))' <<<"$spec")"
+  [[ -n "$want" && "$host" == "$want" ]] || fail "katib-db-manager KATIB_MYSQL_DB_HOST is '$host', the scenario's host is '$want'"
+  kubectl -n kubeflow wait deployment/katib-db-manager --for=condition=Available --timeout=300s >/dev/null \
+    || fail "katib-db-manager is not Available"
+  wait_mysqld
+  tables="$(sql 'SHOW TABLES FROM katib')" || fail "could not list the tables of database katib on mysql.$NS"
+  grep -qx observation_logs <<<"$tables" || fail "table observation_logs is missing in database katib on mysql.$NS (found: $(tr '\n' ' ' <<<"$tables"))"
+  log "external Katib database: bundled Katib MySQL is gone; db-manager uses $host and made katib.observation_logs"
   exit 0
 fi
 UPSTREAM="$(upstream_dir)"
@@ -81,6 +110,14 @@ log "MySQL from upstream's third-party/mysql/base is running in $NS"
 
 # The Secret lives in kubeflow. The kubeflow-namespace module adopts the namespace later.
 kubectl create namespace kubeflow --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n kubeflow create secret generic kfp-db --from-literal=username=root --from-literal=password= \
+secret=kfp-db
+if [[ "$MODE" == katib ]]; then
+  # Katib does not create its database: the DSN names it (#167).
+  wait_mysqld
+  sql 'CREATE DATABASE IF NOT EXISTS katib' >/dev/null || fail "could not create database katib on mysql.$NS"
+  log "database katib exists on mysql.$NS"
+  secret=katib-db
+fi
+kubectl -n kubeflow create secret generic "$secret" --from-literal=username=root --from-literal=password= \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-log "Secret kubeflow/kfp-db points at root on mysql.$NS"
+log "Secret kubeflow/$secret points at root on mysql.$NS"

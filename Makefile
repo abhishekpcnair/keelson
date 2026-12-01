@@ -108,7 +108,7 @@ error-codes: ## Check that every KSN-NNN code printed by a script is in docs/tro
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
 
-e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|external-mysql|knative|kserve|katib|trainer|hub|mlflow|all; needs make kind-up)
+e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|external-mysql|katib-external-db|knative|kserve|katib|trainer|hub|mlflow|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)
 
 e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag, upgrade to this commit (MODULES=profiles|core, E2E_UPGRADE_FROM=<tag>)

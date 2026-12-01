@@ -137,6 +137,11 @@
       "then": { "properties": { "database": { "required": ["external"], "properties": { "external": { "required": ["host", "secretRef"] } } } } }
     },
     {
+      "$comment": "Katib follows the global mode: it can't use the external server while mode is bundled (#167).",
+      "if": { "required": ["database"], "properties": { "database": { "required": ["external"], "properties": { "external": { "required": ["katib"], "properties": { "katib": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } } } } } },
+      "then": { "properties": { "database": { "required": ["mode"], "properties": { "mode": { "const": "external" } } } } }
+    },
+    {
       "if": { "required": ["tls"], "properties": { "tls": { "required": ["issuer"], "properties": { "issuer": { "const": "existing" } } } } },
       "then": {
         "required": ["domain"],
@@ -198,7 +203,7 @@
     "database": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Pipelines database. bundled: upstream's single MySQL pod (not for production). external: your MySQL server (#39).",
+      "description": "Pipelines database, and Katib's when external.katib.enabled is true. bundled: upstream's MySQL pods (not for production). external: your MySQL server (#39, #167).",
       "properties": {
         "mode": { "type": "string", "enum": ["bundled", "external"], "default": "bundled", "description": "bundled or external. PostgreSQL is not supported (#40)." },
         "external": {
@@ -227,6 +232,24 @@
                 "pipeline": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "Pipelines database. Upstream: mlpipeline." },
                 "cache": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "Cache database. Upstream: cachedb." },
                 "metadata": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "description": "ML Metadata database. Upstream: metadb." }
+              }
+            },
+            "katib": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Katib on the same server (#167). Off by default. Turning it on deletes bundled Katib MySQL and its PVC.",
+              "properties": {
+                "enabled": { "type": "boolean", "default": false, "description": "true: katib-db-manager uses this server. Needs mode external and modules.katib.enabled." },
+                "database": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "default": "katib", "description": "Katib database. It must exist; Katib does not create it. Upstream: katib." },
+                "secretRef": {
+                  "type": "object", "additionalProperties": false, "required": ["name"],
+                  "description": "Secret in namespace kubeflow with Katib's MySQL user name and password. Default: external.secretRef. Keelson never creates it.",
+                  "properties": {
+                    "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "not": { "pattern": "^(katib-mysql-secrets|mysql-secret)$" }, "description": "Secret name. Not katib-mysql-secrets or mysql-secret: those are upstream's Secrets with literal passwords." },
+                    "usernameKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "username", "description": "Key of the user name in the Secret." },
+                    "passwordKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "password", "description": "Key of the password in the Secret." }
+                  }
+                }
               }
             }
           }

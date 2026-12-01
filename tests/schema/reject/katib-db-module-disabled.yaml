@@ -1,0 +1,2 @@
+# expect: database.external.katib.enabled is true, but modules.katib.enabled is false
+database: {mode: external, external: {host: db.example, secretRef: {name: kfp-db}, katib: {enabled: true}}}

@@ -15,7 +15,7 @@ Everything goes into the `kubeflow` namespace, at sync wave `40`:
 - the UI route `/katib/` on `kubeflow-gateway`
 - the ClusterRoles `kubeflow-katib-admin`, `-edit` and `-view`
 
-All images are upstream's. Keelson adds no patch.
+All images are upstream's. Keelson adds no patch, except for [external MySQL](#external-mysql).
 
 ## Turn it on
 
@@ -38,8 +38,58 @@ Upstream's install runs one MySQL pod with one PVC. Two things in it are upstrea
 - `Secret/katib-mysql-secrets` holds a literal root password (`test`).
 - The image tag `mysql:8.0` moves to each new 8.0 patch release.
 
-`database.mode: external` does not move Katib. It changes only Pipelines. Katib keeps its bundled
-MySQL in every mode.
+`database.mode: external` alone does not move Katib. Katib keeps its bundled MySQL until you turn on
+`database.external.katib.enabled` ([below](#external-mysql)).
+
+## External MySQL
+
+Not yet verified end to end.
+
+With `database.external.katib.enabled: true`, `katib-db-manager` uses the server of
+`database.external` and reads the user name and password from your Secret (#167). Keelson deletes
+bundled Katib MySQL: its Deployment, Service, PVC and `Secret/katib-mysql-secrets`.
+
+```yaml
+database:
+  mode: external
+  external:
+    host: mysql.example.internal
+    secretRef: { name: kfp-db }
+    katib:
+      enabled: true                 # default false
+      database: katib               # default katib
+      secretRef: { name: katib-db } # optional; default: database.external.secretRef
+```
+
+Make the Secret in `kubeflow`, and the database first. Katib does not create the database. Use a
+separate user from Pipelines if you can:
+
+```sh
+kubectl -n kubeflow create secret generic katib-db --from-literal=username=katib --from-literal=password=...
+mysql -h mysql.example.internal -u root -p -e "CREATE DATABASE katib; GRANT CREATE, SELECT, INSERT, DELETE ON katib.* TO 'katib'@'%';"
+```
+
+A change to the Secret's content needs `kubectl -n kubeflow rollout restart deploy/katib-db-manager`.
+`katib-db-manager` has no Istio sidecar, so it needs no ServiceEntry, even with `REGISTRY_ONLY`.
+
+### Switching deletes the old trial metrics
+
+**ArgoCD prunes bundled Katib MySQL and its PVC, so earlier trial metrics are lost.** Copy them
+first. This subsection is not yet verified end to end.
+
+```sh
+kubectl -n kubeflow exec deploy/katib-mysql -- sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" katib' > katib.sql
+mysql -h mysql.example.internal -u katib -p katib < katib.sql
+```
+
+### Limits
+
+- No TLS. Katib's connection string is `%s:%s@tcp(%s:%s)/%s?timeout=5s`
+  (`pkg/db/v1beta1/mysql/mysql.go` line 36, Katib `v0.19.0`). A server with
+  `require_secure_transport=ON` (the Azure Database for MySQL default) refuses it, as for Pipelines (#146).
+- The password goes into that string unescaped (`mysql.go` line 56, `v0.19.0`). Avoid `@`, `/`, `:`
+  and `?` in it.
+- Katib uses Pipelines' host and port. It can't be external while Pipelines stays bundled.
 
 ## The pod webhook
 

@@ -116,6 +116,62 @@ spec: {template: {spec: {containers: [{name: server, env: [{name: DBCONFIG_USER,
         self.assertFalse(kc.external_db([{"target": {"name": "pipeline-install-config"}, "patch": "data: {}"}]))
 
 
+def _golden_patches(scenario, app):
+    path = pathlib.Path(__file__).resolve().parents[1] / "tests/golden" / scenario / "expected.yaml"
+    return next(d["spec"]["source"]["kustomize"]["patches"] for d in yaml.safe_load_all(path.read_text())
+                if d and d.get("kind") == "Application" and d["metadata"]["name"] == app)
+
+
+def _db_manager(env):
+    return ("apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: katib-db-manager}\n"
+            "spec: {template: {spec: {containers: [{name: katib-db-manager, env: [%s]}]}}}\n" % env)
+
+
+class KatibExternalDb(unittest.TestCase):
+    """database.external.katib (#167)."""
+    BASE = "".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}\n---\n"
+                   for k in sorted(kc.BUNDLED_KATIB_DB)) + _db_manager(
+        "{name: DB_NAME, value: mysql}, {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: katib-mysql-secrets, key: p}}}")
+    CLEAN = _db_manager("{name: DB_NAME, value: mysql}, {name: DB_USER, valueFrom: {secretKeyRef: {name: katib-db, key: u}}}, "
+                        "{name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: katib-db, key: p}}}, "
+                        "{name: KATIB_MYSQL_DB_HOST, value: db.example}, {name: KATIB_MYSQL_DB_PORT, value: '3306'}, "
+                        "{name: KATIB_MYSQL_DB_DATABASE, value: katib}")
+    UPSTREAM = _db_manager(", ".join(f"{{name: {n}}}" for n in sorted(kc.KATIB_DB_ENV | {"DB_NAME"})))
+
+    def check(self, patched, upstream=None):
+        errors = []
+        kc.check_katib_external_db("katib", self.BASE, patched, upstream or self.UPSTREAM, errors)
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.check(self.CLEAN), [])
+
+    def test_leftover_pvc_fails(self):
+        errors = self.check(self.CLEAN + "---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: katib-mysql}\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing ['PersistentVolumeClaim/katib-mysql']", errors[0])
+
+    def test_env_still_reading_upstream_secret_fails(self):
+        errors = self.check(self.CLEAN.replace("name: katib-db, key: p", "name: katib-mysql-secrets, key: p"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still names katib-mysql-secrets", errors[0])
+
+    def test_env_still_pointing_at_bundled_host_fails(self):
+        errors = self.check(self.CLEAN.replace("value: db.example", "value: katib-mysql"))
+        self.assertEqual(errors, ["katib: Deployment/katib-db-manager env KATIB_MYSQL_DB_HOST still points at katib-mysql"])
+
+    def test_new_upstream_variable_fails(self):
+        errors = self.check(self.CLEAN, self.UPSTREAM.replace("{name: DB_NAME}", "{name: DB_NAME}, {name: KATIB_MYSQL_DB_TLS}"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("KATIB_MYSQL_DB_TLS", errors[0])
+
+    def test_detectors_tell_the_modules_apart(self):
+        katib = _golden_patches("katib-external-mysql", "katib")
+        pipelines = _golden_patches("pipelines-external-mysql", "pipelines")
+        self.assertTrue(kc.katib_external_db(katib) and kc.external_db(pipelines))
+        self.assertFalse(kc.external_db(katib) or kc.katib_external_db(pipelines))
+
+
 M2M = """
 apiVersion: security.istio.io/v1beta1
 kind: RequestAuthentication

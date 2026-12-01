@@ -214,7 +214,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
-- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). TLS to MySQL waits for upstream: ML Metadata `1.14.0` can't check the server's host name (#146). Until then, Azure Database for MySQL is not a supported AKS path.
+- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). TLS to MySQL waits for upstream: ML Metadata `1.14.0` can't check the server's host name (#146). Until then, Azure Database for MySQL is not a supported AKS path. Katib can use the same server, opt-in with `database.external.katib.enabled` (#167), with the same TLS limit.
 - **Object storage:** bundled SeaweedFS only in v0.1. From v0.2, `storage.remoteSync` copies it to AWS S3 or Azure Blob (ADR 0007); the local volume stays the primary copy.
 
 ## 11. Upgrades and tracking upstream
