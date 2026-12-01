@@ -3,7 +3,7 @@
 
 Usage:
   hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
-                      [--modules <dir>] [--allow-repo URL ...]
+                      [--modules <dir>] [--ledger docs/verification.md] [--allow-repo URL ...]
 
 Checks:
   R1  Every ArgoCD Application source points to an allowed repo. A third-party
@@ -38,6 +38,16 @@ Checks:
       (`GA`, `beta`, `true`, empty, a list) and a folder with no *.yaml file.
       The engine never reads the field. hack/gen_values_ref.py calls the same
       check before it writes the module stability table.
+  V1  With --ledger (needs --repo): every Markdown file in git (tracked, or new and not ignored) that says
+      "not yet verified" is named, as a `path`, in the Docs column of a row of
+      the verification ledger (docs/verification.md, #194). The ledger itself,
+      docs/decisions/, CHANGELOG.md and changes/ are not checked: they record
+      the rule, not a feature. V1 only checks that some row names the page, not
+      which note belongs to which row: each row must name every page that holds
+      a note for it.
+  V2  Every ledger row has as many cells as its header and a known Status. A
+      `verified` row links its run; a `failing` row links its issue (`#NNN` or
+      a link) in the Last green run cell.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -273,6 +283,86 @@ def check_modules(mdir: pathlib.Path, errors, root: pathlib.Path = None):
     return out
 
 
+NOTE_RE = re.compile(r"not\s+yet\s+verified", re.I)
+LEDGER_SKIP = ("docs/decisions/", "changes/", "CHANGELOG.md")
+STATUSES = {"verified", "pending-owner-run", "failing"}
+PATH_RE = re.compile(r"`([^`\s]+\.md)`")
+ISSUE_RE = re.compile(r"#\d+|\]\(")
+BAD_CELLS = "\0cells"
+
+
+def cells(line: str):
+    """Cells of a Markdown table row. An escaped pipe (\\|) does not split."""
+    line = line.strip()
+    line = line[1:] if line.startswith("|") else line
+    line = line[:-1] if line.endswith("|") and not line.endswith("\\|") else line
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line)]
+
+
+def ledger_rows(text: str):
+    """Rows of every Markdown table whose header has Docs and Status columns, as {header: cell}."""
+    rows, header = [], None
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+        c = cells(line)
+        if header is None:
+            header = c if {"Docs", "Status"} <= set(c) else []
+        elif header and not all(re.fullmatch(r":?-+:?", x) for x in c):
+            row = dict(zip(header, c))
+            if len(c) != len(header):
+                row[BAD_CELLS] = f"{len(c)} cells, header has {len(header)}"
+            rows.append(row)
+    return rows
+
+
+def tracked_markdown(repo: pathlib.Path, errors):
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"V1 {repo}: git ls-files failed: {e}")
+        return []
+    return sorted(filter(None, out.split("\0")))
+
+
+def check_ledger(repo: pathlib.Path, ledger: str, md_files, errors):
+    """Check V1 and V2. md_files are paths relative to repo. Return (notes found, ledger rows)."""
+    path = repo / ledger
+    if not path.is_file():
+        errors.append(f"V1 {ledger}: ledger not found")
+        return 0, 0
+    rows = ledger_rows(path.read_text())
+    if not rows:
+        errors.append(f"V1 {ledger}: no ledger rows (a table with Docs and Status columns)")
+    named = {p for r in rows for p in PATH_RE.findall(r.get("Docs", ""))}
+    for r in rows:
+        status = r.get("Status", "").strip("`* ")
+        what = r.get("Feature") or "<row>"
+        if BAD_CELLS in r:
+            errors.append(f"V2 {ledger}: '{what}': {r[BAD_CELLS]} (escape a | inside a cell as \\|)")
+        if status not in STATUSES:
+            errors.append(f"V2 {ledger}: '{what}': status '{status}' is not one of {sorted(STATUSES)}")
+        elif status == "verified" and "](" not in r.get("Last green run", ""):
+            errors.append(f"V2 {ledger}: '{what}': a verified row needs a link to its run")
+        elif status == "failing" and not ISSUE_RE.search(r.get("Last green run", "")):
+            errors.append(f"V2 {ledger}: '{what}': a failing row needs its issue (#NNN or a link) in Last green run")
+    notes = 0
+    for rel in md_files:
+        if rel == ledger or rel.startswith(LEDGER_SKIP):
+            continue
+        f = repo / rel
+        if not f.is_file() or not NOTE_RE.search(f.read_text(errors="replace")):
+            continue
+        notes += 1
+        if rel not in named:
+            errors.append(f"V1 {rel}: says 'not yet verified' but no row of {ledger} names it in the Docs column")
+    return notes, len(rows)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
@@ -280,6 +370,7 @@ def main():
     ap.add_argument("--repo", type=pathlib.Path)
     ap.add_argument("--templates", type=pathlib.Path)
     ap.add_argument("--modules", type=pathlib.Path)
+    ap.add_argument("--ledger", help="verification ledger, relative to --repo (V1, V2)")
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
@@ -303,6 +394,11 @@ def main():
         mods = check_modules(a.modules, errors)
         if mods:
             print(f"check_rules: M1 checked {len(mods)} module file(s)")
+    if a.ledger:
+        if not a.repo:
+            ap.error("--ledger needs --repo")
+        n, m = check_ledger(a.repo, a.ledger, tracked_markdown(a.repo, errors), errors)
+        print(f"check_rules: V1 found {n} page(s) with a 'not yet verified' note; {m} ledger row(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")

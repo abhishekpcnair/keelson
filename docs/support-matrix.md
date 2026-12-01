@@ -1,6 +1,7 @@
 # Support matrix
 
 What Keelson is tested with. Anything not listed here is untested.
+What each e2e run has proven, module by module, is in the [verification ledger](verification.md).
 
 | Item | Supported | Where it comes from |
 |---|---|---|
