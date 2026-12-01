@@ -202,11 +202,13 @@ class Helper(unittest.TestCase):
 
     @unittest.skipUnless(platform.system() == "Linux", "kind-up checks inotify only on Linux")
     def test_kind_up_prints_ksn_001_for_low_inotify(self):
-        # Stub tools on PATH: sysctl reports upstream's #182 values; the rest only need to exist.
+        # Stub tools on PATH: sysctl reports upstream's #182 values; curl lists --retry-all-errors
+        # for kind-up's curl version check (#208); the rest only need to exist.
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = pathlib.Path(tmp)
             stubs = {"sysctl": 'case "$2" in *instances) echo 128 ;; *) echo 524288 ;; esac',
-                     "kind": "exit 0", "kubectl": "exit 0", "curl": "exit 0", "docker": "exit 0"}
+                     "kind": "exit 0", "kubectl": "exit 0", "curl": "echo ' --retry-all-errors'",
+                     "docker": "exit 0"}
             for name, body in stubs.items():
                 (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
                 (bin_dir / name).chmod(0o755)
