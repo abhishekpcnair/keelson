@@ -162,7 +162,7 @@ jobs:
         ports: ["5000:5000"]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with: { name: images-json, path: dist }
       - uses: azure/setup-helm@v5
         if: env.DRY_RUN == 'true'
