@@ -35,21 +35,21 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ### 3. Implement: `/implement <issue>`
 - Branch: `<type>/<issue>-<slug>` (e.g. `feat/12-dex-entra-connector`).
-- Rules: one issue per PR, roughly 400 changed lines at most (rendered golden output doesn't count), conventional commits.
+- Rules: one issue per branch, roughly 400 changed lines at most (rendered golden output doesn't count), conventional commits.
 - The change must include: code, a schema update, a golden scenario or an update to one, docs, and a `changes/<issue>.md` fragment.
 
 ### 4. Verify: `/verify`
 - Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`) and `health-check`.
 - Optionally runs `make e2e`: Kind plus ArgoCD sync plus smoke tests. This is required for module, auth or upstream-bump changes.
-- **Gate:** every check is green locally before a PR is opened.
+- **Gate:** every check is green locally before the branch is merged into the integration branch.
 
 ### 5. Review
-- The `reviewer` subagent reviews the diff in a **fresh context** (it never sees the builder's reasoning) against `.claude/agents/reviewer.md`. Its findings go into the PR as a comment.
-- CI must pass: the `verify` job is required; `e2e` is required on PRs labelled `needs-e2e`.
-- **Gate (human):** the maintainer approves.
+- The `reviewer` subagent reviews the diff in a **fresh context** (it never sees the builder's reasoning) against `.claude/agents/reviewer.md`. Its findings go on the issue as a comment (or on the PR, when there is one).
+- CI must pass on the milestone PR: the `verify` job is required; `e2e` is required on PRs labelled `needs-e2e`.
+- **Gate (human):** the maintainer approves the milestone PR. A single issue merge into the integration branch needs the cold review and `make verify`, not a separate approval.
 
 ### 6. Merge
-- Squash-merge. The PR title becomes the commit message (conventional commit).
+- An issue branch merges into its integration branch with `--no-ff` (see "Parallel work" below). The milestone PR then merges the integration branch into `main`.
 
 ### 7. Release: `/release <version>`
 - Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
@@ -70,8 +70,19 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.
 
-## WIP limits and cadence
-- At most **one feature PR and one bump PR** in flight at a time.
+## Parallel work, WIP limits and cadence
+Several issues can be built at the same time. These rules keep that safe. They cover the maintainer's own milestone work. Pull requests from outside contributors are still squash-merged (see `CONTRIBUTING.md`).
+
+- **One issue per branch.** Each issue gets its own branch, cut from the milestone's integration branch. Example: `feat/12-dex-entra-connector` from `integration/v0.4`.
+- **One merge per issue.** A finished, reviewed branch is merged into the integration branch with `git merge --no-ff`, so each issue stays one visible merge commit.
+- **One PR per release.** The integration branch reaches `main` through one milestone PR. That PR carries the full CI run and the maintainer's approval.
+  The milestone PR is packaging only. The "one issue per PR" rule in `CLAUDE.md` still holds per issue branch: one branch, one cold review and one `--no-ff` merge per issue.
+- **At most two untagged milestones.** Work can run on the next milestone while the current one waits for its tag, but not on a third.
+- **WIP cap.** At most 3 chart-touching and 6 total issue branches or PRs wait for the maintainer at once (built and reviewed, but not merged). Further work queues: no new branch is cut until one of them merges.
+- **Fast lane.** CI, harness, docs and test changes can keep their plan in the issue body instead of a separate plan comment. The issue still needs `plan-approved`, given the same way as in stage 2. Limits: about 150 lines and 5 files, and no change to rendered output. The issue, a cold review and `make verify` are still required. Issues in this lane carry the `fast-lane` label.
+- **Deferred checks.** Only a check that cannot run on GitHub-hosted runners (for example Kind on WSL, or AKS) may be deferred. It is listed on #185 with the exact command and run when the machine is available. A check the CI e2e matrix can run is never deferred, and no stable tag ships with a deferred check.
+
+Cadence:
 - Suggested cadence: a weekend block for implement/verify; weeknights for triage, plan and review.
 - Releases: a patch release whenever needed; a minor release per upstream release or per roadmap milestone.
 
@@ -82,7 +93,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - Running Kind locally takes about 16 GB of RAM for a full install. Use `make e2e MODULES=core` to test a subset.
 
 ## Labels
-`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `e2e-release` · `good-first-issue`
+`type/feature` `type/bug` `type/upstream-bump` `type/docs` `type/chore` · `module/<name>` · `size/S|M|L` · `plan-approved` · `fast-lane` · `needs-adr` · `needs-e2e` · `e2e-release` · `good-first-issue`
 
 ## Definition of done
 - [ ] Linked issue with an approved plan
