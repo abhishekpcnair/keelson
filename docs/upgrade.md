@@ -113,6 +113,9 @@ Check them against the new release.
    `keelson-profiles` may show `OutOfSync` when you removed a profile from your values. That is the
    `Prune=false` on `Profile`s ([Remove a profile](configuration/profiles.md#remove-a-profile)).
 
+   `make status` lists the same Applications with an [error code](troubleshooting/codes.md) for each known
+   problem. After you removed a profile, it exits `1` with `KSN-009` for `keelson-profiles`. That is expected.
+
 2. Keelson components use the new chart version:
 
    ```sh
