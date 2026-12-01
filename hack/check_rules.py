@@ -33,7 +33,8 @@ Checks:
       fails if --repo is not a git repository.
   K1  The opt-in Kind image cache (#251, KIND_CACHE=1) stays dev only. Its
       names (KIND_CACHE_TOKENS) may appear only in KIND_CACHE_ALLOWED files of
-      the git index given by --repo (hack/, the Makefile, its dev docs and the
+      the git index given by --repo (its own hack/ files, listed one by one
+      because CI runs other hack/ scripts; the Makefile, its dev docs and the
       changelog), never in --rendered output. So the chart, modules, golden
       tests and CI workflows can't turn it on, and a CI proof run never uses it.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
@@ -72,8 +73,15 @@ HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
 # K1 (#251): the names of the dev-only Kind image cache, and the only tracked files that may hold them.
 KIND_CACHE_TOKENS = ("KIND_CACHE", "keelson-cache-", "keelson-kind-cache", "io.keelson.kind-cache")
-KIND_CACHE_ALLOWED_DIRS = ("hack/", "changes/")
-KIND_CACHE_ALLOWED_FILES = ("Makefile", "tests/e2e/README.md", "CHANGELOG.md")
+# Explicit hack/ files, not the directory: CI runs other hack/ scripts, which must never turn it on.
+# hack/kind-up.sh is the one CI-called script here; it only acts on KIND_CACHE=1, which CI never sets.
+KIND_CACHE_ALLOWED_DIRS = ("changes/",)
+KIND_CACHE_ALLOWED_FILES = (
+    "Makefile", "tests/e2e/README.md", "CHANGELOG.md",
+    "hack/lib/kind_cache.sh", "hack/kind-up.sh", "hack/kind-cache-down.sh", "hack/kind-cache-status.sh",
+    "hack/kind_cache.py", "hack/kind_cache_registries.txt", "hack/test_kind_cache.sh", "hack/test_kind_cache.py",
+    "hack/check_rules.py", "hack/test_check_rules.py",
+)
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
 
@@ -244,7 +252,7 @@ def check_kind_cache_repo(repo: pathlib.Path, errors):
         n += 1
         tok = kind_cache_token(text)
         if tok:
-            errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (hack/ and the Makefile, #251)")
+            errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (KIND_CACHE_ALLOWED_FILES in hack/check_rules.py, #251)")
     return n
 
 

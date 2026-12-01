@@ -67,6 +67,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 2. `/upstream-bump <tag>`:
    - The `upstream-scout` subagent reads the upstream release notes and the diff and produces an impact summary (renamed paths, removed overlays, new components, newly available upstream Helm charts).
    - The builder bumps `upstream.manifestsRef` and fixes module paths, then re-renders the golden scenarios and checks every patch (reapply, rewrite, or delete if it was fixed upstream).
+   - Runs `make kind-cache-registries-check`, and `make kind-cache-registries` if the registry list of the local Kind image cache is stale (#251).
    - Runs `make e2e`.
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.

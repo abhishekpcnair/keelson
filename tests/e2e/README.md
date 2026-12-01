@@ -214,13 +214,21 @@ How it works:
 - `make kind-up` starts one `registry:2` pull-through proxy container per upstream registry, for example `keelson-cache-quay-io` for `quay.io`. The image is pinned by tag and digest, the same pin as `tests/e2e/registry.yaml`. Each proxy keeps the image bytes in a volume with the same name. Proxies and volumes survive `make kind-down`.
 - In each node, it writes `/etc/containerd/certs.d/<registry>/hosts.toml`. It lists the proxy first and the upstream registry as the fallback. If a proxy is stopped or fails, containerd pulls from upstream.
 - No image reference changes. Manifests keep the upstream registry, repository, tag and digest, and containerd checks every blob by digest.
-- The registries are in `hack/kind_cache_registries.txt`, made from `hack/list_images.py`. After an upstream bump, run `make kind-cache-registries` (needs `make chart-cache`). A registry not in the file is pulled from upstream.
+- The registries are in `hack/kind_cache_registries.txt`, made from `hack/list_images.py`. After an upstream bump, `make kind-cache-registries-check` fails if the file is stale, and `make kind-cache-registries` rewrites it (both run `make chart-cache` first). A registry not in the file is pulled from upstream.
 - A cache problem never fails `make kind-up`. It prints a warning, and that registry or node pulls from upstream.
-- Kind node images from kind v0.27.0 on point containerd at `/etc/containerd/certs.d`. `make kind-up` checks this in each node and skips the cache on a node without it.
+- The cluster config is the same with the cache on or off. The cache needs the node image to set containerd's registry `config_path` to `/etc/containerd/certs.d`. We expect this of the node images that upstream 26.10.0 pins (kind v0.33.0), but it is not yet verified end to end. `make kind-up` checks it in each node and skips the cache on a node without it. Check it by hand with `docker exec keelson-control-plane containerd config dump | grep config_path`.
 
 To go back to a cold cluster, run `make kind-down && make kind-up` without `KIND_CACHE`. If you rerun `make kind-up` without it on a cluster made with the cache, it removes the cache files from the nodes and warns you. The images already in the nodes came through the cache, so that cluster still is not a proof.
 
+Each `make e2e` log says whether the nodes use the cache (`hack/kind-cache-status.sh`): `image cache: off`, `image cache: ON ...` or `... pulled through it earlier`. Each node keeps a mark of a KIND_CACHE=1 run until `make kind-down`. For a proof run, set `E2E_PROOF=1`. Then `make e2e` fails unless every node is cold:
+
+```sh
+make kind-down && make kind-up && E2E_PROOF=1 make e2e MODULES=core
+```
+
 `registry:2` keeps each cached image for 7 days, then fetches it again on the next pull. Not yet verified end to end, including Podman (`KIND_EXPERIMENTAL_PROVIDER=podman`). Offline tests: `hack/test_kind_cache.sh` and `hack/test_kind_cache.py` (run by `make rules`).
+
+After `make kind-cache-down`, a running cluster still tries each deleted proxy first and then pulls from upstream, until you rerun `make kind-up`.
 
 ## Upgrade test (#191)
 

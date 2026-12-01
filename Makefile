@@ -7,7 +7,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade kind-up kind-down kind-cache-down kind-cache-registries upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -129,6 +129,10 @@ kind-cache-down: ## Delete the KIND_CACHE=1 image cache (proxy containers and th
 kind-cache-registries: upstream-cache chart-cache ## Regenerate hack/kind_cache_registries.txt from hack/list_images.py (after an upstream bump)
 	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
 	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --write
+
+kind-cache-registries-check: upstream-cache chart-cache ## Fail when hack/kind_cache_registries.txt is stale (upstream-bump step 5g, #251)
+	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
+	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --check
 
 upstream-cache: ## Shallow-clone kubeflow/manifests at TAG into .cache/upstream/TAG
 	@test -d .cache/upstream/$(TAG) || git clone -q --depth 1 --branch $(TAG) https://github.com/kubeflow/manifests.git .cache/upstream/$(TAG)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Delete the local image cache of `make kind-up KIND_CACHE=1` (#251): every proxy container and
 # its volume, found by label (hack/lib/kind_cache.sh). The Kind cluster is not touched; its nodes
-# fall back to upstream. Safe to rerun.
+# fall back to upstream after a failed try of each proxy, until `make kind-up` reruns. Safe to rerun.
 #
 # Environment:
 #   KIND_EXPERIMENTAL_PROVIDER  set to "podman" to use Podman instead of Docker
@@ -20,3 +20,4 @@ fi
 # shellcheck disable=SC2086
 [[ -z "$volumes" ]] || "$p" volume rm $volumes >/dev/null
 echo "==> deleted the image cache: $(wc -w <<<"$containers") proxy container(s), $(wc -w <<<"$volumes") volume(s)"
+echo "==> a running Kind cluster still tries the deleted proxies first, then upstream, until you rerun 'make kind-up'"

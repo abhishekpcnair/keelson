@@ -7,9 +7,13 @@ root="$PWD"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin" "$tmp/c" "$tmp/v" "$tmp/nodes"
 # Stub docker. State: $tmp/c/<container>/{image,running,nets,env,label}, $tmp/v/<volume>.
-# `exec <node> containerd config dump` prints config_path unless the node is in $tmp/noconfig.
-# `exec [-i] <node> sh -c <script> _ <args>` runs the script here, with /etc/containerd/certs.d
-# in each argument moved to $tmp/nodes/<node>/certs.d. `run` fails for a name in $tmp/failrun.
+# `exec <node> containerd config dump` prints containerd 2.x output (single quotes) with the CRI
+# registry config_path; with $tmp/dumpstyle it prints that style instead: v1 (containerd 1.x,
+# double quotes) or transfer (config_path only in the transfer plugin). A node in $tmp/noconfig
+# has no config_path. `exec [-i] <node> sh -c <script> _ <args>` runs the script here, with
+# /etc/containerd/certs.d in each argument moved to $tmp/nodes/<node>/certs.d and
+# /etc/keelson-kind-cache.used to $tmp/nodes/<node>/used. `run` fails for a name in $tmp/failrun.
+# A container's image ID is "id:<image>".
 cat > "$tmp/bin/docker" <<STUB
 #!/usr/bin/env bash
 echo "docker \$*" >> "$tmp/calls"
@@ -18,10 +22,11 @@ case "\$1" in
   inspect)
     [ -d "\$c/\$4" ] || exit 1
     case "\$3" in
-      *Config.Image*) cat "\$c/\$4/image" ;;
+      *.Image*) printf 'id:%s\n' "\$(cat "\$c/\$4/image")" ;;
       *State.Running*) cat "\$c/\$4/running" ;;
       *Networks*) cat "\$c/\$4/nets" 2>/dev/null; echo ;;
     esac ;;
+  image) [ "\$2" = inspect ] && printf 'id:%s\n' "\$5" ;;
   volume)
     case "\$2" in
       inspect) [ -f "\$v/\$3" ] ;;
@@ -46,18 +51,25 @@ case "\$1" in
     echo "\$env" > "\$c/\$name/env"; echo "\$label" > "\$c/\$name/label"; echo bridge > "\$c/\$name/nets" ;;
   start) echo true > "\$c/\$2/running" ;;
   rm) shift; [ "\$1" = -f ] && shift; for n in "\$@"; do rm -rf "\${c:?}/\$n"; done ;;
-  network) [ "\$2 \$3" = "connect kind" ] && echo "bridge kind" > "\$c/\$4/nets" ;;
+  network) [ "\$2" = connect ] && echo "bridge \$3" > "\$c/\$4/nets" ;;
   ps) for d in "\$c"/*; do [ -d "\$d" ] && [ "label=\$(cat "\$d/label")" = "\$4" ] && basename "\$d"; done; true ;;
   exec)
     shift; [ "\$1" = -i ] && shift; node="\$1"; shift
     if [ "\$1 \$2 \$3" = "containerd config dump" ]; then
       grep -qx "\$node" "$tmp/noconfig" 2>/dev/null && { echo 'version = 3'; exit 0; }
-      printf '%s\n' 'version = 3' '[plugins."io.containerd.cri.v1.images".registry]' '      config_path = "/etc/containerd/certs.d"'
+      case "\$(cat "$tmp/dumpstyle" 2>/dev/null)" in
+        v1) printf '%s\n' 'version = 2' '[plugins."io.containerd.grpc.v1.cri".registry]' '  config_path = "/etc/containerd/certs.d"' ;;
+        transfer) printf '%s\n' 'version = 3' "[plugins.'io.containerd.cri.v1.images'.registry]" "  config_path = ''" \
+          "[plugins.'io.containerd.transfer.v1.local']" "  config_path = '/etc/containerd/certs.d'" ;;
+        *) printf '%s\n' 'version = 3' "[plugins.'io.containerd.cri.v1.images'.registry]" "  config_path = '/etc/containerd/certs.d'" \
+          "[plugins.'io.containerd.transfer.v1.local']" "  config_path = '/etc/containerd/certs.d'" ;;
+      esac
       exit 0
     fi
     [ "\$1 \$2" = "sh -c" ] || { echo "unexpected exec: \$*" >&2; exit 2; }
     script="\$3"; shift 3
-    args=(); for a in "\$@"; do args+=("\${a//\/etc\/containerd\/certs.d/$tmp/nodes/\$node/certs.d}"); done
+    mkdir -p "$tmp/nodes/\$node"
+    args=(); for a in "\$@"; do a="\${a//\/etc\/containerd\/certs.d/$tmp/nodes/\$node/certs.d}"; args+=("\${a//\/etc\/keelson-kind-cache.used/$tmp/nodes/\$node/used}"); done
     sh -c "\$script" "\${args[@]}" ;;
   *) echo "unexpected: \$*" >&2; exit 2 ;;
 esac
@@ -146,9 +158,60 @@ grep -q 'network connect' "$tmp/calls" && fail "network connected twice"
 # A node without containerd config_path is skipped.
 rm -rf "$tmp/nodes"; echo k-worker > "$tmp/noconfig"
 out="$(kind_cache_configure k; echo "nodes=$KIND_CACHE_NODES")"
-[[ "$out" == *"node k-worker has no containerd config_path"* && "$out" == *"nodes=1" ]] || fail "noconfig: $out"
+[[ "$out" == *"node k-worker has no containerd registry config_path"* && "$out" == *"nodes=1" ]] || fail "noconfig: $out"
 [[ -e "$tmp/nodes/k-worker" ]] && fail "hosts.toml written to a node without config_path"
 rm "$tmp/noconfig"
+# config_path in either quote style, and only in the CRI registry table.
+ok() { printf '%s\n' "$@" | kind_cache_config_path_ok; }
+ok "[plugins.'io.containerd.cri.v1.images'.registry]" "  config_path = '/etc/containerd/certs.d'" || fail "containerd 2.x single quotes"
+ok '[plugins."io.containerd.cri.v1.images".registry]' '  config_path = "/etc/containerd/certs.d"' || fail "double quotes"
+ok '[plugins."io.containerd.grpc.v1.cri".registry]' '  config_path = "/etc/containerd/certs.d"' || fail "containerd 1.x table"
+ok "[plugins.'io.containerd.transfer.v1.local']" "  config_path = '/etc/containerd/certs.d'" && fail "transfer plugin config_path matched"
+ok "[plugins.'io.containerd.cri.v1.images'.registry]" "  config_path = '/etc/containerd/certs.d/x'" && fail "other path matched"
+for style in v1 transfer; do
+  rm -rf "$tmp/nodes"; echo "$style" > "$tmp/dumpstyle"
+  out="$(kind_cache_configure k; echo "nodes=$KIND_CACHE_NODES")"
+  case "$style" in
+    v1) [[ "$out" == *"nodes=2" ]] || fail "containerd 1.x dump: $out" ;;
+    transfer) [[ "$out" == *"nodes=0" && ! -e "$tmp/nodes/k-worker/certs.d" ]] || fail "transfer-only dump: $out" ;;
+  esac
+done
+rm "$tmp/dumpstyle"
+# KIND_EXPERIMENTAL_DOCKER_NETWORK names the network the proxies join.
+: > "$tmp/calls"; rm -rf "$tmp/nodes"
+(KIND_EXPERIMENTAL_DOCKER_NETWORK=kindnet; kind_cache_configure k >/dev/null)
+grep -q '^docker network connect kindnet keelson-cache-quay-io$' "$tmp/calls" || fail "KIND_EXPERIMENTAL_DOCKER_NETWORK ignored"
+for r in quay.io docker.io; do echo "bridge kind" > "$tmp/c/$(kind_cache_name "$r")/nets"; done
+# A registry that is no longer active loses our hosts.toml; a foreign one stays.
+rm -rf "$tmp/nodes"; kind_cache_configure k >/dev/null
+mkdir -p "$tmp/nodes/k-worker/certs.d/other.io"
+printf 'server = "https://mirror.example"\n' > "$tmp/nodes/k-worker/certs.d/other.io/hosts.toml"
+KIND_CACHE_ACTIVE="quay.io"; kind_cache_configure k >/dev/null
+[[ -e "$tmp/nodes/k-worker/certs.d/docker.io/hosts.toml" ]] && fail "stale hosts.toml of an inactive registry kept"
+[[ -f "$tmp/nodes/k-worker/certs.d/quay.io/hosts.toml" && -f "$tmp/nodes/k-worker/certs.d/other.io/hosts.toml" ]] \
+  || fail "stale cleanup removed the wrong files"
+KIND_CACHE_ACTIVE=""; kind_cache_configure k >/dev/null
+[[ -e "$tmp/nodes/k-worker/certs.d/quay.io/hosts.toml" ]] && fail "hosts.toml kept with no proxy running"
+KIND_CACHE_ACTIVE="quay.io docker.io"
+# A node counts only when a hosts.toml was written there; each such node is marked as used.
+rm -rf "$tmp/nodes"; mkdir -p "$tmp/nodes/k-worker/certs.d"
+for r in quay.io docker.io; do mkdir -p "$tmp/nodes/k-worker/certs.d/$r"; echo 'server = "x"' > "$tmp/nodes/k-worker/certs.d/$r/hosts.toml"; done
+out="$(kind_cache_configure k; echo "nodes=$KIND_CACHE_NODES")"
+[[ "$out" == *"nodes=1" ]] || fail "a node with no write counted: $out"
+[[ -f "$tmp/nodes/k-control-plane/used" && ! -e "$tmp/nodes/k-worker/used" ]] || fail "used marker"
+rm -rf "$tmp/nodes"
+
+# 5b. Status: on, used (after clear) or off; hack/kind-cache-status.sh --proof fails unless all are off.
+kind_cache_configure k >/dev/null
+[[ "$(kind_cache_status k | tr '\n' ' ')" == "k-control-plane on k-worker on " ]] || fail "status on: $(kind_cache_status k)"
+out="$(hack/kind-cache-status.sh k)"; [[ "$out" == *"ON for 2 node(s)"*"Not a proof run"* ]] || fail "status script on: $out"
+hack/kind-cache-status.sh --proof k >/dev/null 2>&1 && fail "--proof passed with the cache on"
+kind_cache_clear k >/dev/null
+[[ "$(kind_cache_status k | tr '\n' ' ')" == "k-control-plane used k-worker used " ]] || fail "status used: $(kind_cache_status k)"
+out="$(hack/kind-cache-status.sh k)"; [[ "$out" == *"pulled through it earlier"* ]] || fail "status script used: $out"
+hack/kind-cache-status.sh --proof k >/dev/null 2>&1 && fail "--proof passed on a used node"
+rm -rf "$tmp/nodes"
+[[ "$(hack/kind-cache-status.sh --proof k)" == "==> image cache: off" ]] || fail "status script off"
 
 # 6. Clear: removes only our files, and names each one.
 kind_cache_configure k >/dev/null
@@ -174,5 +237,6 @@ pull="$(grep -n '^prepull_images ' hack/kind-up.sh | cut -d: -f1)"
 [[ -n "$cfg" && -n "$pull" && "$cfg" -lt "$pull" ]] || fail "kind-up must configure the cache before prepull_images"
 grep -q 'KIND_CACHE=$(KIND_CACHE) hack/kind-up.sh' Makefile || fail "Makefile does not pass KIND_CACHE"
 grep -q '^kind-cache-down:' Makefile || fail "no kind-cache-down target"
+grep -q 'hack/kind-cache-status.sh" "${proof_flag\[@\]}"' tests/e2e/run.sh || fail "tests/e2e/run.sh does not report the cache status"
 [[ "$root" == "$PWD" ]]
 echo "test_kind_cache: OK"

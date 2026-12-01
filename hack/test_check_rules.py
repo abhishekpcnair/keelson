@@ -384,7 +384,7 @@ class CheckModules(unittest.TestCase):
 
 
 class KindCacheScope(unittest.TestCase):
-    """K1 (#251): the dev-only Kind image cache stays in hack/, the Makefile and its dev docs."""
+    """K1 (#251): the dev-only Kind image cache stays in its own hack/ files, the Makefile and its dev docs."""
 
     def repo(self, d, files):
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -421,6 +421,8 @@ class KindCacheScope(unittest.TestCase):
             "tests/e2e/run.sh": "export KIND_CACHE=1\n",
             "docs/quickstart-kind.md": "make kind-up KIND_CACHE=1\n",
             "hackx/a.sh": "KIND_CACHE=1\n",
+            "hack/ci_e2e.sh": "export KIND_CACHE=1\n",
+            "hack/lib/image_cache.sh": "# keelson-cache-quay-io\n",
         }
         with tempfile.TemporaryDirectory() as d:
             errors, _ = self.repo(d, bad)

@@ -12,6 +12,7 @@
 #   E2E_INSTALL  helm (default): helm upgrade --install. root-app (#22): install through a root
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
+#   E2E_PROOF=1  this is a proof run: fail unless every Kind node is cold (hack/kind-cache-status.sh, #251)
 #   KEEP=1       after success, keep a gateway port-forward on localhost:8080 open
 #                (Ctrl-C to stop) so you can look around by hand
 # Hooks for tests/e2e/upgrade.sh (#191); unset, run.sh behaves as before:
@@ -83,6 +84,17 @@ for bin in kubectl helm python3 curl; do
   command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"
 done
 kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the current kube context; run 'make kind-up' (#3)"
+# Record in the log whether the Kind nodes use the local image cache (#251). A proof run (the run
+# that lifts "Not yet verified end to end", or a release proof) sets E2E_PROOF=1 and fails here
+# unless every node is cold.
+case "${E2E_PROOF:-}" in ""|0) proof_flag=() ;; 1) proof_flag=(--proof) ;; *) fail "E2E_PROOF must be 1 or empty, got '$E2E_PROOF'" ;; esac
+ctx="$(kubectl config current-context 2>/dev/null || true)"
+if [[ "$ctx" == kind-* ]]; then
+  "$E2E_ROOT/hack/kind-cache-status.sh" "${proof_flag[@]}" "${ctx#kind-}" \
+    || fail "E2E_PROOF=1, but Kind cluster ${ctx#kind-} is not cold; run 'make kind-down && make kind-up'"
+elif (( ${#proof_flag[@]} )); then
+  log "E2E_PROOF=1 on a non-Kind context ($ctx): the Kind image cache check does not apply"
+fi
 
 mkdir -p "$E2E_CACHE"
 if [[ ! -x "$E2E_VENV/bin/python" ]]; then
