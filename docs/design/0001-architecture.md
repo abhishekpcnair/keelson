@@ -83,7 +83,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.2 Layer 2: translation
 Helpers in `templates/_translate_*.tpl` turn intent into inline `spec.source.kustomize.patches` (for Kustomize sources) or `helm.valuesObject` (for Helm sources). Examples:
-- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). The Dex issuer stays in-cluster (#5).
+- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). With connectors, the Dex issuer is `<domain URL>/dex`, so it matches the `redirectURI`; without them it stays in-cluster (#5, #257).
 - `auth.connectors[]` → Dex `config.yaml` connectors
 - `profiles[]` → `Profile` resources plus contributor RoleBindings (rendered into a `keelson-profiles` Application)
 - `storage.remoteSync` → a sidecar on upstream's SeaweedFS that copies objects to a remote store (v0.2, ADR 0007)
@@ -193,7 +193,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - Group claims → profiles (`profiles[].groups`, #66, option a from #28). For each profile with groups, Keelson renders a group `RoleBinding` for each group, a namespace `RequestAuthentication` and an ALLOW `AuthorizationPolicy` on `request.auth.claims[groups]`. The `RequestAuthentication` lists the Dex issuer and the cluster's service-account issuers (`auth.serviceAccountIssuers`; Kind default from `platform`), or m2m tokens get 401. Namespaces without groups don't change. KFAM, the dashboard and Pipelines don't read groups at 26.10.0, so those still need `contributors` or `viewers` (goal 3 caveat). The upstream asks are in #28.
 - Static users exist for Kind/CI only. The schema rejects them when `environment: production`, which also requires a connector.
 - With `environment: production`, oauth2-proxy and Dex read their client and cookie secrets from Secrets that the user makes (`auth.oidcClient`, `auth.cookie`), not from upstream's public literals. Keelson never creates these Secrets.
-- Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. The issuer stays in-cluster.
+- Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. With connectors, the issuer is the public `<domain URL>/dex` (#257): the gateway `dex-jwt` rule and oauth2-proxy expect it, and keys are still fetched in-cluster.
 - A user-management GUI (Keycloak/Authentik) is an **optional future module** that sits behind Dex as one more connector. It is never the default.
 
 ## 9. Policy (no Kyverno in v0.1 to v0.3)

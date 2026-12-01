@@ -35,12 +35,11 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 
 - `tls.issuer: selfsigned` and `tls.issuer: letsencrypt` issue a cert-manager `Certificate` for `domain` in a new `keelson-tls` component Application (wave -55, just before the Gateway): self-signed by upstream's issuer, or from Let's Encrypt (staging by default) with a DNS-01 Azure DNS solver. The Gateway serves it with an HTTP to HTTPS redirect and secure cookies. (#23)
 - `database.mode: external` points Kubeflow Pipelines at your MySQL server, with credentials from a Secret in `kubeflow`, and removes bundled MySQL. `make kustomize-check` fails if any upstream consumer still reads `mysql-secret`. (#39)
-- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. (#46)
-- profiles[].groups grant an IdP group Kubernetes RBAC, Workspaces and workload access in a profile namespace; auth.serviceAccountIssuers keeps m2m tokens working (#66)
+- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. Rendering is tested; a `github` connector login is not yet verified end to end (the `oidc` connector login is). (#46)
 
 ### Fixes
 
-- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it
+- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it (#224)
 - `make kind-up` stops when the inotify limits are below upstream's values, instead of warning; below them istio-cni-node crash-loops on Kind (#182)
 - the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
 - the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
@@ -50,12 +49,26 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 - the nightly e2e run is opt-in: it runs only when the repository variable `NIGHTLY_E2E` is `true`. Push, PR and manual runs are unchanged. (#147)
 - the schema rejects `dex-oidc-client` and `dex-passwords` as Dex connector `secretRef.name` and `enterprise.rootCASecretRef.name`: those are upstream Secrets in `auth`. (#148)
 - the `Application` health check reports Progressing while a child's sync operation is still running, so sync waves wait for it. Re-apply `hack/argocd/argocd-cm-health.yaml`. (#163)
+- the e2e workflow runs a release matrix, one runner per module and install mode, from a manual run with a `scopes` input or from the `e2e-release` PR label; the release checklist uses it as the e2e gate, and AKS becomes a post-release check (#183)
+- every tool download in CI and `make kind-up` retries on transient errors, and the kubeconform download is now checked against a pinned sha256 (#208)
+- e2e scripts register every cleanup with `on_exit`, so a failure after `port_forward_gateway` still collects diagnostics and restores the release; the `groups.sh` sidecar check and the Pipelines doc's sidecar check accept a native `istio-proxy` sidecar (an init container) (#226)
+- `make kind-up` pre-pulls the ArgoCD images inside each Kind node with retries, so a registry rate limit (429) no longer fails the install; it also sets ArgoCD's `imagePullPolicy` to `IfNotPresent` on the Kind cluster, so an existing cluster restarts ArgoCD once on the next `make kind-up` (#228)
+- e2e smoke tests reach a Gateway that serves only `domain` at http(s)://<domain> through the port-forward, so the tls scope no longer gets 403 from http://localhost. Upstream's tests hard-code http://localhost:8080, so in the tls scope they are skipped and a smaller API authorization check runs instead: no pipeline runs under TLS. The `core` scope still runs upstream's tests (#230)
+- the e2e external MySQL check connects over TCP (upstream's hardened MySQL container has no Unix socket), waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
+- the `groups.sh` login helper starts at `/oauth2/start`, so the test reaches Dex instead of stopping at the Kubeflow front page (#253)
+- the workspaces e2e test keeps the upstream API trace (no longer truncated by curl), waits for the `workspaces-backend` rollout, retries only an Envoy 503 (with a warning when a retry was needed) and prints the `kubeflow-workspaces` pods and events on failure (#235)
+- CI keeps the bytes of the three ArgoCD images between `kind` job runs on `main` with `actions/cache` and imports them into each Kind node, checked by digest; a miss or a bad entry falls back to the pull with retries, and the release matrix stays cold. Restoring a saved cache across runs is not yet verified (#250)
+- with Dex connectors, the Dex issuer is the public `<domain URL>/dex`, so it matches the connector `redirectURI` and connector logins no longer fail with HTTP 500; the gateway `dex-jwt` rule, oauth2-proxy and profile group access expect the same issuer. Turning connectors on or off changes the issuer, so users log in again (#257)
 
 ### Docs
 
 - docs/argocd.md explains why there is no Profile health check. (#33)
 - `docs/argocd.md` names the first release `v0.1.0-alpha.1` and says `platform: kind` is for Kind only. (#140)
 - Keelson has a logo: `docs/assets/logo.svg` and light and dark wordmarks, shown in the README. (#149)
+
+### Known issues
+
+- `profiles[].groups` (#66) is experimental. The groups grant Kubernetes RBAC and workload network access, but not Workspaces access through the gateway: Envoy passes the groups claim on in the `kubeflow-groups` header as base64-encoded JSON, which the Workspaces backend cannot match, so a group member gets 403 (#260). Use `contributors` or `viewers` for Workspaces access.
 
 ## v0.1.0-alpha.1
 

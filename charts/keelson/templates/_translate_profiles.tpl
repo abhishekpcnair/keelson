@@ -23,8 +23,8 @@ principals:
 
 {{/*
 Dex and Kind constants for group access (#66, #28).
-- Dex issuer: from keelson.dex.upstreamConfig, which `make kustomize-check` keeps
-  equal to upstream. Its JWKS is <issuer>/keys, served in-cluster by the dex Service.
+- Dex issuer: from keelson.dex.issuer (public with connectors, #257). The JWKS is
+  always upstream's in-cluster <issuer>/keys, served by the dex Service.
 - Kind service-account issuers: upstream common/oauth2-proxy/overlays/m2m-dex-and-kind,
   RequestAuthentication m2m-token-issuer. `make kustomize-check` fails if the
   built jwtRules (issuer, jwksUri) differ from kindServiceAccountIssuers.
@@ -38,8 +38,8 @@ Dex and Kind constants for group access (#66, #28).
 
 {{/* keelson.profiles.groupAuth: the Dex issuer and JWKS URL, and the Kind issuers. YAML map. */}}
 {{- define "keelson.profiles.groupAuth" -}}
-{{- $issuer := (include "keelson.dex.upstreamConfig" . | fromYaml).issuer -}}
-{{- $out := dict "dex" (dict "issuer" $issuer "jwksUri" (printf "%s/keys" $issuer)) -}}
+{{- $keys := printf "%s/keys" (include "keelson.dex.upstreamConfig" . | fromYaml).issuer -}}
+{{- $out := dict "dex" (dict "issuer" (include "keelson.dex.issuer" .) "jwksUri" $keys) -}}
 {{- $_ := set $out "kindServiceAccountIssuers" (include "keelson.profiles.kindServiceAccountIssuers" . | fromYamlArray) -}}
 {{- toYaml $out -}}
 {{- end -}}

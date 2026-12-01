@@ -12,6 +12,9 @@
 #   KIND_NODE_IMAGE  override the node image (tag@sha256:digest)
 #   KIND_EXPERIMENTAL_PROVIDER  set to "podman" to use Podman instead of Docker
 #   CLUSTER_NAME     default: keelson
+#   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
+#   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
+#                    hack/lib/image_cache.sh, #250)
 set -euo pipefail
 
 ARGOCD_VERSION="v3.6.2"
@@ -36,6 +39,12 @@ for bin in kind kubectl curl "$provider"; do
   command -v "$bin" >/dev/null || die "missing '$bin' on PATH; install it and rerun"
 done
 "$provider" info >/dev/null 2>&1 || die "'$provider' is installed but not running"
+# --retry-all-errors (used by every download below) needs curl 7.71.0 or later. Before 7.73,
+# plain --help lists every option; from 7.73 that needs --help all. Capture first: grep -q
+# would close the pipe early and pipefail would report curl's SIGPIPE.
+curl_help="$(curl --help all 2>/dev/null; curl --help 2>/dev/null)" || true
+[[ "$curl_help" == *--retry-all-errors* ]] \
+  || die "curl 7.71.0 or later is needed (for --retry-all-errors); found: $(curl --version | head -1)"
 if command -v sha256sum >/dev/null; then
   sha256() { sha256sum "$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null; then
@@ -94,6 +103,10 @@ kq() { k --request-timeout="${kq_timeout}s" "$@"; }
 KIND_UP_DIAG="$ROOT/.cache/e2e/diagnostics/kind-up"
 # shellcheck source=hack/lib/rollout_diagnostics.sh
 source "$ROOT/hack/lib/rollout_diagnostics.sh"
+# Pull images inside each Kind node with retries (#228).
+PREPULL_PROVIDER="$provider"
+# shellcheck source=hack/lib/prepull.sh
+source "$ROOT/hack/lib/prepull.sh"
 rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
 # 2. Cluster.
@@ -166,10 +179,14 @@ k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 argocd_tmp="$tmp_dir/argocd-install.yaml"
-curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
 got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
+# public.ecr.aws rate-limits anonymous pulls (429), so pull with retries in each node first (#228).
+prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
+  || die "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (registry rate limit or network?). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun."
+prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
   rollout_or_diagnose argocd "$r" 600s
@@ -186,7 +203,7 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].image}')" == *":${METRICS_SE
 else
   log "Installing metrics-server $METRICS_SERVER_VERSION"
   ms_tmp="$tmp_dir/metrics-server.yaml"
-  curl -fsSL "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
   got="$(sha256 "$ms_tmp")"
   [[ "$got" == "$METRICS_SERVER_SHA256" ]] \
     || die "metrics-server $METRICS_SERVER_VERSION components.yaml sha256 is $got, expected $METRICS_SERVER_SHA256. The release asset may have changed, or METRICS_SERVER_SHA256 wasn't bumped with METRICS_SERVER_VERSION."

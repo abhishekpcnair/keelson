@@ -1,0 +1,11 @@
+# expect: invalid propertyName 'issuer'
+# The IdP issuer comes from connectors[].issuer only.
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+      - type: oidc
+        id: corp
+        issuer: https://idp.example.com/realms/corp
+        secretRef: { name: dex-corp }
+        extraConfig: { issuer: https://other.example.com }
