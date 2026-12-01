@@ -86,6 +86,7 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 - **Shared CRDs.** The build includes four CRDs that are not KServe's own: `inferencepools` (in `inference.networking.k8s.io` and `inference.networking.x-k8s.io`), and `inferenceobjectives` and `inferencemodelrewrites` in `llm-d.ai`. Don't install another Gateway API Inference Extension or llm-d next to KServe.
 - **Not offered:** setup for the kernel cache and the local model cache.
 - **Kernel-cache agent image.** Upstream installs the kernel-cache DaemonSet, but its node affinity matches no node, so it runs no pods. Its image, `kserve/kserve-kernelcachenode-agent:v0.21.0`, is not published, so the release SBOM does not cover it (#179). Don't label a node `serving.kserve.io/kernelcache-agent=disabled`: the pod would fail to pull its image.
+- **ART explainer tag.** Upstream's default is `kserve/art-explainer:latest`, which moves. Pin it in your InferenceService with `spec.explainer.art.runtimeVersion: v0.21.0` (not yet verified end to end) (#223).
 - **Image list.** The release image list and the SBOM leave out opt-in modules. Follow-up: [#165](https://github.com/abhishekpcnair/keelson/issues/165).
 - Turning a module off leaves its resources running. See [README.md](README.md#turning-a-module-off-leaves-its-resources-running).
 
