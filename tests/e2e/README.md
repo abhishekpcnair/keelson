@@ -127,6 +127,28 @@ Two ways to start it:
 
 The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
 
+## ArgoCD image cache (#250)
+
+Some GitHub runners get `429 toomanyrequests: Data limit exceeded` from public.ecr.aws for ArgoCD's redis image. Retries can't get past a per-IP data quota. So the `kind` job in `.github/workflows/e2e.yaml` keeps the bytes of the three ArgoCD images (argocd, dex, redis) between runs with `actions/cache`.
+
+- **Restore:** every run of the `kind` job (pull requests, `main`, nightly). `make kind-up` imports each cached image into each Kind node with `ctr images import`, then checks its digest. On a mismatch it deletes the image and pulls it. The import uses the snapshotter of the node's CRI (from `containerd config dump`, default `overlayfs`), as `kind load` does.
+- **Save:** only on a push to `main`, after `make kind-up` worked, and only when every image has an entry. Pull requests never save.
+- **Fallback:** a miss, a failed import or a wrong digest falls back to the pull with retries (#228). A cache problem never fails the job.
+- **Off:** the `release` job (the release matrix, by hand or with the `e2e-release` label) never uses the cache. It is the release's do-not-tag proof, so it must show that the upstream registries serve every image.
+
+The cache holds each image under its upstream reference, for the node's platform only. No image reference changes, and there is no mirror registry. The key is the month (UTC), the node platform, the sha256 of the pinned ArgoCD `install.yaml` and the sha256 of its image references (`hack/image_cache_key.sh`). A new ArgoCD pin gives a new key.
+
+The digest check compares the image with the digest upstream served when the entry was saved. It does not ask the registry again. Upstream can rebuild a tag under the same name (the Docker official `redis` image is rebuilt when its base image changes). The month in the key makes `main` save a fresh entry from an upstream pull at least once a month. Early in a month, pull requests miss until the first `main` run saves.
+
+To tell a cold run from a cached one, read the `make kind-up` log or the job's summary. It ends with one line:
+
+```text
+==> image cache: off (cold run); 9 pulled from the upstream registries
+==> image cache: on; 9 restored from the cache, 0 pulled, 0 exported
+```
+
+On a miss, the first node pulls and exports each image, and the other nodes import that export. So a `kind` run on a pull request also tests the export and the import. Kind deletes the compressed layers after a pull (`discard_unpacked_layers = true`), and the export needs them, so the first node fetches them again with `ctr content fetch` before it exports. A miss run asks the registry for each image twice, not three times (once per node) as a cold run does. A failed fetch or export only skips the cache, and the log line says why. `IMAGE_CACHE_DIR` turns it on outside CI too; leave it unset for a normal `make kind-up`. Not yet verified end to end. Offline test: `hack/test_image_cache.sh` (run by `make rules`).
+
 ## When it fails
 
 `run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
