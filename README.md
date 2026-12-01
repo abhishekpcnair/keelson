@@ -130,6 +130,8 @@ For the archive on the GitHub release, download it and pass the file in place of
 
 To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md), and what each e2e run has proven is in the [verification ledger](docs/verification.md). To move to a newer release, see [Upgrade](docs/upgrade.md); to remove Keelson, see [Uninstall](docs/uninstall.md). To back up and restore your data, see [Backup and restore](docs/operations/backup-restore.md). If a command prints an error code such as `KSN-001`, see [Error codes](docs/troubleshooting/codes.md). Moving from deployKF? [`hack/deploykf-convert`](docs/guides/from-deploykf.md) converts your domain, Dex connectors, profiles and external MySQL settings.
 
+How does Keelson differ from upstream Kustomize, deployKF or Charmed Kubeflow? See [Choosing a Kubeflow installer](docs/comparison.md), including when not to pick Keelson.
+
 Licensed under [Apache-2.0](LICENSE).
 
 Inspired by [deployKF](https://github.com/deployKF/deployKF), [kubeflow-bootstrap](https://github.com/treebeardtech/kubeflow-bootstrap) and [TheCodingSheikh's kubeflow chart](https://github.com/TheCodingSheikh/helm-charts/tree/main/charts/kubeflow). See [`NOTICE`](NOTICE).

@@ -1,0 +1,136 @@
+# Choosing a Kubeflow installer
+
+**As of 2026-11-30.** Facts about other projects change. Each cell links to its source, and the [Sources](#sources) list gives the date each source was checked.
+If a cell is wrong or out of date, please open an issue.
+
+This page compares Keelson with five other ways to install Kubeflow:
+
+- upstream Kustomize (the Kubeflow Community Distribution),
+- the upstream Helm charts in the same repository,
+- deployKF,
+- Charmed Kubeflow,
+- TheCodingSheikh's `kubeflow` Helm chart.
+
+Keelson is an independent project. It is not affiliated with the Kubeflow project, with deployKF, with Canonical or with TheCodingSheikh.
+Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credits them in [`NOTICE`](../NOTICE).
+
+"Not verified" in a cell means we could not confirm the fact from a source we could read. It does not mean the feature is missing.
+
+## Short answer
+
+- You want the reference install, and you are happy to run `kustomize` and `kubectl`: use **upstream Kustomize**.
+- You want one supported product, with a vendor to call: look at **Charmed Kubeflow**, or at another [packaged distribution](https://www.kubeflow.org/docs/started/installing-kubeflow/) listed by the Kubeflow project.
+- You already run ArgoCD, you want one `values.yaml` for the whole platform, and you can accept a young project with one maintainer: try **Keelson**.
+- You want the thinnest possible ArgoCD wrapper with no configuration layer: look at **TheCodingSheikh's chart**, or write your own ApplicationSet.
+- You run deployKF today: its last release is `v0.1.5` (2024-05-27), on Kubeflow 1.8 ([repo][d-repo]). See [deployKF#256][d-256] for its status.
+
+## Keelson and the upstream options
+
+| | Keelson | Upstream Kustomize | Upstream Helm charts |
+|---|---|---|---|
+| Kubeflow version | `26.10.0` ([values][k-values]) | `26.10.0`, tag commit dated 2026-11-06 ([tag][u-tag]) | The charts ship inside the `26.10.0` tag ([tree][u-tree]) |
+| Delivery | One Helm chart renders ArgoCD Applications ([design §5][k-design-arch]) | `kustomize build` piped to `kubectl apply` ([README][u-readme]) | `helm install` per component. No umbrella chart at `26.10.0` ([tree][u-tree]) |
+| ArgoCD required | Yes. Kind's bootstrap script installs it; elsewhere you bring your own ([ADR 0003][k-adr3]) | No ([README][u-readme]) | No ([dashboard chart][u-helm-dash]) |
+| Config surface | One `values.yaml` with a JSON schema. You set intent: `domain`, `auth.connectors`, `profiles` ([values reference][k-ref]) | Your own Kustomize overlays and components ([README, "Upgrading and Extending"][u-upgrade]) | Helm values per chart ([pipelines chart][u-helm-kfp]) |
+| Manifests | Wrapped. Applications point at upstream paths at a pinned tag, plus small patches that each carry a header ([ADR 0001][k-adr1]) | The source of truth ([dashboard chart][u-helm-dash]) | Generated from Kustomize. "Kustomize remains the source of truth" ([dashboard chart][u-helm-dash]) |
+| Images | Upstream only. `hack/check_rules.py` fails the build on a non-upstream image ([rules][k-rules]) | Upstream | Upstream (same payloads as Kustomize) ([dashboard chart][u-helm-dash]) |
+| Identity providers | Dex and oauth2-proxy. Connectors: OIDC, Microsoft Entra ID, GitHub; static users outside `environment: production` ([authentication][k-auth]) | Dex and oauth2-proxy. Any Dex connector, configured by hand ([README][u-readme]) | Dex and oauth2-proxy charts exist ([tree][u-tree]). Connector options not verified |
+| Profiles as code | Yes, in `values.yaml` ([profiles][k-profiles]) | No profile list. The example installs one profile, `kubeflow-user-example-com` ([README][u-readme]) | Not verified |
+| Group-based access | Partial. Groups grant Kubernetes RBAC, Workspaces and workload network access. The dashboard namespace list and Pipelines still need per-user bindings, because upstream does not read groups there at `26.10.0` ([profiles][k-profiles-groups], [#28][k-28]). Workspaces access works only for users in one group, and the RBAC covers checks made with the Dex groups, not always `kubectl` ([profiles][k-profiles-groups]). The groups e2e test (`tests/e2e/groups.sh`) has no recorded run yet | Per user by default. Group RoleBindings work for Workspaces only, added by hand. Upstream's dashboard, KFAM and Pipelines don't read groups at `26.10.0` ([#28][k-28]) | Same as Kustomize |
+| Upgrades | A weekly job opens a bump issue; the `/upstream-bump` command makes the PR and runs e2e ([design §11][k-design-upgrades]). No upstream bump has shipped yet | Manual. The README gives "a rough description for advanced users" ([README][u-upgrade]) | The pipelines chart says some upgrades are "not yet verified" and the chart is a "Draft" ([pipelines chart][u-helm-kfp]) |
+| Supply chain | The release workflow signs the chart with cosign and attests a CycloneDX SBOM per upstream image. The SBOM job passed a dry run on 2026-11-30. No signed stable release is published yet ([design §13][k-design-release], [run][k-sbom-run]) | Not verified | Not verified |
+| Maintenance | One maintainer. Pre-release: the latest tag on 2026-11-30 is `v0.1.0-alpha.1`, on a commit dated 2026-11-27 ([tags][k-tags]) | Active. Two releases a year; each is supported for about six months, best effort ([README][u-readme]) | Active. Marked experimental or draft at `26.10.0` ([README][u-readme], [pipelines chart][u-helm-kfp]). Upstream closed the Helm proposal on 2026-10-31 with "the beta is available" ([#2730][u-2730]) |
+
+Keelson's platform support: Kind is tested in CI. AKS has a manual checklist and is **not yet validated** ([support matrix][k-matrix]).
+The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profiles in the verification ledger passed on 2026-11-29 ([run][k-e2e-run]). This does not mean `main` is green today; check the [e2e workflow runs][k-e2e-runs].
+
+## Keelson and the other distributions
+
+| | Keelson | deployKF | Charmed Kubeflow | TheCodingSheikh's chart |
+|---|---|---|---|---|
+| Kubeflow version | `26.10.0` ([values][k-values]) | 1.8 (`v1.8.0` notebook images) ([values][d-values-nb]) | 1.11 ([bundle][c-bundle]) | 1.11, through the branch `v1.11-branch`, not a tag ([values][t-values]) |
+| Delivery | Helm chart → ArgoCD Applications | A values file → a gomplate generator → ArgoCD Applications ([generator][d-gen], [README][d-readme]) | Juju charms (operators) ([bundle][c-bundle-yaml]) | Helm chart → one ArgoCD AppProject and one Application per upstream path ([template][t-app]) |
+| ArgoCD required | Yes | Yes ([deployKF#110][d-110] asks to remove it) | No. Juju is required ([README][c-readme]) | Yes ([README][t-readme]) |
+| Config surface | One `values.yaml`, intent-level, with a schema | One values file, intent-level ([values][d-values]) | Juju charm configuration ([bundle][c-bundle-yaml]) | Upstream paths and ArgoCD fields. No intent layer ([values][t-values]) |
+| Manifests | Wrapped (pinned upstream paths) | Re-templated into the generator ([generator][d-gen]) | Re-packaged as charms ([bundle][c-bundle-yaml]) | Wrapped (upstream paths) ([template][t-app]) |
+| Images | Upstream only | Some forked images: `ghcr.io/deploykf/dashboard`, a Pipelines fork `2.1.0-deploykf.0`, and Bitnami helper images ([dashboard][d-values-img], [Pipelines][d-values-kfp], [Bitnami][d-values-bitnami]) | Not verified | Upstream (the chart sets no images) ([template][t-app]) |
+| Identity providers | Dex: OIDC, Entra ID, GitHub | Dex, any connector ([values][d-values-dex]) | Dex (`dex-auth` charm) and `oidc-gatekeeper` ([bundle][c-bundle-yaml]). Connector options not verified | Upstream Dex and oauth2-proxy overlays, as upstream ships them ([values][t-values]) |
+| Profiles as code | Yes | Yes ([values][d-values-groups]) | Not verified | No |
+| Group-based access | Partial, see above. Groups come from the identity provider's `groups` claim | Groups are lists of users declared in the values file ([values][d-values-groups]) | Not verified | No |
+| Upgrades | Weekly bump issue, then a bump PR with e2e; none shipped yet | Manual port per Kubeflow release; stopped at 1.8 ([deployKF#256][d-256]) | Juju handles day-2 operations ([README][c-readme]). 1.11; upstream's latest is `26.10.0` | Change `kubeflowManifestsRepoBranch` ([values][t-values]) |
+| Supply chain | Signed chart and SBOMs in the release workflow; no signed stable release yet | Not verified | Not verified | Not verified |
+| Commercial support | No | None found | Yes, from Canonical ([Kubeflow support page][kf-support]) | None found |
+| Maintenance (last release or change) | Pre-release, one maintainer. Latest tag `v0.1.0-alpha.1` (2026-11-27) | Last release `v0.1.5`, 2024-05-27, on Kubeflow 1.8. Not archived ([repo][d-repo]); see [deployKF#256][d-256] | Active. 1.11 bundle released 2026-04-15 ([commit][c-bundle]) | Chart last changed 2026-01-04 ([commit][t-commit]) |
+
+## When not to pick Keelson
+
+- **You don't run ArgoCD, and don't want to.** Keelson renders ArgoCD Applications and nothing else. Use upstream Kustomize or the upstream Helm charts.
+- **You manage several clusters from one ArgoCD.** Multi-cluster is a non-goal ([design §3][k-design-goals]). deployKF supported it with an Application name prefix ([values][d-values-argocd]), but deployKF's last release is from 2024-05-27.
+- **Your nodes are ARM64.** ARM64 is a non-goal for Keelson ([design §3][k-design-goals]). Upstream warns that some images may not exist for `linux/arm64` ([README][u-readme-arm]).
+- **You need a commercially supported product.** Keelson has no vendor behind it. Look at Charmed Kubeflow or the other [packaged distributions](https://www.kubeflow.org/docs/started/installing-kubeflow/).
+- **You can't depend on one maintainer.** Keelson has one maintainer today. If that maintainer stops, you keep a working install of plain upstream manifests, but no new releases.
+- **You need modules beyond core today.** On `main`, Keelson ships core, the dashboard, Pipelines and Workspaces. KServe, Katib, Trainer, MLflow and Hub sit on integration branches, will ship as experimental, and have no green end-to-end run yet.
+- **You need group-based access in the dashboard or in Pipelines.** Upstream does not read groups there at `26.10.0`. Keelson waits for upstream here ([#28][k-28]).
+- **You need a platform other than Kind or AKS.** Only Kind is tested in CI. AKS is not yet validated. Anything else, such as EKS or GKE, is untested ([support matrix][k-matrix]).
+
+## Sources
+
+All sources were checked on 2026-11-30.
+`github.com/kubeflow/manifests` now redirects to `github.com/kubeflow/community-distribution`; the links use the new name.
+Links to other projects point at a fixed tag or commit, so they show what we read:
+
+- Upstream: tag `26.10.0` ([tree][u-tree]).
+- deployKF: tag `v0.1.5`, commit `5631e26`, 2024-05-27 ([repo][d-repo]).
+- Charmed Kubeflow: `canonical/bundle-kubeflow` commit `8107887`, 2026-04-15 ([commit][c-bundle]).
+- TheCodingSheikh's chart: `TheCodingSheikh/helm-charts` commit `ab09511`, 2026-01-04 ([commit][t-commit]).
+
+The Kubeflow support page was read from the `kubeflow/website` source at commit `ecdbc7d` ([page][kf-support]).
+Issues are linked as they were on 2026-11-30: deployKF#256 was opened on 2025-05-02 and had its last comment on 2026-01-27; upstream #2730 was closed on 2026-10-31.
+
+[k-values]: ../charts/keelson/values.yaml
+[k-design-arch]: design/0001-architecture.md#5-architecture
+[k-design-goals]: design/0001-architecture.md#3-goals-and-non-goals
+[k-design-upgrades]: design/0001-architecture.md#11-upgrades-and-tracking-upstream
+[k-design-release]: design/0001-architecture.md#13-release-and-supply-chain
+[k-adr1]: adr/0001-wrap-upstream-dont-copy.md
+[k-adr3]: adr/0003-kind-bootstrap-installs-argocd.md
+[k-ref]: reference/values.md
+[k-auth]: configuration/authentication.md
+[k-profiles]: configuration/profiles.md
+[k-profiles-groups]: configuration/profiles.md#what-works-and-what-doesnt-v01
+[k-rules]: ../hack/check_rules.py
+[k-matrix]: support-matrix.md
+[k-28]: https://github.com/abhishekpcnair/keelson/issues/28
+[k-tags]: https://github.com/abhishekpcnair/keelson/tags
+[k-e2e-run]: https://github.com/abhishekpcnair/keelson/actions/runs/46312079204
+[k-e2e-runs]: https://github.com/abhishekpcnair/keelson/actions/workflows/e2e.yaml
+[k-sbom-run]: https://github.com/abhishekpcnair/keelson/actions/runs/46511667061
+[u-readme]: https://github.com/kubeflow/community-distribution/blob/26.10.0/README.md
+[u-upgrade]: https://github.com/kubeflow/community-distribution/blob/26.10.0/README.md#upgrading-and-extending
+[u-readme-arm]: https://github.com/kubeflow/community-distribution/blob/26.10.0/README.md#arm64--aarch64-note
+[u-tag]: https://github.com/kubeflow/community-distribution/releases/tag/26.10.0
+[u-tree]: https://github.com/kubeflow/community-distribution/tree/26.10.0
+[u-helm-dash]: https://github.com/kubeflow/community-distribution/blob/26.10.0/applications/dashboard/helm/README.md
+[u-helm-kfp]: https://github.com/kubeflow/community-distribution/blob/26.10.0/applications/pipeline/helm/README.md
+[u-2730]: https://github.com/kubeflow/community-distribution/issues/2730
+[kf-support]: https://github.com/kubeflow/website/blob/ecdbc7dd3f96331030fa20e007b622e6c153a237/content/en/docs/started/support.md#support-from-commercial-providers-in-the-kubeflow-ecosystem
+[d-repo]: https://github.com/deployKF/deployKF/tree/v0.1.5
+[d-readme]: https://github.com/deployKF/deployKF/blob/v0.1.5/README.md
+[d-gen]: https://github.com/deployKF/deployKF/tree/v0.1.5/generator
+[d-values-kfp]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L1787-L1788
+[d-values-bitnami]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L1042-L1062
+[d-values]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml
+[d-values-argocd]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L6-L14
+[d-values-dex]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L500-L505
+[d-values-img]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L627
+[d-values-nb]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L1492-L1497
+[d-values-groups]: https://github.com/deployKF/deployKF/blob/v0.1.5/generator/default_values.yaml#L945-L975
+[d-256]: https://github.com/deployKF/deployKF/issues/256
+[d-110]: https://github.com/deployKF/deployKF/issues/110
+[c-bundle]: https://github.com/canonical/bundle-kubeflow/commit/8107887543e75d9346c702091cd56719128af422
+[c-bundle-yaml]: https://github.com/canonical/bundle-kubeflow/blob/8107887543e75d9346c702091cd56719128af422/releases/1.11/stable/bundle.yaml
+[c-readme]: https://github.com/canonical/bundle-kubeflow/blob/8107887543e75d9346c702091cd56719128af422/README.md
+[t-commit]: https://github.com/TheCodingSheikh/helm-charts/commit/ab09511eef872edf5458db4ce6747ebf3bca50c1
+[t-readme]: https://github.com/TheCodingSheikh/helm-charts/blob/ab09511eef872edf5458db4ce6747ebf3bca50c1/charts/kubeflow/README.md
+[t-values]: https://github.com/TheCodingSheikh/helm-charts/blob/ab09511eef872edf5458db4ce6747ebf3bca50c1/charts/kubeflow/values.yaml#L5-L6
+[t-app]: https://github.com/TheCodingSheikh/helm-charts/blob/ab09511eef872edf5458db4ce6747ebf3bca50c1/charts/kubeflow/templates/application.yaml

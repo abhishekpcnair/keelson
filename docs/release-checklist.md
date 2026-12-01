@@ -21,6 +21,7 @@ Before the tag:
 - [ ] Support matrix is current (`docs/support-matrix.md`)
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated
 - [ ] The release notes list every ledger row that is not `verified` ([Rows that are not verified](#rows-that-are-not-verified))
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 
 After the first push of a new package (one time only):
 - [ ] On GitHub, set the `keelson` package on ghcr.io to **public** (the repository's Packages settings). A first push creates a private package, and anonymous `helm install` and the component Applications (ADR 0004) fail with 401 or 403 until it's public.
@@ -55,4 +56,5 @@ After the release:
 Other checks:
 - [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
 - [ ] Support matrix updated (`docs/support-matrix.md`)
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 - [ ] Release notes: upstream version, breaking changes, migration notes
