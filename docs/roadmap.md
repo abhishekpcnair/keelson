@@ -1,5 +1,7 @@
 # Roadmap: v0.4 to v1.0
 
+**Release dates:** the dates for v0.4, launch and v0.5 now follow [issue #273](https://github.com/abhishekpcnair/keelson/issues/273) (owner, 2026-12-01). Dates are fixed and scope moves.
+
 **Wedge:** the most trustworthy way to run the current upstream Kubeflow release under ArgoCD: every module claim has a public green e2e row, and the first upstream bump ships within 4 weeks of its tag.
 
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
