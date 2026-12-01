@@ -22,15 +22,12 @@ Keelson has one maintainer today. That is a real risk, and the rest of this page
 
 ## Response targets
 
-> These targets are **proposed, owner to confirm**. Until the owner confirms them, only the
-> security acknowledgement time in [`SECURITY.md`](SECURITY.md) is a commitment.
-
 | What | First response | Fix or decision |
 |---|---|---|
 | Security report (private) | 7 days | A fix or a plan within 30 days |
-| Bug that breaks an install or upgrade | 14 days | Next patch release |
-| Other bug or feature request | 30 days | Triaged into the [backlog](docs/backlog.md) or closed with a reason |
-| New upstream Kubeflow release | n/a | Bump PR opened within 4 weeks |
+| Bug that breaks an install or upgrade | 30 days | Next patch release |
+| Other bug or feature request | 60 days | Triaged into the [backlog](docs/backlog.md) or closed with a reason |
+| New upstream Kubeflow release | n/a | Bump PR opened within 8 weeks |
 
 These are targets, not guarantees. Keelson is a volunteer project with no paid support.
 
