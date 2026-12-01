@@ -98,7 +98,7 @@ print(len(ok), len(items))') || true
   sleep 20
 done
 
-# 4. Profile: upstream's test Profile, as in docs/quickstart-kind.md step 6.
+# 4. Profile: upstream's test Profile, as in docs/quickstart-kind.md "Make a profile namespace".
 UPSTREAM="$(upstream_dir)"
 wait_for() {   # wait_for <seconds> <what> <command...>; the same helper as tests/e2e/pipelines.sh
   local deadline=$(( SECONDS + $1 )) what="$2"; shift 2
