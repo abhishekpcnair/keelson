@@ -13,7 +13,7 @@
 
 ### Fixes
 
-- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it
+- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it (#224)
 - `make kind-up` stops when the inotify limits are below upstream's values, instead of warning; below them istio-cni-node crash-loops on Kind (#182)
 - the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
 - the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
@@ -28,7 +28,8 @@
 - e2e scripts register every cleanup with `on_exit`, so a failure after `port_forward_gateway` still collects diagnostics and restores the release; the `groups.sh` sidecar check and the Pipelines doc's sidecar check accept a native `istio-proxy` sidecar (an init container) (#226)
 - `make kind-up` pre-pulls the ArgoCD images inside each Kind node with retries, so a registry rate limit (429) no longer fails the install; it also sets ArgoCD's `imagePullPolicy` to `IfNotPresent` on the Kind cluster, so an existing cluster restarts ArgoCD once on the next `make kind-up` (#228)
 - e2e smoke tests reach a Gateway that serves only `domain` at http(s)://<domain> through the port-forward, so the tls scope no longer gets 403 from http://localhost. Upstream's tests hard-code http://localhost:8080, so in the tls scope they are skipped and a smaller API authorization check runs instead: no pipeline runs under TLS. The `core` scope still runs upstream's tests (#230)
-- the e2e external MySQL check waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
+- the e2e external MySQL check connects over TCP (upstream's hardened MySQL container has no Unix socket), waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
+- the `groups.sh` login helper starts at `/oauth2/start`, so the test reaches Dex instead of stopping at the Kubeflow front page (#253)
 
 ### Docs
 
