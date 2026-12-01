@@ -67,12 +67,31 @@ These modules are on the `integration/v0.2` and `integration/v0.3` branches. Eac
 | Move from deployKF: database, connector Secrets, converted profiles (#160, #171) | `docs/guides/from-deploykf.md` *(integration)* | Convert a real deployKF install with the converter and install the result | helm | | | | `pending-owner-run` |
 | External object store: `weed` proof gate (#38) | | Plan section 0 on #38 | n/a | | | | `pending-owner-run` |
 
+### Kind (v0.4 scope)
+
+These features are on the `integration/v0.4` branch.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| Upgrade from the previous release (#187, #191) | `docs/upgrade.md` *(integration)* | `make e2e-upgrade`, and `docs/release-checklist.md`, "Upgrade from the previous minor release" on AKS | helm | | | | `pending-owner-run` |
+| Uninstall (#187) | `docs/uninstall.md` *(integration)* | Follow `docs/uninstall.md` on a Kind cluster with Keelson installed; nothing from Keelson is left | helm, root-app | | | | `pending-owner-run` |
+| Backup and restore (#189) | `docs/operations/backup-restore.md` *(integration)* | Follow each procedure in `docs/operations/backup-restore.md` on a test cluster, then restore into a new one | helm | | | | `pending-owner-run` |
+| `KSN` error codes printed by `make kind-up` and `make e2e` (#212) | `docs/troubleshooting/codes.md` *(integration)* | Make a `make kind-up` or `make e2e` step fail; the message names its `KSN-` code and the code's page section | n/a | | | | `pending-owner-run` |
+
 ### Release workflow
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
 | `sbom` job: SBOMs and attestations for every image (#141) | | `gh workflow run release.yaml --ref main -f sbom=true` | n/a | n/a | [46511667061](https://github.com/abhishekpcnair/keelson/actions/runs/46511667061) on `42a6c5b` (dry run) | 2026-11-30 | `verified` |
 | e2e release matrix on GitHub-hosted runners (#183) | `tests/e2e/README.md` | Add the `e2e-release` label to a release PR; every scope of the matrix passes. On another base branch: `gh workflow run e2e.yaml --ref <branch> -f scopes='<JSON list>'` | helm, root-app | | | | `pending-owner-run` |
+
+### Scheduled workflows
+
+These checks need a scheduled run on `main`, so they can't block a tag.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| Weekly image watch: opens, comments on and closes the unresolved-image issue (#211) | `docs/design/0001-architecture.md` *(integration)* | A scheduled `upstream-watch` run on `main` | n/a | n/a | | | `pending-owner-run` |
 
 ### AKS
 
@@ -84,6 +103,7 @@ These checks run by hand after a release. They don't block a tag (Advisor decisi
 | Let's Encrypt staging with Azure DNS DNS-01 (#23) | | `docs/release-checklist.md`, "Let's Encrypt staging issuance" | helm | | | | `pending-owner-run` |
 | cert-manager Workload Identity for Azure DNS (#150) | `docs/configuration/domain-and-tls.md` *(integration)*, `docs/release-checklist.md` *(integration)* | `docs/release-checklist.md`, "Let's Encrypt with Workload Identity" | helm | | | | `pending-owner-run` |
 | ArgoCD single sign-on with Entra ID, and RBAC groups (#215) | `docs/guides/argocd-sso.md` *(integration)*, `docs/guides/aks.md` *(integration)*, `docs/release-checklist.md` *(integration)* | `docs/release-checklist.md`, "ArgoCD SSO" | helm | | | | `pending-owner-run` |
+| Dex connector login on the `domain` host, with the public issuer (#257) | `docs/configuration/authentication.md` *(integration)* | Set a Dex connector and `domain`; log in through the connector on the `domain` host | helm | | | | `pending-owner-run` |
 
 ### After a tag
 
@@ -91,7 +111,7 @@ These checks need a published tag, so they can't block one. Run them on the firs
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
-| SLSA build provenance for the chart and the `.tgz` (#203) | | `gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> --repo abhishekpcnair/keelson --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml`, and the same for `keelson-<version>.tgz` from the GitHub release. On branch `ci/203-slsa-provenance` | n/a | n/a | | | `pending-owner-run` |
+| SLSA build provenance for the chart and the `.tgz` (#203) | | `gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> --repo abhishekpcnair/keelson --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml`, and the same for `keelson-<version>.tgz` from the GitHub release. On `integration/v0.4` | n/a | n/a | | | `pending-owner-run` |
 
 ## Not checks
 
