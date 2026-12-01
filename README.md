@@ -17,7 +17,7 @@
 - Roadmap to v1.0: [`docs/roadmap.md`](docs/roadmap.md)
 - Backlog: [`docs/backlog.md`](docs/backlog.md)
 - Decisions: [`docs/adr/`](docs/adr/)
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
+- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Adopters](ADOPTERS.md)
 
 ## Install
 
