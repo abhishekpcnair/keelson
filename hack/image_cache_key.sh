@@ -34,7 +34,7 @@ file="${1:-}"
 if [[ -z "$file" ]]; then
   tmp="$(mktemp -d)"
   file="$tmp/install.yaml"
-  curl -fsSL --retry 3 "https://raw.githubusercontent.com/argoproj/argo-cd/${version}/manifests/install.yaml" -o "$file" \
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${version}/manifests/install.yaml" -o "$file" \
     || die "could not download ArgoCD $version install.yaml"
 fi
 got="$(_image_cache_sha256_file "$file")"
