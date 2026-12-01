@@ -26,18 +26,13 @@ jobs:
   # A tag push publishes. Only this job gets write scopes.
   publish:
     if: github.event_name == 'push'
+    # Only this job writes SLSA build provenance, so only it gets attestations: write (#203).
     permissions:
-      contents: write   # gh release create
-      packages: write   # helm push to ghcr.io
-      id-token: write   # keyless cosign signing
-    runs-on: ubuntu-latest
-    # A job-level block replaces the workflow-level one for this job. Only this job writes
-    # SLSA build provenance, so only it gets attestations: write (#203).
-    permissions:
-      contents: write
-      packages: write
+      contents: write       # gh release create
+      packages: write       # helm push to ghcr.io
       id-token: write       # keyless cosign signing, and the Sigstore certificate for provenance
       attestations: write   # actions/attest-build-provenance stores the attestation on GitHub
+    runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
     env: &publish-env
