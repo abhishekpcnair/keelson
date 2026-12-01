@@ -36,6 +36,12 @@ for bin in kind kubectl curl "$provider"; do
   command -v "$bin" >/dev/null || die "missing '$bin' on PATH; install it and rerun"
 done
 "$provider" info >/dev/null 2>&1 || die "'$provider' is installed but not running"
+# --retry-all-errors (used by every download below) needs curl 7.71.0 or later. Before 7.73,
+# plain --help lists every option; from 7.73 that needs --help all. Capture first: grep -q
+# would close the pipe early and pipefail would report curl's SIGPIPE.
+curl_help="$(curl --help all 2>/dev/null; curl --help 2>/dev/null)" || true
+[[ "$curl_help" == *--retry-all-errors* ]] \
+  || die "curl 7.71.0 or later is needed (for --retry-all-errors); found: $(curl --version | head -1)"
 if command -v sha256sum >/dev/null; then
   sha256() { sha256sum "$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null; then
@@ -170,7 +176,7 @@ k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 argocd_tmp="$tmp_dir/argocd-install.yaml"
-curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
 got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
@@ -194,7 +200,7 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].image}')" == *":${METRICS_SE
 else
   log "Installing metrics-server $METRICS_SERVER_VERSION"
   ms_tmp="$tmp_dir/metrics-server.yaml"
-  curl -fsSL "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
   got="$(sha256 "$ms_tmp")"
   [[ "$got" == "$METRICS_SERVER_SHA256" ]] \
     || die "metrics-server $METRICS_SERVER_VERSION components.yaml sha256 is $got, expected $METRICS_SERVER_SHA256. The release asset may have changed, or METRICS_SERVER_SHA256 wasn't bumped with METRICS_SERVER_VERSION."
