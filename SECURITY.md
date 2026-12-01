@@ -10,7 +10,7 @@ Please include:
 - the Keelson version and the `values.yaml` settings involved (with secrets removed)
 - what an attacker can do, and the steps to reproduce it
 
-You'll get an acknowledgement within 7 days. We'll agree a disclosure date with you once a fix is ready.
+You'll get an acknowledgement within 7 days. We'll agree a disclosure date with you once a fix is ready. Response targets and the end-of-life plan are in [`MAINTENANCE.md`](MAINTENANCE.md).
 
 ## Scope
 - **In scope:** what Keelson renders: ArgoCD Applications, AppProject, patches and translation helpers.
