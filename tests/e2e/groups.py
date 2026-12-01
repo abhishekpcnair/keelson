@@ -7,8 +7,10 @@ gateway on localhost:8080 and Keycloak on 127.0.0.1:$KEELSON_GROUPS_KEYCLOAK_POR
 changing /etc/hosts, this process resolves the two host names to 127.0.0.1 itself, so the URLs,
 the Host headers and the cookies stay as the cluster sees them.
 
-  check         Workspaces API for the namespace gives 200 (the user is only in the group), and
-                the dashboard does not list the namespace (the documented v0.1 caveat).
+  check         Login through Dex works. The Workspaces API for the namespace gives 403 to the group
+                member: an expected failure until #260 (the gateway drops kubeflow-groups), and a 200
+                fails so the test is updated. The same 403 with a client-sent kubeflow-groups header
+                (it must not be spoofable). The dashboard does not list the namespace (v0.1 caveat).
   record-comma  The user is in two groups now. Log in again and print the Workspaces status for
                 the comma-joined groups header caveat (#28). It is recorded, not asserted.
 """
@@ -28,6 +30,7 @@ CONNECTOR = os.environ["KEELSON_GROUPS_CONNECTOR"]
 USER = os.environ["KEELSON_GROUPS_USER"]
 PASSWORD = os.environ["KEELSON_GROUPS_PASSWORD"]   # upstream realm.json test value
 EMAIL = os.environ["KEELSON_GROUPS_EMAIL"]
+GROUP = os.environ["KEELSON_GROUPS_GROUP"]
 KC_HOST = os.environ["KEELSON_GROUPS_KEYCLOAK_HOST"]
 KC_PORT = int(os.environ["KEELSON_GROUPS_KEYCLOAK_PORT"])
 GATEWAY_PORT = int(os.environ.get("GATEWAY_PORT", "8080"))
@@ -81,17 +84,26 @@ def login():
     return s
 
 
-def workspaces_status(s):
-    r = s.get(f"http://{DOMAIN}/workspaces/api/v1/workspaces/{NAMESPACE}", timeout=TIMEOUT, allow_redirects=False)
+def workspaces_status(s, headers=None):
+    r = s.get(f"http://{DOMAIN}/workspaces/api/v1/workspaces/{NAMESPACE}", headers=headers,
+              timeout=TIMEOUT, allow_redirects=False)
     return r.status_code, r.text[:200]
 
 
 def check():
     s = login()
     code, body = workspaces_status(s)
-    if code != 200:
-        fail(f"GET /workspaces/api/v1/workspaces/{NAMESPACE} -> {code}: {body!r}")
-    print(f"ok   Workspaces lists {NAMESPACE} for a group member (200)", flush=True)
+    # Expected failure (#260): the gateway does not pass the groups claim on as kubeflow-groups.
+    if code == 200:
+        fail(f"GET /workspaces/api/v1/workspaces/{NAMESPACE} -> 200: #260 looks fixed; assert 200 here and close #260")
+    if code != 403:
+        fail(f"GET /workspaces/api/v1/workspaces/{NAMESPACE} -> {code}, want the known 403 (#260): {body!r}")
+    print(f"ok   Workspaces gives the group member 403 (expected failure, #260)", flush=True)
+    # A client must not be able to set kubeflow-groups itself (Advisor ruling on #257).
+    code, body = workspaces_status(s, {"kubeflow-groups": GROUP})
+    if code != 403:
+        fail(f"a client-sent kubeflow-groups: {GROUP} header got {code}, want 403: the header is spoofable: {body!r}")
+    print(f"ok   a client-sent kubeflow-groups header is not trusted (403)", flush=True)
     r = s.get(f"http://{DOMAIN}/api/workgroup/env-info", timeout=TIMEOUT, allow_redirects=False)
     if r.status_code != 200:
         fail(f"GET /api/workgroup/env-info -> {r.status_code}: {r.text[:200]!r}")
