@@ -2,14 +2,11 @@
 
 ## v0.1.0
 
-<!-- pending: #257, #248, #250 entries fold in when they merge -->
-
 ### Features
 
 - `tls.issuer: selfsigned` and `tls.issuer: letsencrypt` issue a cert-manager `Certificate` for `domain` in a new `keelson-tls` component Application (wave -55, just before the Gateway): self-signed by upstream's issuer, or from Let's Encrypt (staging by default) with a DNS-01 Azure DNS solver. The Gateway serves it with an HTTP to HTTPS redirect and secure cookies. (#23)
 - `database.mode: external` points Kubeflow Pipelines at your MySQL server, with credentials from a Secret in `kubeflow`, and removes bundled MySQL. `make kustomize-check` fails if any upstream consumer still reads `mysql-secret`. (#39)
-- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. (#46)
-- profiles[].groups grant an IdP group Kubernetes RBAC, Workspaces and workload access in a profile namespace; auth.serviceAccountIssuers keeps m2m tokens working (#66)
+- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. Rendering is tested; a `github` connector login is not yet verified end to end (the `oidc` connector login is). (#46)
 
 ### Fixes
 
@@ -30,12 +27,19 @@
 - e2e smoke tests reach a Gateway that serves only `domain` at http(s)://<domain> through the port-forward, so the tls scope no longer gets 403 from http://localhost. Upstream's tests hard-code http://localhost:8080, so in the tls scope they are skipped and a smaller API authorization check runs instead: no pipeline runs under TLS. The `core` scope still runs upstream's tests (#230)
 - the e2e external MySQL check connects over TCP (upstream's hardened MySQL container has no Unix socket), waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
 - the `groups.sh` login helper starts at `/oauth2/start`, so the test reaches Dex instead of stopping at the Kubeflow front page (#253)
+- the workspaces e2e test keeps the upstream API trace (no longer truncated by curl), waits for the `workspaces-backend` rollout, retries only an Envoy 503 (with a warning when a retry was needed) and prints the `kubeflow-workspaces` pods and events on failure (#235)
+- CI keeps the bytes of the three ArgoCD images between `kind` job runs on `main` with `actions/cache` and imports them into each Kind node, checked by digest; a miss or a bad entry falls back to the pull with retries, and the release matrix stays cold. Restoring a saved cache across runs is not yet verified (#250)
+- with Dex connectors, the Dex issuer is the public `<domain URL>/dex`, so it matches the connector `redirectURI` and connector logins no longer fail with HTTP 500; the gateway `dex-jwt` rule, oauth2-proxy and profile group access expect the same issuer. Turning connectors on or off changes the issuer, so users log in again (#257)
 
 ### Docs
 
 - docs/argocd.md explains why there is no Profile health check. (#33)
 - `docs/argocd.md` names the first release `v0.1.0-alpha.1` and says `platform: kind` is for Kind only. (#140)
 - Keelson has a logo: `docs/assets/logo.svg` and light and dark wordmarks, shown in the README. (#149)
+
+### Known issues
+
+- `profiles[].groups` (#66) is experimental. The groups grant Kubernetes RBAC and workload network access, but not Workspaces access through the gateway: Envoy passes the groups claim on in the `kubeflow-groups` header as base64-encoded JSON, which the Workspaces backend cannot match, so a group member gets 403 (#260). Use `contributors` or `viewers` for Workspaces access.
 
 ## v0.1.0-alpha.1
 
