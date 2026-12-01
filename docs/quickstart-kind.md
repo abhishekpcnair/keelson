@@ -18,7 +18,8 @@ You need these tools on your `PATH`:
 | `kind` | v0.33.0 or newer |
 | `kubectl` | v1.37.0 is the version CI uses. Stay within one minor version of it. |
 | `helm` | v4.x |
-| `git`, `make`, `curl` | Any recent version |
+| `git`, `make` | Any recent version |
+| `curl` | 7.71.0 or later (kind-up uses `--retry-all-errors`) |
 | `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` makes a virtual environment. |
 
 The scripts never download tools and never use `sudo`.

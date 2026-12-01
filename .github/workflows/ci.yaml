@@ -15,14 +15,16 @@ jobs:
       - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - run: pip install pyyaml
-      - name: Install kubeconform
+      - name: Install kubeconform (pinned, checksum-verified)
         run: |
-          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz
-          sudo mv kubeconform /usr/local/bin/
+          A=kubeconform-linux-amd64.tar.gz
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/yannh/kubeconform/releases/download/v0.7.0/$A"
+          echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  $A" | sha256sum -c
+          tar xzf "$A" kubeconform && sudo mv kubeconform /usr/local/bin/
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
         run: |
           A=kustomize_v5.8.1_linux_amd64.tar.gz
-          curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/$A"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/$A"
           echo "029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d  $A" | sha256sum -c
           tar xzf "$A" && sudo mv kustomize /usr/local/bin/
       - name: Install argocd CLI (pinned, checksum-verified)
@@ -31,7 +33,7 @@ jobs:
           ARGOCD_VERSION: v3.6.2
           ARGOCD_SHA256: 80cc51ce8eb39d5601d54fd14225ed15a04ccf4baa3427f5c1e72a4e342aa0b2
         run: |
-          curl -fsSLo argocd "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
+          curl -fsSLo argocd --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
           echo "${ARGOCD_SHA256}  argocd" | sha256sum -c -
           sudo install -m 0755 argocd /usr/local/bin/argocd && rm argocd
       - run: make verify
