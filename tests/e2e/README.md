@@ -221,7 +221,7 @@ make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-up
 
 Limits:
 - The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
-- ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of the #187 upgrade guide, `docs/upgrade.md` once it merges).
+- ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default) or `core`.
 
