@@ -88,25 +88,52 @@ jobs:
           tar xzf "$A" && sudo mv kustomize /usr/local/bin/
       - run: make upstream-cache
       - name: List the release images and the Kind-only images
+        # One retry: a remote kustomize base fetch can time out once.
         run: |
-          python3 hack/list_images.py --out watch/release --values hack/release-values.yaml
-          python3 hack/list_images.py --out watch/kind --values hack/release-values.yaml --values hack/watch-kind-values.yaml
+          for attempt in 1 2; do
+            python3 hack/list_images.py --out watch/release --values hack/release-values.yaml &&
+              python3 hack/list_images.py --out watch/kind --values hack/release-values.yaml --values hack/watch-kind-values.yaml &&
+              exit 0
+            echo "list_images failed (attempt $attempt)"
+          done
+          exit 1
       - id: i
         name: Ask each registry for each image (retried, the release's code)
         run: |
           python3 hack/image_watch.py --release watch/release/images.json --kind watch/kind/images.json --body image-watch.md --github-output
           cat image-watch.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Open or update the image issue
-        if: steps.i.outputs.broken == 'true'
+      - name: Open, comment on or close the image issue
+        # Runs also when an earlier step failed, so a check that could not run is not silent.
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.i.outcome }}
+          ATTENTION: ${{ steps.i.outputs.attention }}
         run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           title=$(python3 -c 'import sys; sys.path.insert(0, "hack"); import image_watch; print(image_watch.TITLE)')
-          n=$(gh api "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=type/upstream&per_page=100" \
-                --jq "map(select(.title == \"$title\"))[0].number // empty")
-          if [ -n "$n" ]; then
-            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/$n" -F body=@image-watch.md --jq .html_url
+          n=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=type/upstream&per_page=100" \
+                --jq ".[] | select(.title == \"$title\") | .number" | sed -n 1p)
+          if [ "$OUTCOME" != success ]; then
+            printf 'The weekly image check could not run. See %s.\n' "$run_url" > note.md
+          elif [ "$ATTENTION" = true ]; then
+            { cat image-watch.md; printf '\nRun: %s\n' "$run_url"; } > note.md
+          elif [ -n "$n" ]; then
+            printf 'All images resolve again. Run: %s\n' "$run_url" > note.md
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/$n" -f state=closed -f state_reason=completed --jq .html_url
+            exit 0
           else
-            gh api "repos/${GITHUB_REPOSITORY}/issues" -f title="$title" -F body=@image-watch.md \
+            echo "All images resolve; no issue open."
+            exit 0
+          fi
+          if [ -n "$n" ]; then
+            # A comment notifies watchers and keeps the history; the body shows the latest run.
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
+            if [ "$OUTCOME" = success ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/$n" -F body=@note.md --jq .html_url
+            fi
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues" -f title="$title" -F body=@note.md \
               -f 'labels[]=type/upstream' -f 'labels[]=module/release' --jq .html_url
           fi

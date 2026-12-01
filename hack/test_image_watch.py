@@ -66,7 +66,26 @@ class Failures(unittest.TestCase):
         rel, _ = image_watch.split(RELEASE, KIND)
         failed, _ = image_watch.failures(rel, registry({"kserve/kserve-kernelcachenode-agent": 404}, calls))
         self.assertEqual(failed, {})
-        self.assertFalse(any("up/pinned" in c for c in calls))  # pinned by digest: never asked
+        self.assertIn("https://ghcr.io/v2/up/pinned/manifests/sha256:" + "b" * 64, calls)  # asked by digest
+
+    def test_removed_digest_fails(self):
+        failed, _ = self.run_with({"up/pinned": 404, "kserve/kserve-kernelcachenode-agent": 404})
+        self.assertEqual(list(failed), [PINNED])
+        self.assertIn("HTTP 404", failed[PINNED])
+
+    def test_digest_with_tag_and_auth(self):
+        image = "gcr.io/knative-releases/x/queue:v1@sha256:" + "c" * 64
+        calls = []
+        failed, _ = image_watch.failures({image: ["knative"]}, registry({"knative-releases/x/queue": 401}, calls))
+        self.assertIn("HTTP 401", failed[image])   # 401 even with a token: gone or private
+        self.assertTrue(any("auth.example/token" in c for c in calls))
+        failed, _ = image_watch.failures({image: ["knative"]}, registry({}))
+        self.assertEqual(failed, {})
+
+    def test_unpublished_table_does_not_excuse_a_digest(self):
+        failed, _ = image_watch.failures({PINNED: ["dex"]}, registry({"up/pinned": 404}),
+                                         table={PINNED: {"module": "dex", "issue": 1}})
+        self.assertIn(PINNED, failed)
 
     def test_removed_image_fails(self):
         failed, _ = self.run_with({"up/kserve": 404, "kserve/kserve-kernelcachenode-agent": 404})
@@ -114,14 +133,21 @@ class Main(unittest.TestCase):
     def test_nothing_broken(self):
         broken, body, gh, _ = self.run_main({"kserve/kserve-kernelcachenode-agent": 404})
         self.assertFalse(broken)
-        self.assertEqual(gh, "broken=false\n")
+        self.assertEqual(gh, "broken=false\nattention=false\n")
         self.assertEqual(body.count("All resolve."), 2)
+        self.assertIn("1 of them are pinned by digest", body)
+
+    def test_published_now_needs_attention_but_is_not_broken(self):
+        broken, body, gh, _ = self.run_main({})
+        self.assertFalse(broken)
+        self.assertEqual(gh, "broken=false\nattention=true\n")
+        self.assertIn("is published now", body)
 
     def test_release_and_kind_failures_are_reported_separately(self):
         broken, body, gh, out = self.run_main({"up/pilot": 404, "up/kubectl": 401,
                                                "kserve/kserve-kernelcachenode-agent": 404})
         self.assertTrue(broken)
-        self.assertEqual(gh, "broken=true\n")
+        self.assertEqual(gh, "broken=true\nattention=true\n")
         release, kind = body.split("### Kind-only")
         self.assertIn("| `ghcr.io/up/pilot:1.0` | istio, kserve |", release)
         self.assertNotIn("kubectl", release)
