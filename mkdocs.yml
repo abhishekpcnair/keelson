@@ -108,4 +108,5 @@ nav:
   - Contribute:
       - How Keelson is built: how-keelson-is-built.md
       - Development factory: development-factory.md
+      - Roadmap to v1.0: roadmap.md
       - Seed backlog: backlog.md
