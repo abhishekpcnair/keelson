@@ -7,12 +7,11 @@
 #   tests/kserve_test.sh        upstream's KServe test, run unchanged
 #   common/user-namespace/base  the test Profile, when the namespace is missing
 #
-# Upstream's test 5 expects 403 from cluster-local-gateway without a JWT. That holds only with the
-# m2m-auth overlay. Keelson installs base, as upstream's example does, and base does not check JWTs
-# (follow-up: https://github.com/abhishekpcnair/keelson/issues/172). The script stops at the first
-# failure, so upstream tests 6 (namespace isolation) and 7 (Standard mode) do not run. This wrapper
-# accepts exactly that one failure, judged on stdout only: upstream runs `set -x`, so stderr repeats
-# every `echo 'FAIL: ...'` as a trace line.
+# Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes at
+# 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262; the
+# m2m-auth overlay gives upstream CI its 403, #172). The script stops there: tests 6 and 7 do not run,
+# and this row does not test cluster-local auth. Test 2b can race upstream's policy poll; the wrapper
+# then runs upstream's script once more, with a ::warning. lib/kserve_classify.sh holds both rules.
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -23,6 +22,8 @@
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
+# shellcheck source=tests/e2e/lib/kserve_classify.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race
 
 # Python packages for upstream's script. Upstream gives version ranges only (kserve_test.sh runs
 # pip install "pytest>=7.0.0" "kserve>=0.16.0" "kubernetes>=18.20.0,<37" "requests>=2.18.4") and its
@@ -35,7 +36,6 @@ PROFILE="kubeflow-user-example-com"
 SMOKE="$UP/tests/kserve_test.sh"
 TIMEOUT="${KEELSON_KSERVE_TIMEOUT:-300}s"
 LOCAL_PF='kubectl port-forward -n istio-system svc/cluster-local-gateway 8081:80'   # upstream's test 5
-ACCEPTED_FAIL='FAIL: Cluster-local-gateway unauthenticated access should return 403, got 200'
 [[ -f "$SMOKE" ]] || fail "$SMOKE not found; run 'make upstream-cache'"
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "GATEWAY_PORT must be 8080: upstream's kserve_test.sh test 3 hard-codes localhost:8080"
 
@@ -101,60 +101,59 @@ if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python" 2>/dev/null; then r
 "$VENV/bin/pip" install --quiet --disable-pip-version-check "${KSERVE_PIP_PINS[@]}" \
   || fail "pip install of ${KSERVE_PIP_PINS[*]} failed"
 
-# 6. Cleanup on every exit. Upstream stops at the first failure and keeps its fixtures and its
-# 8081 port-forward. Kill only that port-forward, matched on its whole command line.
-# shellcheck disable=SC2016  # expanded at exit, on purpose
-on_exit 'pkill -f "^([^ ]*/)?${LOCAL_PF}\$" 2>/dev/null'
-# shellcheck disable=SC2016
-on_exit 'kubectl -n "$PROFILE" delete inferenceservices.serving.kserve.io isvc-sklearn sklearn-iris isvc-sklearn-raw --ignore-not-found --wait=false >/dev/null 2>&1'
-# shellcheck disable=SC2016
-on_exit 'kubectl -n "$PROFILE" delete authorizationpolicies.security.istio.io allow-isvc-sklearn allow-isvc-sklearn-raw --ignore-not-found >/dev/null 2>&1'
-# shellcheck disable=SC2016
-on_exit 'kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-predictor --ignore-not-found --wait=false >/dev/null 2>&1'
-on_exit 'kubectl delete namespace attacker-namespace --ignore-not-found --wait=false >/dev/null 2>&1'
-on_exit 'rm -f /tmp/kserve_xcrf.txt'
+# 6. Cleanup on every exit and before a re-run. Upstream stops at the first failure and keeps its
+# fixtures and its 8081 port-forward. Kill only that port-forward, matched on its whole command line.
+delete_fixtures() {
+  pkill -f "^([^ ]*/)?${LOCAL_PF}\$" 2>/dev/null || true
+  kubectl -n "$PROFILE" delete inferenceservices.serving.kserve.io isvc-sklearn sklearn-iris isvc-sklearn-raw --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete authorizationpolicies.security.istio.io allow-isvc-sklearn allow-isvc-sklearn-raw --ignore-not-found >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-predictor --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl delete namespace attacker-namespace --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  rm -f /tmp/kserve_xcrf.txt
+}
+on_exit delete_fixtures
 
 # 7. Fixtures from an earlier run may still be terminating; let them go before upstream applies them again.
-kubectl -n "$PROFILE" wait --for=delete inferenceservices.serving.kserve.io/isvc-sklearn \
-  inferenceservices.serving.kserve.io/sklearn-iris inferenceservices.serving.kserve.io/isvc-sklearn-raw \
-  --timeout=60s >/dev/null 2>&1 || true
+wait_fixtures_gone() {
+  kubectl -n "$PROFILE" wait --for=delete inferenceservices.serving.kserve.io/isvc-sklearn \
+    inferenceservices.serving.kserve.io/sklearn-iris inferenceservices.serving.kserve.io/isvc-sklearn-raw \
+    --timeout=60s >/dev/null 2>&1 || true
+}
+wait_fixtures_gone
 
-# 8. Upstream's test, unchanged. stdout and stderr go to separate files (kept for diagnosis).
-OUT="$E2E_CACHE/kserve-smoke.stdout"
-ERR="$E2E_CACHE/kserve-smoke.stderr"
-rc=0
-PATH="$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
-sed 's/^/  stdout: /' "$OUT"
-tail -n 100 "$ERR" | sed 's/^/  stderr: /'
-log "Full stderr trace: $ERR"
+# 8. Upstream's test, unchanged. stdout and stderr go to separate files per attempt (kept for diagnosis).
+run_upstream() {
+  OUT="$E2E_CACHE/kserve-smoke-attempt$1.stdout" ERR="$E2E_CACHE/kserve-smoke-attempt$1.stderr" rc=0
+  PATH="$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
+  sed 's/^/  stdout: /' "$OUT"
+  tail -n 100 "$ERR" | sed 's/^/  stderr: /'
+  log "Full stderr trace: $ERR"
+}
+attempt=1; run_upstream 1
+if (( rc != 0 )) && kserve_propagation_race "$OUT"; then
+  echo "::warning::kserve.sh: upstream test 2b raced the AuthorizationPolicy propagation (poll stopped on HTTP 404); running upstream's script once more (#262)"
+  delete_fixtures; wait_fixtures_gone
+  attempt=2; run_upstream 2
+fi
 FREEZE="$E2E_CACHE/kserve-pip-freeze.txt"
 "$VENV/bin/pip" freeze --disable-pip-version-check >"$FREEZE" || true
 log "Python packages used (full list for a reproducible run: $FREEZE):"
 grep -iE '^(kserve|kubernetes|pytest|requests)==' "$FREEZE" | sed 's/^/  /' || true
 
+# Upstream accepts 404 for test 2a with a token, so path-based routing is not shown to work (#263).
+code2a="$(sed -nE 's/^Test 2a path-based \(with token\): HTTP ([0-9]+) .*/\1/p' "$OUT" | head -n 1)"
+tried="attempt $attempt of 2; test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
 if (( rc == 0 )); then
-  ok "upstream kserve_test.sh passed (tests 1 to 7)"
+  ok "upstream kserve_test.sh passed tests 1 to 7 ($tried)"
   exit 0
 fi
 
-# 9. A non-zero exit passes only for test 5 getting 200 (base gateway, no JWT check), judged on whole
-# stdout lines: the one FAIL line is the accepted one, tests 3 and 4 printed their results, test 5
-# got 200 without a token, and tests 6 and 7 did not start.
-accepted_failure() {
-  local out="$1" fails
-  fails="$(grep -E '^FAIL' "$out" || true)"
-  [[ "$fails" == "$ACCEPTED_FAIL" ]] \
-    && grep -q '^Test 3 KServe UI (unauthorized): HTTP ' "$out" \
-    && grep -q '^Test 4 Knative Service (invalid token): HTTP ' "$out" \
-    && grep -Eq '^Test 5 cluster-local \(no token\): HTTP 200( |$)' "$out" \
-    && ! grep -Eq '^Test [67]' "$out"
-}
-grep -E '^Test 5 cluster-local \(with token\): HTTP ' "$OUT" | sed 's/^/  seen: /' || true
-if accepted_failure "$OUT"; then
-  ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, path- and host-based routing, models web app API, Knative auth at kubeflow-gateway"
-  echo "note the base cluster-local-gateway does not check JWTs, so upstream test 5 got 200, not 403." \
-    "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run." \
+# 9. A non-zero exit passes only for test 5 on base (kserve_test5_on_base), judged on whole stdout lines.
+if kserve_test5_on_base "$OUT"; then
+  ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, host-based routing with a token, models web app API, Knative auth at kubeflow-gateway ($tried)"
+  echo "note on base, upstream test 5 reaches a cluster-local-gateway port with no routes (404 with and without a token), so it checks nothing about auth." \
+    "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run. This row does not test cluster-local auth." \
     "Follow-up: https://github.com/abhishekpcnair/keelson/issues/172"
   exit 0
 fi
-fail "upstream kserve_test.sh failed (exit $rc); see the stdout lines above and $ERR"
+fail "upstream kserve_test.sh failed (exit $rc, attempt $attempt of 2); see the stdout lines above and $ERR"
