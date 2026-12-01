@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.4.1
+
+The release e2e matrix (tls, profiles in both install modes, external MySQL, upgrade) passed in CI on 5b24550 before this release commit. A local Kind run is in progress and is not yet a result. SBOM archives: v0.2.0 and v0.3.0 have no `sbom.tar.gz`, because their sbom jobs failed at a Rekor 502. The v0.4.0 sbom job was still running when this commit was made, and its archive is not attached yet. The cosign retry (#278) is new in this release, so it does not help those tags; their archives stay missing until their sbom jobs are re-run (#275). No values changes: for every golden scenario, the only change is the chart version.
+
+### Features
+
+- `make status` prints a read-only summary of the Keelson Applications by sync wave, with a KSN error code for each known problem (not yet verified end to end) (#213)
+
+### Fixes
+
+- kind-up and the upgrade test pre-pull the test Workspace image, and workspaces.sh waits while the Workspace pod starts (#276)
+- the release sbom job retries Rekor and Fulcio errors, attaches the SBOM archive first, and skips SBOMs already attested on a re-run (#278)
+
+### Upstream
+
+- `make kind-up` and CI use ArgoCD v3.6.3 (7 security advisories); other kind-up and CI tool pins are already the newest stable releases (#181)
+
+### Docs
+
+- ADOPTERS.md and an "I installed Keelson" issue template; the Community-verified ledger table follows in #279 (#210)
+
+### Known issues
+
+- `make` targets in the hack tools that build the trainer module can fail when the remote JobSet manifest fetch fails. A rerun usually passes (#272).
+
 ## v0.4.0
 
 The release e2e matrix passes on Kind in CI, including the new upgrade test from v0.2.0 (#191). Every scope passed on 7a7743a except the upgrade test, which passed on 287fa62 after its fix. On a local Kind run, the upgrade test, `core` by `helm install` and `profiles` through the root Application also passed (with the Workspace image pre-pulled, #276), and the uninstall guide was walked through and fixed. AKS is a post-release check. MAINTENANCE.md (#218): response targets confirmed by the owner.
