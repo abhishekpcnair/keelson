@@ -192,9 +192,11 @@ kubectl apply -f ".cache/upstream/$TAG/tests/workspace.test.kubeflow-user-exampl
 kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.state}{"\n"}'
 ```
 
-Run the second command until it prints `Running`. The first start pulls a large image and can take several
-minutes. It can show `Error` for up to 3 minutes while the readiness probe waits. If it stays `Error` longer, see
-[Workspaces](modules/workspaces.md).
+Run the second command until it prints `Running`. After `make kind-up` the image is already on the workers.
+It can still show `Error` for a short time while JupyterLab starts and the readiness probe fails.
+If you skipped the pre-pull (`KIND_UP_WORKSPACE_IMAGES=0`), it can also show `Error` while the image pulls.
+`make e2e` counts both as still starting and waits up to 15 minutes. Not yet verified end to end.
+If it stays `Error` longer, see [Workspaces](modules/workspaces.md).
 The dashboard menu links to `/workspaces/`, where you can open it. See [Workspaces](modules/workspaces.md).
 
 Delete it when you are done:
