@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying Keelson. Each report that worked becomes a "Community-verified" row in the verification ledger.
+        Thanks for trying Keelson. Each report that worked will become a "Community-verified" row in the verification ledger.
         Remove secrets, internal hostnames and personal email addresses before you post.
         To list your organisation, open a pull request to [ADOPTERS.md](https://github.com/abhishekpcnair/keelson/blob/main/ADOPTERS.md).
   - type: input
@@ -19,14 +19,14 @@ body:
     id: version
     attributes:
       label: "Keelson version"
-      description: "The chart version you installed"
+      description: "The chart version you installed (or the git commit, if you installed from a branch)"
       placeholder: "0.3.0"
     validations: { required: true }
   - type: textarea
     id: modules
     attributes:
       label: "Modules"
-      description: "The parts of Kubeflow you turned on, for example Pipelines, Workspaces or KServe. Values with secrets removed are welcome too."
+      description: "The module names from your values, for example pipelines, workspaces, kserve. Values with secrets removed are welcome too."
       placeholder: "pipelines, workspaces, kserve"
     validations: { required: true }
   - type: dropdown

@@ -44,17 +44,10 @@ If you installed Keelson, open an issue with the
 It asks for the platform, the Keelson version, the modules you turned on, and whether the install worked.
 
 These reports tell us which platforms work outside the maintainer's own tests.
-The maintainer copies each report that worked into the "Community-verified" table of the
-verification ledger (`docs/verification.md`).
-A community row has these columns:
-
-| Platform | Keelson version | Modules | Verified by | Report |
-|---|---|---|---|---|
-
-- **Platform**: the Kubernetes distribution and version, for example `AKS 1.34`.
-- **Keelson version**: the chart version, for example `0.3.0`.
-- **Modules**: the modules that were enabled, for example `pipelines, workspaces`.
-- **Verified by**: the GitHub handle of the person who reported it, without the `@`.
-- **Report**: a link to their issue.
+Each report that worked will get a row in the "Community-verified" table of the verification ledger.
+That table does not exist yet. It arrives after the ledger itself lands
+([#194](https://github.com/abhishekpcnair/keelson/issues/194), then
+[#279](https://github.com/abhishekpcnair/keelson/issues/279)).
+The ledger will define the row format.
 
 A community row is a report from a user. It is not an e2e run by the project, so it does not count towards a release.
