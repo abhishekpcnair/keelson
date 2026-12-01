@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        # Full history with tags: make schema-compat compares with the newest v* tag (#186).
+        with: { fetch-depth: 0 }
       - uses: azure/setup-helm@v5
         with: { version: v4.3.2 }
       - uses: actions/setup-python@v7
