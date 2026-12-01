@@ -72,6 +72,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
 | `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Only the release matrix runs this scope in CI (see below). |
 | `hub` | `tests/golden/hub/values.yaml`: `core` plus the opt-in `model-catalog` and `model-registry` modules (#162), with the registry in profile `ml-team`. Like `profiles`, it serves the chart under test from the in-cluster registry. `profiles.py` and `model-registry.sh` use `ml-team`. Run it alone on a fresh cluster: the registry UI requests 2Gi of memory. A re-run also needs a fresh cluster: upstream's test 2 creates the model `test-model`, and a second run may fail on that name. CI does not run this scope; run it locally. |
+| `hub-external-db` | `tests/golden/hub-external-db/values.yaml`: `hub` with both Hub databases on an external PostgreSQL server (#169). See below. The release matrix runs `hub-external-db:helm` from `integration/v0.5`. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ### Katib (`MODULES=katib`)
@@ -108,6 +109,24 @@ make kind-down
 In the helm-install run the Trainer pod may start before `istiod` is ready; `trainer.sh` then restarts only the Trainer controller once (step 0b), and under `root-app` a missing label is a failure.
 
 `trainer.sh` first pulls the `torch-distributed` runtime image (several GB) on every worker node. It waits up to `TRAINER_PULL_TIMEOUT` seconds (default `1200`), and stops at once if a pull Pod fails. Upstream's script then waits only 300 seconds for the TrainJob. If that wait fails, report it on #159; don't change the script.
+
+### Hub on an external database (`MODULES=hub-external-db`)
+
+Not yet verified end to end. `tests/e2e/db-postgres.sh` runs upstream's PostgreSQL base in `e2e-db`
+and makes the Secrets from upstream's own Secret. After Healthy, `check` makes sure the bundled
+databases are gone and both databases have tables; after the smoke tests, that both have rows.
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=hub-external-db
+tests/e2e/pss.sh
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=hub-external-db
+make kind-down
+```
+
+Hold the #169 merge until it passes. If it fails, post `.cache/e2e/diagnostics/` on #169.
 
 ## Extra checks
 
