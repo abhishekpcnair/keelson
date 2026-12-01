@@ -22,7 +22,7 @@ You need:
 A full Kubeflow install needs about 16 GB of RAM in total ([ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md)).
 Keelson has not tested an AKS node size.
 
-Which Keelson version to install: `v0.3.0`, once the maintainer has tagged it.
+Which Keelson version to install: `v0.4.0`, once the maintainer has tagged it.
 Until it is published, pin a commit SHA, as [ArgoCD setup](../argocd.md) says. Never use a branch.
 
 ## 1. Use your existing ArgoCD

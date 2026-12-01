@@ -41,7 +41,7 @@ For each contributor and viewer, Keelson renders a `RoleBinding` and an Istio `A
 
 ## Groups
 
-> **Experimental in v0.1.0.** Group access does not yet reach Workspaces through the gateway: the `kubeflow-groups` header is lost there, so a group member gets `403` ([#260](https://github.com/abhishekpcnair/keelson/issues/260)). Kubernetes RBAC and workload network access work. Give users Workspaces access with `contributors` or `viewers` until #260 is fixed.
+> **Experimental.** Group access does not yet reach Workspaces through the gateway. The gateway sends the `kubeflow-groups` header base64-encoded (Envoy writes the `groups` claim, a list, as base64 JSON), so the Workspaces backend matches no group and a group member gets `403` ([#260](https://github.com/abhishekpcnair/keelson/issues/260)). Kubernetes RBAC and workload network access work. Give users Workspaces access with `contributors` or `viewers` until #260 is fixed.
 
 Give a whole IdP group access to a profile namespace:
 
