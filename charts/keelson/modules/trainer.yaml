@@ -7,6 +7,7 @@ namespace: kubeflow-system
 namespaces: [kubeflow-system]           # the Namespace itself comes from kubeflow-namespace
 dependsOn: [kubeflow-namespace, istio]   # istio: the injector sets the label that upstream's trainer-webhook NetworkPolicy selects
 defaultEnabled: false   # add-on modules are opt-in (ADR 0008)
+stability: experimental
 translations: []
 smokeTest: tests/e2e/trainer.sh
 upstreamHelmChart: applications/trainer/helm   # Draft (with helm-crds and helm-runtimes); ADR 0002

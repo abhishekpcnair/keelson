@@ -12,6 +12,7 @@ namespaces: [kubeflow]
 # The Profile CRD and profile controller come from the dashboard module.
 dependsOn: [dashboard]
 defaultEnabled: true
+stability: experimental
 translations: []
 smokeTest: tests/e2e/profiles.sh
 upstreamHelmChart: none  # Keelson-owned; no upstream chart

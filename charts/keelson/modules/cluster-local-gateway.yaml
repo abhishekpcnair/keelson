@@ -10,6 +10,7 @@ namespaces: [istio-system]
 dependsOn: [istio]
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
+stability: experimental
 translations: []
 smokeTest: none  # covered by tests/e2e/knative.sh
 upstreamHelmChart: common/istio/helm
