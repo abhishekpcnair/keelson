@@ -31,7 +31,7 @@ After the release:
   - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` of the released chart
   - [ ] Groups (#66): add a profile with `groups` and `auth.serviceAccountIssuers` from the AKS OIDC issuer (`docs/guides/aks.md` section 8). Log in with Entra ID as a member of that group and open Workspaces in the namespace
   - [ ] Create a workspace; run the sample pipeline; artifacts land in the external object store
-  - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps
+  - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps. On Kind, the `upgrade:root-app` scope of the release matrix tests this before the tag ([Upgrade test](../tests/e2e/README.md#upgrade-test-191))
   - [ ] Let's Encrypt staging issuance (#23): `tls.issuer: letsencrypt`, `acme.server: staging`, Azure DNS. The `Certificate` `keelson-tls` gets Ready, and `curl -k https://<domain>/` shows a certificate from the staging CA. CI can't test this: it has no public DNS
   - [ ] Let's Encrypt with Workload Identity (#150): `tls.acme.dns01.azureDNS.workloadIdentity` on a cluster with `--enable-workload-identity`. The controller pod has `AZURE_FEDERATED_TOKEN_FILE`, and the `Certificate` `keelson-tls` gets Ready. Not yet verified end to end
   - [ ] ArgoCD SSO (#215): follow `docs/guides/argocd-sso.md` with Entra ID; `argocd login <host> --sso`; a `platform-admins` member syncs the root Application; a `kubeflow-ops` member can sync `keelson/dex` but not delete it. When it passes, remove the "Not yet verified end to end" note from the guide

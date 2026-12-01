@@ -11,11 +11,13 @@ a fresh runner.
     branch, because the merge result has that branch's modules.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
-branch does not have fails here, before any runner starts.
+branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is
+tests/e2e/upgrade.sh on the profiles module: install the last release tag, then this commit.
 
 Prints {"include": [...]} on stdout. Each entry has scope, module, install, checks (follow-on
-scripts run after `make e2e`, space separated), free_disk (free runner disk before kind-up) and
-timeout (the checked E2E_TIMEOUT).
+scripts run after `make e2e`, space separated), free_disk (free runner disk before kind-up),
+timeout (the checked E2E_TIMEOUT), upgrade (run `make e2e-upgrade`), fetch_depth (0 for an
+upgrade scope, which needs the tags) and name (the scope with ':' as '-', for artifact names).
 """
 import argparse
 import json
@@ -27,7 +29,9 @@ INSTALLS = ("helm", "root-app")
 _MAIN = ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"]
 _V02 = _MAIN + [f"{m}:{i}" for m in ("knative", "kserve", "katib", "trainer") for i in INSTALLS]
 _V03 = _V02 + ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"]
-DEFAULTS = {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03}
+# Each list ends with the upgrade test (#191), once.
+DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
+            {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03}.items()}
 
 # Follow-on checks per scope. The helm-only ones upgrade the Helm release, so they can't run
 # after a root-app install.
@@ -43,6 +47,9 @@ SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
 # The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
 MAX_TIMEOUT_S = 100 * 60
+# An upgrade scope waits twice (the old release, then this commit), plus the settle step (20m by
+# default). Its job has timeout-minutes: 160: 2 x 45m + 20m + about 25m for kind-up and installs.
+MAX_UPGRADE_TIMEOUT_S = 45 * 60
 
 
 class MatrixError(ValueError):
@@ -77,11 +84,15 @@ def parse_scopes(raw):
     return scopes
 
 
-def check_timeout(raw):
+def timeout_seconds(raw):
     m = TIMEOUT_RE.match(raw)
     if not m:
         raise MatrixError(f"timeout '{raw}' is not a duration like 30m")
-    seconds = int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+    return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600}[m.group(2)]
+
+
+def check_timeout(raw):
+    seconds = timeout_seconds(raw)
     if seconds > MAX_TIMEOUT_S:
         raise MatrixError(f"timeout '{raw}' is longer than {MAX_TIMEOUT_S // 60}m; the release job "
                           "stops after 120 minutes")
@@ -98,6 +109,12 @@ def build(scopes, modules, timeout="30m"):
             raise MatrixError(f"scope '{s}' is listed twice")
         seen.add(s)
         module, install = m.groups()
+        upgrade = module == "upgrade"
+        if upgrade:
+            module = "profiles"
+            if timeout_seconds(timeout) > MAX_UPGRADE_TIMEOUT_S:
+                raise MatrixError(f"timeout '{timeout}' is longer than {MAX_UPGRADE_TIMEOUT_S // 60}m for "
+                                  f"'{s}': it waits twice, and the release job stops after 120 minutes")
         if module not in modules:
             raise MatrixError(f"module '{module}' is not a MODULES value of tests/e2e/run.sh on this "
                               f"commit (it has: {', '.join(sorted(modules))})")
@@ -108,6 +125,9 @@ def build(scopes, modules, timeout="30m"):
             "checks": " ".join(CHECKS.get(s, [])),
             "free_disk": module in FREE_DISK,
             "timeout": timeout,
+            "upgrade": upgrade,
+            "fetch_depth": 0 if upgrade else 1,
+            "name": s.replace(":", "-"),
         })
     return {"include": entries}
 
