@@ -1,0 +1,55 @@
+name: I installed Keelson
+description: Tell us where you installed Keelson, so it can get a community row in the verification ledger
+title: "Install report: <platform> / Keelson <version>"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Keelson. Each report that worked becomes a "Community-verified" row in the verification ledger.
+        Remove secrets, internal hostnames and personal email addresses before you post.
+        To list your organisation, open a pull request to [ADOPTERS.md](https://github.com/abhishekpcnair/keelson/blob/main/ADOPTERS.md).
+  - type: input
+    id: platform
+    attributes:
+      label: "Platform"
+      description: "Kubernetes distribution and version"
+      placeholder: "AKS 1.34 / Kind 0.33 / EKS 1.33 / ..."
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: "Keelson version"
+      description: "The chart version you installed"
+      placeholder: "0.3.0"
+    validations: { required: true }
+  - type: textarea
+    id: modules
+    attributes:
+      label: "Modules"
+      description: "The parts of Kubeflow you turned on, for example Pipelines, Workspaces or KServe. Values with secrets removed are welcome too."
+      placeholder: "pipelines, workspaces, kserve"
+    validations: { required: true }
+  - type: dropdown
+    id: result
+    attributes:
+      label: "Did the install work?"
+      description: "Worked means every Keelson Application in ArgoCD was Synced and Healthy."
+      options:
+        - "Yes, every Application was Synced and Healthy"
+        - "Partly (say which Applications failed below)"
+        - "No (please also open a bug report)"
+    validations: { required: true }
+  - type: dropdown
+    id: listing
+    attributes:
+      label: "Can we name you in the ledger?"
+      description: "The ledger row shows your GitHub handle and links this issue."
+      options:
+        - "Yes"
+        - "No, keep my report out of the ledger"
+    validations: { required: true }
+  - type: textarea
+    id: notes
+    attributes:
+      label: "Notes"
+      description: "Optional. Anything that was hard or surprising."

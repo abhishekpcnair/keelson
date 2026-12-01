@@ -53,6 +53,9 @@ If you change rendered output, run `make golden` and **read the diff** before yo
 - Update the schema, golden scenario and docs in the same PR as the code.
 - PRs are squash-merged. The PR title becomes the commit message. The maintainer's own milestone work uses integration branches and `--no-ff` merges instead (see [`docs/development-factory.md`](docs/development-factory.md)).
 
+## Tell us you installed Keelson
+Installs by other people are how we measure progress. If you installed Keelson, open an issue with the "I installed Keelson" template. A report that worked becomes a "Community-verified" row in the verification ledger. The row format is in [`ADOPTERS.md`](ADOPTERS.md#report-an-install). To list your organisation as an adopter, add your own row to [`ADOPTERS.md`](ADOPTERS.md) by pull request.
+
 ## Sign-off (DCO)
 We use the [Developer Certificate of Origin](https://developercertificate.org/). Sign each commit with `git commit -s`. This certifies that you have the right to submit the change under the project license.
 
