@@ -109,7 +109,7 @@ make kind-down
 
 ## What `make demo` does
 
-These are the steps of `make demo` ([`hack/demo.sh`](../hack/demo.sh)), so you can see each part or run it by hand.
+These are the steps of `make demo` ([`hack/demo.sh`](https://github.com/abhishekpcnair/keelson/blob/main/hack/demo.sh)), so you can see each part or run it by hand.
 One step differs: `make demo` installs your local folder, and the steps below install from GitHub (see [Install Keelson](#install-keelson)).
 Use them on a new cluster. Don't mix them with `make demo` or `make e2e` on one cluster.
 Run them from the repository folder.
@@ -261,7 +261,7 @@ The bundled MySQL and SeaweedFS of Pipelines are for evaluation only ([Pipelines
 ## Run the checks
 
 `make e2e` installs your local folder, waits for the Applications and runs the smoke test of each module.
-It is for working on Keelson ([`tests/e2e/README.md`](../tests/e2e/README.md)):
+It is for working on Keelson ([`tests/e2e/README.md`](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md)):
 
 ```sh
 make kind-up

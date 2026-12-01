@@ -94,4 +94,4 @@ and Trial in every profile.** Deleting the `katib-mysql` PVC deletes the history
 6. After a forced sync, all three `katib.kubeflow.org` webhooks still have a `caBundle`, and the
    Application is `Synced` and `Healthy`.
 
-This is not yet verified end to end. The commands are in [tests/e2e/README.md](../../tests/e2e/README.md#katib-moduleskatib).
+This is not yet verified end to end. The commands are in [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md#katib-moduleskatib).

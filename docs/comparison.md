@@ -12,7 +12,7 @@ This page compares Keelson with five other ways to install Kubeflow:
 - TheCodingSheikh's `kubeflow` Helm chart.
 
 Keelson is an independent project. It is not affiliated with the Kubeflow project, with deployKF, with Canonical or with TheCodingSheikh.
-Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credits them in [`NOTICE`](../NOTICE).
+Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credits them in [`NOTICE`](https://github.com/abhishekpcnair/keelson/blob/main/NOTICE).
 
 "Not verified" in a cell means we could not confirm the fact from a source we could read. It does not mean the feature is missing.
 
@@ -87,7 +87,7 @@ Links to other projects point at a fixed tag or commit, so they show what we rea
 The Kubeflow support page was read from the `kubeflow/website` source at commit `ecdbc7d` ([page][kf-support]).
 Issues are linked as they were on 2026-11-30: deployKF#256 was opened on 2025-05-02 and had its last comment on 2026-01-27; upstream #2730 was closed on 2026-10-31.
 
-[k-values]: ../charts/keelson/values.yaml
+[k-values]: https://github.com/abhishekpcnair/keelson/blob/main/charts/keelson/values.yaml
 [k-design-arch]: design/0001-architecture.md#5-architecture
 [k-design-goals]: design/0001-architecture.md#3-goals-and-non-goals
 [k-design-upgrades]: design/0001-architecture.md#11-upgrades-and-tracking-upstream
@@ -98,7 +98,7 @@ Issues are linked as they were on 2026-11-30: deployKF#256 was opened on 2025-05
 [k-auth]: configuration/authentication.md
 [k-profiles]: configuration/profiles.md
 [k-profiles-groups]: configuration/profiles.md#what-works-and-what-doesnt-v01
-[k-rules]: ../hack/check_rules.py
+[k-rules]: https://github.com/abhishekpcnair/keelson/blob/main/hack/check_rules.py
 [k-matrix]: support-matrix.md
 [k-28]: https://github.com/abhishekpcnair/keelson/issues/28
 [k-tags]: https://github.com/abhishekpcnair/keelson/tags

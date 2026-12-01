@@ -13,11 +13,11 @@ Keelson is built with a lot of help from AI agents. This page says plainly what 
 | Tagging and publishing a release | A human maintainer only |
 | Filing issues on upstream projects, licensing, public posts | A human maintainer only |
 
-The maintainers are listed in [`MAINTAINERS.md`](../MAINTAINERS.md). Decisions follow [`GOVERNANCE.md`](../GOVERNANCE.md).
+The maintainers are listed in [`MAINTAINERS.md`](https://github.com/abhishekpcnair/keelson/blob/main/MAINTAINERS.md). Decisions follow [`GOVERNANCE.md`](https://github.com/abhishekpcnair/keelson/blob/main/GOVERNANCE.md).
 
 ## Delegated decisions
 
-For some stretches of work the maintainer delegates plan approvals and design calls to an advisor agent. Each delegation is recorded in [`docs/decisions/`](decisions/). Each decision is recorded there or on the affected issue. Example: [`2026-11-29-advisor-run-to-v0.3.md`](decisions/2026-11-29-advisor-run-to-v0.3.md). The maintainer can reverse any of them. Tags are never delegated.
+For some stretches of work the maintainer delegates plan approvals and design calls to an advisor agent. Each delegation is recorded in [`docs/decisions/`](https://github.com/abhishekpcnair/keelson/tree/main/docs/decisions). Each decision is recorded there or on the affected issue. Example: [`2026-11-29-advisor-run-to-v0.3.md`](decisions/2026-11-29-advisor-run-to-v0.3.md). The maintainer can reverse any of them. Tags are never delegated.
 
 ## Sign-off
 
@@ -45,4 +45,4 @@ A public verification ledger, one row per module claim with its last green run, 
 
 ## Contributing with AI
 
-You may use AI tools too. The rules are the same for everyone: one issue per pull request, `make verify` green, and you are responsible for every line you submit. See [`CONTRIBUTING.md`](../CONTRIBUTING.md).
+You may use AI tools too. The rules are the same for everyone: one issue per pull request, `make verify` green, and you are responsible for every line you submit. See [`CONTRIBUTING.md`](https://github.com/abhishekpcnair/keelson/blob/main/CONTRIBUTING.md).

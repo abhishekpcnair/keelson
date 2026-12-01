@@ -8,7 +8,7 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
 
 ## How to upgrade
 
-1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
+1. Read the release notes in [`CHANGELOG.md`](https://github.com/abhishekpcnair/keelson/blob/main/CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
 2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
    Take it from the new release tag, not from an old checkout:
