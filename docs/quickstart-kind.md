@@ -20,7 +20,7 @@ You need these tools on your `PATH`:
 | `helm` | v4.x |
 | `git`, `make` | Any recent version |
 | `curl` | 7.71.0 or later (kind-up uses `--retry-all-errors`) |
-| `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` makes a virtual environment. |
+| `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` and `make demo` make virtual environments. |
 
 The scripts never download tools and never use `sudo`.
 
@@ -29,6 +29,28 @@ CI runs it on a runner with 16 GB RAM and 4 CPUs.
 On Linux, `make kind-up` stops when the inotify limits are below upstream's values (`fs.inotify.max_user_instances=2280`, `fs.inotify.max_user_watches=1255360`) and prints the `sysctl` commands. Below them, `istio-cni-node` crash-loops and the install never gets Healthy.
 
 On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
+
+## The short way: `make demo`
+
+After step 1, one command does steps 2 to 8 for you:
+
+```sh
+make demo
+```
+
+It runs `make kind-up` and switches to the `kind-keelson` context. It installs Keelson from your folder through a root
+Application, as `E2E_INSTALL=root-app make e2e` does, and prints how many Applications are Healthy while it waits.
+Then it makes upstream's test profile, starts the test Workspace and runs one sample pipeline. It keeps them.
+At the end it leaves a gateway port-forward on `localhost:8080` running in the background, and prints the URL,
+the login and where the notebook and the run are. You can run it again safely. Each run adds one pipeline run.
+
+Stop the port-forward with `make demo-stop`. The cluster stays until `make kind-down`.
+The port-forward holds port 8080, so run `make demo-stop` before `make e2e` or step 5.
+`make demo` stops if the cluster already has Keelson from another install: a Helm install from `make e2e`, or the
+`keelson` Application from step 3. Run `make kind-down` first. The same holds the other way: run `make kind-down`
+before `make e2e` on a cluster that `make demo` made.
+
+`make demo` is not yet verified end to end.
 
 ## 1. Get the code
 

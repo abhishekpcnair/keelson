@@ -7,7 +7,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade doctor kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade doctor demo demo-stop kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -73,6 +73,7 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_kind_up_prepull.sh
 	hack/test_image_cache.sh
 	hack/test_doctor.sh
+	hack/test_demo.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
@@ -117,6 +118,12 @@ e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag
 
 doctor: ## Check the prerequisites for kind-up and e2e (tools, Docker memory, disk, port 8080, inotify, WSL)
 	UPSTREAM_TAG=$(TAG) hack/doctor.sh
+
+demo: upstream-cache ## Kind cluster + Keelson + a kept notebook and pipeline run, then a port-forward on :8080 (not yet verified end to end)
+	hack/demo.sh
+
+demo-stop: ## Stop the port-forward that make demo started (the cluster stays; make kind-down deletes it)
+	hack/demo.sh stop
 
 kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
 	DOCTOR_FOR=kind-up UPSTREAM_TAG=$(TAG) hack/doctor.sh
