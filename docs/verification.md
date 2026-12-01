@@ -122,6 +122,7 @@ These checks need a published tag, so they can't block one. Run them on the firs
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
 | SLSA build provenance for the chart and the `.tgz` (#203) | | `gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> --repo abhishekpcnair/keelson --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml`, and the same for `keelson-<version>.tgz` from the GitHub release. On `integration/v0.4` | n/a | n/a | | | `pending-owner-run` |
+| SLSA Build L3 provenance for the chart digest and the `.tgz`, from `slsa-github-generator` (#243) | `README.md` *(ci/243-slsa-l3)*, `docs/design/0001-architecture.md` *(ci/243-slsa-l3)* | `docs/release-checklist.md`, the SLSA Build L3 item: both `slsa-verifier` commands from the README on the `v0.5.0` tag | n/a | n/a | | | `pending-owner-run` |
 
 ## Not checks
 
