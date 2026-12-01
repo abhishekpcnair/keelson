@@ -140,6 +140,18 @@ make e2e MODULES=profiles && tests/e2e/groups.sh
 
 The `kind` job does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. The release matrix runs it after `profiles:helm`. Run that scope for each release (`docs/release-checklist.md`) and for any PR that changes group access.
 
+### Hub profile move (`hub-profile-move.sh`, #170)
+
+`hub-profile-move.sh` runs after `make e2e MODULES=hub` (helm install mode), on the same cluster.
+1. PVC `metadata-postgres` in `ml-team` has `Prune=false,Delete=false`. It creates the registered model `keelson-e2e-170` over a port-forward.
+2. It upgrades with `tests/e2e/scenarios/hub-move/values.yaml`, which moves the registry to `ml-team-2`.
+3. In `ml-team`, the Deployments are gone. The PVC stays, with the same UID, and the Application lists it with `requiresPruning`. After 90 seconds (`SELF_HEAL_WAIT`) the last operation is `Succeeded` and the Application is `Healthy`. It logs the `status.history` count before and after.
+4. It adds `resources-finalizer.argocd.argoproj.io` and deletes the Application. Both PVCs stay; the Deployments in `ml-team-2` are gone.
+5. It upgrades back. The registry runs in `ml-team` on the same PVC and lists `keelson-e2e-170` again.
+6. It deletes the test-only PVC and Profile in `ml-team-2`. The Application ends `Synced/Healthy`.
+
+Diagnostics go to `.cache/e2e/diagnostics/hub-profile-move/`. On any exit it upgrades the release back and never deletes the PVC in `ml-team`. You can run it twice in a row. The release matrix runs it after `hub:helm`.
+
 ## Release matrix (#183)
 
 The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
@@ -149,10 +161,11 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
 | `profiles:root-app` | `pss.sh` |
 | `tls:helm` | `tls_selfsigned.sh` |
+| `hub:helm` | `hub-profile-move.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
-`auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
+`auth_oidc.sh`, `groups.sh`, `tls_selfsigned.sh` and `hub-profile-move.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
 - **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>`, whose job stops after 160 minutes).

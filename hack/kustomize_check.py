@@ -39,6 +39,10 @@ Hub registry guard (#162): for model-registry, every VirtualService route host a
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
+Hub registry PVC guard (#170): the unpatched model-registry build has exactly one
+PersistentVolumeClaim, metadata-postgres. The final build has it with
+argocd.argoproj.io/sync-options Prune=false and Delete=false (compared as a set, not as a string).
+
 Untagged image guard (hard rule 3): no image in any built Application lacks a tag or a digest.
 This covers every kustomize source: each distinct (path, targetRevision) that no check above
 builds unpatched is built once, deduplicated across all rendered scenarios.
@@ -498,6 +502,31 @@ def check_model_registry(where, built: str, ns: str, errors):
                       f"(update keelson.translate.hub)")
 
 
+REGISTRY_PVC = "metadata-postgres"
+REGISTRY_PVC_OPTIONS = {"Prune=false", "Delete=false"}
+
+
+def _pvcs(text: str):
+    return {(d.get("metadata") or {}).get("name"): d for d in _docs(text) if d.get("kind") == "PersistentVolumeClaim"}
+
+
+def check_registry_pvc(where, base: str, patched: str, errors):
+    """Hub registry PVC guard (#170): upstream's only PVC is metadata-postgres, and the patch keeps it."""
+    names = sorted(_pvcs(base), key=str)
+    if names != [REGISTRY_PVC]:
+        errors.append(f"{where}: upstream PersistentVolumeClaims are {names}, expected exactly "
+                      f"[{REGISTRY_PVC!r}] (update keelson.translate.hub.registryPvc)")
+    pvc = _pvcs(patched).get(REGISTRY_PVC)
+    if pvc is None:
+        errors.append(f"{where}: no PersistentVolumeClaim/{REGISTRY_PVC} in the build")
+        return
+    raw = ((pvc.get("metadata") or {}).get("annotations") or {}).get("argocd.argoproj.io/sync-options") or ""
+    opts = sorted({o.strip() for o in str(raw).split(",") if o.strip()})
+    if set(opts) != REGISTRY_PVC_OPTIONS:
+        errors.append(f"{where}: PersistentVolumeClaim/{REGISTRY_PVC} has sync-options {opts}, expected "
+                      f"{sorted(REGISTRY_PVC_OPTIONS)} (update keelson.translate.hub.registryPvc)")
+
+
 def check_final(where, src, built: str, errors):
     """Checks on the final build (patched, or unpatched when there are no patches)."""
     check_untagged_images(where, built, errors)
@@ -574,6 +603,8 @@ def main():
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
                 check_final(where, src, base, errors)
+                if where.split(":")[-1] == "model-registry":
+                    check_registry_pvc(where, base, base, errors)  # fails closed: the PVC patch is missing
                 if not ns:
                     plain.pop((src["path"], str(src["targetRevision"])), None)
                 check_unpublished(where, base, errors, guarded)
@@ -604,6 +635,8 @@ def main():
                     check_external_db(where, base, out, errors)
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
+                if where.split(":")[-1] == "model-registry":
+                    check_registry_pvc(where, base, out, errors)
             if rc == 0:
                 check_final(where, src, out, errors)
                 check_unpublished(where, out, errors, guarded)

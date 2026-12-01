@@ -91,6 +91,14 @@ class Build(unittest.TestCase):
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
 
+    def test_hub_helm_runs_the_profile_move(self):
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            mods = m.run_sh_modules(f.read())
+        got = m.build(["hub:helm", "hub:root-app"], mods)["include"]
+        self.assertEqual(got[0]["checks"], "tests/e2e/hub-profile-move.sh")
+        self.assertTrue(got[0]["free_disk"])
+        self.assertEqual(got[1]["checks"], "")   # it upgrades the Helm release
+
     def test_upgrade(self):
         got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
         self.assertEqual(got[0], {"scope": "upgrade:root-app", "module": "profiles", "install": "root-app",

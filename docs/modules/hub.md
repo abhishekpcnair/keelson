@@ -72,8 +72,8 @@ Upstream writes everything into `kubeflow-user-example-com`. Keelson sets
 `source.kustomize.namespace` on the Application, so ArgoCD moves every object, and the
 ClusterRoleBinding subjects, to your profile. Upstream also writes four service hosts as literal
 text. Four headed patches point them at your profile. With `profile: kubeflow-user-example-com`
-nothing needs a patch, so Keelson adds none. `make kustomize-check` fails if any
-`kubeflow-user-example-com` is left after the move.
+no host needs a patch, so Keelson adds none. One more patch keeps the database PVC (see below).
+`make kustomize-check` fails if any `kubeflow-user-example-com` is left after the move.
 
 The Application has `CreateNamespace=false`: the profile controller owns the namespace. On a first
 install without a root Application, the registry may retry until the profile namespace exists.
@@ -94,9 +94,43 @@ no policy yet (#173). This is not yet verified end to end.
 
 ### Changing or removing the profile
 
-- Changing `profile` deletes the registry in the old namespace, **including its PVC and the data in it**.
-  Back it up first.
+Changing `profile` moves the registry. ArgoCD deletes the old Deployments, Services and routes.
+It **keeps PVC `metadata-postgres`** and its data in the old namespace (#170). Keelson adds the
+annotation `argocd.argoproj.io/sync-options: Prune=false,Delete=false` to that PVC.
+
+- The registry in the new namespace starts **empty**. Keelson does not copy data. To move the data,
+  back it up and restore it yourself.
+- ArgoCD then shows `model-registry` as `OutOfSync`, because the old PVC "requires pruning". This is
+  on purpose: it reminds you that old data is still there.
+- Moving the profile back re-uses the old PVC and its data.
+- Deleting the Application with cascade (`argocd app delete model-registry`) also keeps the PVC.
+- Deleting the old profile's namespace (for example, by deleting its `Profile` by hand) deletes the
+  PVC with it.
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
+
+To delete the old data, back it up first. Then delete the PVC:
+
+```sh
+kubectl -n ml-team delete pvc metadata-postgres
+```
+
+The volume may be deleted with it, because most storage classes use `reclaimPolicy: Delete`.
+After that, `model-registry` returns to `Synced`.
+
+**Upgrade first.** The protection starts once the PVC has the annotation, after the first sync on
+this version. ArgoCD reads the annotation from the live PVC. So don't upgrade and change `profile`
+in the same commit:
+
+1. Upgrade Keelson and wait until `model-registry` is `Synced`.
+2. Then change `hub.modelRegistry.profile` in a second commit.
+
+The Application has `selfHeal: true` and stays `OutOfSync` after a move. The e2e check waits
+90 seconds after the move and logs how often ArgoCD synced again in that time. That result is not
+recorded yet.
+
+Status: the kept PVC, the move back and the cascade delete are not yet verified end to end.
+`tests/e2e/hub-profile-move.sh` checks them in the `hub:helm` release-matrix row. The upgrade-first
+rule is not yet verified end to end, and that check does not cover it.
 
 ### Registry: not for production
 

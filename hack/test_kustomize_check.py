@@ -274,6 +274,54 @@ class ModelRegistry(unittest.TestCase):
         self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
 
 
+def pvcs(*claims):
+    """A build with a Service and the given PVCs, each (name, sync-options or None)."""
+    docs = [{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model-registry-service"}}]
+    for name, opts in claims:
+        meta = {"name": name}
+        if opts is not None:
+            meta["annotations"] = {"argocd.argoproj.io/sync-options": opts}
+        docs.append({"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta})
+    return kc.yaml.safe_dump_all(docs)
+
+
+class RegistryPvc(unittest.TestCase):
+    BASE = pvcs(("metadata-postgres", None))
+
+    def run_check(self, base, patched):
+        errors = []
+        kc.check_registry_pvc("m.yaml:model-registry", base, patched, errors)
+        return errors
+
+    def test_clean_patch_passes(self):
+        self.assertEqual(self.run_check(self.BASE, pvcs(("metadata-postgres", "Prune=false,Delete=false"))), [])
+
+    def test_option_order_and_spaces_do_not_matter(self):
+        self.assertEqual(self.run_check(self.BASE, pvcs(("metadata-postgres", "Delete=false, Prune=false"))), [])
+
+    def test_second_upstream_pvc_fails(self):
+        base = pvcs(("metadata-postgres", None), ("other", None))
+        errors = self.run_check(base, pvcs(("metadata-postgres", "Prune=false,Delete=false"), ("other", None)))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("expected exactly ['metadata-postgres']", errors[0])
+
+    def test_renamed_upstream_pvc_fails(self):
+        errors = self.run_check(pvcs(("registry-db", None)), pvcs(("registry-db", None)))
+        self.assertEqual(len(errors), 2)
+        self.assertIn("expected exactly ['metadata-postgres']", errors[0])
+        self.assertIn("no PersistentVolumeClaim/metadata-postgres", errors[1])
+
+    def test_missing_annotation_fails(self):
+        errors = self.run_check(self.BASE, self.BASE)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("sync-options []", errors[0])
+
+    def test_only_prune_false_fails(self):
+        errors = self.run_check(self.BASE, pvcs(("metadata-postgres", "Prune=false")))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("['Prune=false']", errors[0])
+
+
 class CheckedApps(unittest.TestCase):
     def test_namespace_only_application_is_built(self):
         import tempfile

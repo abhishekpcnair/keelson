@@ -4,6 +4,7 @@
 #
 # 1. The registry runs in the profile named by hub.modelRegistry.profile: the four VirtualService
 #    and DestinationRule hosts and the three ClusterRoleBinding subjects name that namespace.
+#    PVC metadata-postgres has sync-options Prune=false,Delete=false (#170).
 # 2. Upstream's own tests/model_registry_test.sh from .cache/upstream/<tag>. Upstream hard-codes
 #    kubeflow-user-example-com, so the namespace is swapped to the profile with sed into a temp
 #    file at run time. Nothing else changes, and nothing is copied into this repo (the same
@@ -37,6 +38,11 @@ for b in model-registry-create-sars-binding model-registry-retrieve-clusterroleb
   [[ "$ns" == "$PROFILE" ]] || fail "ClusterRoleBinding $b subjects are in '$ns', not $PROFILE"
 done
 log "hosts and ClusterRoleBinding subjects name $PROFILE"
+opts="$(kubectl -n "$PROFILE" get pvc metadata-postgres -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/sync-options}')" \
+  || fail "no PVC metadata-postgres in $PROFILE"
+py -c 'import sys;o={x.strip() for x in sys.argv[1].split(",") if x.strip()};sys.exit(o!={"Prune=false","Delete=false"})' "$opts" \
+  || fail "PVC metadata-postgres has sync-options '$opts', not Prune=false,Delete=false (#170)"
+log "PVC metadata-postgres has Prune=false,Delete=false"
 for d in model-registry-db model-registry-deployment model-registry-ui; do
   kubectl -n "$PROFILE" rollout status "deployment/$d" --timeout=300s >/dev/null || fail "$d did not roll out in $PROFILE"
 done

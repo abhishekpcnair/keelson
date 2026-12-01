@@ -13,6 +13,9 @@ model-registry: one instance, in the profile named by hub.modelRegistry.profile.
 writes four hosts as literal text in kubeflow-user-example-com; four patches point them at the
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
+One more patch, for every profile, keeps PVC metadata-postgres (the registry database) when the
+profile changes or the Application is deleted (#170). `make kustomize-check` fails if upstream's
+build has any other PVC, or if the patched PVC lacks Prune=false and Delete=false.
 Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace: <ns>}`.
 */}}
 {{- define "keelson.translate.hub" -}}
@@ -38,6 +41,7 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryHost" $ctx) "target" (dict "group" "networking.istio.io" "version" "v1alpha3" "kind" (index $h 0) "name" (index $h 1))) -}}
 {{- end -}}
 {{- end -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryPvc" .) "target" (dict "version" "v1" "kind" "PersistentVolumeClaim" "name" "metadata-postgres")) -}}
 {{- end -}}
 {{- $_ := set $out "patches" $patches -}}
 {{- $out | toYaml -}}
@@ -52,6 +56,19 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 - op: replace
   path: {{ .path }}
   value: {{ .host }}
+{{- end -}}
+
+{{/* keelson.translate.hub.registryPvc: keep the registry database PVC (#170). */}}
+{{- define "keelson.translate.hub.registryPvc" -}}
+# purpose: keep the Model Registry database when hub.modelRegistry.profile changes or the Application is deleted
+# upstream: none
+# remove-when: Keelson stops bundling upstream's PostgreSQL for the registry (#169), or upstream annotates this PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: metadata-postgres
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 {{- end -}}
 
 {{- define "keelson.translate.hub.catalogDemo" -}}

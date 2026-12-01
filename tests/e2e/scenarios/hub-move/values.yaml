@@ -1,0 +1,13 @@
+# Test-only values for tests/e2e/hub-profile-move.sh (#170). Added on top of the installed values of
+# `make e2e MODULES=hub` (tests/golden/hub/values.yaml plus the keelson.selfSource override).
+# It adds the profile ml-team-2 and moves the Model Registry there.
+profiles:
+  # As in tests/golden/hub/values.yaml: Helm replaces the whole list.
+  - name: ml-team
+    owner: user@example.com
+    contributors: [bob@example.com]
+  - name: ml-team-2
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team-2
