@@ -53,10 +53,13 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
 	tests/e2e/test_gateway_values.sh
+	tests/e2e/test_db_mysql_check.sh
 	hack/test_kind_up_prepull.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
+	python3 -m unittest hack/test_check_downloads.py
+	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates
 
