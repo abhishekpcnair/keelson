@@ -37,11 +37,11 @@ Agents make mistakes, so most rules are checked by code, not by trust:
 ## What is not yet proven
 
 The agents' sessions can't run Kind, so a change can merge before its end-to-end test has run. When that happens:
-- its docs say "not yet verified end to end";
+- its docs say that no end-to-end run has passed yet, and the [verification ledger](verification.md) gets a row for it;
 - the commands for the missing run are posted on the issue for the maintainer;
 - the release checklist does not let a release out until the e2e release matrix is green.
 
-A public verification ledger, one row per module claim with its last green run, is planned in [#194](https://github.com/abhishekpcnair/keelson/issues/194). Until it lands, the [support matrix](support-matrix.md) and the "not yet verified end to end" notes are the list.
+The [verification ledger](verification.md) has one row per claim, with its last green run ([#194](https://github.com/abhishekpcnair/keelson/issues/194)). `make verify` fails when a page has such a note and no ledger row names it.
 
 ## Contributing with AI
 
