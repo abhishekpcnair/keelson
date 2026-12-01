@@ -1,6 +1,7 @@
 """Unit tests for hack/list_images.py. Run: python3 -m unittest hack/test_list_images.py"""
 import json
 import pathlib
+import shutil
 import sys
 import unittest
 
@@ -102,6 +103,14 @@ class ReleaseValues(unittest.TestCase):
             paths = (yaml.safe_load(f.read_text()).get("source") or {}).get("platformPaths") or {}
             extra = sorted(set(paths) - {"kind"})
             self.assertEqual(extra, [], f"{f.name}: platformPaths {extra}: add a release-values render for that platform")
+
+    @unittest.skipUnless(shutil.which("helm"), "needs helm")
+    def test_watch_kind_values_render_the_kind_overlay(self):
+        # #211: --values is repeatable; the weekly image check adds hack/watch-kind-values.yaml.
+        apps = {a["metadata"]["name"]: a for a in list_images.rendered_applications(
+            str(ROOT / "charts/keelson"), [ROOT / "hack/release-values.yaml", ROOT / "hack/watch-kind-values.yaml"])}
+        self.assertEqual(apps["oauth2-proxy"]["spec"]["source"]["path"], "common/oauth2-proxy/overlays/m2m-dex-and-kind")
+        self.assertIn("kserve", apps)  # the release modules stay on
 
 
 class UpstreamSource(unittest.TestCase):

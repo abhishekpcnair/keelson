@@ -39,7 +39,8 @@ Applications that pull the Keelson chart itself (`source.chart`, component mode,
 are skipped: they hold Keelson-owned resources and no upstream image.
 
 Usage:
-  hack/list_images.py --out dist [--values FILE] [--cache .cache/upstream] [--resolve-digests]
+  hack/list_images.py --out dist [--values FILE ...] [--cache .cache/upstream] [--resolve-digests]
+--values may be given more than once; later files win, as with `helm template -f`.
 The kustomize binary ($KUSTOMIZE, default `kustomize`) must match upstream's pin
 (see hack/kustomize_check.py).
 """
@@ -96,8 +97,8 @@ def workspacekind_images(doc) -> set:
             if isinstance(v, dict) and isinstance(v.get("spec"), dict) and isinstance(v["spec"].get("image"), str)}
 
 
-def rendered_applications(chart: str, values):
-    cmd = ["helm", "template", "keelson", chart] + (["-f", str(values)] if values else [])
+def rendered_applications(chart: str, values=()):
+    cmd = ["helm", "template", "keelson", chart] + [x for v in values or () for x in ("-f", str(v))]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"list_images: helm template failed: {r.stderr.strip()}")
@@ -143,7 +144,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=pathlib.Path, required=True)
     ap.add_argument("--chart", default="charts/keelson")
-    ap.add_argument("--values", type=pathlib.Path)
+    ap.add_argument("--values", type=pathlib.Path, action="append", default=[])
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--resolve-digests", action="store_true",
                     help="ask each registry for the linux/amd64 digest of each tag (network)")

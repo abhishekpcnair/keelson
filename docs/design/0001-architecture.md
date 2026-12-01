@@ -211,6 +211,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 11. Upgrades and tracking upstream
 - `upstream.manifestsRef` is the single knob. Changing it should be the whole upgrade for users.
 - `.github/workflows/upstream-watch.yaml` runs weekly. When `kubeflow/manifests` has a new release tag, it opens an `upstream-bump` issue containing the changed `example/kustomization.yaml` entries and the component version table.
+- The same workflow asks each registry for every pinned image, each week (#211). It lists the release images (`hack/release-values.yaml`) and, in a separate section, the images only the Kind overlays use. When an image stops resolving, it opens or updates one issue that names the image and its module. Not yet verified in a scheduled run.
 - The `/upstream-bump` factory command then bumps the ref, re-renders the golden scenarios, verifies every module path still exists, refreshes or removes patches, and runs e2e.
 - **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. Switch `source.type` to `helm` once (a) the upstream chart README no longer says Draft, (b) upstream's helm-vs-kustomize comparison test covers the scenario we use, and (c) our golden diff is empty or explained. Do this one module per PR.
 

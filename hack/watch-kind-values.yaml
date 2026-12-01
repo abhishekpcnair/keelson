@@ -1,0 +1,6 @@
+# Added on top of hack/release-values.yaml by the weekly image check (#211). It renders the
+# Kind overlays (`platform: kind`), so hack/image_watch.py can find the images that only
+# Kind uses. Those are not in the release image list or the SBOMs (#141).
+#
+# Usage: hack/list_images.py --out watch/kind --values hack/release-values.yaml --values hack/watch-kind-values.yaml
+platform: kind
