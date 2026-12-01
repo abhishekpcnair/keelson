@@ -30,6 +30,22 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 
+## Reaching the gateway
+
+Smoke tests reach the Istio gateway through `port_forward_gateway` (from `lib.sh`). It reads `domain` and `tls.issuer` from the release (`helm get values keelson`), or from the root Application `keelson-root` when there is no release (`E2E_INSTALL=root-app`). It then sets how to call the gateway (#230):
+
+| Values | Forwards | `GATEWAY_BASE` | `GATEWAY_CURL` |
+|---|---|---|---|
+| no `domain` | port 80 | `http://localhost:$GATEWAY_PORT` | nothing |
+| `domain` set, `tls.issuer` is `none` or `external` | port 80 | `http://<domain>:$GATEWAY_PORT` | `--connect-to ::127.0.0.1:$GATEWAY_PORT` |
+| `domain` set, `tls.issuer` is `selfsigned`, `letsencrypt` or `existing` | port 443 | `https://<domain>:$GATEWAY_PORT` | `-k --connect-to ::127.0.0.1:$GATEWAY_PORT` |
+
+With `domain` set, the Gateway serves only `<domain>`, so `http://localhost` gets no route. The request must carry the domain as its Host, and `--connect-to` sends it to the port-forward. The domain is also added to `NO_PROXY` and `no_proxy`, so a proxy in your shell does not take the request.
+
+Call the gateway the same way in a new smoke test, for example `curl -s ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"`. `GATEWAY_CURL` is an array, so it is not exported. `GATEWAY_BASE`, `GATEWAY_TLS` and `GATEWAY_LOCALHOST` (`1` or `0`) are. `dashboard.py` reads them too. With `E2E_INSTALL=root-app`, the tests fail when the root Application can't be read; they don't fall back to `localhost`.
+
+Upstream's own tests hard-code `http://localhost:8080`. So with `domain` set (the `tls` scope) these steps are skipped with a log line: `dex-login.sh` (`dashboard.py` still does a Dex login), steps 1 and 2 of `pipelines.sh`, and upstream's `workspaces_test.sh` in step 4 of `workspaces.sh`. In their place, `gateway_authz_check` (from `lib.sh`) checks the Pipelines and Workspaces APIs at `$GATEWAY_BASE`: 200 with a `default-editor` token from the profile, 403 with a token from namespace `default`. No pipeline runs in the `tls` scope. The `core` scope runs upstream's tests. This is not yet verified end to end.
+
 ## Root-Application mode (`E2E_INSTALL=root-app`)
 
 1. `tests/e2e/registry.yaml` deploys a test-only OCI registry (`registry:2.8.3`, pinned by digest) in `e2e-registry`.
@@ -48,7 +64,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 |---|---|
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
-| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Only the release matrix runs this scope in CI. |
+| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Right after all Applications are Healthy, and before the smoke tests, `db-mysql.sh check` prints the MySQL pod's restart count, waits up to 120 s for `mysqladmin ping`, and checks the KFP databases. If the check fails, it prints the pods, `describe`, the previous container log and the Warning events (#234). Offline test: `tests/e2e/test_db_mysql_check.sh`. Only the release matrix runs this scope in CI. |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
@@ -113,7 +129,7 @@ The `setup` job checks every scope against the `MODULES` cases of `run.sh` on th
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix).
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 

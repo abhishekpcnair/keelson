@@ -14,6 +14,9 @@
 # Checks:
 #   1. A v2 pipeline runs to SUCCEEDED in the profile namespace.
 #   2. A token from a namespace that is not a profile is rejected.
+#   Steps 1 and 2 are skipped when the Gateway serves only `domain`, as in the tls scope (#230):
+#   upstream's test calls http://localhost:8080. A smaller check of our own runs there instead:
+#   listing runs gets 200 with a default-editor token and 403 with a token from a non-profile namespace.
 #   3. SeaweedFS namespace isolation holds (upstream swfs_namespace_isolation_test.sh).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -85,15 +88,23 @@ restart_without_sidecar kubeflow
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet "kfp==$KFP_VERSION" "kfp-kubernetes==$KFP_VERSION"
 
-log "1. v2 pipeline run in $KF_PROFILE"
-TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
-"$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" run_pipeline "$TOKEN" "$KF_PROFILE"
+if (( ! GATEWAY_LOCALHOST )); then
+  # Upstream's pipeline_v2_test.py hard-codes http://localhost:8080/pipeline. With `domain` set the
+  # Gateway serves only that domain, so localhost gets no route (#230). The core scope runs both steps.
+  log "1, 2. skipped: the Gateway serves only $GATEWAY_BASE and upstream's pipeline_v2_test.py calls http://localhost:8080 (#230)"
+  log "1, 2. instead: list runs in $KF_PROFILE through $GATEWAY_BASE"
+  gateway_authz_check "/pipeline/apis/v2beta1/runs?namespace=$KF_PROFILE" "$KF_PROFILE" "pipelines API"
+else
+  log "1. v2 pipeline run in $KF_PROFILE"
+  TOKEN="$(kubectl -n "$KF_PROFILE" create token default-editor)"
+  "$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" run_pipeline "$TOKEN" "$KF_PROFILE"
 
-log "2. unauthorized token is rejected"
-kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
-"$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" test_unauthorized_access "$UNAUTH_TOKEN" "$KF_PROFILE"
+  log "2. unauthorized token is rejected"
+  kubectl create namespace "$UNAUTH_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$UNAUTH_NS" create serviceaccount test-unauthorized --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  UNAUTH_TOKEN="$(kubectl -n "$UNAUTH_NS" create token test-unauthorized)"
+  "$VENV/bin/python" "$UPSTREAM/tests/pipeline_v2_test.py" test_unauthorized_access "$UNAUTH_TOKEN" "$KF_PROFILE"
+fi
 
 log "3. SeaweedFS namespace isolation"
 # The upstream script makes its own profiles and port-forward, and uses paths relative to the upstream repo root.

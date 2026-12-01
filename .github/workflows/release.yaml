@@ -47,7 +47,7 @@ jobs:
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
         run: |
           A=kustomize_v5.8.1_linux_amd64.tar.gz
-          curl -fsSLO "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/$A"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/$A"
           echo "029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d  $A" | sha256sum -c
           tar xzf "$A" && sudo mv kustomize /usr/local/bin/
       - run: make upstream-cache
@@ -170,7 +170,7 @@ jobs:
       - name: Install syft (pinned, with checksum)
         run: |
           A=syft_1.57.0_linux_amd64.tar.gz
-          curl -fsSLO "https://github.com/anchore/syft/releases/download/v1.57.0/$A"
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/anchore/syft/releases/download/v1.57.0/$A"
           echo "9c077a7d43029b3b13e98a8db720661e700c4d58db6352153a06395ae4a2a704  $A" | sha256sum -c
           tar xzf "$A" syft && sudo mv syft /usr/local/bin/
       - name: Make a CycloneDX SBOM for each image
