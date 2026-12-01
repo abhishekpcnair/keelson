@@ -45,11 +45,11 @@ What the chart on `main` (`0.3.0`) installs, and how far each part is tested. "C
 | Modules | Profile viewers (`profiles[].viewers`) | Not yet verified end to end |
 | Modules | Pipelines, with bundled MySQL and SeaweedFS | CI e2e (runs upstream's pipeline test) |
 | Modules | Workspaces (Notebooks v2) and sample WorkspaceKinds | CI e2e |
-| Modules | Pipelines on your own MySQL (`database.mode: external`) | Not yet verified end to end |
-| Modules | Profile access for IdP groups (`profiles[].groups`) | Not yet verified end to end |
-| Modules | TLS from cert-manager (`tls.issuer: selfsigned` or `letsencrypt`) | Not yet verified end to end |
+| Modules | Pipelines on your own MySQL (`database.mode: external`) | Release e2e matrix on Kind, by `helm install` |
+| Modules | Profile access for IdP groups (`profiles[].groups`) | Release e2e matrix on Kind checks the RBAC and the workload network access. Workspaces access for a group member does not work yet ([#260](https://github.com/abhishekpcnair/keelson/issues/260)), so it is not yet verified end to end |
+| Modules | TLS from cert-manager (`tls.issuer: selfsigned` or `letsencrypt`) | `selfsigned`: release e2e matrix on Kind. `letsencrypt`: not yet verified end to end |
 | Modules | Opt-in Knative, KServe, Katib and Trainer (`v0.2.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application |
-| Modules | Opt-in MLflow per profile and Hub (`v0.3.0`) | Not yet verified end to end. See the [verification ledger](docs/verification.md) |
+| Modules | Opt-in MLflow per profile and Hub (`v0.3.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application. See the [verification ledger](docs/verification.md) |
 | Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
 | Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
 | Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |

@@ -66,7 +66,7 @@ The UI checks what the user may do in each profile. `kubeflow-katib-edit` and `-
 `kubeflow-katib-admin` is an aggregated ClusterRole: Kubernetes fills its `rules`. The module ignores
 `/rules` on that one role, so the Application stays `Synced`. The webhook `caBundle` needs no
 `ignoreDifferences` entry: upstream leaves the field out, cert-manager fills it, and ArgoCD does not
-compare fields the manifest leaves out. This is not yet verified end to end.
+compare fields the manifest leaves out.
 
 ## Turn it off
 
@@ -94,4 +94,4 @@ and Trial in every profile.** Deleting the `katib-mysql` PVC deletes the history
 6. After a forced sync, all three `katib.kubeflow.org` webhooks still have a `caBundle`, and the
    Application is `Synced` and `Healthy`.
 
-This is not yet verified end to end. The commands are in [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md#katib-moduleskatib).
+This passes on Kind in both install modes ([verification ledger](../verification.md)). The commands are in [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md#katib-moduleskatib).

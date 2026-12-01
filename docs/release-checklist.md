@@ -4,13 +4,19 @@
 
 The [verification ledger](verification.md) has one row per feature or check, and says whether an e2e run has proven it.
 
-- A stable tag (for example `v0.2.0`) needs every row of the ledger's Kind tables and Release workflow table to be `verified`.
-- The AKS table and the After a tag table are exempt: they run after a release (Advisor decision on #185).
-- If any of those rows is `pending-owner-run` or `failing`, the release ships only as a `-beta.N` tag, for example `v0.2.0-beta.1`.
-- The release notes of that beta tag list each of those rows, with a link to the ledger.
-- Before any tag, check that the ledger is current: every e2e run since the last tag has updated its row.
+A stable tag (for example `v0.4.0`) needs all of this:
 
-This rule applies to every tag from v0.1.0 on. Only the owner can make an exception.
+- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine.
+- **`verified` rows for what the matrix covers.** Each ledger row whose check is a matrix scope is `verified`, with that run or a newer one.
+- **No hidden gaps.** Every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing` is listed in the release notes, with a link to the ledger. Its docs say "not yet verified end to end" (`make verify`, rule V1), and no page calls the feature tested.
+- **Known defects are named.** A `failing` row links an open issue, and the release notes list it under known issues. A row may be `failing` at a stable tag in two cases only. Its test asserts the defect, so the matrix is still green: today, Workspaces access for groups (#260). Or it is about an artifact of an earlier release: today, the missing `v0.2.0` SBOM archive (#275).
+- **A current ledger.** Every e2e run since the last tag has updated its row.
+
+A release ships as a `-beta.N` tag, for example `v0.5.0-beta.1`, when a module or install path it adds has no scope in the release matrix, or that scope has not passed on the release tree. The release notes of the beta tag list the missing scopes.
+
+The AKS, Scheduled workflows and After a tag tables are exempt: they run after a release (Advisor decision on #185).
+
+History: the first text of this rule asked for every row of the Kind tables and the Release workflow table to be `verified`. `v0.1.0`, `v0.2.0` and `v0.3.0` (2026-12-01) shipped as stable tags with rows still `pending-owner-run`, so they did not meet that text. Each had green CI e2e and laptop runs on its release tree (#249), and `v0.2.0` and `v0.3.0` had a green release matrix. The tags stay as they are. The rule above replaces the first text from `v0.4.0` on (Advisor decision on #194, 2026-12-01). Only the owner can make an exception.
 
 ## Human sign-off (every release)
 
@@ -46,7 +52,8 @@ After every release:
 
 Before the tag:
 - [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (see Prereleases)
-- [ ] Every row in the ledger's Kind tables and Release workflow table is `verified` ([verification ledger](verification.md)). If one is not, tag a `-beta.N` prerelease instead ([Rows that are not verified](#rows-that-are-not-verified))
+- [ ] Every ledger row that a release matrix scope covers is `verified` with that run ([verification ledger](verification.md)). If a new module has no green scope, tag a `-beta.N` prerelease instead ([Rows that are not verified](#rows-that-are-not-verified))
+- [ ] The release notes list every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing`, and each `failing` row links an open issue
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated

@@ -76,7 +76,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 
 ### Katib (`MODULES=katib`)
 
-Not yet verified end to end. Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
+Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
 
 ```sh
 make kind-up
@@ -94,7 +94,7 @@ Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull
 
 ### Trainer (`MODULES=trainer`)
 
-Not yet verified end to end. Run these on a machine with Docker and about 20 GB of RAM:
+Run these on a machine with Docker and about 20 GB of RAM:
 
 ```sh
 make upstream-cache
@@ -169,11 +169,11 @@ Two ways to start it:
 
 Every list ends with `upgrade:root-app`.
 
-The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
+The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand.
 
 ### Knative (`knative.sh`, #156)
 
-`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
+`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails.
 
 ## ArgoCD image cache (#250)
 
@@ -225,7 +225,7 @@ Limits:
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default) or `core`.
 
-On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. Not yet verified end to end, including the wait in step 4.
+On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
 
 ## When it fails
 

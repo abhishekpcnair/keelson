@@ -3,8 +3,9 @@
 An upgrade moves your install to a newer Keelson release. Each release pins one upstream Kubeflow
 version, the chart's `appVersion`.
 
-The upgrade from one release to the next is **not yet verified end to end**. It is on the release
-checklist (AKS, "Upgrade from the previous minor release"), and there is no automated upgrade test yet.
+An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
+([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
+**not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
 
 ## How to upgrade
 

@@ -9,7 +9,7 @@ What each e2e run has proven, module by module, is in the [verification ledger](
 | Kubernetes | The version that upstream CI tests at that tag: Kind node image `v1.37.0` | `tests/install_KinD_create_KinD_cluster_install_kustomize.sh` in kubeflow/manifests, read by `hack/kind-up.sh` |
 | ArgoCD | `v3.6.2` or newer | `ARGOCD_VERSION` in `hack/kind-up.sh` ([ADR 0003](adr/0003-kind-bootstrap-installs-argocd.md)) |
 | Helm | `v4.x` (CI uses `v4.3.2`) | `.github/workflows/` |
-| MLflow (per-profile, optional) | chart `3.18.0`, image `ghcr.io/mlflow/mlflow:v3.18.0-full`. Not yet verified end to end. | `charts/keelson/modules/mlflow.yaml` ([ADR 0005](adr/0005-helm-sources-for-non-kubeflow-charts.md)) |
+| MLflow (per-profile, optional) | chart `3.18.0`, image `ghcr.io/mlflow/mlflow:v3.18.0-full` | `charts/keelson/modules/mlflow.yaml` ([ADR 0005](adr/0005-helm-sources-for-non-kubeflow-charts.md)) |
 | kind (for local runs) | `v0.33.0` or newer | `KIND_VERSION` in upstream's Kind script |
 
 ## Platforms
