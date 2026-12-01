@@ -122,6 +122,25 @@ Set `AUTH_OIDC_ISSUER` to try another issuer. A bad URL makes the script fail at
 
 On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At the end it upgrades the release back to the values it had before, and deletes the `Certificate` and the Secret. Set `TLS_PORT` to use another local port.
 
+`prune_protection.sh` (#166) runs after `make e2e` with `pipelines` on, on a `kind-*` context only (CI runs it last on pull requests). Step 1 checks that every CRD and PVC a Keelson Application tracks has `Prune=false` live (KSN-010). Step 2 upgrades the release with `tests/e2e/fixtures/prune-protection-override.yaml`, which takes `seaweedfs-pvc` and the CRD `viewers.kubeflow.org` out of the `pipelines` source. After the next sync, both must still exist, show `ignored (no prune)`, and be marked `requiresPruning` (KSN-011). Step 3 watches for up to two more syncs (`PRUNE_OBSERVE`, default 600 s) and prints the interval. Step 4 rolls the release back and waits until `pipelines` is Synced and Healthy and tracks both objects again. Diagnostics: `.cache/e2e/diagnostics/prune-protection/`.
+
+Owner's run for #166 (not yet verified end to end; laptop queue #249):
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=core
+tests/e2e/prune_protection.sh
+make kind-down && make kind-up
+E2E_UPGRADE_FROM=v0.4.0 make e2e-upgrade MODULES=core   # live CRDs and PVCs get the annotation on upgrade
+tests/e2e/prune_protection.sh
+make kind-down && make kind-up
+make e2e MODULES=hub
+helm upgrade keelson charts/keelson -n argocd --reuse-values -f tests/e2e/fixtures/hub-move-profile.yaml
+kubectl -n ml-team get pvc metadata-postgres -o jsonpath='{.metadata.name} deletion={.metadata.deletionTimestamp}{"\n"}'   # after model-registry syncs in ml-team-2: must print an empty deletion (#170)
+make kind-down
+```
+
 ### Groups (`groups.sh`, #66)
 
 `groups.sh` runs after `make e2e MODULES=profiles`, on the same cluster. It needs the `keelson.selfSource` override that `run.sh` sets for that scope.

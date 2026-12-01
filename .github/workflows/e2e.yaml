@@ -131,6 +131,10 @@ jobs:
       # It upgrades the Helm release too, so it also runs only on pull requests.
       - if: github.event_name == 'pull_request'
         run: tests/e2e/tls_selfsigned.sh
+      # ArgoCD keeps a CRD and a PVC that leave the pipelines source (Prune=false, #166). It upgrades and
+      # rolls back the Helm release, so it runs only on pull requests, as the last step that changes it.
+      - if: github.event_name == 'pull_request'
+        run: tests/e2e/prune_protection.sh
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

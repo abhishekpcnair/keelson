@@ -1,0 +1,12 @@
+# Owner's check for #166 and #170 (not run in CI): move the Model Registry from profile ml-team to
+# ml-team-2. Use it on a cluster installed with `make e2e MODULES=hub`. The PVC metadata-postgres must
+# stay in ml-team (Prune=false), although the move also changes the destination and the AppProject.
+profiles:
+  - name: ml-team
+    owner: user@example.com
+    contributors: [bob@example.com]
+  - name: ml-team-2
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team-2
