@@ -19,11 +19,11 @@ These come from [`CLAUDE.md`](CLAUDE.md) and are checked by `hack/check_rules.py
 ## Local setup
 You need `helm`, `kubeconform`, the pinned `kustomize` (for `make verify`), `python3` with `pyyaml`, `jq` (`make rules` runs `hack/test_sbom.sh`), and (for e2e) `kind`, `kubectl` and Docker.
 
-`make verify` also runs `make health-check`, which needs the `argocd` CLI at **v3.6.2**. That is `ARGOCD_VERSION` in `hack/kind-up.sh`, and CI uses the same pin. Use one of these:
+`make verify` also runs `make health-check`, which needs the `argocd` CLI at **v3.6.3**. That is `ARGOCD_VERSION` in `hack/kind-up.sh`, and CI uses the same pin. Use one of these:
 - Set `ARGOCD=/path/to/argocd`.
 - Put the binary at `.cache/bin/argocd` (gitignored).
 
-Download it from the `v3.6.2` release on GitHub and check it against the release's `cli_checksums.txt`.
+Download it from the `v3.6.3` release on GitHub and check it against the release's `cli_checksums.txt`.
 
 ```sh
 make upstream-cache      # clone the pinned kubeflow/manifests into .cache/upstream/

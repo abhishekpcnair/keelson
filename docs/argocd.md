@@ -7,7 +7,7 @@ Keelson never changes your `argocd-cm`. You apply the health checks yourself, on
 ## Prerequisites
 
 - ArgoCD with `resource.customizations.health.<group>_<kind>` keys in `argocd-cm`.
-  Keelson tests with **ArgoCD v3.6.2**, the version `make kind-up` installs. Older versions are untested.
+  Keelson tests with **ArgoCD v3.6.3**, the version `make kind-up` installs. Older versions are untested.
 
 ## Apply the health checks
 

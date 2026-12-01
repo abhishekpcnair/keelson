@@ -4,7 +4,7 @@
 #
 # Apply to an existing ArgoCD (merges into argocd-cm; see docs/argocd.md):
 #   kubectl -n argocd patch configmap argocd-cm --type merge --patch-file hack/argocd/argocd-cm-health.yaml
-# The Keelson chart never writes argocd-cm. Tested offline with `make health-check` against ArgoCD v3.6.2.
+# The Keelson chart never writes argocd-cm. Tested offline with `make health-check` against ArgoCD v3.6.3.
 #
 # The argoproj.io_Application script is copied from the Argo CD documentation
 # (docs/operator-manual/health.md, "Argocd App", argoproj/argo-cd v3.6.2),
