@@ -7,6 +7,7 @@ namespace: istio-system
 namespaces: [istio-system, kube-system, kubeflow]
 dependsOn: [istio-crds, istio-namespace, kubeflow-namespace]
 defaultEnabled: true
+stability: experimental
 translations: []
 smokeTest: tests/e2e/auth-redirect.sh
 upstreamHelmChart: common/istio/helm

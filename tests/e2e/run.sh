@@ -14,12 +14,22 @@
 #                assert that the sync waves order the install. main and nightly use root-app.
 #   KEEP=1       after success, keep a gateway port-forward on localhost:8080 open
 #                (Ctrl-C to stop) so you can look around by hand
+# Hooks for tests/e2e/upgrade.sh (#191); unset, run.sh behaves as before:
+#   E2E_SCENARIO          values file to install instead of the MODULES scenario
+#   E2E_BEFORE_WAIT       command run after the install, before the Synced + Healthy wait
+#   E2E_SKIP_WAVE_ORDER=1 skip the root-app wave-order check
+#   E2E_BEFORE_SMOKE      command run after the wait, before the smoke tests
+#   A command is a script path with optional arguments, split on spaces and run without eval, so
+#   the path must not contain spaces. It gets ARGOCD_NS, E2E_CHART_VERSION and E2E_REG_REPO. If it fails, the run fails.
 # On failure, diagnostics are written to .cache/e2e/diagnostics/.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=tests/e2e/lib/root-app.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root-app.sh"
+# ksn KSN-NNN "<message>": error codes for the wait below, documented in docs/troubleshooting/codes.md (#212).
+# shellcheck source=hack/lib/ksn.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../hack/lib/ksn.sh"
 
 MODULES="${1:-core}"
 export E2E_INSTALL="${E2E_INSTALL:-helm}"   # smoke tests read it (pipelines.sh)
@@ -94,6 +104,10 @@ for f in sys.argv[1:]:
 print(yaml.safe_dump(values, sort_keys=False), end="")
 EOF
 fi
+if [[ -n "${E2E_SCENARIO:-}" ]]; then
+  [[ -f "$E2E_SCENARIO" ]] || fail "E2E_SCENARIO '$E2E_SCENARIO' not found"
+  SCENARIO="$E2E_SCENARIO"
+fi
 
 ARGOCD_NS="$(py - "$CHART/values.yaml" "$SCENARIO" <<'EOF'
 import sys, yaml
@@ -150,6 +164,13 @@ run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.
 }
 # on_exit, not a raw trap: a raw EXIT trap is replaced by the first on_exit call (#226).
 on_exit run_exit_diagnostics
+run_hook() {   # run_hook <variable name> <command>
+  local -a cmd
+  read -r -a cmd <<<"$2"
+  log "$1: ${cmd[*]}"
+  ARGOCD_NS="$ARGOCD_NS" E2E_CHART_VERSION="${E2E_CHART_VERSION:-}" E2E_REG_REPO="$E2E_REG_REPO" "${cmd[@]}" \
+    || fail "$1 failed: ${cmd[*]}"
+}
 
 # 3. Install.
 # The external-mysql scenario needs its database server and Secret before the install (#39).
@@ -172,6 +193,7 @@ else
   expected="$(helm get manifest "$RELEASE" -n "$ARGOCD_NS" | grep -c '^kind: Application$' || true)"
 fi
 (( expected > 0 )) || fail "the release rendered no Applications"
+if [[ -n "${E2E_BEFORE_WAIT:-}" ]]; then run_hook E2E_BEFORE_WAIT "$E2E_BEFORE_WAIT"; fi
 
 # 4. Wait for every Application to be Synced + Healthy.
 log "Waiting up to $E2E_TIMEOUT for $expected Applications to be Synced and Healthy"
@@ -201,19 +223,20 @@ print(len(items), " ".join(not_ready))
   fi
   elapsed=$(( SECONDS - start ))
   if (( elapsed >= timeout_s )); then
-    fail "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}"
+    fail "$(ksn KSN-004 "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}")"
   fi
   log "[${elapsed}s] $present/$expected present; not ready: ${not_ready:-none}"
   sleep 30
 done
 log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s"
-if [[ "$E2E_INSTALL" == root-app ]]; then
+if [[ "$E2E_INSTALL" == root-app && "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
   assert_wave_order
 fi
 # The database check runs right after Healthy, before the smoke tests load the cluster (#234).
 if [[ "$MODULES" == external-mysql ]]; then
   bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
 fi
+if [[ -n "${E2E_BEFORE_SMOKE:-}" ]]; then run_hook E2E_BEFORE_SMOKE "$E2E_BEFORE_SMOKE"; fi
 
 # 5. Smoke tests: the distinct smokeTest paths of the enabled modules, in wave order.
 # Capture the list first. With `done < <(...)`, a failure inside the substitution is silent,

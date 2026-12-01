@@ -49,6 +49,7 @@ The kubectl context is `kind-keelson`.
 It pulls the ArgoCD images inside each Kind node first, one at a time, and retries each pull for a few minutes when a registry limits pulls.
 It sets ArgoCD's image pull policy to `IfNotPresent`, so the cluster uses the pulled images. Not yet verified end to end.
 If a rollout fails, `make kind-up` prints what went wrong and saves it to `.cache/e2e/diagnostics/kind-up/`.
+If a command prints an error code such as `KSN-001`, look it up in [Error codes](troubleshooting/codes.md).
 When the cluster already exists, `make kind-up` does not switch the context. Switch it yourself, so that the next steps use this cluster:
 
 ```sh

@@ -3,6 +3,8 @@
 The `pipelines` module installs multi-user Kubeflow Pipelines from
 `applications/pipeline/overlays` at the pinned `kubeflow/manifests` tag. Wave 20.
 
+To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](../guides/client-tools.md).
+
 ## What it installs
 - The KFP API server, UI, persistence agent, scheduled workflow and cache server, in `kubeflow`.
 - Argo Workflows (the workflow controller).
@@ -12,7 +14,7 @@ The `pipelines` module installs multi-user Kubeflow Pipelines from
 All images are upstream images. Keelson sets none.
 
 ## Bundled storage is not for production
-- SeaweedFS and MySQL run as single pods with one PVC each. There is no backup and no high availability.
+- SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.
 - Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) and external object storage (#38) replace it. PostgreSQL is not in v0.1 (#40).
 

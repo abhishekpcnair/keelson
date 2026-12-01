@@ -149,22 +149,25 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
 | `profiles:root-app` | `pss.sh` |
 | `tls:helm` | `tls_selfsigned.sh` |
+| `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
 `auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
-- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes).
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>`, whose job stops after 160 minutes).
   ```sh
   gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
   ```
-- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from `integration/v0.2` or `integration/v0.3` into `main` uses its head branch's list. A PR between integration branches uses its base branch's list. A new push re-runs it while the label is on.
+- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from an `integration/v0.x` branch into `main` uses its head branch's list. A PR between integration branches uses its base branch's list. A new push re-runs it while the label is on.
 
 | Branch | Default scopes |
 |---|---|
 | `main` | `profiles:helm`, `profiles:root-app`, `external-mysql:helm`, `tls:helm` |
 | `integration/v0.2` | the `main` list, plus `knative`, `kserve`, `katib` and `trainer`, each in `helm` and `root-app` |
-| `integration/v0.3` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
+| `integration/v0.3`, `integration/v0.4` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
+
+Every list ends with `upgrade:root-app`.
 
 The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
 
@@ -194,9 +197,39 @@ To tell a cold run from a cached one, read the `make kind-up` log or the job's s
 
 On a miss, the first node pulls and exports each image, and the other nodes import that export. So a `kind` run on a pull request also tests the export and the import. Kind deletes the compressed layers after a pull (`discard_unpacked_layers = true`), and the export needs them, so the first node fetches them again with `ctr content fetch` before it exports. A miss run asks the registry for each image twice, not three times (once per node) as a cold run does. A failed fetch or export only skips the cache, and the log line says why. `IMAGE_CACHE_DIR` turns it on outside CI too; leave it unset for a normal `make kind-up`. Not yet verified end to end. Offline test: `hack/test_image_cache.sh` (run by `make rules`).
 
+## Upgrade test (#191)
+
+`make e2e-upgrade` (`tests/e2e/upgrade.sh`) checks that a user can move from the last release to this commit without losing data:
+
+1. It picks the newest release tag `vX.Y.Z` that is not above the chart version, and checks it out in `.cache/e2e/upgrade/<tag>`.
+2. That tag's own `run.sh` installs the release and runs its smoke tests.
+3. It records the CRDs, PVCs, Profiles and Keelson Applications in `before.json`.
+4. This commit's `run.sh` installs over it, with the tag's golden values file, the same file a user keeps. First it waits until ArgoCD works on the new chart: the root Application synced it, the Keelson components use it, and every Application was refreshed. Then it waits for Synced and Healthy.
+5. It records `after.json` and compares. Then the new smoke tests run.
+
+The compare fails on a CRD, PVC or Profile that is gone or has a new UID. A new UID means the object was deleted and made again, so its data is gone. It also fails on an Application that is gone, unless `docs/upgrade.md` has a ``Removed Application `<name>` `` line under `### Unreleased` or under a newer release's notes. A PVC that was already being deleted before the upgrade, and any new object, are only listed.
+
+```sh
+make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-upgrade MODULES=profiles
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `E2E_UPGRADE_FROM` | newest final tag | The tag to upgrade from. A prerelease is used only when you name it. With no tag, the test fails. |
+| `E2E_INSTALL` | `helm` | The same mode for both installs. |
+| `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 4), in whole minutes. One budget for all of the step. |
+
+Limits:
+- The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
+- ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
+- The old release runs with its own harness, bugs included. If it fails, pick another tag.
+- `MODULES` is `profiles` (the default) or `core`.
+
+On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. Not yet verified end to end, including the wait in step 4.
+
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 

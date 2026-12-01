@@ -183,6 +183,7 @@ namespace: kubeflow               # Application destination namespace (not with 
 namespaces: [kubeflow]            # every namespace the path writes to (AppProject allowlist)
 dependsOn: [dashboard, istio]
 defaultEnabled: true
+stability: experimental           # experimental | ga (roadmap graduation rule); docs only, never rendered
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
@@ -219,6 +220,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 11. Upgrades and tracking upstream
 - `upstream.manifestsRef` is the single knob. Changing it should be the whole upgrade for users.
 - `.github/workflows/upstream-watch.yaml` runs weekly. When `kubeflow/manifests` has a new release tag, it opens an `upstream-bump` issue containing the changed `example/kustomization.yaml` entries and the component version table.
+- The same workflow asks each registry for every pinned image, each week (#211). It lists the release images (`hack/release-values.yaml`) and, in a separate section, the images only the Kind overlays use. Images pinned by digest are checked by their digest. When an image does not resolve, it opens one issue that names the image and its module, and comments on it each week. It closes the issue when every image resolves again. Not yet verified in a scheduled run.
 - The `/upstream-bump` factory command then bumps the ref, re-renders the golden scenarios, verifies every module path still exists, refreshes or removes patches, and runs e2e.
 - **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. Switch `source.type` to `helm` once (a) the upstream chart README no longer says Draft, (b) upstream's helm-vs-kustomize comparison test covers the scenario we use, and (c) our golden diff is empty or explained. Do this one module per PR.
 
@@ -237,6 +239,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 13. Release and supply chain
 - SemVer for the chart. `appVersion` = upstream Kubeflow release (e.g. `26.10.0`).
 - Published as an OCI artifact to `ghcr.io/<org>/charts/keelson`, signed with cosign (keyless, GitHub OIDC).
+- Build provenance (#203): `actions/attest-build-provenance` attests the chart `.tgz` and the chart digest. We state SLSA v1 provenance, Build L2, not L3; L3 from the isolated `slsa-github-generator` workflow is #243. Verify with `gh attestation verify`.
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
   - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141). An image that upstream references but no registry serves is listed under `unpublished` and not scanned, only while its workload cannot schedule (`hack/unpublished_images.py`, #179).

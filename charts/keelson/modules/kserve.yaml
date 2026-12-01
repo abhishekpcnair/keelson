@@ -12,6 +12,7 @@ namespaces: [kserve]
 dependsOn: [knative-serving, cluster-local-gateway, cert-manager-kubeflow]
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
+stability: experimental
 translations: []
 smokeTest: tests/e2e/kserve.sh
 upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002

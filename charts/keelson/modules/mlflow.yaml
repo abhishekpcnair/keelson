@@ -21,5 +21,6 @@ instances:
 dependsOn: [dashboard, keelson-profiles, istio]
 # ADR 0009 point 9: on by default, because the opt-in is per profile and zero instances render nothing.
 defaultEnabled: true
+stability: experimental
 translations: [mlflow]
 smokeTest: tests/e2e/mlflow.sh

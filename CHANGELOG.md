@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.4.0
+
+The release e2e matrix passes on Kind in CI, including the new upgrade test from v0.2.0 (#191). Every scope passed on 7a7743a except the upgrade test, which passed on 287fa62 after its fix. On a local Kind run, the upgrade test, `core` by `helm install` and `profiles` through the root Application also passed (with the Workspace image pre-pulled, #276), and the uninstall guide was walked through and fixed. AKS is a post-release check. MAINTENANCE.md (#218): response targets confirmed by the owner.
+
+### Features
+
+- `make verify` fails on a removed values key, a narrowed type or enum, or a changed default since the last release, unless `docs/deprecations.md` names the key (#186)
+- module files declare a stability level (experimental or ga), shown in the values reference and module docs (#190)
+- an e2e upgrade test, `make e2e-upgrade` and the `upgrade:root-app` release-matrix scope, installs the last release tag, upgrades with the same values file, and fails on a lost CRD, PVC or Profile, or an Application removed without an upgrade note (#191)
+- the release workflow attests SLSA v1 build provenance (Build L2) for the chart archive and the OCI chart digest with `actions/attest-build-provenance`, and the README shows the `gh attestation verify` commands (#203)
+- the weekly upstream-watch run checks that every pinned image, Kind-only ones included, still resolves (digest-pinned ones by digest), and opens, comments on and closes one issue (#211)
+- error codes (KSN-001 to KSN-004) for `make kind-up` and the `make e2e` wait, documented in docs/troubleshooting/codes.md and checked by `make verify` (#212)
+
+### Docs
+
+- docs/upgrade.md and docs/uninstall.md: how to upgrade, notes per release, and a safe uninstall order (not yet verified end to end) (#187)
+- the development factory describes parallel work (issue branches, integration branches, fast lane, WIP cap) in place of the one-PR-in-flight rule (#188)
+- backup and restore guide for the Pipelines database and artifacts, profiles and Workspace PVCs (#189)
+- ArgoCD single sign-on recipe that points ArgoCD at the same identity provider as Dex, with an RBAC group example (#215)
+- `MAINTENANCE.md` gives a dated status line, response targets confirmed by the owner, how a release is cut, a 3-month end-of-life notice and a hand-off plan; linked from the README and `SECURITY.md` (#218)
+- client tools in a Workspace, with pinned versions of the KFP SDK, Kale and the Kubeflow SDK for 26.10.0 (#219)
+- profiles groups note says the kubeflow-groups header arrives base64-encoded, not lost (#260)
+
+### Known issues
+
+- `make` targets in the hack tools that build the trainer module can fail when the remote JobSet manifest fetch fails. A rerun usually passes; a fix is in progress (#272).
+
 ## v0.3.0
 
 The `mlflow` and `hub` scopes pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI and on a local Kind run. AKS is a post-release check.

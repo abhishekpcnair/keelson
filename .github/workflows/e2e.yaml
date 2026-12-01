@@ -15,7 +15,7 @@ on:
         type: string
         default: '["profiles:root-app"]'
       timeout:
-        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m)"
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install>)"
         type: string
         default: 30m
 permissions:
@@ -180,9 +180,14 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('e2e-release-pr-{0}-{1}', github.event.pull_request.number, matrix.scope) || format('e2e-release-run-{0}-{1}', github.run_id, matrix.scope) }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # An upgrade scope installs twice and settles in between (#191): 2 x 45m + 20m + kind-up.
+    # 160 is truthy, so the && || form is safe.
+    timeout-minutes: ${{ matrix.upgrade && 160 || 120 }}
     steps:
       - uses: actions/checkout@v7
+        # 0 (all history and tags) for an upgrade scope: tests/e2e/upgrade.sh checks out the last
+        # release tag (#191). 1 otherwise.
+        with: { fetch-depth: "${{ matrix.fetch_depth }}" }
       - uses: azure/setup-helm@v5
         with: { version: v4.3.2 }
       - uses: helm/kind-action@v1
@@ -214,9 +219,12 @@ jobs:
           IMAGE_CACHE_DIR: ""
       - name: Check the kind-up health apply (#70)
         run: tests/e2e/check_kind_up_health.sh
+      # An upgrade scope (#191) installs the last release tag, then upgrades to this commit.
       - name: make e2e
-        run: make e2e MODULES="$MODULE"
+        run: |
+          if [ "$UPGRADE" = true ]; then make e2e-upgrade MODULES="$MODULE"; else make e2e MODULES="$MODULE"; fi
         env:
+          UPGRADE: ${{ matrix.upgrade }}
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
@@ -240,9 +248,16 @@ jobs:
             echo "::error::follow-on checks failed: ${failed[*]}"
             exit 1
           fi
-      - if: failure()
+      # cancelled() too: a run that hits timeout-minutes is cancelled, and that is when the
+      # snapshots matter most.
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-diagnostics-${{ matrix.module }}-${{ matrix.install }}
-          path: .cache/e2e/diagnostics/
+          name: e2e-diagnostics-${{ matrix.name }}
+          # The upgrade/ files exist only for an upgrade scope: the snapshots and the old release's
+          # diagnostics.
+          path: |
+            .cache/e2e/diagnostics/
+            .cache/e2e/upgrade/*.json
+            .cache/e2e/upgrade/old-diagnostics/
           if-no-files-found: ignore

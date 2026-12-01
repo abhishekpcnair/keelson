@@ -6,6 +6,7 @@ Module files are data only. Put no template logic here.
 
 Fields:
 - `name`, `wave`, `defaultEnabled`, `dependsOn`
+- `stability`: `experimental` or `ga` (#190). Docs only: the engine never reads it and never renders it. A new module starts `experimental`. A change to `ga` needs the graduation rule in `docs/roadmap.md` (Policies) and an Advisor approval. `make rules` (M1) fails on a missing field or any other value. `make values-ref` writes it into the values reference and `docs/modules/README.md`.
 - `source.type`: `kustomize` (ADR 0002), `keelson` (ADR 0004) or `helm` (ADR 0005)
   - `helm`: `source.helm.{repo, chart, version, digest}` for a third-party chart that `kubeflow/manifests` does not ship. `repo` is an OCI repo without a scheme (`ghcr.io/mlflow/charts`) or an `https://` Helm repo, and must be in `CHART_REPOS` in `hack/check_rules.py`. `version` is an exact stable `X.Y.Z`. `digest` is the OCI manifest digest (for an `https://` repo: the sha256 of the chart archive, the `digest` in its `index.yaml`): `make chart-cache` fails when the pulled chart differs; it is not rendered. Optional `source.values`: a static map under the translation's values in `helm.valuesObject`. No `image` key, ever (R5). No `upstreamHelmChart` field.
   - `kustomize`: `source.path`, and optional `source.platformPaths` (keyed by `platform`)

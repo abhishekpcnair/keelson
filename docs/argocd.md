@@ -55,7 +55,7 @@ spec:
   source:
     repoURL: https://github.com/abhishekpcnair/keelson
     path: charts/keelson
-    targetRevision: v0.3.0 # example: a Keelson release tag; never a branch
+    targetRevision: v0.4.0 # example: a Keelson release tag; never a branch
     helm:
       valuesObject:
         platform: kind             # only on Kind; leave it out on other clusters (default: generic)
@@ -67,6 +67,7 @@ spec:
 ```
 
 The first Keelson release is `v0.1.0`. Use a release tag or a commit SHA for `targetRevision`.
+To upgrade, change `targetRevision` ([Upgrade](upgrade.md)). To remove Keelson, see [Uninstall](uninstall.md).
 
 With a plain `helm install`, ArgoCD creates every Application at once. They still converge,
 because each Application retries with backoff, but nothing waits for the waves.
@@ -104,3 +105,7 @@ A module's wave must be higher than the wave of every module in its `dependsOn`.
 ```
 module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ```
+
+## Single sign-on
+
+To log in to ArgoCD with the same identity provider as Kubeflow, see [ArgoCD single sign-on](guides/argocd-sso.md).
