@@ -298,7 +298,7 @@ spec:
                 name: Corp SSO
                 type: oidc
               enablePasswordDB: true
-              issuer: http://dex.auth.svc.cluster.local:5556/dex
+              issuer: https://kubeflow.example.com/dex
               logger:
                 format: text
                 level: debug
@@ -337,7 +337,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/dex-config: "df80d47983d262371a0589522c9d7c4348e55292055f2494e5c3ed4db06d1817"
+                  keelson.io/dex-config: "a75063dc38841655d6357fe875964b2636d8765fd133386bc404d94edd47a8eb"
               spec:
                 containers:
                   - name: dex
@@ -404,6 +404,38 @@ spec:
         target:
           kind: ConfigMap
           name: oauth2-proxy-parameters
+          version: v1
+      - patch: |-
+          # purpose: the gateway accepts Dex tokens from the public issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: test
+            path: /spec/jwtRules/0/issuer
+            value: "http://dex.auth.svc.cluster.local:5556/dex"
+          - op: replace
+            path: /spec/jwtRules/0/issuer
+            value: "https://kubeflow.example.com/dex"
+          - op: add
+            path: /spec/jwtRules/0/jwksUri
+            value: "http://dex.auth.svc.cluster.local:5556/dex/keys"
+        target:
+          group: security.istio.io
+          kind: RequestAuthentication
+          name: dex-jwt
+          version: v1beta1
+      - patch: |-
+          # purpose: oauth2-proxy expects the public Dex issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: add
+            path: /spec/template/spec/containers/0/env/-
+            value:
+              name: OAUTH2_PROXY_OIDC_ISSUER_URL
+              value: "https://kubeflow.example.com/dex"
+        target:
+          group: apps
+          kind: Deployment
+          name: oauth2-proxy
           version: v1
     path: common/oauth2-proxy/overlays/m2m-dex-only
     repoURL: https://github.com/kubeflow/manifests

@@ -115,6 +115,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `keelson` | object | — | — | Settings for Keelson's own chart, used by component Applications (ADR 0004). |
+| `keelson.dexIssuer` | string | — | — | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
 | `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). |
 | `keelson.selfSource.chart` | string, required | — | pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Chart name in the registry. |
 | `keelson.selfSource.repoURL` | string, required | — | pattern `^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$` | OCI registry path, no scheme (e.g. ghcr.io/org/charts). |

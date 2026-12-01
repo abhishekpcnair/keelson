@@ -231,5 +231,7 @@ kubectl -n cert-manager delete secret keelson-letsencrypt-staging
 
 ## What doesn't change
 
-- The Dex issuer stays the upstream in-cluster URL (`http://dex.auth.svc.cluster.local:5556/dex`).
-  Browser logins use relative redirects, so they work on any hostname.
+- Without Dex connectors, the Dex issuer stays the upstream in-cluster URL
+  (`http://dex.auth.svc.cluster.local:5556/dex`). Browser logins use relative redirects, so
+  they work on any hostname. With connectors, the issuer is `<domain URL>/dex`; see
+  [Authentication](authentication.md#how-it-works).

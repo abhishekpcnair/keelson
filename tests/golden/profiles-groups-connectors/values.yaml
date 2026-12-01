@@ -1,0 +1,13 @@
+# profiles-groups-connectors: the keelson-profiles component as
+# connectors-profiles-groups passes it (#257). keelson.dexIssuer is the
+# parent's public Dex issuer; the namespace RequestAuthentication and
+# AuthorizationPolicy use it. The JWKS stays the in-cluster dex Service.
+component: profiles
+platform: kind
+keelson:
+  dexIssuer: http://kubeflow.example.com/dex
+profiles:
+  - name: team-vision
+    owner: alice@example.com
+    groups:
+      - name: ml-vision

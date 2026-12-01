@@ -144,3 +144,88 @@ class KindServiceAccountIssuers(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+def dex_cm(cfg):
+    import yaml
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "dex"},
+                           "data": {"config.yaml": yaml.safe_dump(cfg)}})
+
+
+UP = {"issuer": "http://dex.auth.svc.cluster.local:5556/dex", "enablePasswordDB": True}
+PUBLIC = "https://kubeflow.example.com/dex"
+
+
+def connector(uri):
+    return {"type": "oidc", "id": "corp", "config": {"redirectURI": uri}}
+
+
+class DexIssuer(unittest.TestCase):
+    """#257: with connectors, Dex uses the public issuer and each redirectURI is issuer + /callback."""
+
+    def check(self, cfg):
+        errors = []
+        kc.check_dex_config("m.yaml:dex", dex_cm(UP), dex_cm(cfg), errors)
+        return errors
+
+    def test_public_issuer_with_connectors_passes(self):
+        self.assertEqual(self.check(dict(UP, issuer=PUBLIC, connectors=[connector(PUBLIC + "/callback")])), [])
+
+    def test_redirect_uri_on_another_host_fails(self):
+        errors = self.check(dict(UP, issuer=PUBLIC, connectors=[connector("https://other.example.com/dex/callback")]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("redirectURI", errors[0])
+
+    def test_in_cluster_issuer_with_public_redirect_fails(self):
+        self.assertEqual(len(self.check(dict(UP, connectors=[connector(PUBLIC + "/callback")]))), 1)
+
+    def test_changed_issuer_without_connectors_fails(self):
+        self.assertIn("'issuer'", self.check(dict(UP, issuer=PUBLIC, enablePasswordDB=False))[0])
+
+
+OAUTH2_PROXY = """
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata: {name: dex-jwt}
+spec: {jwtRules: [{issuer: %s}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: oauth2-proxy-abc}
+data:
+  oauth2_proxy.cfg: |
+    provider = "oidc"
+    oidc_issuer_url = "http://dex.auth.svc.cluster.local:5556/dex"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oauth2-proxy}
+spec: {template: {spec: {containers: [{name: p, env: %s}]}}}
+"""
+ENV = '[{name: OAUTH2_PROXY_OIDC_ISSUER_URL, value: "%s"}]' % PUBLIC
+
+
+class OAuth2ProxyIssuers(unittest.TestCase):
+    def issuers(self, jwt, env):
+        return kc.oauth2_proxy_issuers(OAUTH2_PROXY % (jwt, env))
+
+    def test_env_overrides_the_config_file(self):
+        self.assertEqual(self.issuers(PUBLIC, ENV), (PUBLIC, PUBLIC))
+
+    def test_config_file_without_env(self):
+        self.assertEqual(self.issuers(PUBLIC, "[]"), (PUBLIC, UP["issuer"]))
+
+    def test_matching_issuers_pass(self):
+        errors = []
+        kc.check_dex_issuers("m.yaml", PUBLIC, self.issuers(PUBLIC, ENV), errors)
+        self.assertEqual(errors, [])
+
+    def test_in_cluster_dex_jwt_and_config_fail(self):
+        errors = []
+        kc.check_dex_issuers("m.yaml", PUBLIC, self.issuers(UP["issuer"], "[]"), errors)
+        self.assertEqual(len(errors), 2)
+
+    def test_no_oauth2_proxy_build_fails(self):
+        errors = []
+        kc.check_dex_issuers("m.yaml", PUBLIC, None, errors)
+        self.assertIn("no oauth2-proxy build", errors[0])

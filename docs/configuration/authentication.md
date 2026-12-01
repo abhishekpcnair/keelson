@@ -229,5 +229,16 @@ example `userIDKey` and `userNameKey`. The error is `at '': 'not' failed`.
 
 Dex keeps its whole config in one string, so Keelson replaces upstream's `config.yaml` with the
 same content plus your connectors. Client IDs and secrets reach Dex as environment variables
-from your Secret. The Dex issuer stays the in-cluster URL. `make kustomize-check` fails if the
-upstream keys Keelson re-states ever drift from the pinned release.
+from your Secret. `make kustomize-check` fails if the upstream keys Keelson re-states ever
+drift from the pinned release.
+
+With connectors, the Dex issuer is your public URL plus `/dex`, for example
+`https://kubeflow.example.com/dex`. Each connector's `redirectURI` is that issuer plus
+`/callback`, and Dex accepts a login only when the two match. Keelson also sets the same issuer
+on the gateway's `dex-jwt` rule, on oauth2-proxy and on profile group access. They still fetch
+Dex's keys and tokens in-cluster. Without connectors, the issuer stays upstream's in-cluster URL.
+
+Turning connectors on or off changes the issuer. Tokens from the old issuer stop working, so
+users log in again. `make kustomize-check` fails if a `redirectURI`, the `dex-jwt` issuer or
+the oauth2-proxy issuer differs from the Dex issuer. A connector login is not yet verified end
+to end.
