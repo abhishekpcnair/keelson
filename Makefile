@@ -68,6 +68,8 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_upgrade_check.py
 	python3 -m unittest hack/test_workspace_images.py
 	hack/test_sbom.sh
+	hack/test_cosign_retry.sh
+	hack/test_sbom_attest.sh
 	hack/test_kind_up_diagnostics.sh
 	tests/e2e/test_gateway_values.sh
 	tests/e2e/test_db_mysql_check.sh
