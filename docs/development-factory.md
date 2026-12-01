@@ -12,7 +12,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 | Role | Who | Owns |
 |---|---|---|
-| Maintainer | Abhishek | Scope, approving plans, final review, releases |
+| Maintainer | @abhishekpcnair | Scope, approving plans, final review, releases |
 | Builder | A Claude Code session | Plans, code, tests, docs, PR description |
 | Reviewer | The `reviewer` subagent (fresh context) | An independent check against the design rules and the PR checklist |
 | Scout | The `upstream-scout` subagent | Reading upstream changes and summarising their impact |
