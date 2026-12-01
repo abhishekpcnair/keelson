@@ -15,7 +15,7 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.3.0/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.0/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -25,7 +25,7 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.3.0"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.4.0"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -34,7 +34,7 @@ checklist (AKS, "Upgrade from the previous minor release"), and there is no auto
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.3.0 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.0 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
