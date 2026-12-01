@@ -1,0 +1,184 @@
+"""Unit tests for hack/e2e_matrix.py (#183). Run: python3 -m unittest hack/test_e2e_matrix.py"""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_matrix as m  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUN_SH = """case "$MODULES" in
+  core) SCENARIO=a ;;
+  profiles) SCENARIO=b ;;
+  # a comment line
+  external-mysql) SCENARIO=c ;;
+  tls) SCENARIO=d ;;
+  kserve) SCENARIO=e ;;
+  mlflow) SCENARIO=f ;;
+  all)  fail "no" ;;
+  *)    fail "unknown" ;;
+esac
+to_seconds() {
+  case "$v" in
+    *h) echo 1 ;;
+  esac
+}
+"""
+
+
+class RunShModules(unittest.TestCase):
+    def test_case_labels(self):
+        self.assertEqual(m.run_sh_modules(RUN_SH),
+                         {"core", "profiles", "external-mysql", "tls", "kserve", "mlflow"})
+
+    def test_this_repo_has_the_main_defaults(self):
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            mods = m.run_sh_modules(f.read())
+        for s in m.DEFAULTS["main"]:
+            self.assertIn(s.split(":")[0].replace("upgrade", "profiles"), mods)
+
+
+class Defaults(unittest.TestCase):
+    def test_lists(self):
+        self.assertEqual(m.DEFAULTS["main"], ["profiles:helm", "profiles:root-app", "external-mysql:helm",
+                                              "tls:helm", "upgrade:root-app"])
+        self.assertEqual(len(m.DEFAULTS["integration/v0.2"]), 4 + 8 + 1)
+        self.assertIn("trainer:root-app", m.DEFAULTS["integration/v0.2"])
+        self.assertEqual(m.DEFAULTS["integration/v0.3"][:12], m.DEFAULTS["integration/v0.2"][:12])
+        self.assertEqual(m.DEFAULTS["integration/v0.3"][12:],
+                         ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app", "upgrade:root-app"])
+        self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
+        for scopes in m.DEFAULTS.values():
+            self.assertEqual(scopes.count("upgrade:root-app"), 1)
+
+    def test_by_base(self):
+        self.assertEqual(m.default_scopes("integration/v0.2", "feat/x"), m.DEFAULTS["integration/v0.2"])
+        self.assertEqual(m.default_scopes("main", "fix/y"), m.DEFAULTS["main"])
+
+    def test_release_pr_uses_head(self):
+        self.assertEqual(m.default_scopes("main", "integration/v0.3"), m.DEFAULTS["integration/v0.3"])
+
+    def test_integration_to_integration_uses_base(self):
+        # v0.2 fixes brought forward into v0.3 still run every v0.3 scope (mlflow and hub too).
+        self.assertEqual(m.default_scopes("integration/v0.3", "integration/v0.2"),
+                         m.DEFAULTS["integration/v0.3"])
+
+    def test_head_main_does_not_override(self):
+        self.assertEqual(m.default_scopes("integration/v0.2", "main"), m.DEFAULTS["integration/v0.2"])
+
+    def test_unknown_base(self):
+        with self.assertRaisesRegex(m.MatrixError, "no default"):
+            m.default_scopes("integration/v0.9", "feat/z")
+
+
+class Build(unittest.TestCase):
+    mods = m.run_sh_modules(RUN_SH)
+
+    def test_entries(self):
+        got = m.build(["profiles:helm", "profiles:root-app", "tls:helm", "mlflow:root-app",
+                       "external-mysql:helm"], self.mods)["include"]
+        self.assertEqual(got[0], {"scope": "profiles:helm", "module": "profiles", "install": "helm",
+                                  "checks": "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh",
+                                  "free_disk": False, "timeout": "30m", "upgrade": False,
+                                  "fetch_depth": 1, "name": "profiles-helm"})
+        self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
+        self.assertEqual(got[2]["checks"], "tests/e2e/tls_selfsigned.sh")
+        self.assertTrue(got[3]["free_disk"])
+        self.assertEqual(got[3]["checks"], "")
+        self.assertEqual(got[4]["checks"], "")
+
+    def test_upgrade(self):
+        got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
+        self.assertEqual(got[0], {"scope": "upgrade:root-app", "module": "profiles", "install": "root-app",
+                                  "checks": "", "free_disk": False, "timeout": "45m", "upgrade": True,
+                                  "fetch_depth": 0, "name": "upgrade-root-app"})
+        self.assertEqual((got[1]["upgrade"], got[1]["fetch_depth"]), (False, 1))
+        self.assertNotEqual(got[0]["name"], got[1]["name"])   # distinct diagnostics artifacts
+
+    def test_upgrade_timeout(self):
+        with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade:helm': it waits twice"):
+            m.build(["upgrade:helm"], self.mods, "46m")
+        m.build(["profiles:helm"], self.mods, "46m")   # other scopes keep the 100m limit
+
+    def test_checks_exist(self):
+        for scripts in m.CHECKS.values():
+            for s in scripts:
+                self.assertTrue(os.path.isfile(os.path.join(ROOT, s)), s)
+
+    def test_rejects(self):
+        for scopes, msg in [
+            (["profiles"], "is not <module>"),
+            (["profiles:kustomize"], "is not <module>"),
+            (["profiles:helm; rm -rf /"], "is not <module>"),
+            (["profiles:helm", "profiles:helm"], "listed twice"),
+            (["katib:helm"], "not a MODULES value"),
+            (["all:helm"], "not a MODULES value"),
+        ]:
+            with self.subTest(scopes=scopes):
+                with self.assertRaisesRegex(m.MatrixError, msg):
+                    m.build(scopes, self.mods)
+
+    def test_parse_scopes(self):
+        self.assertEqual(m.parse_scopes('["tls:helm"]'), ["tls:helm"])
+        for raw in ["", "tls:helm", "[]", '"tls:helm"', "[1]"]:
+            with self.subTest(raw=raw):
+                with self.assertRaises(m.MatrixError):
+                    m.parse_scopes(raw)
+
+
+class Main(unittest.TestCase):
+    def run_main(self, *args):
+        with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as f:
+            f.write(RUN_SH)
+        self.addCleanup(os.unlink, f.name)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = m.main(list(args) + ["--run-sh", f.name])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_dispatch(self):
+        rc, out, _ = self.run_main("--event", "workflow_dispatch", "--scopes", '["profiles:root-app"]')
+        self.assertEqual(rc, 0)
+        self.assertEqual([e["scope"] for e in json.loads(out)["include"]], ["profiles:root-app"])
+
+    def test_pr_main(self):
+        rc, out, _ = self.run_main("--event", "pull_request", "--base", "main", "--head", "fix/1")
+        self.assertEqual(rc, 0)
+        self.assertEqual([e["scope"] for e in json.loads(out)["include"]], m.DEFAULTS["main"])
+
+    def test_pr_branch_without_the_modules(self):
+        # integration/v0.2's list on a run.sh that has no katib: fail before any runner starts.
+        rc, out, err = self.run_main("--event", "pull_request", "--base", "integration/v0.2")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("::error::module 'knative'", err)
+
+    def test_bad_timeout(self):
+        rc, _, err = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',
+                                   "--timeout", "30 minutes")
+        self.assertEqual(rc, 1)
+        self.assertIn("timeout", err)
+
+    def test_timeout_too_long(self):
+        rc, _, err = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',
+                                   "--timeout", "2h")
+        self.assertEqual(rc, 1)
+        self.assertIn("longer than 100m", err)
+
+    def test_timeout_in_entries(self):
+        rc, out, _ = self.run_main("--event", "workflow_dispatch", "--scopes", '["tls:helm"]',
+                                   "--timeout", "45m")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["include"][0]["timeout"], "45m")
+
+    def test_other_event(self):
+        rc, _, _ = self.run_main("--event", "push")
+        self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

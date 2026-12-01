@@ -1,0 +1,22 @@
+# expect: profiles[team-a].mlflow: environment production needs backendStore.secretRef.name and artifacts.destination
+# production rejects MLflow's dev defaults (SQLite and a PVC), the same as auth (#161).
+# The backend store is external here, but the artifacts would still go to the PVC.
+environment: production
+domain: kubeflow.example.com
+tls: { issuer: external }
+auth:
+  staticUsers: { enabled: false }
+  oidcClient: { secretRef: { name: kubeflow-oidc-client } }
+  cookie: { secretRef: { name: oauth2-proxy-cookie } }
+  dex:
+    connectors:
+      - type: oidc
+        id: idp
+        issuer: https://login.example.com
+        secretRef: { name: dex-idp }
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      backendStore: { secretRef: { name: mlflow-db } }

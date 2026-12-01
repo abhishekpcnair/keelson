@@ -8,6 +8,8 @@
 # Writes <out-dir>/<module>/<image-name>.cdx.json. An image that several modules use is
 # scanned once and copied. <out-dir>/unique.txt lists one SBOM file for each unique image
 # (for attesting each image once). It scans the registry copy, so no image is pulled into Docker. Needs `syft` (pinned in the release workflow) and `jq`.
+# Each scan uses its own dir under $TMPDIR; on failure it prints syft's exit code, its last
+# 20 stderr lines and df. syft 1.57.0 with -q writes no stderr, even on a failure (#266).
 # Fails, with the image names, when an image cannot be scanned. It never skips an image in
 # `modules`. Images under `unpublished` (no registry serves them, #179) and `unpinned` (a floating tag, #180) are not scanned.
 set -euo pipefail
@@ -43,21 +45,35 @@ if bad=$(awk '$3 == "BAD" {print $2}' "$work/pairs" | sort -u) && [ -n "$bad" ];
 fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"
 
+# Free space where syft unpacks layers (#266): the workflow points TMPDIR at the freed disk.
+disk() { echo "sbom: disk of ${TMPDIR:-/tmp}:"; df -h "${TMPDIR:-/tmp}"; }
+
 scan() {   # scan <module> <out-dir> <image> <ref>
-  local dir="$2/$1" file
+  local dir="$2/$1" file tmp rc
   mkdir -p "$dir"
   file="$dir/$(name_of "$3").cdx.json"
-  if syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q; then
-    echo "sbom: $3 ($4)"
+  # Its own temp dir, removed when the scan ends. -q keeps stdout quiet; stderr is kept for a failure.
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbom-scan.XXXXXX") && mkdir "$tmp/syft" || {
+    echo "FAIL sbom: $3 ($4)" >&2; echo "  $3: no temp dir" >&2; disk 2>&1 | sed "s|^|  $3: |" >&2; return 1; }
+  if TMPDIR="$tmp/syft" syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q 2> "$tmp/stderr"; then
+    echo "sbom: $3 ($4)"; rm -rf "$tmp"
   else
-    echo "FAIL sbom: $3 ($4)" >&2; rm -f "$file"; return 1
+    rc=$?   # 137 is a SIGKILL (often out of memory), which writes no stderr
+    echo "FAIL sbom: $3 ($4)" >&2
+    echo "  $3: syft exited $rc" >&2
+    if [ -s "$tmp/stderr" ]; then tail -n 20 "$tmp/stderr" | sed "s|^|  $3: |" >&2; else echo "  $3: (syft wrote no stderr)" >&2; fi
+    rm -rf "$tmp"; disk 2>&1 | sed "s|^|  $3: |" >&2; rm -f "$file"; return 1
   fi
 }
-export -f scan name_of
+export -f scan name_of disk
 
 # Time is the risk (#61): log it, so the release notes can record it.
 start=$SECONDS
-xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || { echo "sbom: some images failed" >&2; exit 1; }
+disk >&2   # the job log, not the step summary
+failed=0
+xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || failed=1
+disk >&2
+[ "$failed" = 0 ] || { echo "sbom: some images failed" >&2; exit 1; }
 
 # Copy each SBOM to the other modules that use the same image.
 while read -r module image _; do

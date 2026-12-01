@@ -66,7 +66,7 @@ What this allows depends on the gateway:
 
 ## URLs
 
-- Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`.
+- Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`. KServe binds this route to its `ingressDomain` (upstream's `example.com`, see [#164](https://github.com/abhishekpcnair/keelson/issues/164)), so the request needs `Host: example.com`. A request with the gateway's address as Host gets 404 from the dashboard. Not yet verified end to end; the smoke test does not exercise it ([#263](https://github.com/abhishekpcnair/keelson/issues/263)).
 - Host-based, Serverless mode: `<name>.<namespace>.example.com`. Standard mode uses `<name>-<namespace>.example.com`. KServe's `ingressDomain` keeps upstream's `example.com`. It does not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
 
 ## Deployment modes
@@ -100,6 +100,8 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 3. Makes sure the test profile `kubeflow-user-example-com` has a `default-editor` ServiceAccount.
 4. Runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages. It needs `localhost:8080`, a free `localhost:8081`, and egress to Google Cloud Storage, Docker Hub, `gcr.io` and `ghcr.io`.
 
-Upstream tests 1 to 4 must pass: a prediction through the KServe SDK, path- and host-based routing with and without a token, the models web app API, and the Knative token check at `kubeflow-gateway`.
+Upstream tests 1 to 4 must pass: a prediction through the KServe SDK, host-based routing with and without a token, the models web app API, and the Knative token check at `kubeflow-gateway`. Test 2a (path-based) with a token accepts 404, and Keelson gets 404 there, so path-based routing is not shown to work (#263). The `ok` line prints the 2a code.
 
-Upstream's test 5 expects 403 from `cluster-local-gateway` without a token. The `base` gateway returns 200, so the wrapper accepts exactly that one failure and prints a `note` line. The upstream script stops there, so tests 6 (namespace isolation) and 7 (Standard mode) do not run. Any other failure fails the test. The wrapper deletes the test fixtures on every exit.
+Upstream's test 5 expects 403 from `cluster-local-gateway` without a token. It reaches a Gateway port with no routes, so on `base` it gets 404 with and without a token and checks nothing about auth. The wrapper accepts exactly that failure and prints a `note` line. The upstream script stops there, so tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the smoke test does not cover cluster-local auth (#172, #262). Any other failure fails the test.
+
+Upstream's policy poll can stop on a 404 before the policy is in force, and test 2b then gets 403. On exactly that signature the wrapper deletes the fixtures and runs upstream's script once more. It prints a `::warning`, and the `ok` line says `attempt 2 of 2`. A second race fails. The wrapper deletes the test fixtures on every exit.

@@ -1,8 +1,49 @@
 # Changelog
 
+## v0.4.0
+
+The release e2e matrix passes on Kind in CI, including the new upgrade test from v0.2.0 (#191). Every scope passed on 7a7743a except the upgrade test, which passed on 287fa62 after its fix. A local Kind run is pending; this section will be updated when it finishes. AKS is a post-release check. MAINTENANCE.md (#218): response targets confirmed by the owner.
+
+### Features
+
+- `make verify` fails on a removed values key, a narrowed type or enum, or a changed default since the last release, unless `docs/deprecations.md` names the key (#186)
+- module files declare a stability level (experimental or ga), shown in the values reference and module docs (#190)
+- an e2e upgrade test, `make e2e-upgrade` and the `upgrade:root-app` release-matrix scope, installs the last release tag, upgrades with the same values file, and fails on a lost CRD, PVC or Profile, or an Application removed without an upgrade note (#191)
+- the release workflow attests SLSA v1 build provenance (Build L2) for the chart archive and the OCI chart digest with `actions/attest-build-provenance`, and the README shows the `gh attestation verify` commands (#203)
+- the weekly upstream-watch run checks that every pinned image, Kind-only ones included, still resolves (digest-pinned ones by digest), and opens, comments on and closes one issue (#211)
+- error codes (KSN-001 to KSN-004) for `make kind-up` and the `make e2e` wait, documented in docs/troubleshooting/codes.md and checked by `make verify` (#212)
+
+### Docs
+
+- docs/upgrade.md and docs/uninstall.md: how to upgrade, notes per release, and a safe uninstall order (not yet verified end to end) (#187)
+- the development factory describes parallel work (issue branches, integration branches, fast lane, WIP cap) in place of the one-PR-in-flight rule (#188)
+- backup and restore guide for the Pipelines database and artifacts, profiles and Workspace PVCs (#189)
+- ArgoCD single sign-on recipe that points ArgoCD at the same identity provider as Dex, with an RBAC group example (#215)
+- `MAINTENANCE.md` gives a dated status line, response targets confirmed by the owner, how a release is cut, a 3-month end-of-life notice and a hand-off plan; linked from the README and `SECURITY.md` (#218)
+- client tools in a Workspace, with pinned versions of the KFP SDK, Kale and the Kubeflow SDK for 26.10.0 (#219)
+- profiles groups note says the kubeflow-groups header arrives base64-encoded, not lost (#260)
+
+### Known issues
+
+- `make` targets in the hack tools that build the trainer module can fail when the remote JobSet manifest fetch fails. A rerun usually passes; a fix is in progress (#272).
+
+## v0.3.0
+
+The `mlflow` and `hub` scopes pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI and on a local Kind run. AKS is a post-release check.
+
+### Features
+
+- an MLflow tracking server per profile with `profiles[].mlflow.enabled`, from the MLflow project's chart 3.18.0 (ADR 0005, ADR 0009), served at `/mlflow/<profile>/` through `kubeflow-gateway`. (#161)
+- opt-in Hub modules: `model-catalog` in kubeflow, and one `model-registry` instance in the profile named by `hub.modelRegistry.profile` (#162)
+
+### Known limits
+
+- Model Registry: any signed-in user can read and write models through `/api/model_registry/`, because upstream's AuthorizationPolicy admits all gateway traffic. Only the UI checks namespace access (#173). Do not treat Hub as ready for shared clusters until #173 is decided.
+- MLflow: every profile member can read, write and delete; there is no read-only viewer role yet. The default SQLite backend and PVC are not for production.
+
 ## v0.2.0
 
-Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. Not yet verified end to end; see the release PR for the owner's e2e list.
+Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. The add-on modules (knative, kserve, katib, trainer) pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI; knative and kserve also passed on a local Kind run. AKS is a post-release check.
 
 ### Features
 
@@ -17,6 +58,8 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 ### Fixes
 
 - the release image list and SBOMs cover the opt-in add-on modules (`hack/release-values.yaml`) (#165)
+- the kserve smoke test accepts only the 404 that upstream test 5 gets on base, and re-runs once on the test 2b policy race (#262)
+- the release sbom job frees runner disk, gives each scan its own temp dir, and prints syft's stderr tail and the free disk when a scan fails (#266)
 
 ### Docs
 
@@ -27,6 +70,7 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 - Pipelines external MySQL cannot use TLS: ML Metadata 1.14.0 cannot check the server host name. This is a documented limit, not a feature, and waits for upstream (#146).
 - Remote sync of the bundled object store (ADR 0007) is not in this release. Its proof gate has not run (#38).
 - The cluster-local gateway does not check JWTs (upstream `base`), so KServe predictors with an allow policy are reachable in-cluster without a token (#172).
+- The kserve smoke test does not exercise upstream's KServe tests 5 to 7. On `base`, test 5 reaches a gateway port with no routes and gets 404, and the script stops there (#262). It does not show path-based routing to work: test 2a with a token gets 404, which upstream accepts (#263).
 - The SBOM does not cover `kserve/kserve-kernelcachenode-agent:v0.21.0`. Upstream does not publish it, and its DaemonSet runs no pods. `images.json` lists it under `unpublished` (#179).
 
 ## v0.1.0
@@ -35,11 +79,12 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 
 - `tls.issuer: selfsigned` and `tls.issuer: letsencrypt` issue a cert-manager `Certificate` for `domain` in a new `keelson-tls` component Application (wave -55, just before the Gateway): self-signed by upstream's issuer, or from Let's Encrypt (staging by default) with a DNS-01 Azure DNS solver. The Gateway serves it with an HTTP to HTTPS redirect and secure cookies. (#23)
 - `database.mode: external` points Kubeflow Pipelines at your MySQL server, with credentials from a Secret in `kubeflow`, and removes bundled MySQL. `make kustomize-check` fails if any upstream consumer still reads `mysql-secret`. (#39)
-- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. (#46)
-- profiles[].groups grant an IdP group Kubernetes RBAC, Workspaces and workload access in a profile namespace; auth.serviceAccountIssuers keeps m2m tokens working (#66)
+- Dex `github` connectors support GitHub Enterprise Server: `enterprise.hostName`, and an optional CA from a Secret (`enterprise.rootCASecretRef`), mounted into Dex. Rendering is tested; a `github` connector login is not yet verified end to end (the `oidc` connector login is). (#46)
 
 ### Fixes
 
+- the release workflow logs cosign in to ghcr.io before signing; the `v0.1.0-alpha.1` run pushed the chart but could not sign it (#224)
+- `make kind-up` stops when the inotify limits are below upstream's values, instead of warning; below them istio-cni-node crash-loops on Kind (#182)
 - the values schema rejects the top-level `policy` key: Keelson does not install Kyverno through v0.3 (ADR 0006). Remove `policy:` from your values.yaml before upgrading. (#114)
 - the schema rejects `dex-passwords` (upstream's Dex Secret in `auth`) for `auth.oidcClient.secretRef.name` and `auth.cookie.secretRef.name`. (#120)
 - the release SBOMs cover every module and WorkspaceKind on `platform: generic` (`hack/release-values.yaml`). Each image is scanned by its linux/amd64 digest, and `images.json` is now `{"modules", "digests"}`; alpha.1 consumers read a flat `{module: [images]}` map. Digest lookups retry on rate limits and registry errors. The `sbom` job gets 120 minutes, 6 parallel scans and an upload with `--clobber`. (#141)
@@ -48,12 +93,26 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 - the nightly e2e run is opt-in: it runs only when the repository variable `NIGHTLY_E2E` is `true`. Push, PR and manual runs are unchanged. (#147)
 - the schema rejects `dex-oidc-client` and `dex-passwords` as Dex connector `secretRef.name` and `enterprise.rootCASecretRef.name`: those are upstream Secrets in `auth`. (#148)
 - the `Application` health check reports Progressing while a child's sync operation is still running, so sync waves wait for it. Re-apply `hack/argocd/argocd-cm-health.yaml`. (#163)
+- the e2e workflow runs a release matrix, one runner per module and install mode, from a manual run with a `scopes` input or from the `e2e-release` PR label; the release checklist uses it as the e2e gate, and AKS becomes a post-release check (#183)
+- every tool download in CI and `make kind-up` retries on transient errors, and the kubeconform download is now checked against a pinned sha256 (#208)
+- e2e scripts register every cleanup with `on_exit`, so a failure after `port_forward_gateway` still collects diagnostics and restores the release; the `groups.sh` sidecar check and the Pipelines doc's sidecar check accept a native `istio-proxy` sidecar (an init container) (#226)
+- `make kind-up` pre-pulls the ArgoCD images inside each Kind node with retries, so a registry rate limit (429) no longer fails the install; it also sets ArgoCD's `imagePullPolicy` to `IfNotPresent` on the Kind cluster, so an existing cluster restarts ArgoCD once on the next `make kind-up` (#228)
+- e2e smoke tests reach a Gateway that serves only `domain` at http(s)://<domain> through the port-forward, so the tls scope no longer gets 403 from http://localhost. Upstream's tests hard-code http://localhost:8080, so in the tls scope they are skipped and a smaller API authorization check runs instead: no pipeline runs under TLS. The `core` scope still runs upstream's tests (#230)
+- the e2e external MySQL check connects over TCP (upstream's hardened MySQL container has no Unix socket), waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
+- the `groups.sh` login helper starts at `/oauth2/start`, so the test reaches Dex instead of stopping at the Kubeflow front page (#253)
+- the workspaces e2e test keeps the upstream API trace (no longer truncated by curl), waits for the `workspaces-backend` rollout, retries only an Envoy 503 (with a warning when a retry was needed) and prints the `kubeflow-workspaces` pods and events on failure (#235)
+- CI keeps the bytes of the three ArgoCD images between `kind` job runs on `main` with `actions/cache` and imports them into each Kind node, checked by digest; a miss or a bad entry falls back to the pull with retries, and the release matrix stays cold. Restoring a saved cache across runs is not yet verified (#250)
+- with Dex connectors, the Dex issuer is the public `<domain URL>/dex`, so it matches the connector `redirectURI` and connector logins no longer fail with HTTP 500; the gateway `dex-jwt` rule, oauth2-proxy and profile group access expect the same issuer. Turning connectors on or off changes the issuer, so users log in again (#257)
 
 ### Docs
 
 - docs/argocd.md explains why there is no Profile health check. (#33)
 - `docs/argocd.md` names the first release `v0.1.0-alpha.1` and says `platform: kind` is for Kind only. (#140)
 - Keelson has a logo: `docs/assets/logo.svg` and light and dark wordmarks, shown in the README. (#149)
+
+### Known issues
+
+- `profiles[].groups` (#66) is experimental. The groups grant Kubernetes RBAC and workload network access, but not Workspaces access through the gateway: Envoy passes the groups claim on in the `kubeflow-groups` header as base64-encoded JSON, which the Workspaces backend cannot match, so a group member gets 403 (#260). Use `contributors` or `viewers` for Workspaces access.
 
 ## v0.1.0-alpha.1
 

@@ -66,3 +66,97 @@ jobs:
           else
             echo "Issue already open."
           fi
+      - id: c
+        # Helm chart modules (ADR 0005 point 6). Run also when the steps above fail.
+        if: ${{ !cancelled() }}
+        run: python3 hack/upstream_watch.py --charts charts/keelson/modules --github-output
+      - name: Open chart bump issue
+        if: ${{ !cancelled() && steps.c.outputs.charts_newer == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="chore: helm chart modules have newer releases"
+          if gh issue list --state open --label type/upstream-bump --search "$title in:title" --json number --jq 'length' | grep -q '^0$'; then
+            {
+              echo "These \`source.type: helm\` modules have a newer stable chart version:"
+              echo
+              cat charts.md
+              echo
+              echo "When you bump a chart, also update \`source.helm.digest\` in the module file, and check the chart's values against the module's translation (\`make chart-cache helm-check\`)."
+              echo "Goes through the factory: \`/triage\` → \`/plan\` → \`plan-approved\` → \`/implement\` → \`/review\`."
+            } > charts-body.md
+            gh issue create --title "$title" --label type/upstream-bump --body-file charts-body.md
+          else
+            echo "Issue already open."
+          fi
+  images:
+    # #211: every pinned image must still resolve. A removed image (deployKF #256) breaks installs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write   # opens or updates the one image issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.2 }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install pyyaml
+      - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
+        run: |
+          A=kustomize_v5.8.1_linux_amd64.tar.gz
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.1/$A"
+          echo "029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d  $A" | sha256sum -c
+          tar xzf "$A" && sudo mv kustomize /usr/local/bin/
+      - run: make upstream-cache
+      - name: List the release images and the Kind-only images
+        # One retry: a remote kustomize base fetch can time out once.
+        run: |
+          for attempt in 1 2; do
+            python3 hack/list_images.py --out watch/release --values hack/release-values.yaml &&
+              python3 hack/list_images.py --out watch/kind --values hack/release-values.yaml --values hack/watch-kind-values.yaml &&
+              exit 0
+            echo "list_images failed (attempt $attempt)"
+          done
+          exit 1
+      - id: i
+        name: Ask each registry for each image (retried, the release's code)
+        run: |
+          python3 hack/image_watch.py --release watch/release/images.json --kind watch/kind/images.json --body image-watch.md --github-output
+          cat image-watch.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Open, comment on or close the image issue
+        # Runs also when an earlier step failed, so a check that could not run is not silent.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ steps.i.outcome }}
+          ATTENTION: ${{ steps.i.outputs.attention }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          title=$(python3 -c 'import sys; sys.path.insert(0, "hack"); import image_watch; print(image_watch.TITLE)')
+          n=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=type/upstream&per_page=100" \
+                --jq ".[] | select(.title == \"$title\") | .number" | sed -n 1p)
+          if [ "$OUTCOME" != success ]; then
+            printf 'The weekly image check could not run. See %s.\n' "$run_url" > note.md
+          elif [ "$ATTENTION" = true ]; then
+            { cat image-watch.md; printf '\nRun: %s\n' "$run_url"; } > note.md
+          elif [ -n "$n" ]; then
+            printf 'All images resolve again. Run: %s\n' "$run_url" > note.md
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/$n" -f state=closed -f state_reason=completed --jq .html_url
+            exit 0
+          else
+            echo "All images resolve; no issue open."
+            exit 0
+          fi
+          if [ -n "$n" ]; then
+            # A comment notifies watchers and keeps the history; the body shows the latest run.
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
+            if [ "$OUTCOME" = success ]; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/$n" -F body=@note.md --jq .html_url
+            fi
+          else
+            gh api "repos/${GITHUB_REPOSITORY}/issues" -f title="$title" -F body=@note.md \
+              -f 'labels[]=type/upstream' -f 'labels[]=module/release' --jq .html_url
+          fi

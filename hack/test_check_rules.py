@@ -10,7 +10,9 @@ import os  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import check_app, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
 
 FAILS = {
     "json6902 replace image (issue #24)":
@@ -203,6 +205,79 @@ class CheckAppTest(unittest.TestCase):
         self.assertTrue(any("R5" in e and "helm.valuesObject sets an image" in e for e in errors), errors)
 
 
+class ThirdPartyChartTest(unittest.TestCase):
+    """R1, R2 and R5 for a third-party chart source (ADR 0005, #161)."""
+
+    ALLOWED = ["ghcr.io/abhishekpcnair/charts", *sorted(CHART_REPOS)]
+
+    def run_app(self, **source):
+        src = {"chart": "mlflow", "repoURL": "ghcr.io/mlflow/charts", "targetRevision": "3.18.0",
+               "helm": {"valuesObject": {"fullnameOverride": "mlflow", "server": {"staticPrefix": "/mlflow/a"}}}}
+        src.update(source)
+        app = {"metadata": {"name": "mlflow-a", "annotations": {"argocd.argoproj.io/sync-wave": "50"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, self.ALLOWED, errors)
+        return errors
+
+    def assertRule(self, errors, rule, text):
+        self.assertTrue(any(e.startswith(rule) and text in e for e in errors), errors)
+
+    def test_allowlisted_chart_passes(self):
+        self.assertEqual(self.run_app(), [])
+
+    def test_repo_not_allowlisted_fails_r1(self):
+        errors = self.run_app(repoURL="ghcr.io/evil/charts")
+        self.assertRule(errors, "R1", "repo not allowed")
+        self.assertRule(errors, "R1", "is not in CHART_REPOS")
+
+    def test_repo_allowed_by_flag_still_needs_chart_repos(self):
+        errors = []
+        app = {"metadata": {"name": "x", "annotations": {"argocd.argoproj.io/sync-wave": "1"}},
+               "spec": {"source": {"chart": "other", "repoURL": "ghcr.io/extra/charts", "targetRevision": "1.0.0"}}}
+        check_app("f", app, ["ghcr.io/extra/charts"], errors)
+        self.assertRule(errors, "R1", "ghcr.io/extra/charts/other is not in CHART_REPOS")
+
+    def test_chart_name_not_allowed_fails_r1(self):
+        self.assertRule(self.run_app(chart="keelson-evil"), "R1", "ghcr.io/mlflow/charts/keelson-evil is not in CHART_REPOS")
+
+    def test_keelson_chart_name_in_a_third_party_repo_is_checked(self):
+        self.assertRule(self.run_app(chart="keelson"), "R1", "is not in CHART_REPOS")
+
+    def test_oci_scheme_fails_r1(self):
+        self.assertRule(self.run_app(repoURL="oci://ghcr.io/mlflow/charts"), "R1", "must be Helm OCI form")
+
+    def test_prerelease_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="3.18.0-rc.1"), "R2", "not a stable X.Y.Z version")
+
+    def test_build_metadata_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="3.18.0+1"), "R2", "not a stable X.Y.Z version")
+
+    def test_range_fails_r2(self):
+        self.assertRule(self.run_app(targetRevision="~3.18"), "R2", "is not an exact SemVer version")
+
+    def test_image_tag_fails_r5(self):
+        errors = self.run_app(helm={"valuesObject": {"image": {"tag": "v9"}}})
+        self.assertRule(errors, "R5", "helm.valuesObject sets an image")
+
+    def test_forbidden_keys_fail_r5(self):
+        for key in sorted(THIRD_PARTY_FORBIDDEN):
+            with self.subTest(key):
+                errors = self.run_app(helm={"valuesObject": {"server": {key: []}}})
+                self.assertRule(errors, "R5", f"sets '{key}'")
+
+    def test_self_source_prerelease_still_passes(self):
+        errors = self.run_app(chart="keelson", repoURL="ghcr.io/abhishekpcnair/charts",
+                              targetRevision="0.1.0-alpha.1", helm={"valuesObject": {"component": "profiles"}})
+        self.assertEqual(errors, [])
+
+    def test_self_source_may_use_forbidden_names(self):
+        # Component values are Keelson's own (profiles[].groups, ...); only third-party charts are limited.
+        errors = self.run_app(chart="keelson", repoURL="ghcr.io/abhishekpcnair/charts",
+                              helm={"valuesObject": {"podLabels": {}}})
+        self.assertEqual(errors, [])
+
+
 class CheckResourceTest(unittest.TestCase):
     """R5 for the output of a Keelson component (no workloads)."""
 
@@ -215,6 +290,97 @@ class CheckResourceTest(unittest.TestCase):
         errors = []
         check_resource("f", {"kind": "Profile", "metadata": {"name": "p"}, "spec": {"owner": {"kind": "User", "name": "a@x.com"}}}, errors)
         self.assertEqual(errors, [])
+
+
+class CheckModules(unittest.TestCase):
+    """M1: every module file has `stability: experimental` or `stability: ga` (#190)."""
+
+    def run_m1(self, files):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in files.items():
+                (pathlib.Path(d) / name).write_text(text)
+            mods = check_modules(pathlib.Path(d), errors, root=pathlib.Path(d))
+        return mods, errors
+
+    def one(self, line):
+        return self.run_m1({"m.yaml": f"name: m\ndefaultEnabled: true\n{line}\n"})[1]
+
+    def test_experimental_passes(self):
+        mods, errors = self.run_m1({"m.yaml": "name: m\nstability: experimental\n"})
+        self.assertEqual(errors, [])
+        self.assertEqual([doc["name"] for _, doc in mods], ["m"])
+
+    def test_ga_passes(self):
+        self.assertEqual(self.one("stability: ga"), [])
+
+    def test_quoted_string_passes(self):
+        self.assertEqual(self.one('stability: "experimental"'), [])
+
+    def test_missing_fails(self):
+        self.assertEqual(self.one(""), ["M1 m.yaml: missing stability"])
+
+    def test_upper_case_ga_fails(self):
+        self.assertEqual(self.one("stability: GA"), ["M1 m.yaml: stability must be one of experimental, ga, got 'GA'"])
+
+    def test_capitalised_experimental_fails(self):
+        self.assertEqual(len(self.one("stability: Experimental")), 1)
+
+    def test_beta_fails(self):
+        self.assertEqual(len(self.one("stability: beta")), 1)
+
+    def test_bool_true_fails(self):
+        self.assertEqual(self.one("stability: true"), ["M1 m.yaml: stability must be one of experimental, ga, got True"])
+
+    def test_empty_fails(self):
+        self.assertEqual(self.one("stability:"), ["M1 m.yaml: stability must be one of experimental, ga, got None"])
+
+    def test_empty_string_fails(self):
+        self.assertEqual(len(self.one('stability: ""')), 1)
+
+    def test_list_fails(self):
+        self.assertEqual(len(self.one("stability: [ga]")), 1)
+
+    def test_every_yaml_file_checked(self):
+        _, errors = self.run_m1({"a.yaml": "name: a\nstability: ga\n", "b.yaml": "name: b\n"})
+        self.assertEqual(errors, ["M1 b.yaml: missing stability"])
+
+    def test_readme_and_other_files_skipped(self):
+        mods, errors = self.run_m1({"README.md": "stability: nonsense\n", "x.yml": "name: x\n", "m.yaml": "name: m\nstability: ga\n"})
+        self.assertEqual(errors, [])
+        self.assertEqual(len(mods), 1)
+
+    def test_not_a_mapping_fails(self):
+        self.assertEqual(self.run_m1({"m.yaml": "- a\n"})[1], ["M1 m.yaml: not a YAML mapping"])
+
+    def test_invalid_yaml_fails(self):
+        errors = self.run_m1({"m.yaml": "name: [unclosed\n"})[1]
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith("M1 m.yaml: not valid YAML"))
+
+    def test_empty_folder_fails(self):
+        mods, errors = self.run_m1({"README.md": "x\n"})
+        self.assertEqual(mods, [])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("no module files", errors[0])
+
+    def test_missing_folder_fails(self):
+        errors = []
+        self.assertEqual(check_modules(REPO / "no-such-dir", errors), [])
+        self.assertIn("not a directory", errors[0])
+
+    def test_real_registry_passes(self):
+        errors = []
+        mods = check_modules(REPO / "charts/keelson/modules", errors)
+        self.assertEqual(errors, [])
+        self.assertGreater(len(mods), 0)
+
+    def test_no_real_module_is_ga_before_v1(self):
+        # Roadmap policy "Graduation to GA": graduation is a v1.0 task, in a minor release, with an Advisor
+        # approval. The v1.0 "Graduate modules to GA" issue edits or removes this test. Until then no module is ga.
+        ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
+        self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
+                                 "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
 
 
 if __name__ == "__main__":

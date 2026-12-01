@@ -1,0 +1,11 @@
+# hub.modelRegistry.profile must name a profiles[] entry (#162).
+# expect: is not in profiles[]
+profiles:
+  - name: team-a
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team
+modules:
+  model-registry:
+    enabled: true

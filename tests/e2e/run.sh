@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|external-mysql|tls|knative|kserve|katib|trainer|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|tls|hub|knative|kserve|katib|trainer|all> [extra helm args...]
 #
 # docs/quickstart-kind.md documents the helm install below (the plain Helm alternative in its step 3)
 # and step 4 (wait) with the same commands. If you change them here, change the page too.
@@ -14,12 +14,22 @@
 #                assert that the sync waves order the install. main and nightly use root-app.
 #   KEEP=1       after success, keep a gateway port-forward on localhost:8080 open
 #                (Ctrl-C to stop) so you can look around by hand
+# Hooks for tests/e2e/upgrade.sh (#191); unset, run.sh behaves as before:
+#   E2E_SCENARIO          values file to install instead of the MODULES scenario
+#   E2E_BEFORE_WAIT       command run after the install, before the Synced + Healthy wait
+#   E2E_SKIP_WAVE_ORDER=1 skip the root-app wave-order check
+#   E2E_BEFORE_SMOKE      command run after the wait, before the smoke tests
+#   A command is a script path with optional arguments, split on spaces and run without eval, so
+#   the path must not contain spaces. It gets ARGOCD_NS, E2E_CHART_VERSION and E2E_REG_REPO. If it fails, the run fails.
 # On failure, diagnostics are written to .cache/e2e/diagnostics/.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=tests/e2e/lib/root-app.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root-app.sh"
+# ksn KSN-NNN "<message>": error codes for the wait below, documented in docs/troubleshooting/codes.md (#212).
+# shellcheck source=hack/lib/ksn.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../hack/lib/ksn.sh"
 
 MODULES="${1:-core}"
 export E2E_INSTALL="${E2E_INSTALL:-helm}"   # smoke tests read it (pipelines.sh)
@@ -30,10 +40,17 @@ RELEASE=keelson
 CHART="$E2E_ROOT/charts/keelson"
 
 # 2. Scenario: e2e installs exactly what the golden snapshot shows.
+# hack/e2e_matrix.py parses these labels (two-space indent, "name)"): keep the format.
 case "$MODULES" in
   core) SCENARIO="$E2E_ROOT/tests/golden/kind-core/values.yaml" ;;
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
+  # mlflow (#161): two profiles with an MLflow server each. ArgoCD pulls the MLflow chart from
+  # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.0-full (large): set E2E_TIMEOUT=45m.
+  mlflow) SCENARIO="$E2E_ROOT/tests/golden/mlflow-profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
+  # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
+  # profiles.py and model-registry.sh use its hub.modelRegistry.profile (read below, in the venv).
+  hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
   # knative: core plus the opt-in knative-serving and cluster-local-gateway modules (#156, ADR 0008).
   knative) SCENARIO="$E2E_ROOT/tests/golden/knative/values.yaml" ;;
   # kserve: the knative scenario plus the opt-in kserve and kserve-ui modules (#157, ADR 0008).
@@ -46,7 +63,7 @@ case "$MODULES" in
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, external-mysql, tls, knative, kserve, katib, trainer or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, mlflow, external-mysql, tls, hub, knative, kserve, katib, trainer or all)" ;;
 esac
 
 to_seconds() {
@@ -73,6 +90,11 @@ if [[ ! -x "$E2E_VENV/bin/python" ]]; then
   python3 -m venv "$E2E_VENV"
 fi
 "$E2E_VENV/bin/pip" install -q --disable-pip-version-check -r "$E2E_ROOT/tests/e2e/requirements.txt"
+if [[ "$MODULES" == hub ]]; then
+  PROFILE="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['hub']['modelRegistry']['profile'])" \
+    "$SCENARIO")" || fail "could not read hub.modelRegistry.profile from $SCENARIO"
+  export KEELSON_PROFILE="$PROFILE" PROFILE
+fi
 if [[ "$MODULES" == tls ]]; then
   py - "$E2E_ROOT/tests/golden/kind-core/values.yaml" "$E2E_ROOT/tests/e2e/scenarios/tls-selfsigned/values.yaml" >"$SCENARIO" <<'EOF'
 import sys, yaml
@@ -81,6 +103,10 @@ for f in sys.argv[1:]:
     values.update(yaml.safe_load(open(f)) or {})  # the two files share no top-level key
 print(yaml.safe_dump(values, sort_keys=False), end="")
 EOF
+fi
+if [[ -n "${E2E_SCENARIO:-}" ]]; then
+  [[ -f "$E2E_SCENARIO" ]] || fail "E2E_SCENARIO '$E2E_SCENARIO' not found"
+  SCENARIO="$E2E_SCENARIO"
 fi
 
 ARGOCD_NS="$(py - "$CHART/values.yaml" "$SCENARIO" <<'EOF'
@@ -107,6 +133,20 @@ collect_diagnostics() {
   kd -n auth logs -l app=dex --all-containers --tail=500 >"$DIAG/dex.log" 2>&1 || true
   kd -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --all-containers --tail=500 >"$DIAG/oauth2-proxy.log" 2>&1 || true
   kd -n "$ARGOCD_NS" logs statefulset/argocd-application-controller --tail=500 >"$DIAG/argocd-application-controller.log" 2>&1 || true
+  # The external MySQL of MODULES=external-mysql (#234), and pods killed or evicted on the runner.
+  if [[ "$MODULES" == external-mysql ]]; then
+    kd -n e2e-db get pods -o yaml >"$DIAG/e2e-db-pods.yaml" 2>&1 || true
+    kd -n e2e-db get events --sort-by=.lastTimestamp >"$DIAG/e2e-db-events.txt" 2>&1 || true
+    kd -n e2e-db logs deploy/mysql --tail=500 >"$DIAG/e2e-db-mysql.log" 2>&1 || true
+    kd -n e2e-db logs deploy/mysql --previous --tail=500 >"$DIAG/e2e-db-mysql-previous.log" 2>&1 || true
+  fi
+  # OOM matches the kubelet's SystemOOM (a node-level OOM; Kind runs no node-problem-detector) and
+  # OOMKilling. Upstream's MySQL has no memory limit, so SystemOOM is the likely one (#234).
+  warn_events="$(kd get events -A --field-selector type=Warning 2>/dev/null | grep -E 'OOM|Evict|BackOff' || true)"
+  if [[ -n "$warn_events" ]]; then
+    log "Warning events: OOM, eviction, back-off (#234)"
+    sed 's/^/  /' <<<"$warn_events" >&2
+  fi
   # Gateway path (#139): why was a request denied? Pods, istiod, gateway logs, and the Envoy
   # rbac counters of each gateway pod.
   kd -n istio-system get pods -o wide >"$DIAG/istio-pods.txt" 2>&1 || true
@@ -118,15 +158,19 @@ collect_diagnostics() {
   done
   sed 's/^/  /' "$DIAG/applications.txt" >&2 || true
 }
-run_exit_diagnostics() {
-  local rc=$?
+run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi   # registry port-forward (#129)
-  if (( rc != 0 )); then collect_diagnostics; fi
-  exit "$rc"
+  if (( E2E_EXIT_RC != 0 )); then collect_diagnostics; fi
 }
-# A plain trap, not on_exit: nothing in this process calls on_exit. If that changes, move this to
-# on_exit, or the first on_exit call replaces it (and the registry port-forward cleanup with it).
-trap run_exit_diagnostics EXIT
+# on_exit, not a raw trap: a raw EXIT trap is replaced by the first on_exit call (#226).
+on_exit run_exit_diagnostics
+run_hook() {   # run_hook <variable name> <command>
+  local -a cmd
+  read -r -a cmd <<<"$2"
+  log "$1: ${cmd[*]}"
+  ARGOCD_NS="$ARGOCD_NS" E2E_CHART_VERSION="${E2E_CHART_VERSION:-}" E2E_REG_REPO="$E2E_REG_REPO" "${cmd[@]}" \
+    || fail "$1 failed: ${cmd[*]}"
+}
 
 # 3. Install.
 # The external-mysql scenario needs its database server and Secret before the install (#39).
@@ -140,7 +184,7 @@ if [[ "$E2E_INSTALL" == root-app ]]; then
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$ARGOCD_NS'"
   self_source=()
-  if [[ "$MODULES" == profiles || "$MODULES" == tls ]]; then
+  if [[ "$MODULES" == profiles || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
     e2e_registry_push
     self_source=(--set "keelson.selfSource.repoURL=$E2E_REG_REPO" --set "keelson.selfSource.targetRevision=$E2E_CHART_VERSION")
@@ -149,6 +193,7 @@ else
   expected="$(helm get manifest "$RELEASE" -n "$ARGOCD_NS" | grep -c '^kind: Application$' || true)"
 fi
 (( expected > 0 )) || fail "the release rendered no Applications"
+if [[ -n "${E2E_BEFORE_WAIT:-}" ]]; then run_hook E2E_BEFORE_WAIT "$E2E_BEFORE_WAIT"; fi
 
 # 4. Wait for every Application to be Synced + Healthy.
 log "Waiting up to $E2E_TIMEOUT for $expected Applications to be Synced and Healthy"
@@ -178,15 +223,20 @@ print(len(items), " ".join(not_ready))
   fi
   elapsed=$(( SECONDS - start ))
   if (( elapsed >= timeout_s )); then
-    fail "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}"
+    fail "$(ksn KSN-004 "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}")"
   fi
   log "[${elapsed}s] $present/$expected present; not ready: ${not_ready:-none}"
   sleep 30
 done
 log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s"
-if [[ "$E2E_INSTALL" == root-app ]]; then
+if [[ "$E2E_INSTALL" == root-app && "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
   assert_wave_order
 fi
+# The database check runs right after Healthy, before the smoke tests load the cluster (#234).
+if [[ "$MODULES" == external-mysql ]]; then
+  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
+fi
+if [[ -n "${E2E_BEFORE_SMOKE:-}" ]]; then run_hook E2E_BEFORE_SMOKE "$E2E_BEFORE_SMOKE"; fi
 
 # 5. Smoke tests: the distinct smokeTest paths of the enabled modules, in wave order.
 # Capture the list first. With `done < <(...)`, a failure inside the substitution is silent,
@@ -219,8 +269,10 @@ for t in ${smoke_tests[@]+"${smoke_tests[@]}"}; do
   log "Smoke test $t passed in $(( SECONDS - smoke_start ))s"
 done
 
+# A mysqld restart during the smoke tests shows up only as a smoke failure. Record the count on a
+# green run too; this logs and never fails (#234).
 if [[ "$MODULES" == external-mysql ]]; then
-  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
+  log "mysql.e2e-db after the smoke tests: $(kd -n e2e-db get pods -l app=mysql -o jsonpath='{range .items[*]}{.metadata.name} restarts={.status.containerStatuses[0].restartCount}{" "}{end}' 2>&1 || true)"
 fi
 log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 

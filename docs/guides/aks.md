@@ -22,7 +22,7 @@ You need:
 A full Kubeflow install needs about 16 GB of RAM in total ([ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md)).
 Keelson has not tested an AKS node size.
 
-Which Keelson version to install: `v0.2.0`, once the maintainer has tagged it.
+Which Keelson version to install: `v0.4.0`, once the maintainer has tagged it.
 Until it is published, pin a commit SHA, as [ArgoCD setup](../argocd.md) says. Never use a branch.
 
 ## 1. Use your existing ArgoCD
@@ -323,5 +323,6 @@ These parts are added when the feature they describe is released:
 | Object store | Waits for [#38](https://github.com/abhishekpcnair/keelson/issues/38). |
 | Azure Database for MySQL | Not supported. Pipelines can't use TLS to MySQL ([TLS limit](../modules/pipelines.md#tls-limit)). Waits for upstream ([#146](https://github.com/abhishekpcnair/keelson/issues/146)). External MySQL over plain TCP is done (section 7). |
 | Groups to profiles | Done (section 8). |
+| ArgoCD login with Entra ID | A recipe, not yet verified end to end: [ArgoCD single sign-on](argocd-sso.md). |
 
 Progress is tracked in [#42](https://github.com/abhishekpcnair/keelson/issues/42).

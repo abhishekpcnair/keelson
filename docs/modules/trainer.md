@@ -78,6 +78,8 @@ module. The `kubeflow-edit` role comes from the `kubeflow-roles` module, and it 
 `kubeflow-trainer-edit`. Both modules are on by default. Every signed-in user can read the
 ClusterTrainingRuntimes.
 
+To run a TrainJob with the Kubeflow SDK from a Workspace, see [Client tools in a Workspace](../guides/client-tools.md).
+
 ## The cluster must reach GitHub
 
 Upstream's overlay downloads the JobSet release manifest from GitHub at a pinned tag. The ArgoCD

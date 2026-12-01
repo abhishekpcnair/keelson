@@ -1,0 +1,11 @@
+# expect: profiles[team-a].mlflow.artifacts.s3 needs artifacts.destination
+# S3 settings without an s3:// destination would be dropped, and the artifacts would go to the PVC (#161).
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      artifacts:
+        s3:
+          endpointURL: https://minio.example.com
+          secretRef: { name: mlflow-s3 }

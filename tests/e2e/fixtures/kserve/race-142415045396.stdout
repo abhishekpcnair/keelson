@@ -1,0 +1,7 @@
+Waiting for AuthorizationPolicy to propagate...
+AuthorizationPolicy propagated after 5 seconds (HTTP 404)
+Test 2a path-based (no token): HTTP 403 | 
+Test 2a path-based (with token): HTTP 404 | <!DOCTYPE html>
+Test 2b host-based (no token): HTTP 403 | 
+Test 2b host-based (with token): HTTP 403 | RBAC: access denied
+FAIL: Host-based: Expected 200/404/503 with token, got 403

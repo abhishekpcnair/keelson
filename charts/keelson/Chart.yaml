@@ -2,7 +2,7 @@ apiVersion: v2
 name: keelson
 description: GitOps-first Kubeflow distribution. Renders ArgoCD Applications for pinned upstream Kubeflow manifests.
 type: application
-version: 0.2.0
+version: 0.4.0
 appVersion: "26.10.0"
 home: https://github.com/abhishekpcnair/keelson
 sources:

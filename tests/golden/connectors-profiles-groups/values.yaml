@@ -1,0 +1,19 @@
+# connectors-profiles-groups: the parent release with a Dex connector and
+# profiles[].groups (#257). With connectors the Dex issuer is the public
+# <domain URL>/dex, so the keelson-profiles Application carries it in
+# keelson.dexIssuer. profiles-groups-connectors renders that component.
+platform: kind
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+      - type: oidc
+        id: corp-sso
+        issuer: https://idp.example.com/realms/corp
+        secretRef:
+          name: dex-corp-sso
+profiles:
+  - name: team-vision
+    owner: alice@example.com
+    groups:
+      - name: ml-vision

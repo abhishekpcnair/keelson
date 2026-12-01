@@ -315,7 +315,7 @@ spec:
                 name: GitHub
                 type: github
               enablePasswordDB: true
-              issuer: http://dex.auth.svc.cluster.local:5556/dex
+              issuer: http://kubeflow.example.com/dex
               logger:
                 format: text
                 level: debug
@@ -354,7 +354,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/dex-config: "da89a0b7043600f9cb58e5ee0dc43fa5d62dd35507701ccb6bf29c1bb12754ef"
+                  keelson.io/dex-config: "bb9542d8bf47b642b4b0e0e633d5725bfce2425f363e48cc849362c88fea154f"
               spec:
                 containers:
                   - name: dex
@@ -419,6 +419,40 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: the gateway accepts Dex tokens from the public issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: test
+            path: /spec/jwtRules/0/issuer
+            value: "http://dex.auth.svc.cluster.local:5556/dex"
+          - op: replace
+            path: /spec/jwtRules/0/issuer
+            value: "http://kubeflow.example.com/dex"
+          - op: add
+            path: /spec/jwtRules/0/jwksUri
+            value: "http://dex.auth.svc.cluster.local:5556/dex/keys"
+        target:
+          group: security.istio.io
+          kind: RequestAuthentication
+          name: dex-jwt
+          version: v1beta1
+      - patch: |-
+          # purpose: oauth2-proxy expects the public Dex issuer that connectors need
+          # upstream: none
+          # remove-when: never (Keelson intent: auth.dex.connectors)
+          - op: add
+            path: /spec/template/spec/containers/0/env/-
+            value:
+              name: OAUTH2_PROXY_OIDC_ISSUER_URL
+              value: "http://kubeflow.example.com/dex"
+        target:
+          group: apps
+          kind: Deployment
+          name: oauth2-proxy
+          version: v1
     path: common/oauth2-proxy/overlays/m2m-dex-only
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -621,6 +655,8 @@ spec:
         auth:
           serviceAccountIssuers: []
         component: profiles
+        keelson:
+          dexIssuer: http://kubeflow.example.com/dex
         platform: generic
         profiles:
         - contributors:
@@ -635,7 +671,7 @@ spec:
           name: team-2
           owner: user@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.2.0
+    targetRevision: 0.4.0
   syncPolicy:
     automated:
       prune: true

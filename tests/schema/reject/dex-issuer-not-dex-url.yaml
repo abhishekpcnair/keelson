@@ -1,0 +1,11 @@
+# expect: dexIssuer
+# keelson.dexIssuer is internal: an http(s) URL with a host and the path /dex.
+component: profiles
+platform: kind
+keelson:
+  dexIssuer: http://kubeflow.example.com/dex/callback
+profiles:
+  - name: team-vision
+    owner: alice@example.com
+    groups:
+      - name: ml-vision

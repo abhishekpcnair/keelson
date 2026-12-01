@@ -9,6 +9,7 @@ namespaces: [kubeflow]
 # Its own dependsOn covers istio, kubeflow-istio-resources, kubeflow-namespace, kubeflow-roles and oauth2-proxy.
 dependsOn: [dashboard, cert-manager-kubeflow]
 defaultEnabled: false   # add-on modules are opt-in (Advisor decision #73 item 9)
+stability: experimental
 translations: []        # database.mode does not apply (follow-up: installs/katib-external-db)
 smokeTest: tests/e2e/katib.sh
 upstreamHelmChart: applications/katib/helm   # Draft; ADR 0002

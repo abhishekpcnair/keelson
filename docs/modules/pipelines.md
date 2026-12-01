@@ -3,6 +3,8 @@
 The `pipelines` module installs multi-user Kubeflow Pipelines from
 `applications/pipeline/overlays` at the pinned `kubeflow/manifests` tag. Wave 20.
 
+To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](../guides/client-tools.md).
+
 ## What it installs
 - The KFP API server, UI, persistence agent, scheduled workflow and cache server, in `kubeflow`.
 - Argo Workflows (the workflow controller).
@@ -12,7 +14,7 @@ The `pipelines` module installs multi-user Kubeflow Pipelines from
 All images are upstream images. Keelson sets none.
 
 ## Bundled storage is not for production
-- SeaweedFS and MySQL run as single pods with one PVC each. There is no backup and no high availability.
+- SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.
 - Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) and external object storage (#38) replace it. PostgreSQL is not in v0.1 (#40).
 
@@ -102,10 +104,11 @@ and sync waves do not order them. Installing through a root Application orders t
 If `/pipeline` returns `503` after a plain `helm` install, list the pods with their containers:
 
 ```sh
-kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name,INIT:.spec.initContainers[*].name'
 ```
 
-Restart only the Deployments whose pods have no `istio-proxy` and are not in the list above, for example:
+Upstream runs `istio-proxy` as a native sidecar, so it shows under `INIT`, not `CONTAINERS`.
+Restart only the Deployments whose pods have no `istio-proxy` in `CONTAINERS` or `INIT` and are not in the list above, for example:
 
 ```sh
 kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui deployment/ml-pipeline

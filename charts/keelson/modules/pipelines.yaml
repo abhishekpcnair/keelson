@@ -7,6 +7,7 @@ namespace: kubeflow
 namespaces: [kubeflow]
 dependsOn: [dashboard, cert-manager-kubeflow, istio, kubeflow-istio-resources, kubeflow-namespace, kubeflow-roles]
 defaultEnabled: true
+stability: experimental
 # The VirtualService binds to kubeflow-gateway, so `domain`/TLS (#5) apply with no patch here.
 # database.mode external (#39). Object storage: #38.
 translations: [database]

@@ -13,6 +13,7 @@ namespaces: [knative-serving, istio-system]
 dependsOn: [istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-local-gateway]
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
+stability: experimental
 translations: []
 # The Knative webhook computes admission rules at runtime. Upstream's draft chart leaves out these two
 # fields for the same reason (common/knative/knative-serving/helm/README.md). No webhook ships a caBundle,

@@ -40,6 +40,9 @@ For each contributor and viewer, Keelson renders a `RoleBinding` and an Istio `A
 - Group names are unique in a profile. See [Groups](#groups).
 
 ## Groups
+
+> **Experimental.** Group access does not yet reach Workspaces through the gateway. The gateway sends the `kubeflow-groups` header base64-encoded (Envoy writes the `groups` claim, a list, as base64 JSON), so the Workspaces backend matches no group and a group member gets `403` ([#260](https://github.com/abhishekpcnair/keelson/issues/260)). Kubernetes RBAC and workload network access work. Give users Workspaces access with `contributors` or `viewers` until #260 is fixed.
+
 Give a whole IdP group access to a profile namespace:
 
 ```yaml
@@ -65,7 +68,7 @@ The dashboard namespace list and Pipelines still need per-user bindings.
 | Works with groups | Needs `contributors` or `viewers` |
 |---|---|
 | Kubernetes RBAC checks made with the forwarded groups (Workspaces); `kubectl` only if the cluster's API server sees the same group names | The dashboard namespace list and its namespace picker |
-| Workspaces (the backend reads the groups header) | **Manage contributors** in the dashboard (KFAM) |
+| Workspaces (the backend reads the groups header; not yet, see #260) | **Manage contributors** in the dashboard (KFAM) |
 | Requests to workloads in the namespace (Istio) | Pipelines (KFP checks access per user) |
 
 The cause is upstream: KFAM, the dashboard and Pipelines don't read groups at 26.10.0 ([#28](https://github.com/abhishekpcnair/keelson/issues/28)).
@@ -109,6 +112,18 @@ auth:
 ```
 
 istiod fetches the keys from `jwksUri`, without credentials and without the cluster CA. If you omit `jwksUri`, istiod reads the issuer's discovery document, which must be reachable the same way. If istiod can't fetch the keys, Istio rejects every service-account token from that issuer with `401`. On `platform: generic`, Keelson does not run the `cluster-jwks-proxy` that Kind uses. So use a public issuer URL. For example, on AKS enable the OIDC issuer (`az aks update --enable-oidc-issuer`) and use its URL; without it the issuer is the API server, which istiod can't read anonymously.
+
+## MLflow per profile
+A profile can have its own MLflow tracking server, at `/mlflow/<name>/`:
+
+```yaml
+profiles:
+  - name: team-vision
+    owner: alice@example.com
+    mlflow: { enabled: true }
+```
+
+Every member of the profile, viewers included, can read and write in it. The defaults (SQLite and a PVC) are not for production. See [MLflow](../modules/mlflow.md).
 
 ## Remove a profile
 Removing an entry does **not** delete the namespace or its data. `Profile`s have `Prune=false`, so ArgoCD shows them as needing a prune and keeps them.

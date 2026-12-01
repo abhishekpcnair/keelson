@@ -128,7 +128,9 @@ grep -q Forbidden "$err" \
 log "4. the /katib/ route and the UI"
 vs="$(kubectl -n kubeflow get virtualservice katib-ui -o jsonpath='{.spec.gateways[0]} {.spec.http[0].match[0].uri.prefix}')" \
   || fail "no VirtualService katib-ui in kubeflow"
-[[ "$vs" == "kubeflow/kubeflow-gateway /katib/" ]] \
+# Upstream writes the short name. Istio resolves it in the VirtualService's
+# own namespace (kubeflow), so both spellings name the same gateway.
+[[ "$vs" == "kubeflow/kubeflow-gateway /katib/" || "$vs" == "kubeflow-gateway /katib/" ]] \
   || fail "VirtualService katib-ui: expected gateway kubeflow/kubeflow-gateway and prefix /katib/, got '$vs'"
 # Straight to the app: no gateway, no AuthorizationPolicy, no login.
 mkdir -p "$E2E_CACHE"

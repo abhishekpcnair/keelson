@@ -1,6 +1,7 @@
 """Unit tests for hack/list_images.py. Run: python3 -m unittest hack/test_list_images.py"""
 import json
 import pathlib
+import shutil
 import sys
 import unittest
 from unittest import mock
@@ -103,6 +104,14 @@ class ReleaseValues(unittest.TestCase):
             paths = (yaml.safe_load(f.read_text()).get("source") or {}).get("platformPaths") or {}
             extra = sorted(set(paths) - {"kind"})
             self.assertEqual(extra, [], f"{f.name}: platformPaths {extra}: add a release-values render for that platform")
+
+    @unittest.skipUnless(shutil.which("helm"), "needs helm")
+    def test_watch_kind_values_render_the_kind_overlay(self):
+        # #211: --values is repeatable; the weekly image check adds hack/watch-kind-values.yaml.
+        apps = {a["metadata"]["name"]: a for a in list_images.rendered_applications(
+            str(ROOT / "charts/keelson"), [ROOT / "hack/release-values.yaml", ROOT / "hack/watch-kind-values.yaml"])}
+        self.assertEqual(apps["oauth2-proxy"]["spec"]["source"]["path"], "common/oauth2-proxy/overlays/m2m-dex-and-kind")
+        self.assertIn("kserve", apps)  # the release modules stay on
 
 
 class UpstreamSource(unittest.TestCase):
@@ -241,3 +250,38 @@ class ResolveDigests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartImages(unittest.TestCase):
+    """Helm chart Applications (#161): self-source skipped, third-party rendered from the chart cache."""
+
+    def app(self, repo="ghcr.io/mlflow/charts", chart="mlflow"):
+        return {"metadata": {"name": "mlflow-a"},
+                "spec": {"destination": {"namespace": "a"},
+                         "source": {"repoURL": repo, "chart": chart, "targetRevision": "3.18.0",
+                                    "helm": {"valuesObject": {"fullnameOverride": "mlflow"}}}}}
+
+    def test_self_source_skipped(self):
+        self.assertEqual(list_images.chart_images(self.app("ghcr.io/abhishekpcnair/charts", "keelson"), pathlib.Path("/nope")),
+                         (None, None))
+
+    def test_missing_cache_is_an_error(self):
+        images, err = list_images.chart_images(self.app(), pathlib.Path("/nope"))
+        self.assertIsNone(images)
+        self.assertIn("run 'make chart-cache'", err)
+
+    def test_default_image_listed_and_other_image_fails(self):
+        import tempfile
+        from unittest import mock
+        import helm_check
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "mlflow-3.18.0.tgz").write_text("")
+            good = "kind: Deployment\nspec: {template: {spec: {containers: [{name: m, image: ghcr.io/mlflow/mlflow:v3.18.0-full}]}}}\n"
+            with mock.patch.object(helm_check, "render_chart", return_value=(0, good)):
+                self.assertEqual(list_images.chart_images(self.app(), pathlib.Path(d)),
+                                 (["ghcr.io/mlflow/mlflow:v3.18.0-full"], None))
+            bad = good.replace("ghcr.io/mlflow/mlflow:v3.18.0-full", "docker.io/evil/mlflow:1")
+            with mock.patch.object(helm_check, "render_chart", return_value=(0, bad)):
+                images, err = list_images.chart_images(self.app(), pathlib.Path(d))
+        self.assertIsNone(images)
+        self.assertIn("not the chart's defaults", err)
