@@ -19,11 +19,11 @@ jobs:
     runs-on: ubuntu-latest   # same runner as the e2e kind job
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
       # kind binary only; make demo runs make kind-up. Keep in step with e2e.yaml.
-      - uses: helm/kind-action@v1
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
         with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
       - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
       - name: make demo
