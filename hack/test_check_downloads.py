@@ -58,7 +58,7 @@ class CheckText(unittest.TestCase):
 
     def test_continued_line_with_die_tail(self):
         text = (f'curl -fsSL {FLAGS} "https://e.test/i.yaml" -o "$t" \\\n'
-                '  || die "$(ksn KSN-003 "could not download")"\ngot="$(sha256 "$t")"\n')
+                '  || die "$(ksn "$code" "could not download")"\ngot="$(sha256 "$t")"\n')
         self.assertEqual(self.codes(text), [])
 
     def test_fail_flag_after_pipe_does_not_count(self):
