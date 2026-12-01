@@ -12,8 +12,11 @@ Input is an ArgoCD Application list (JSON) on stdin. Output is one record per li
   S <ok> <progress> <problem>  counts, last line
 
 Problem kinds, checked in this order (the first match wins). hack/status.sh maps each to a code:
-  error        a condition whose type ends in "Error" (ComparisonError, InvalidSpecError, SyncError, ...)
-  sync-failed  the last sync operation ended Failed or Error
+  error        a condition whose type ends in "Error" (ComparisonError, InvalidSpecError, ...). A SyncError
+               is skipped while the last sync ended Failed or Error: ArgoCD v3.6.2 adds it then ("Failed
+               last sync attempt to <sha>: ..."), so that case is sync-failed.
+  sync-failed  the last sync operation ended Failed or Error, and the Application is not Synced and
+               Healthy now (a failure that a later fix made stale is not reported)
   degraded     health Degraded
   out-of-sync  sync OutOfSync or Unknown, or health Missing, while no sync operation is running
 Not a problem ("progress"): health Progressing, Suspended or Unknown, a sync operation still Running,
@@ -21,7 +24,8 @@ or no status yet (a new Application).
 "ok" means Synced and Healthy.
 
 This file prints no codes: codes are printed only with `ksn` from hack/lib/ksn.sh, in hack/status.sh.
-The status fields read here are the same as in the wait loops of tests/e2e/run.sh and make demo (#196).
+The wait loop in tests/e2e/run.sh reads only sync and health status; this file also reads
+operationState and conditions. It could replace that loop later (out of scope for #213).
 Exit code 2 when stdin is not an Application list.
 """
 import json
@@ -43,7 +47,7 @@ def short(text):
 
 
 def wave(app):
-    raw = app.get("metadata", {}).get("annotations", {}).get(WAVE, "0")
+    raw = ((app.get("metadata") or {}).get("annotations") or {}).get(WAVE, "0")
     try:
         return int(raw), str(int(raw))
     except (TypeError, ValueError):
@@ -71,10 +75,12 @@ def classify(app):
     phase = op.get("phase") or ""
     resources = st.get("resources") or []
 
-    errors = [c for c in st.get("conditions") or [] if str(c.get("type", "")).endswith("Error")]
+    failed = phase in ("Failed", "Error")
+    errors = [c for c in st.get("conditions") or [] if str(c.get("type", "")).endswith("Error")
+              and not (failed and c.get("type") == "SyncError")]
     if errors:
         return "error", short("; ".join(f"{c.get('type')}: {one_line(c.get('message'))}" for c in errors[:2]))
-    if phase in ("Failed", "Error"):
+    if failed and (sync, health) != ("Synced", "Healthy"):
         return "sync-failed", short(f"last sync {phase}: {op.get('message') or 'no message'}")
     if health == "Degraded":
         bad = [f"{resource_name(r)}: {one_line((r.get('health') or {}).get('message')) or 'Degraded'}"
@@ -98,9 +104,9 @@ NOTE = {"ok": "ok", "progress": "in progress"}
 def report(items):
     """Return the output lines for a list of Applications."""
     rows, problems, counts = [], [], {"ok": 0, "progress": 0, "problem": 0}
-    for app in sorted(items, key=lambda a: (wave(a)[0], a.get("metadata", {}).get("name", ""))):
+    for app in sorted(items, key=lambda a: (wave(a)[0], (a.get("metadata") or {}).get("name") or "")):
         st = app.get("status") or {}
-        name = app.get("metadata", {}).get("name", "?")
+        name = (app.get("metadata") or {}).get("name") or "?"
         state, detail = classify(app)
         counts[state if state in NOTE else "problem"] += 1
         if state not in NOTE:

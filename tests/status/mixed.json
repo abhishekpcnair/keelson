@@ -84,7 +84,13 @@
         "operationState": {
           "phase": "Failed",
           "message": "one or more objects failed to apply, reason: admission webhook\n\"validation.istio.io\" denied the request"
-        }
+        },
+        "conditions": [
+          {
+            "type": "SyncError",
+            "message": "Failed last sync attempt to [0123456789abcdef0123456789abcdef01234567]: one or more objects failed to apply, reason: admission webhook \"validation.istio.io\" denied the request"
+          }
+        ]
       }
     },
     {
@@ -212,7 +218,7 @@
           {
             "group": "rbac.authorization.k8s.io",
             "kind": "ClusterRole",
-            "name": "kubeflow-poddefaults-edit",
+            "name": "poddefaults-webhook-kubeflow-poddefaults-edit",
             "status": "OutOfSync"
           }
         ]

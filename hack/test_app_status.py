@@ -42,6 +42,27 @@ class Classify(unittest.TestCase):
         self.assertEqual(state, "error")
         self.assertTrue(detail.startswith("ComparisonError: Failed to load target state"), detail)
 
+    def test_sync_error_after_a_failed_sync_is_sync_failed(self):
+        # ArgoCD v3.6.2 (controller/appcontroller.go, autoSync) adds a SyncError condition "Failed last sync
+        # attempt to ..." once a sync to that revision failed; pipelines in mixed.json carries one.
+        self.assertTrue(any(c["type"] == "SyncError" for c in self.apps["pipelines"]["status"]["conditions"]))
+        self.assertEqual(self.state("pipelines")[0], "sync-failed")
+
+    def test_sync_error_without_a_failed_sync_is_still_an_error(self):
+        app = {"metadata": {"name": "x"}, "status": {"sync": {"status": "OutOfSync"}, "health": {"status": "Healthy"},
+                                                      "conditions": [{"type": "SyncError", "message": "boom"}]}}
+        self.assertEqual(app_status.classify(app), ("error", "SyncError: boom"))
+
+    def test_stale_failed_sync_on_a_synced_healthy_app_is_ok(self):
+        app = {"metadata": {"name": "x"}, "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"},
+                                                      "operationState": {"phase": "Failed", "message": "old"}}}
+        self.assertEqual(app_status.classify(app), ("ok", ""))
+
+    def test_null_metadata_fields_do_not_crash(self):
+        app = {"metadata": {"name": "x", "annotations": None}}
+        self.assertEqual(app_status.wave(app), (0, "0"))
+        self.assertEqual(app_status.report([{"metadata": None}])[-1], "S\t0\t1\t0")
+
     def test_failed_sync_comes_before_out_of_sync_and_is_one_line(self):
         state, detail = self.state("pipelines")
         self.assertEqual(state, "sync-failed")
@@ -57,7 +78,7 @@ class Classify(unittest.TestCase):
     def test_out_of_sync_names_the_drifted_resource(self):
         state, detail = self.state("dashboard")
         self.assertEqual(state, "out-of-sync")
-        self.assertEqual(detail, "OutOfSync/Healthy, no sync running; not synced: ClusterRole/kubeflow-poddefaults-edit")
+        self.assertEqual(detail, "OutOfSync/Healthy, no sync running; not synced: ClusterRole/poddefaults-webhook-kubeflow-poddefaults-edit")
 
     def test_degraded_without_children_uses_the_health_message(self):
         app = {"metadata": {"name": "x"}, "status": {"sync": {"status": "Synced"},

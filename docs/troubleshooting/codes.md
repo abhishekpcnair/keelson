@@ -37,7 +37,8 @@ Problems:
 
 If ArgoCD runs in another namespace, set it: `ARGOCD_NS=gitops make status`.
 For scripts, run `hack/status.sh` directly. It exits `0` when all are `Synced` and `Healthy`, `1` on a problem, and `2` when some are still in progress.
-`make status` reports what it sees at that moment. During an install, a short `Degraded` or `OutOfSync` is normal; run it again after a few minutes.
+On exit `1` or `2`, make adds its own line, such as `make: *** [Makefile:<line>: status] Error 2`. That line is not a crash.
+`make status` reports what it sees at that moment. During an install, a short `Degraded` or `OutOfSync` is normal, so exit `1` can be transient; run it again after a few minutes.
 
 `make verify` fails when a script prints a code that is not on this page, or when this page lists a code that no script prints.
 To add a code, see [Add a code](#add-a-code).
@@ -149,8 +150,9 @@ If it lists none, install Keelson ([quickstart](../quickstart-kind.md) or [ArgoC
 
 Printed by `make status`. Not yet seen in a report.
 
-**Cause.** The Application has an error condition, such as `ComparisonError`, `InvalidSpecError` or `SyncError`.
+**Cause.** The Application has an error condition, such as `ComparisonError` or `InvalidSpecError`.
 ArgoCD could not fetch or render the source, or the Application spec is invalid.
+A `SyncError` that follows a failed sync is reported as [KSN-007](#ksn-007-the-last-sync-of-an-application-failed), not here.
 Usual reasons: the repo server cannot reach `github.com` or the chart registry (a proxy or a short outage), a pinned path or chart version does not exist, or the Application's project does not allow its destination.
 
 **Check.** The message after the code is the condition. To see all of them:
@@ -167,7 +169,8 @@ For a project error, check that the `keelson` AppProject exists and was not chan
 
 Printed by `make status`. Not yet seen in a report.
 
-**Cause.** The last sync operation ended `Failed` or `Error`. ArgoCD applied the manifests, and the cluster refused at least one object.
+**Cause.** The last sync operation ended `Failed` or `Error`, and the Application is not `Synced` and `Healthy`. ArgoCD applied the manifests, and the cluster refused at least one object.
+The phase reads `Failed` only after the automatic retries ran out: Keelson sets 10 retries, about 30 minutes in all. While ArgoCD retries, the phase reads `Running` and `make status` shows the Application as in progress.
 Usual reasons: an admission webhook that is not ready yet (Istio, cert-manager, the profile controller), a missing CRD, or an object changed by hand that ArgoCD cannot update.
 
 **Check.** The message after the code is the sync result. The full result names each object:
@@ -177,8 +180,15 @@ kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{.status.oper
 kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{range .status.operationState.syncResult.resources[?(@.status!="Synced")]}{.kind}/{.name}: {.message}{"\n"}{end}'
 ```
 
-**Fix.** Keelson Applications retry a failed sync on their own. If the cause was a webhook or CRD from an earlier wave, it usually passes once that wave is `Healthy`.
-If it keeps failing, fix the object the message names, then sync the Application again from the ArgoCD UI.
+**Fix.** Fix the cause first: wait until the earlier wave is `Healthy` for a webhook or CRD, or fix the object the message names.
+Then start a sync yourself. ArgoCD does not sync the same revision again on its own after a failed sync; it adds a `SyncError` condition "Failed last sync attempt to ..." instead (ArgoCD v3.6.2).
+Press Sync in the ArgoCD UI, or run:
+
+```sh
+argocd app sync <name>
+```
+
+A new revision, such as an upgrade, starts a new automatic sync. Not yet verified end to end.
 
 ## KSN-008: an Application is Degraded
 
