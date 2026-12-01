@@ -7,10 +7,84 @@
 
 # Keelson
 
-**GitOps-first Kubeflow.** One Helm chart and one `values.yaml` render ArgoCD Applications that deploy the **official, pinned** Kubeflow manifests. Keelson ships no forked templates and no forked images, and it stays current: every upstream release produces an automated bump PR with an end-to-end test.
+[![ci](https://github.com/abhishekpcnair/keelson/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/abhishekpcnair/keelson/actions/workflows/ci.yaml)
+[![e2e](https://github.com/abhishekpcnair/keelson/actions/workflows/e2e.yaml/badge.svg?branch=main)](https://github.com/abhishekpcnair/keelson/actions/workflows/e2e.yaml)
+[![latest tag](https://img.shields.io/github/v/tag/abhishekpcnair/keelson?sort=semver&label=latest%20tag)](https://github.com/abhishekpcnair/keelson/tags)
+[![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Kubeflow](https://img.shields.io/badge/Kubeflow-26.10.0-blue)](https://github.com/kubeflow/manifests/tree/26.10.0)
 
-> Status: design phase. Target upstream: Kubeflow Community Distribution **26.10.0**.
-> Working name; see open question Q1 in the design doc.
+**GitOps-first Kubeflow.** Keelson deploys the official Kubeflow manifests at a pinned release, with no forked templates and no forked images.
+You write one `values.yaml`, and a JSON schema checks it before anything is rendered.
+One Helm chart turns it into ArgoCD Applications, and ArgoCD installs and keeps Kubeflow in sync.
+
+Keelson is an independent project. It is not affiliated with the Kubeflow project or with deployKF.
+
+## Status
+
+Checked on 2026-12-01 against the tags, releases and CI runs of this repository.
+
+| Release line | State |
+|---|---|
+| `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the public registry, then failed at signing. That chart is not signed and has no GitHub release. |
+| `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
+| `v0.2.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. |
+| `v0.3.0` | Merged on `main` (`Chart.yaml` says `0.3.0`). Not tagged or published yet. Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
+| `v0.4` | On the `integration/v0.4` branch, not on `main`. Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Not released. |
+
+Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
+
+## What you get
+
+What the chart on `main` (`0.3.0`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+
+| Area | Item | State |
+|---|---|---|
+| Modules | Core: cert-manager, Istio, oauth2-proxy, Dex, Kubeflow namespace, roles and Istio resources | CI e2e |
+| Modules | Central dashboard and profile controller | CI e2e |
+| Modules | Profiles from `profiles[]` (owner, contributors) | CI e2e |
+| Modules | Profile viewers (`profiles[].viewers`) | Not yet verified end to end |
+| Modules | Pipelines, with bundled MySQL and SeaweedFS | CI e2e (runs upstream's pipeline test) |
+| Modules | Workspaces (Notebooks v2) and sample WorkspaceKinds | CI e2e |
+| Modules | Pipelines on your own MySQL (`database.mode: external`) | Not yet verified end to end |
+| Modules | Profile access for IdP groups (`profiles[].groups`) | Not yet verified end to end |
+| Modules | TLS from cert-manager (`tls.issuer: selfsigned` or `letsencrypt`) | Not yet verified end to end |
+| Modules | Opt-in Knative, KServe, Katib and Trainer (`v0.2.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application |
+| Modules | Opt-in MLflow per profile and Hub (`v0.3.0`, not tagged yet) | Not yet verified end to end. See the [verification ledger](docs/verification.md) |
+| Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
+| Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
+| Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |
+| Platform | Kind (`platform: kind`) | CI e2e |
+| Platform | AKS | [Guide](docs/guides/aks.md) only. Not yet validated. |
+| Platform | Other clusters (`platform: generic`) | Renders. Untested. |
+
+The [support matrix](docs/support-matrix.md) lists the tested Kubernetes, ArgoCD and Helm versions.
+
+## Try it on Kind
+
+You need Docker, `kind`, `kubectl`, `helm`, `make` and `python3`, and about 16 GB of RAM and 35 GB of free disk for Docker. The [Kind quickstart](docs/quickstart-kind.md) lists the versions.
+
+On Linux (and WSL), first raise the inotify limits, or `make kind-up` stops:
+
+```sh
+sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+```
+
+Then:
+
+```sh
+git clone https://github.com/abhishekpcnair/keelson.git && cd keelson
+make kind-up
+E2E_INSTALL=root-app KEEP=1 make e2e MODULES=core
+```
+
+The last command installs Keelson through a root Application, waits until every Application is Healthy and runs the smoke tests.
+It then keeps the gateway open on `http://localhost:8080`. Log in as `user@example.com` with password `12341234` (Kind only).
+
+In CI, `make kind-up` and `make e2e` take about 16 minutes for the `profiles` scope ([run 46517177565](https://github.com/abhishekpcnair/keelson/actions/runs/46517177565)) on a runner with 16 GB RAM and 4 CPUs. `core` is a subset of that scope.
+Time on a laptop is not yet measured.
+The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-down` deletes the cluster.
+
+## Learn more
 
 - Design: [`docs/design/0001-architecture.md`](docs/design/0001-architecture.md)
 - How we build it: [`docs/development-factory.md`](docs/development-factory.md)
@@ -20,7 +94,7 @@
 
 ## Install
 
-> The commands below work once the maintainer has tagged and published `v0.3.0`. Until then, use the latest published release.
+> The newest published release is `v0.2.0`. The commands below use `0.3.0`, which is merged on `main` but not tagged or published yet (see [Status](#status)). Until it is, use `--version 0.2.0`, or `helm install` fails with `not found`.
 
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
