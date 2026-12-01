@@ -171,11 +171,11 @@ jobs:
       # Copied from the e2e job: syft unpacks the large serving-runtime images on this disk (#266).
       - name: Free runner disk
         run: |
-          df -h /
+          df -h / /mnt || true   # /mnt: the runner's second disk, a TMPDIR candidate (#266)
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
             /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           sudo docker image prune --all --force
-          df -h /
+          df -h / /mnt || true
       - name: Install syft (pinned, with checksum)
         run: |
           A=syft_1.57.0_linux_amd64.tar.gz
