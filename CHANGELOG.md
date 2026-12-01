@@ -2,7 +2,7 @@
 
 ## v0.4.0
 
-The release e2e matrix passes on Kind in CI, including the new upgrade test from v0.2.0 (#191). Every scope passed on 7a7743a except the upgrade test, which passed on 287fa62 after its fix. A local Kind run is pending; this section will be updated when it finishes. AKS is a post-release check. MAINTENANCE.md (#218): response targets confirmed by the owner.
+The release e2e matrix passes on Kind in CI, including the new upgrade test from v0.2.0 (#191). Every scope passed on 7a7743a except the upgrade test, which passed on 287fa62 after its fix. On a local Kind run, the upgrade test, `core` by `helm install` and `profiles` through the root Application also passed (with the Workspace image pre-pulled, #276), and the uninstall guide was walked through and fixed. AKS is a post-release check. MAINTENANCE.md (#218): response targets confirmed by the owner.
 
 ### Features
 
