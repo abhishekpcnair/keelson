@@ -1,0 +1,19 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# kind-external-mysql: converts to the same database block as tests/golden/pipelines-external-mysql,
+# which e2e installs (MODULES=external-mysql).
+deploykf_opt:
+  deploykf_mysql:
+    enabled: false
+kubeflow_tools:
+  pipelines:
+    mysqlDatabases:
+      pipelinesDatabase: mlpipeline
+      cacheDatabase: cachedb
+      metadataDatabase: kfp_metadata
+    mysql:
+      useExternal: true
+      host: mysql.e2e-db.svc.cluster.local
+      port: 3306
+      auth:
+        existingSecret: kfp-db

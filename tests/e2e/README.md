@@ -65,8 +65,47 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Right after all Applications are Healthy, and before the smoke tests, `db-mysql.sh check` prints the MySQL pod's restart count, waits up to 120 s for `mysqladmin ping`, and checks the KFP databases. If the check fails, it prints the pods, `describe`, the previous container log and the Warning events (#234). Offline test: `tests/e2e/test_db_mysql_check.sh`. Only the release matrix runs this scope in CI. |
+| `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
+| `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
+| `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
+| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Only the release matrix runs this scope in CI (see below). |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
+
+### Katib (`MODULES=katib`)
+
+Not yet verified end to end. Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=katib                       # helm install
+tests/e2e/pss.sh                             # profile namespace still baseline with Katib on
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=katib  # wave order: katib (40) after dashboard
+make kind-down
+```
+
+CI's `e2e` job runs only `core` and `profiles`, so a green CI check does not test Katib. For a PR that changes Katib, this local run is the e2e gate: hold the merge until it passes.
+
+Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull. Upstream's script waits only 60 seconds for the Experiment to run and for the trials to be created. If that wait fails, report it on #158; don't change the script.
+
+### Trainer (`MODULES=trainer`)
+
+Not yet verified end to end. Run these on a machine with Docker and about 20 GB of RAM:
+
+```sh
+make upstream-cache
+make kind-up
+make e2e MODULES=trainer                       # helm install
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=trainer  # wave order: trainer (40) after kubeflow-namespace
+make kind-down
+```
+
+In the helm-install run the Trainer pod may start before `istiod` is ready; `trainer.sh` then restarts only the Trainer controller once (step 0b), and under `root-app` a missing label is a failure.
+
+`trainer.sh` first pulls the `torch-distributed` runtime image (several GB) on every worker node. It waits up to `TRAINER_PULL_TIMEOUT` seconds (default `1200`), and stops at once if a pull Pod fails. Upstream's script then waits only 300 seconds for the TrainJob. If that wait fails, report it on #159; don't change the script.
 
 ## Extra checks
 
@@ -126,6 +165,10 @@ Two ways to start it:
 | `integration/v0.3` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
 
 The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
+
+### Knative (`knative.sh`, #156)
+
+`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
 
 ## ArgoCD image cache (#250)
 

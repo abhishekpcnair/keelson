@@ -1,0 +1,83 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# connectors: every connector case. No hostname, so the converter adds a domain todo.
+deploykf_core:
+  deploykf_auth:
+    dex:
+      connectors:
+        - type: oidc
+          id: oidc-client
+          name: Corp SSO
+          config:
+            issuer: https://idp.example.com/realms/corp
+            scopes: [openid, email, groups]
+            claimMapping:
+              groups: roles
+              email: mail
+            insecureEnableGroups: true
+        - type: microsoft
+          id: entra
+          name: Entra ID
+          config:
+            tenant: 00000000-0000-0000-0000-000000000000
+            groups: [kubeflow-admins, kubeflow-users]
+            useGroupsAsWhitelist: true
+            onlySecurityGroups: true
+            groupNameFormat: name
+            emailToLowercase: "yes"
+        - type: microsoft
+          id: passwords
+          config:
+            tenant: corp.example
+            groups: [kubeflow-users]
+        - type: microsoft
+          id: entra-any
+          config:
+            tenant: Common
+        - type: github
+          id: ghe
+          name: GitHub Enterprise
+          config:
+            hostName: github.example.com
+            rootCA: /etc/dex/ghe-ca.crt
+            orgs:
+              - name: ml-team
+                teams: [platform, research]
+              - name: data-team
+            teamNameField: both
+            useLoginAsID: true
+            loadAllGroups: false
+        - type: github
+          id: github
+          config:
+            teamNameField: slug
+        - type: microsoft
+          id: entra
+          config:
+            tenant: corp.example
+        - type: ldap
+          id: ldap
+          config:
+            host: ldap.example.com:636
+        - type: google
+          id: google
+          config: {}
+        - type: saml
+          id: saml
+          config: {}
+        - type: oidc
+          id: vault
+          configExistingSecret: dex-vault
+          configExistingSecretKey: config
+        - type: oidc
+          id: Corp_SSO
+          config:
+            issuer: https://idp.example.com
+        - type: oidc
+          id: no-issuer
+          config:
+            issuer: idp.example.com
+          extra: true
+        - type: [oidc]
+          id: list-type
+          config: {}

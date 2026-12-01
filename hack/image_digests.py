@@ -42,7 +42,11 @@ PLATFORM = ("linux", "amd64")
 
 
 class ResolveError(Exception):
-    pass
+    """`status` is the manifest request's HTTP status, when that request failed; otherwise None."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def is_pinned(image: str) -> bool:
@@ -179,7 +183,7 @@ def resolve(image: str, get=http_get) -> str:
             raise ResolveError(f"{image}: token response has no token")
         status, h, body = get(url, {**headers, "Authorization": f"Bearer {token}"})
     if status != 200:
-        raise ResolveError(f"{image}: manifest request returned HTTP {status}")
+        raise ResolveError(f"{image}: manifest request returned HTTP {status}", status)
     try:
         return pick_digest(h.get("Content-Type", ""), body, h.get("Docker-Content-Digest", ""))
     except (ResolveError, ValueError) as e:

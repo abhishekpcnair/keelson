@@ -25,7 +25,7 @@ tls:
     #     subscriptionID: "<subscription-id>"
     #     resourceGroupName: "<dns-zone-resource-group>"
     #     hostedZoneName: example.com
-    #     managedIdentity: { clientID: "<client-id>" }   # or clientID + tenantID + clientSecretRef
+    #     managedIdentity: { clientID: "<client-id>" }   # or workloadIdentity: { clientID: ... }, or clientID + tenantID + clientSecretRef
 # dev | production. production rejects static users and needs a Dex connector.
 environment: dev
 auth:

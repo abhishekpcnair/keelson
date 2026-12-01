@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Smoke test for the kserve and kserve-ui modules (#157, ADR 0008).
+#
+# Run by tests/e2e/run.sh (make e2e MODULES=kserve). Needs a running Keelson install with
+# knative-serving, cluster-local-gateway, kserve and kserve-ui on. Uses only upstream test content
+# from .cache/upstream/<tag> (wrap, don't copy):
+#   tests/kserve_test.sh        upstream's KServe test, run unchanged
+#   common/user-namespace/base  the test Profile, when the namespace is missing
+#
+# Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes at
+# 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262; the
+# m2m-auth overlay likely gives upstream CI its 403, unverified, #172). The script stops there: tests
+# 6 and 7 do not run, and this row does not test cluster-local auth. Test 2b can race upstream's policy
+# poll; the wrapper then runs upstream's script once more, with a ::warning (lib/kserve_classify.sh).
+#
+# Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
+# its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
+# Docker Hub, gcr.io and ghcr.io. Python 3.10 to 3.13 (the kserve SDK's range); python3.12 is used
+# when it exists, as upstream CI uses 3.12.
+#
+# Environment: KEELSON_KSERVE_TIMEOUT (300s), the wait for each Deployment.
+set -euo pipefail
+# shellcheck source=tests/e2e/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
+# shellcheck source=tests/e2e/lib/kserve_classify.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race
+
+# Python packages for upstream's script. Upstream gives version ranges only (kserve_test.sh runs
+# pip install "pytest>=7.0.0" "kserve>=0.16.0" "kubernetes>=18.20.0,<37" "requests>=2.18.4") and its
+# CI pins none. These exact pins sit inside those ranges; kserve matches the controller (v0.21.0).
+# Check them on each upstream bump.
+KSERVE_PIP_PINS=("kserve==0.21.0" "kubernetes==36.0.3" "pytest==9.2.0" "requests==2.34.2")
+
+UP="$(upstream_dir)"
+PROFILE="kubeflow-user-example-com"
+SMOKE="$UP/tests/kserve_test.sh"
+TIMEOUT="${KEELSON_KSERVE_TIMEOUT:-300}s"
+LOCAL_PF='kubectl port-forward -n istio-system svc/cluster-local-gateway 8081:80'   # upstream's test 5
+[[ -f "$SMOKE" ]] || fail "$SMOKE not found; run 'make upstream-cache'"
+[[ "$GATEWAY_PORT" == 8080 ]] || fail "GATEWAY_PORT must be 8080: upstream's kserve_test.sh test 3 hard-codes localhost:8080"
+
+ok() { echo "ok   $*"; }
+
+# 0. Port 8081 must be free before the upstream script starts its port-forward there.
+if (exec 3<>/dev/tcp/127.0.0.1/8081) 2>/dev/null; then
+  fail "localhost:8081 is in use; upstream's kserve_test.sh forwards svc/cluster-local-gateway to it. Free the port and rerun"
+fi
+
+# 1. The Deployments upstream's install test waits for, plus Knative and the local gateway.
+for d in kserve-controller-manager kserve-localmodel-controller-manager llmisvc-controller-manager \
+  kserve-models-web-application; do
+  kubectl -n kserve wait --for=condition=Available "deployment/$d" --timeout="$TIMEOUT" >/dev/null \
+    || fail "deployment kserve/$d is not Available"
+done
+ok "kserve Deployments Available"
+for d in activator autoscaler controller webhook net-istio-controller net-istio-webhook; do
+  kubectl -n knative-serving wait --for=condition=Available "deployment/$d" --timeout="$TIMEOUT" >/dev/null \
+    || fail "deployment knative-serving/$d is not Available; turn on the knative-serving module"
+done
+kubectl -n istio-system wait --for=condition=Available deployment/cluster-local-gateway --timeout="$TIMEOUT" >/dev/null \
+  || fail "deployment istio-system/cluster-local-gateway is not Available; turn on the cluster-local-gateway module"
+eps="$(kubectl -n istio-system get endpoints knative-local-gateway -o jsonpath='{.subsets[*].addresses[*].ip}')" \
+  || fail "no Endpoints istio-system/knative-local-gateway"
+[[ -n "$eps" ]] || fail "istio-system/knative-local-gateway has no endpoints"
+ok "Knative Deployments and cluster-local-gateway Available"
+
+# 2. The ClusterServingRuntimes can fail the KServe webhook on the first sync, if the webhook
+# configuration is applied before the controller is ready; ArgoCD's retry then applies them. All of
+# upstream's runtimes exist, so the sync (with any retries) applied them. The expected count comes
+# from the pinned upstream build, so an upstream bump that adds or removes a runtime does not fail here.
+want="$(kubectl kustomize "$UP/applications/kserve/kserve" | grep -c '^kind: ClusterServingRuntime$')" \
+  || fail "could not count ClusterServingRuntimes in $UP/applications/kserve/kserve"
+n="$(kubectl get clusterservingruntimes.serving.kserve.io -o name | wc -l)" \
+  || fail "could not list ClusterServingRuntimes"
+(( n == want )) || fail "expected $want ClusterServingRuntimes, found $n (did the kserve sync retry finish?)"
+ok "$want ClusterServingRuntimes"
+
+# 3. The test profile namespace with its default-editor ServiceAccount (the profile controller makes it).
+if ! kubectl get namespace "$PROFILE" >/dev/null 2>&1; then
+  kubectl apply -k "$UP/common/user-namespace/base" >/dev/null || fail "could not apply upstream test Profile"
+fi
+for _ in $(seq 60); do kubectl -n "$PROFILE" get serviceaccount default-editor >/dev/null 2>&1 && break; sleep 5; done
+kubectl -n "$PROFILE" get serviceaccount default-editor >/dev/null 2>&1 \
+  || fail "no default-editor ServiceAccount in $PROFILE after 300s"
+ok "profile namespace $PROFILE with default-editor"
+
+# 4. The gateway on localhost:8080, then upstream CI's wait for the local gateway config to propagate.
+port_forward_gateway
+log "Waiting 60s for the Istio configuration to propagate (as upstream CI does)"
+sleep 60
+
+# 5. A venv with the pins first on PATH, so the upstream script's pip and python are the venv's.
+PY="$(command -v python3.12 || command -v python3)" || fail "no python3 on PATH"
+py_ok() { "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 1)'; }
+py_ok "$PY" || fail "$PY is $("$PY" -V 2>&1); the kserve SDK needs Python 3.10 to 3.13"
+VENV="$E2E_CACHE/kserve-venv"
+mkdir -p "$E2E_CACHE"
+# Recreate a cached venv whose interpreter is missing or outside the supported range.
+if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python" 2>/dev/null; then rm -rf "$VENV"; fi
+[[ -x "$VENV/bin/python" ]] || "$PY" -m venv "$VENV"
+"$VENV/bin/pip" install --quiet --disable-pip-version-check "${KSERVE_PIP_PINS[@]}" \
+  || fail "pip install of ${KSERVE_PIP_PINS[*]} failed"
+
+# 6. Cleanup on every exit and before a re-run (foreground: each ISVC outlives its Knative Service).
+# Upstream keeps its fixtures and its 8081 port-forward. Kill only that port-forward, by whole command.
+delete_fixtures() {
+  pkill -f "^([^ ]*/)?${LOCAL_PF}\$" 2>/dev/null || true
+  kubectl -n "$PROFILE" delete inferenceservices.serving.kserve.io isvc-sklearn sklearn-iris isvc-sklearn-raw --ignore-not-found --cascade=foreground --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete authorizationpolicies.security.istio.io allow-isvc-sklearn allow-isvc-sklearn-raw --ignore-not-found >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-predictor --ignore-not-found --cascade=foreground --wait=false >/dev/null 2>&1 || true
+  kubectl delete namespace attacker-namespace --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  rm -f /tmp/kserve_xcrf.txt
+}
+on_exit delete_fixtures
+
+# 7. Fixtures from an earlier run may still be terminating; let them go before upstream applies them again.
+wait_fixtures_gone() {
+  kubectl -n "$PROFILE" wait --for=delete inferenceservices.serving.kserve.io/isvc-sklearn \
+    inferenceservices.serving.kserve.io/sklearn-iris inferenceservices.serving.kserve.io/isvc-sklearn-raw \
+    services.serving.knative.dev/secure-model-predictor --timeout=120s >/dev/null 2>&1 || true
+}
+wait_fixtures_gone
+
+# 8. Upstream's test, unchanged. stdout and stderr go to separate files per attempt (kept for diagnosis).
+run_upstream() {
+  OUT="$E2E_CACHE/kserve-smoke-attempt$1.stdout" ERR="$E2E_CACHE/kserve-smoke-attempt$1.stderr" rc=0
+  PATH="$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
+  sed 's/^/  stdout: /' "$OUT"
+  tail -n 100 "$ERR" | sed 's/^/  stderr: /'
+  log "Full stderr trace: $ERR"
+}
+attempt=1; run_upstream 1
+if (( rc != 0 )) && kserve_propagation_race "$OUT"; then
+  echo "::warning::kserve.sh: upstream test 2b raced the AuthorizationPolicy propagation (poll stopped on HTTP 404); running upstream's script once more (#262)"
+  delete_fixtures; wait_fixtures_gone
+  attempt=2; run_upstream 2
+fi
+FREEZE="$E2E_CACHE/kserve-pip-freeze.txt"
+"$VENV/bin/pip" freeze --disable-pip-version-check >"$FREEZE" || true
+log "Python packages used (full list for a reproducible run: $FREEZE):"
+grep -iE '^(kserve|kubernetes|pytest|requests)==' "$FREEZE" | sed 's/^/  /' || true
+
+# Upstream accepts 404 for test 2a with a token, so path-based routing is not shown to work (#263).
+code2a="$(sed -nE 's/^Test 2a path-based \(with token\): HTTP ([0-9]+) .*/\1/p' "$OUT" | head -n 1)"
+tried="$( ((attempt == 2)) && echo "attempt 2 of 2" || echo "no re-run"); test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
+if (( rc == 0 )); then
+  ok "upstream kserve_test.sh passed tests 1 to 7 ($tried)"
+  exit 0
+fi
+
+# 9. A non-zero exit passes only for test 5 on base (kserve_test5_on_base), judged on whole stdout lines.
+if kserve_test5_on_base "$OUT"; then
+  ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, host-based routing with a token, models web app API, Knative auth at kubeflow-gateway ($tried)"
+  echo "note on base, upstream test 5 reaches a cluster-local-gateway port with no routes (404 with and without a token), so it checks nothing about auth." \
+    "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run. This row does not test cluster-local auth." \
+    "Follow-up: https://github.com/abhishekpcnair/keelson/issues/172"
+  exit 0
+fi
+fail "upstream kserve_test.sh failed (exit $rc, attempt $attempt of 2); see the stdout lines above and $ERR"

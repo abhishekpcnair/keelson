@@ -161,3 +161,28 @@ Builder constraints for MLflow:
 | 0007 | Amend (sidecar patch, R5 exception, `remoteSync` naming) | accepted |
 | 0008 | New: add-on modules are opt-in (v0.2) | accepted |
 | 0009 | New: per-profile module instances (v0.3, MLflow) | accepted |
+
+## Amendment to item 9 (Advisor, 2026-11-29, issue #156)
+- `cluster-local-gateway` is wave **29** (not 30), so `knative-serving` (wave 30) can list it in `dependsOn`.
+- `knative-serving.dependsOn`: istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-local-gateway.
+- `kserve` still lists both `knative-serving` and `cluster-local-gateway`.
+
+## Amendments (Advisor, 2026-11-29, issues #146, #159, #160, #171)
+- **#159 / item 9:** `trainer.dependsOn` is `[kubeflow-namespace, istio]`. Upstream's `trainer-webhook` NetworkPolicy selects `service.istio.io/canonical-name: trainer`, which only the Istio injector sets **[verified]**. Wave stays 40. No golden diff expected; one new reject case; smoke test asserts the label.
+- **#146 / items 7 and 9:** not built. ML Metadata 1.14.0 (Connector/C v3.0.8 on BoringSSL) fails the host-name check for every certificate, and without the check it falls back to plain text when the server offers no TLS (`my_auth.c:188-204`) **[verified by reading the source; not run]**. Docs-only limit, two upstream drafts in #73 (owner files), issue stays open with `blocked-upstream`, no milestone, `plan-approved` removed after the docs merge. Does not gate the v0.2 tag.
+- **#160:** PR 1 size (1180 lines without golden output) accepted as is, no split, not a precedent. Merge `integration/v0.2` into the branch and re-run `make golden` and `make verify` first.
+- **#171:** plan-approved by reference to the #160 plan and Advisor comment, with six amendments (output path `auth.dex.connectors[]`, `dex-connector-<id>` for the two rejected Secret names, size estimate before the build with a stop line).
+
+## Amendments (Advisor, 2026-11-29, second round: issues #159, #171, #146, #73)
+- **#159 (narrows ruling 4 of comment 7263006467):** `tests/e2e/trainer.sh` step 0b follows the `pipelines.sh` pattern. With `E2E_INSTALL=helm` it restarts `deployment/kubeflow-trainer-controller-manager` once when the pod lacks `service.istio.io/canonical-name=trainer`, then re-checks and fails if the label is still missing. Under `root-app`, or with `E2E_INSTALL` unset, it fails. It never restarts `jobset-controller-manager`; the caBundle wait stays a failure. No change to `pipelines.sh`, `lib.sh` or user docs; update the script header and `tests/e2e/README.md:88`. Reviewer checks that one diff. Comment: https://github.com/abhishekpcnair/keelson/issues/159#issuecomment-7264011968
+- **#171:** size accepted at `4b0f7cd` (1221 added lines without golden output: converter 349, guide 140, tests 102, fixtures 628, other 2). No split, not a precedent. The ~350 converter line held (349); the quarter-over-estimate lines did not (converter 349 against 300, guide 140 against 125) after the review fixes, and this was not reported as such. Freeze: no more converter or guide lines except wrong-output or secret-leak fixes. PR body carries the table and the two deviations. Follow-up backlog issue: split the 762-line script into a package before the next feature. The next issue that plans over 400 lines splits in the plan. Comment: https://github.com/abhishekpcnair/keelson/issues/171#issuecomment-7264015098
+- **#146 / #73:** the two upstream drafts (google/ml-metadata, kubeflow/pipelines; both "not reproduced; from reading source") and the optional owner check are in #73: https://github.com/abhishekpcnair/keelson/issues/73#issuecomment-7264021592. Draft (a) asks to add and document `--mysql_config_ssl*` flags, because ML Metadata `v1.14.0` has none **[verified in `metadata_store_server_main.cc:315-331`]**. #146 ships in v0.2 as a documented limit, not as a feature; release notes must not list MySQL TLS as a feature. The `Co-Authored-By` trailer on `cc1acb2` does not block the merge; no force-push; tell the owner in #73. Comment: https://github.com/abhishekpcnair/keelson/issues/146#issuecomment-7264023489
+
+## Later rulings (Advisor, 2026-11-29)
+Each is posted on its issue or PR. This list is the record.
+- **#162 (Hub) size:** 820 lines without golden output, accepted as is. Most of it is guards that the amendments required. Merged into `integration/v0.3`.
+- **#141 Kind image:** the SBOM set leaves out `platform: kind` (upstream's `docker.io/bitnamisecure/kubectl:latest`). It has a guard test, a quickstart sentence and a backlog row. The upstream draft goes to #73.
+- **v0.1.0 release gate (#175):** merge after CI. The `sbom=true` dry run moves to the owner's do-not-tag list. ADR 0007 is accepted as amended before the merge.
+- **#159 restart:** `trainer.sh` copies the `pipelines.sh` pattern. It restarts only the Trainer controller, and only under `E2E_INSTALL=helm`. It never restarts JobSet.
+- **#171 size:** 1221 lines without golden output, accepted as is and not a precedent. The converter and the guide are frozen except for fixes. A backlog issue covers splitting the script into a package.
+- **#146:** ships in v0.2 as a documented limit, not as a feature. Release notes list it as a known limit, never as "MySQL over TLS".

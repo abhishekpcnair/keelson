@@ -48,7 +48,9 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_upstream_watch.py
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_image_digests.py
+	python3 -m unittest hack/test_unpublished_images.py
 	python3 -m unittest hack/test_release_notes.py
+	python3 -m unittest hack/test_deploykf_convert.py
 	python3 -m unittest hack/test_e2e_matrix.py
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
@@ -62,6 +64,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_check_downloads.py
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
+	tests/e2e/test_kserve_classify.sh
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
@@ -81,7 +84,7 @@ values-ref-check: ## Fail if docs/reference/values.md is stale or a schema prope
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
 
-e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|all; needs make kind-up)
+e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|external-mysql|knative|kserve|katib|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)
 
 kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD

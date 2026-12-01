@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.2.0
+
+Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications. The add-on modules (knative, kserve, katib, trainer) pass the release e2e matrix on Kind, both by `helm install` and through the root Application, in CI; knative and kserve also passed on a local Kind run. AKS is a post-release check.
+
+### Features
+
+- tls.acme.dns01.azureDNS.workloadIdentity lets cert-manager log in to Azure DNS with Azure Workload Identity (#150)
+- opt-in knative-serving and cluster-local-gateway modules for KServe, and ADR 0008: add-on modules are opt-in (#156)
+- opt-in kserve and kserve-ui modules for model serving on Knative (#157)
+- opt-in katib module (Katib v0.19.0 from katib-with-kubeflow, bundled MySQL) (#158)
+- opt-in trainer module (Kubeflow Trainer v2.4.0 with bundled JobSet v0.13.0 from applications/trainer/overlays, in kubeflow-system) (#159)
+- `hack/deploykf-convert` converts the domain and an external Pipelines MySQL from deployKF values into Keelson values, and lists what it can't convert. Guide: docs/guides/from-deploykf.md (#160)
+- `hack/deploykf-convert` converts deployKF Dex connectors (oidc, microsoft, github) and profiles into Keelson values. Profiles need `--owner` (#171)
+
+### Fixes
+
+- the release image list and SBOMs cover the opt-in add-on modules (`hack/release-values.yaml`) (#165)
+- the kserve smoke test accepts only the 404 that upstream test 5 gets on base, and re-runs once on the test 2b policy race (#262)
+- the release sbom job frees runner disk, gives each scan its own temp dir, and prints syft's stderr tail and the free disk when a scan fails (#266)
+
+### Docs
+
+- Pipelines external MySQL over TLS is a documented limit: ML Metadata 1.14.0 cannot check the server host name (#146)
+
+### Known limits
+
+- Pipelines external MySQL cannot use TLS: ML Metadata 1.14.0 cannot check the server host name. This is a documented limit, not a feature, and waits for upstream (#146).
+- Remote sync of the bundled object store (ADR 0007) is not in this release. Its proof gate has not run (#38).
+- The cluster-local gateway does not check JWTs (upstream `base`), so KServe predictors with an allow policy are reachable in-cluster without a token (#172).
+- The kserve smoke test does not exercise upstream's KServe tests 5 to 7. On `base`, test 5 reaches a gateway port with no routes and gets 404, and the script stops there (#262). It does not show path-based routing to work: test 2a with a token gets 404, which upstream accepts (#263).
+- The SBOM does not cover `kserve/kserve-kernelcachenode-agent:v0.21.0`. Upstream does not publish it, and its DaemonSet runs no pods. `images.json` lists it under `unpublished` (#179).
+
 ## v0.1.0
 
 ### Features

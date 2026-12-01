@@ -1,0 +1,104 @@
+# KServe modules
+
+Two modules install KServe for model serving and its models web app. They build on the [Knative modules](knative.md).
+Both are **off by default** (opt-in, [ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
+
+Status: not yet verified end to end.
+
+| Module | Wave | Upstream path (`26.10.0`) | Namespace | What it installs |
+|---|---|---|---|---|
+| `kserve` | 40 | `applications/kserve/kserve` | `kserve` | KServe v0.21.0: the controller, the LLM and local-model controllers, 20 CRDs, 15 ClusterServingRuntimes and the webhooks. |
+| `kserve-ui` | 45 | `applications/kserve/kserve-ui` | `kserve` | The models web app 1.1.0 at `/kserve-endpoints/`. The dashboard menu already links there. |
+
+Images are upstream only. The serving runtime images (for example vLLM, Triton and the KServe model servers) are pulled only when a model uses that runtime.
+
+## Turn it on
+
+Turn on all four modules:
+
+```yaml
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}
+```
+
+If you leave out a dependency, the render fails and names it:
+
+```
+module kserve depends on knative-serving, which is disabled
+```
+
+## Dependencies
+
+- `kserve` needs `knative-serving`, `cluster-local-gateway` and `cert-manager-kubeflow`. The default deployment mode is Serverless, which runs models as Knative Services.
+- `kserve-ui` needs `kserve` and `dashboard`.
+
+`cert-manager-kubeflow` and `dashboard` are on by default. See [knative.md](knative.md) for what the Knative modules need.
+
+## Model endpoints return 403 at first
+
+Profile namespaces deny traffic by default, and KServe makes no AuthorizationPolicy. So a request to a new InferenceService gets 403 until you add a policy in your namespace.
+
+This example allows requests to one InferenceService, `my-model`. It follows the shape of upstream's test (`tests/kserve_test.sh`). Not yet verified end to end.
+
+```yaml
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-my-model
+  namespace: kubeflow-user-example-com
+spec:
+  action: ALLOW
+  rules:
+  - {}
+  selector:
+    matchLabels:
+      serving.kserve.io/inferenceservice: my-model
+```
+
+What this allows depends on the gateway:
+- **`kubeflow-gateway`** (requests from outside the cluster) checks the JWT. A request without a valid token gets 403 or a login redirect.
+- **`cluster-local-gateway`** (requests from inside the cluster) runs upstream's `base` and does **not** check the JWT. Once you add this policy, any in-cluster caller can reach the model through the local gateway without a token. Follow-up: [#172](https://github.com/abhishekpcnair/keelson/issues/172).
+
+## URLs
+
+- Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`. KServe binds this route to its `ingressDomain` (upstream's `example.com`, see [#164](https://github.com/abhishekpcnair/keelson/issues/164)), so the request needs `Host: example.com`. A request with the gateway's address as Host gets 404 from the dashboard. Not yet verified end to end; the smoke test does not exercise it ([#263](https://github.com/abhishekpcnair/keelson/issues/263)).
+- Host-based, Serverless mode: `<name>.<namespace>.example.com`. Standard mode uses `<name>-<namespace>.example.com`. KServe's `ingressDomain` keeps upstream's `example.com`. It does not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
+
+## Deployment modes
+
+The default mode is Serverless (Knative). Standard mode (a plain Deployment, no Knative) works per InferenceService with the annotation `serving.kserve.io/deploymentMode: Standard`. Standard mode is not yet verified end to end, and not covered by the smoke test.
+
+## First install
+
+On the first sync, the 15 ClusterServingRuntimes can fail the KServe validating webhook if the webhook configuration is applied before the controller is ready. The webhook works only once the controller is running and its certificate is issued. ArgoCD's retry then applies them, so the `kserve` Application can show a failed sync for a few minutes before it turns Synced. Upstream's own install script applies twice for the same reason. Which case happens is not yet verified end to end.
+
+Three KServe CRDs are close to 1 MB. They need server-side apply, which Keelson always uses.
+
+## Drift
+
+The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`. It is an aggregated role, and the RBAC controller fills in its rules. No KServe webhook or CRD conversion ships a `caBundle` (cert-manager fills them in), so nothing else is ignored.
+
+## Limits
+
+- **Shared CRDs.** The build includes four CRDs that are not KServe's own: `inferencepools` (in `inference.networking.k8s.io` and `inference.networking.x-k8s.io`), and `inferenceobjectives` and `inferencemodelrewrites` in `llm-d.ai`. Don't install another Gateway API Inference Extension or llm-d next to KServe.
+- **Not offered:** setup for the kernel cache and the local model cache.
+- **Kernel-cache agent image.** Upstream installs the kernel-cache DaemonSet, but its node affinity matches no node, so it runs no pods. Its image, `kserve/kserve-kernelcachenode-agent:v0.21.0`, is not published, so the release SBOM does not cover it (#179). Don't label a node `serving.kserve.io/kernelcache-agent=disabled`: the pod would fail to pull its image.
+- **Image list.** The release image list and the SBOM leave out opt-in modules. Follow-up: [#165](https://github.com/abhishekpcnair/keelson/issues/165).
+- Turning a module off leaves its resources running. See [README.md](README.md#turning-a-module-off-leaves-its-resources-running).
+
+## Smoke test
+
+`tests/e2e/kserve.sh` (`make e2e MODULES=kserve`) covers both modules:
+1. Waits for the KServe Deployments, the models web app, the Knative Deployments and `cluster-local-gateway`.
+2. Checks that all 15 ClusterServingRuntimes exist. This shows that the sync retry applied them.
+3. Makes sure the test profile `kubeflow-user-example-com` has a `default-editor` ServiceAccount.
+4. Runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages. It needs `localhost:8080`, a free `localhost:8081`, and egress to Google Cloud Storage, Docker Hub, `gcr.io` and `ghcr.io`.
+
+Upstream tests 1 to 4 must pass: a prediction through the KServe SDK, host-based routing with and without a token, the models web app API, and the Knative token check at `kubeflow-gateway`. Test 2a (path-based) with a token accepts 404, and Keelson gets 404 there, so path-based routing is not shown to work (#263). The `ok` line prints the 2a code.
+
+Upstream's test 5 expects 403 from `cluster-local-gateway` without a token. It reaches a Gateway port with no routes, so on `base` it gets 404 with and without a token and checks nothing about auth. The wrapper accepts exactly that failure and prints a `note` line. The upstream script stops there, so tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the smoke test does not cover cluster-local auth (#172, #262). Any other failure fails the test.
+
+Upstream's policy poll can stop on a 404 before the policy is in force, and test 2b then gets 403. On exactly that signature the wrapper deletes the fixtures and runs upstream's script once more. It prints a `::warning`, and the `ok` line says `attempt 2 of 2`. A second race fails. The wrapper deletes the test fixtures on every exit.
