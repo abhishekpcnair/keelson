@@ -57,7 +57,9 @@ def login():
     """A logged-in session, or fail with the step that broke."""
     s = requests.Session()
     base = f"http://{DOMAIN}"
-    r = s.get(f"{base}/", timeout=TIMEOUT)
+    # Start the login at oauth2-proxy, as a browser does after its redirect: `/` itself answers
+    # with oauth2-proxy's sign-in page (403), which has no Dex connector links.
+    r = s.get(f"{base}/oauth2/start?rd=/", timeout=TIMEOUT)
     # Dex shows one link per connector when there are several; with one it redirects straight on.
     if KC_HOST not in r.url:
         m = re.search(r'href="([^"]*/auth/' + re.escape(CONNECTOR) + r'[^"]*)"', r.text)

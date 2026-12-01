@@ -48,10 +48,8 @@ diagnostics() {
   kubectl -n "$ARGOCD_NS" get applications.argoproj.io dex -o yaml >"$d/dex-application.yaml" 2>&1 || true
   kubectl -n auth get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
 }
-cleanup() {
-  local rc=$?
-  trap - EXIT
-  if (( rc != 0 )); then diagnostics; fi
+cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
+  if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   rm -f "$values"
   helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
@@ -62,14 +60,13 @@ cleanup() {
   done
   if (( created_binding == 1 )); then kubectl delete clusterrolebinding "$BINDING" --ignore-not-found >/dev/null 2>&1 || true; fi
   kubectl -n auth delete secret "$SECRET" --ignore-not-found >/dev/null 2>&1 || true
-  exit "$rc"
 }
 # The values of the installed release (the MODULES scenario plus run.sh's --set overrides, such as
 # keelson.selfSource for MODULES=profiles). The upgrade adds the scenario on top; cleanup restores them.
 installed="$E2E_CACHE/auth-oidc-installed-values.yaml"
 mkdir -p "$E2E_CACHE"
 helm get values "$RELEASE" -n "$ARGOCD_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
-trap cleanup EXIT
+on_exit cleanup
 
 # 1. The binding and a throwaway Secret with random values.
 log "1/5 Applying the issuer discovery binding and the throwaway Secret"

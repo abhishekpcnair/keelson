@@ -111,15 +111,12 @@ collect_diagnostics() {
   done
   sed 's/^/  /' "$DIAG/applications.txt" >&2 || true
 }
-run_exit_diagnostics() {
-  local rc=$?
+run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi   # registry port-forward (#129)
-  if (( rc != 0 )); then collect_diagnostics; fi
-  exit "$rc"
+  if (( E2E_EXIT_RC != 0 )); then collect_diagnostics; fi
 }
-# A plain trap, not on_exit: nothing in this process calls on_exit. If that changes, move this to
-# on_exit, or the first on_exit call replaces it (and the registry port-forward cleanup with it).
-trap run_exit_diagnostics EXIT
+# on_exit, not a raw trap: a raw EXIT trap is replaced by the first on_exit call (#226).
+on_exit run_exit_diagnostics
 
 # 3. Install.
 # The external-mysql scenario needs its database server and Secret before the install (#39).

@@ -52,21 +52,17 @@ diagnostics() {
   kubectl -n "$NS" logs "deployment/$M2M" -c istio-proxy --tail=200 >"$d/m2m-istio-proxy.log" 2>&1 || true
   kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex -o yaml >"$d/applications.yaml" 2>&1 || true
 }
-cleanup() {
-  local rc=$?
-  trap - EXIT
-  if (( rc != 0 )); then diagnostics; fi
+cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
+  if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   kubectl -n "$NS" delete deployment,service "$M2M" --ignore-not-found >/dev/null 2>&1 || true
   helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
   kubectl -n auth delete secret "$DEX_SECRET" --ignore-not-found >/dev/null 2>&1 || true
   keycloak_down
-  if [[ -n "${E2E_PF_PID:-}" ]]; then kill "$E2E_PF_PID" 2>/dev/null || true; fi
   # The Profile has Prune=false, so the namespace stays. It is test-only: delete it.
   kubectl delete profile "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  exit "$rc"
 }
-trap cleanup EXIT
+on_exit cleanup
 
 wait_for() {  # wait_for <seconds> <description> <command...>
   local secs="$1" what="$2"; shift 2
@@ -117,7 +113,8 @@ for d in yaml.safe_load_all(open(sys.argv[1])):
 kubectl -n "$NS" create deployment "$M2M" --image="$image" --port=5000 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" expose deployment "$M2M" --port=5000 --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS" rollout status "deployment/$M2M" --timeout=300s >/dev/null || fail "deployment $M2M did not become ready"
-[[ "$(kubectl -n "$NS" get pods -l "app=$M2M" -o jsonpath='{.items[0].spec.containers[*].name}')" == *istio-proxy* ]] \
+# Istio injects istio-proxy as a native sidecar (an init container) or as a regular container.
+[[ " $(kubectl -n "$NS" get pods -l "app=$M2M" -o jsonpath='{.items[0].spec.initContainers[*].name} {.items[0].spec.containers[*].name}') " == *" istio-proxy "* ]] \
   || fail "the $M2M pod has no istio-proxy sidecar, so the RequestAuthentication is not tested"
 token="$(kubectl -n "$NS" create token default --duration=10m)"
 url="http://$M2M.$NS.svc.cluster.local:5000/v2/"
