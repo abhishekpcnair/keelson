@@ -44,7 +44,7 @@ cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
-To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md). To move to a newer release, see [Upgrade](docs/upgrade.md); to remove Keelson, see [Uninstall](docs/uninstall.md). Moving from deployKF? [`hack/deploykf-convert`](docs/guides/from-deploykf.md) converts your domain, Dex connectors, profiles and external MySQL settings.
+To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md). To move to a newer release, see [Upgrade](docs/upgrade.md); to remove Keelson, see [Uninstall](docs/uninstall.md). To back up and restore your data, see [Backup and restore](docs/operations/backup-restore.md). Moving from deployKF? [`hack/deploykf-convert`](docs/guides/from-deploykf.md) converts your domain, Dex connectors, profiles and external MySQL settings.
 
 Licensed under [Apache-2.0](LICENSE).
 
