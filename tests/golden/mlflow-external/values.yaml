@@ -1,0 +1,22 @@
+# mlflow-external: one MLflow instance with an external backend store and an S3 artifact
+# store, both from user Secrets in the profile namespace (#161). With a domain, MLflow
+# allows that host and its https origin.
+domain: kubeflow.example.com
+tls:
+  issuer: existing
+  secretRef:
+    name: kubeflow-tls
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      backendStore:
+        secretRef:
+          name: mlflow-db
+      artifacts:
+        destination: s3://team-a-mlflow/artifacts
+        s3:
+          endpointURL: https://s3.example.com
+          secretRef:
+            name: mlflow-s3

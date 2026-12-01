@@ -1,0 +1,4 @@
+{{- /* keelson-mlflow component (#161, ADR 0004): gateway routes to each profile's MLflow server (keelson.mlflow.routes). */}}
+{{- if eq .Values.component "mlflow" }}
+{{- include "keelson.mlflow.routes" . }}
+{{- end }}

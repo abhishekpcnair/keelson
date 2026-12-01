@@ -53,7 +53,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 3. **Pinned everything.** No `HEAD`, `master` or floating tags. CI fails on unpinned sources.
 4. **Every patch has a reason.** Each patch file starts with a comment giving its purpose, the upstream issue link (if any) and the removal condition.
 5. **Users configure intent, not mechanics.** Users set `domain`, `auth.connectors` and `profiles`. The chart translates these into patches. A per-module override is available for advanced users and marked as unsupported.
-6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise.
+6. **Boring defaults.** Defaults match the upstream `example/kustomization.yaml`, except where a documented decision says otherwise (for example ADR 0008).
 7. **Upgrades are routine.** Any feature that makes an upgrade harder needs an ADR.
 
 ## 5. Architecture
@@ -77,13 +77,13 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
-- One template iterates over the registry and renders an `Application` for each enabled module. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
+- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
 - An `AppProject` restricts source repos to an allowlist (upstream `kubeflow/manifests`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
 ### 5.2 Layer 2: translation
 Helpers in `templates/_translate_*.tpl` turn intent into inline `spec.source.kustomize.patches` (for Kustomize sources) or `helm.valuesObject` (for Helm sources). Examples:
-- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). The Dex issuer stays in-cluster (#5).
+- `domain` + `tls` → Istio Gateway hosts and HTTPS server, oauth2-proxy secure cookies, Dex connector `redirectURI`s (#6). With connectors, the Dex issuer is `<domain URL>/dex`, so it matches the `redirectURI`; without them it stays in-cluster (#5, #257).
 - `auth.connectors[]` → Dex `config.yaml` connectors
 - `profiles[]` → `Profile` resources plus contributor RoleBindings (rendered into a `keelson-profiles` Application)
 - `storage.remoteSync` → a sidecar on upstream's SeaweedFS that copies objects to a remote store (v0.2, ADR 0007)
@@ -151,9 +151,16 @@ advanced:
 | 20 | workspaces | `applications/workspaces/overlays/istio` | ✓ |
 | 25 | workspace-kinds | `applications/workspaces/upstream/controller/samples` (delete patches keep the kinds in `workspaces.kinds`) | ✓ |
 | — | notebooks-v1 | not offered (Q5) | ✗ |
-| 30 | knative-serving, cluster-local-gateway | `common/knative/knative-serving/overlays/gateways`, `common/istio/cluster-local-gateway/base` | v0.2 (KServe) |
-| 40 | kserve, kserve-ui | `applications/kserve/kserve`, `applications/kserve/kserve-ui` | v0.2 |
-| 40 | katib, trainer, spark, hub | see `example/kustomization.yaml` | v0.2+ |
+| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
+| 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
+| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
+| 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
+| 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
+| 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
+| 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
+| 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |
+| 50 | mlflow (opt-in per profile) | not in `kubeflow/manifests`: MLflow's own chart `ghcr.io/mlflow/charts/mlflow` `3.18.0` (ADR 0005); one Application `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009) | v0.3 |
+| 55 | keelson-mlflow (Keelson-generated) | one VirtualService `mlflow` per opted-in profile, on `kubeflow/kubeflow-gateway` | v0.3 |
 
 Each path must be re-verified against the pinned tag by the `upstream-bump` workflow. Upstream paths do move between releases.
 
@@ -168,17 +175,22 @@ source:
   type: kustomize                 # kustomize | helm | keelson
   path: applications/pipeline/overlays
   # component: profiles; values: [profiles]   # when type=keelson (ADR 0004)
-  # helm: { repo: ..., chart: ..., version: ... }  # when type=helm
+  # helm: { repo: ..., chart: ..., version: X.Y.Z, digest: "sha256:..." }  # when type=helm (ADR 0005)
+  # values: { ... }               # helm only: static valuesObject; no image key (R5)
   # platformPaths: { kind: <path> }  # optional; chosen by values `platform`
-namespace: kubeflow               # Application destination namespace
+namespace: kubeflow               # Application destination namespace (not with instances)
+# instances: { from: profiles, enabledBy: mlflow.enabled }  # optional: one Application per profile (ADR 0009)
 namespaces: [kubeflow]            # every namespace the path writes to (AppProject allowlist)
 dependsOn: [dashboard, istio]
 defaultEnabled: true
+stability: experimental           # experimental | ga (roadmap graduation rule); docs only, never rendered
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
 upstreamHelmChart: applications/pipeline/helm  # tracked; switch when not Draft
 ```
+
+A translation helper may also return `namespace` (#162). The engine then moves the whole module there: destination, AppProject destinations, `source.kustomize.namespace`, and `CreateNamespace=false`. Only a `kustomize` module whose `namespaces` is exactly `[<namespace>]` may use it. Hub's `model-registry` is the only user.
 
 A module is accepted only if it has a golden test scenario, a smoke test (or a documented reason it has none), and a docs page.
 
@@ -190,7 +202,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - Group claims → profiles (`profiles[].groups`, #66, option a from #28). For each profile with groups, Keelson renders a group `RoleBinding` for each group, a namespace `RequestAuthentication` and an ALLOW `AuthorizationPolicy` on `request.auth.claims[groups]`. The `RequestAuthentication` lists the Dex issuer and the cluster's service-account issuers (`auth.serviceAccountIssuers`; Kind default from `platform`), or m2m tokens get 401. Namespaces without groups don't change. KFAM, the dashboard and Pipelines don't read groups at 26.10.0, so those still need `contributors` or `viewers` (goal 3 caveat). The upstream asks are in #28.
 - Static users exist for Kind/CI only. The schema rejects them when `environment: production`, which also requires a connector.
 - With `environment: production`, oauth2-proxy and Dex read their client and cookie secrets from Secrets that the user makes (`auth.oidcClient`, `auth.cookie`), not from upstream's public literals. Keelson never creates these Secrets.
-- Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. The issuer stays in-cluster.
+- Connectors are added by replacing upstream's Dex `config.yaml` (the upstream-documented way). The re-stated upstream keys are checked against the pinned tag by `make kustomize-check`. With connectors, the issuer is the public `<domain URL>/dex` (#257): the gateway `dex-jwt` rule and oauth2-proxy expect it, and keys are still fetched in-cluster.
 - A user-management GUI (Keycloak/Authentik) is an **optional future module** that sits behind Dex as one more connector. It is never the default.
 
 ## 9. Policy (no Kyverno in v0.1 to v0.3)
@@ -202,12 +214,13 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 
 ## 10. Storage and database
 - **Bundled:** whatever upstream 26.10 bundles for Pipelines (SeaweedFS for objects, plus the bundled database). Clearly labelled not-for-production.
-- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). On AKS, the documented production path is Azure Database for MySQL.
+- **External database:** an external MySQL in v0.1 (PostgreSQL: see goal 7 and #40). TLS to MySQL waits for upstream: ML Metadata `1.14.0` can't check the server's host name (#146). Until then, Azure Database for MySQL is not a supported AKS path.
 - **Object storage:** bundled SeaweedFS only in v0.1. From v0.2, `storage.remoteSync` copies it to AWS S3 or Azure Blob (ADR 0007); the local volume stays the primary copy.
 
 ## 11. Upgrades and tracking upstream
 - `upstream.manifestsRef` is the single knob. Changing it should be the whole upgrade for users.
 - `.github/workflows/upstream-watch.yaml` runs weekly. When `kubeflow/manifests` has a new release tag, it opens an `upstream-bump` issue containing the changed `example/kustomization.yaml` entries and the component version table.
+- The same workflow asks each registry for every pinned image, each week (#211). It lists the release images (`hack/release-values.yaml`) and, in a separate section, the images only the Kind overlays use. Images pinned by digest are checked by their digest. When an image does not resolve, it opens one issue that names the image and its module, and comments on it each week. It closes the issue when every image resolves again. Not yet verified in a scheduled run.
 - The `/upstream-bump` factory command then bumps the ref, re-renders the golden scenarios, verifies every module path still exists, refreshes or removes patches, and runs e2e.
 - **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. Switch `source.type` to `helm` once (a) the upstream chart README no longer says Draft, (b) upstream's helm-vs-kustomize comparison test covers the scenario we use, and (c) our golden diff is empty or explained. Do this one module per PR.
 
@@ -226,9 +239,10 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 ## 13. Release and supply chain
 - SemVer for the chart. `appVersion` = upstream Kubeflow release (e.g. `26.10.0`).
 - Published as an OCI artifact to `ghcr.io/<org>/charts/keelson`, signed with cosign (keyless, GitHub OIDC).
+- Build provenance (#203): `actions/attest-build-provenance` attests the chart `.tgz` and the chart digest. We state SLSA v1 provenance, Build L2, not L3; L3 from the isolated `slsa-github-generator` workflow is #243. Verify with `gh attestation verify`.
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
-  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141).
+  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141). An image that upstream references but no registry serves is listed under `unpublished` and not scanned, only while its workload cannot schedule (`hack/unpublished_images.py`, #179).
 - A support policy: the current and previous upstream release, documented in `docs/support-matrix.md`.
 
 ## 14. Security
@@ -238,13 +252,13 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `SECURITY.md` with a private reporting route.
 
 ## 15. Migration from deployKF
-- `hack/deploykf-convert` (v0.1 stretch goal, required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL/S3) into Keelson values, and lists what can't be converted.
-- `docs/migrating-from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
+- `hack/deploykf-convert` (required by v0.2): converts the deployKF values that matter (domain, Dex connectors, profiles, external MySQL) into Keelson values, and lists what can't be converted. An external S3 store is reported, not converted, until #38.
+- `docs/guides/from-deploykf.md`: covers a side-by-side install and data migration for the Pipelines database and artifacts. In-place migration is not supported.
 
 ## 16. Roadmap
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
-- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy), Hub/Model Registry
+- **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy; #161, ADR 0009), Hub/Model Registry
 - **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
 
 ## 17. Risks

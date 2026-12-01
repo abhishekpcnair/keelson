@@ -1,0 +1,18 @@
+# mlflow-component: the chart in component mode, as the keelson-mlflow Application renders it
+# (ADR 0004, #161). Two profiles opt in to MLflow, one does not. Output: exactly two
+# VirtualServices, no image and no Applications.
+component: mlflow
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    mlflow:
+      enabled: true
+  - name: team-b
+    owner: bob@example.com
+    mlflow:
+      enabled: true
+      storage: {size: 20Gi}
+  - name: no-mlflow
+    owner: nobody@example.com
+    mlflow:
+      enabled: false

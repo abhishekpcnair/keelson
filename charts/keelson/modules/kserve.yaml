@@ -1,0 +1,29 @@
+name: kserve
+wave: 40
+source:
+  type: kustomize
+  path: applications/kserve/kserve
+namespace: kserve
+namespaces: [kserve]
+# knative-serving: the default deployment mode is Serverless (Knative). It brings in istio and
+# kubeflow-istio-resources (kubeflow-gateway). cluster-local-gateway: localGatewayService in
+# inferenceservice-config. cert-manager-kubeflow: the build has 3 Certificates and an Issuer.
+# Advisor item 9 (#157). kubeflow-roles is on by default and is not needed for this module to sync.
+dependsOn: [knative-serving, cluster-local-gateway, cert-manager-kubeflow]
+# Add-on module: opt-in (ADR 0008).
+defaultEnabled: false
+stability: experimental
+translations: []
+smokeTest: tests/e2e/kserve.sh
+upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002
+# First sync: the 15 ClusterServingRuntimes can hit the clusterservingruntime.serving.kserve.io webhook
+# (failurePolicy: Fail) if the webhook configuration is applied before the controller and its
+# certificate are ready; the engine's sync retry then applies them. Not yet verified end to end.
+# Upstream's tests/kserve_install.sh applies twice for this reason.
+# Three CRDs are up to ~955 KB, so they need ServerSideApply, which the engine sets for every Application.
+# Shared CRDs: inferencepools (two groups) and two llm-d.ai CRDs. A future llm-d module must not own them too.
+# Aggregated ClusterRole: the RBAC controller fills in .rules at runtime. It is the only aggregated role
+# in the build. kubeflow-kserve-edit and -view have explicit rules. No webhook or CRD conversion ships a
+# caBundle (cainjector fills them in), and ArgoCD does not compare fields the desired manifest leaves out.
+ignoreDifferences:
+  - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-kserve-admin, jsonPointers: [/rules]}

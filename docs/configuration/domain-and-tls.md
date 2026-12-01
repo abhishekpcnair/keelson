@@ -171,8 +171,11 @@ Fix the role or the values. cert-manager retries on its own, and the install goe
 ### Azure DNS on AKS
 
 The identity that cert-manager uses must be allowed to change the DNS zone.
+Three logins: kubelet identity (simplest), Workload identity (recommended), service principal.
 
-1. Pick the identity. The simplest is the AKS kubelet identity:
+#### Kubelet identity
+
+1. Find the AKS kubelet identity:
 
    ```sh
    az aks show -g <cluster-resource-group> -n <cluster> \
@@ -190,8 +193,70 @@ The identity that cert-manager uses must be allowed to change the DNS zone.
    ```
 3. Set `managedIdentity.clientID` to the `clientId`.
 
-Workload identity also needs the label `azure.workload.identity/use: "true"` on the cert-manager pods.
-Keelson doesn't set it yet, so use the kubelet identity or a service principal.
+#### Workload identity
+
+Workload identity is the recommended login. Only cert-manager can use the identity, not every pod on the nodes.
+It needs the AKS Workload Identity webhook. Without it, the pod label does nothing and the login fails.
+
+1. Turn on the OIDC issuer and Workload Identity on the cluster:
+
+   ```sh
+   az aks update -g <cluster-resource-group> -n <cluster> --enable-oidc-issuer --enable-workload-identity
+   ```
+2. Create a user-assigned identity and let it change the zone:
+
+   ```sh
+   az identity create -g <cluster-resource-group> -n cert-manager-dns
+   client_id="$(az identity show -g <cluster-resource-group> -n cert-manager-dns --query clientId -o tsv)"
+   principal_id="$(az identity show -g <cluster-resource-group> -n cert-manager-dns --query principalId -o tsv)"
+   zone_id="$(az network dns zone show -g <dns-zone-resource-group> -n example.com --query id -o tsv)"
+   az role assignment create --role "DNS Zone Contributor" --assignee-object-id "$principal_id" \
+     --assignee-principal-type ServicePrincipal --scope "$zone_id"
+   ```
+3. Trust the cert-manager ServiceAccount:
+
+   ```sh
+   az identity federated-credential create -g <cluster-resource-group> --identity-name cert-manager-dns \
+     --name cert-manager --subject system:serviceaccount:cert-manager:cert-manager \
+     --issuer "$(az aks show -g <cluster-resource-group> -n <cluster> --query oidcIssuerProfile.issuerUrl -o tsv)"
+   ```
+4. Set `workloadIdentity.clientID` to `$client_id`, instead of `managedIdentity`:
+
+   ```yaml
+   tls:
+     issuer: letsencrypt
+     acme:
+       email: platform-team@example.com
+       dns01:
+         azureDNS:
+           subscriptionID: "<subscription-id>"
+           resourceGroupName: "<dns-zone-resource-group>"
+           hostedZoneName: example.com
+           workloadIdentity:
+             clientID: "<client-id of the user-assigned identity>"
+   ```
+
+Keelson patches upstream's cert-manager. The controller pod gets the label
+`azure.workload.identity/use: "true"`, and the ServiceAccount `cert-manager` gets the annotation
+`azure.workload.identity/client-id`. The ClusterIssuer sets `managedIdentity.clientID` to the same ID.
+If you disable the `cert-manager` module and run your own, label its controller pod yourself.
+
+Check that the webhook gave the controller its token:
+
+```sh
+kubectl -n cert-manager rollout status deploy/cert-manager
+kubectl -n cert-manager get pod -l app.kubernetes.io/component=controller --field-selector=status.phase=Running \
+  -o jsonpath='{.items[0].spec.containers[0].env[*].name}' | tr ' ' '\n' | grep AZURE_FEDERATED_TOKEN_FILE
+```
+
+If nothing prints, check the cluster flags in step 1. Then restart the controller, so the webhook sees a new pod:
+`kubectl -n cert-manager rollout restart deploy/cert-manager`. The webhook only changes pods when they are created.
+Then see `kubectl -n cert-manager logs deploy/cert-manager`.
+
+The cert-manager steps follow the current cert-manager website page ("Managed Identity Using AAD Workload Identity"),
+not a page for cert-manager v1.21. This login is not yet verified end to end.
+
+#### Service principal
 
 With a service principal, set `clientID`, `tenantID` and `clientSecretRef` instead of `managedIdentity`.
 Create the Secret in the `cert-manager` namespace. The default key is `client-secret`:
@@ -231,5 +296,10 @@ kubectl -n cert-manager delete secret keelson-letsencrypt-staging
 
 ## What doesn't change
 
-- The Dex issuer stays the upstream in-cluster URL (`http://dex.auth.svc.cluster.local:5556/dex`).
-  Browser logins use relative redirects, so they work on any hostname.
+- Without Dex connectors, the Dex issuer stays the upstream in-cluster URL
+  (`http://dex.auth.svc.cluster.local:5556/dex`). Browser logins use relative redirects, so
+  they work on any hostname. With connectors, the issuer is `<domain URL>/dex`; see
+  [Authentication](authentication.md#how-it-works). Then changing `domain`, or `tls.issuer`
+  between `none` and a TLS issuer, changes the issuer: users log in again, machine-to-machine
+  Dex tokens stop working, you update the redirect URI at your identity provider, and connector
+  logins work only on the `domain` host.

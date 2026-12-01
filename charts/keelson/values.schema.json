@@ -74,14 +74,18 @@
         },
         "extraConfig": {
           "type": "object",
-          "propertyNames": { "pattern": "^[A-Za-z0-9_]+$", "not": { "pattern": "(?i)secret|password|token|key" } },
-          "description": "Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only."
+          "propertyNames": { "pattern": "^[A-Za-z0-9_]+$", "not": { "pattern": "(?i)secret|password|token|key|^redirectURI$" } },
+          "description": "Unsupported. Merged last into the connector config. No secret-like keys, no redirectURI (Keelson sets it from the Dex issuer). ASCII letters, digits and _ only."
         }
       },
       "allOf": [
         {
           "if": { "properties": { "type": { "const": "oidc" } } },
-          "then": { "required": ["issuer"], "propertyNames": { "not": { "enum": ["tenant", "allowedGroups", "onlySecurityGroups", "groupNameFormat", "emailToLowercase", "orgs", "teamNameField", "useLoginAsID", "enterprise"] } } }
+          "then": {
+            "required": ["issuer"],
+            "propertyNames": { "not": { "enum": ["tenant", "allowedGroups", "onlySecurityGroups", "groupNameFormat", "emailToLowercase", "orgs", "teamNameField", "useLoginAsID", "enterprise"] } },
+            "properties": { "extraConfig": { "propertyNames": { "not": { "pattern": "(?i)^issuer$" } } } }
+          }
         },
         {
           "if": { "properties": { "type": { "const": "microsoft" } } },
@@ -169,18 +173,23 @@
       }
     },
     {
-      "$comment": "Azure DNS needs a login: managedIdentity, or a service principal.",
-      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "clientSecretRef"] } } } } } } } } } } },
+      "$comment": "Azure DNS needs a login: managedIdentity, workloadIdentity, or a service principal.",
+      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "workloadIdentity", "clientSecretRef"] } } } } } } } } } } },
       "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["managedIdentity"] } } } } } } } } }
     },
     {
       "$comment": "A managed identity takes no service principal fields; the template would drop them.",
       "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["managedIdentity"] } } } } } } } } },
-      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["workloadIdentity", "clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
     },
     {
       "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["clientSecretRef"] } } } } } } } } },
-      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["clientID", "tenantID"], "propertyNames": { "not": { "enum": ["managedIdentity"] } } } } } } } } } } }
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "required": ["clientID", "tenantID"], "propertyNames": { "not": { "enum": ["managedIdentity", "workloadIdentity"] } } } } } } } } } } }
+    },
+    {
+      "$comment": "Workload identity takes no other login: no managedIdentity, no service principal fields.",
+      "if": { "required": ["tls"], "properties": { "tls": { "required": ["acme"], "properties": { "acme": { "required": ["dns01"], "properties": { "dns01": { "required": ["azureDNS"], "properties": { "azureDNS": { "required": ["workloadIdentity"] } } } } } } } } },
+      "then": { "properties": { "tls": { "properties": { "acme": { "properties": { "dns01": { "properties": { "azureDNS": { "propertyNames": { "not": { "enum": ["managedIdentity", "clientID", "tenantID", "clientSecretRef"] } } } } } } } } } } }
     }
   ],
   "properties": {
@@ -362,8 +371,8 @@
                   "type": "object",
                   "required": ["subscriptionID", "resourceGroupName", "hostedZoneName"],
                   "additionalProperties": false,
-                  "description": "Azure DNS zone that holds domain. Set exactly one of managedIdentity or clientSecretRef.",
-                  "$comment": "Exactly one login: managedIdentity alone, or clientSecretRef with clientID and tenantID. The root allOf rules check it.",
+                  "description": "Azure DNS zone that holds domain. Set exactly one of managedIdentity, workloadIdentity or clientSecretRef.",
+                  "$comment": "Exactly one login: managedIdentity alone, workloadIdentity alone, or clientSecretRef with clientID and tenantID. The root allOf rules check it.",
                   "properties": {
                     "subscriptionID": { "type": "string", "minLength": 1, "description": "Azure subscription ID of the DNS zone." },
                     "resourceGroupName": { "type": "string", "minLength": 1, "description": "Resource group of the DNS zone." },
@@ -375,6 +384,15 @@
                       "description": "Log in with a managed identity. No Secret.",
                       "properties": {
                         "clientID": { "type": "string", "minLength": 1, "description": "Client ID of the managed identity that may change the DNS zone." }
+                      }
+                    },
+                    "workloadIdentity": {
+                      "type": "object",
+                      "required": ["clientID"],
+                      "additionalProperties": false,
+                      "description": "Log in with Azure Workload Identity. Keelson labels the cert-manager controller pod and annotates its ServiceAccount. No Secret.",
+                      "properties": {
+                        "clientID": { "type": "string", "minLength": 1, "description": "Client ID of the user-assigned managed identity with a federated credential for system:serviceaccount:cert-manager:cert-manager." }
                       }
                     },
                     "clientID": { "type": "string", "minLength": 1, "description": "Service principal: application (client) ID. Needs clientSecretRef." },
@@ -451,6 +469,66 @@
                 "role": { "type": "string", "enum": ["edit", "view"], "default": "edit", "description": "edit (ClusterRole kubeflow-edit) or view (ClusterRole kubeflow-view)." }
               }
             }
+          },
+          "mlflow": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "An MLflow tracking server for this profile, from MLflow's own chart, served at /mlflow/<name>/ (#161, ADR 0009). See docs/modules/mlflow.md.",
+            "properties": {
+              "enabled": { "type": "boolean", "default": false, "description": "Run an MLflow tracking server in this profile's namespace (Application mlflow-<name>)." },
+              "storage": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "The PVC for SQLite and local artifacts. Not made when both the backend store and the artifacts are external.",
+                "properties": {
+                  "size": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$", "default": "10Gi", "description": "PVC size, a Kubernetes quantity such as 10Gi." },
+                  "storageClassName": { "type": "string", "default": "", "description": "PVC storage class. Empty: the cluster default." }
+                }
+              },
+              "backendStore": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where MLflow keeps runs and metadata. Empty: SQLite on the PVC (not for production).",
+                "properties": {
+                  "secretRef": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "A Secret in the profile namespace whose key holds the backend store URI (for example postgresql://...). A name only: the URI never goes in values.",
+                    "properties": {
+                      "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "default": "", "description": "Secret name. Empty: SQLite on the PVC." },
+                      "key": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "uri", "description": "Key in the Secret that holds the URI." }
+                    }
+                  }
+                }
+              },
+              "artifacts": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where MLflow stores artifacts. Empty destination: /mlflow/artifacts on the PVC.",
+                "properties": {
+                  "destination": { "type": "string", "pattern": "^$|^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[^@\\s]*)?$", "default": "", "description": "An s3://bucket/prefix URI. No credentials (no @): keys come from s3.secretRef." },
+                  "s3": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "S3 settings for an s3:// destination.",
+                    "properties": {
+                      "endpointURL": { "type": "string", "pattern": "^$|^https?://[^@\\s]+$", "default": "", "description": "Endpoint of an S3-compatible store (MLFLOW_S3_ENDPOINT_URL). No credentials (no @). Empty: AWS S3." },
+                      "secretRef": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["name"],
+                        "description": "A Secret in the profile namespace with the S3 keys. Not set: ambient credentials (for example workload identity).",
+                        "properties": {
+                          "name": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "description": "Secret name." },
+                          "accessKeyKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "accesskey", "description": "Key that holds the access key ID (AWS_ACCESS_KEY_ID)." },
+                          "secretKeyKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "secretkey", "description": "Key that holds the secret access key (AWS_SECRET_ACCESS_KEY)." }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -470,12 +548,13 @@
             "chart": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Chart name in the registry." },
             "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." }
           }
-        }
+        },
+        "dexIssuer": { "type": "string", "pattern": "^https?://[^/\\s]+/dex$", "description": "Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set." }
       }
     },
     "component": {
       "type": "string",
-      "enum": ["", "profiles", "tls"],
+      "enum": ["", "mlflow", "profiles", "tls"],
       "description": "Internal. Only the engine sets it, in component Applications (ADR 0004)."
     },
     "profileNamespaceLabels": {
@@ -487,6 +566,27 @@
         "not": { "pattern": "^pod-security\\.kubernetes\\.io/" }
       },
       "additionalProperties": { "type": "string", "maxLength": 63, "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" }
+    },
+    "hub": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Kubeflow Hub modules (model-catalog, model-registry). Both are off by default.",
+      "properties": {
+        "modelRegistry": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The one Model Registry instance.",
+          "properties": {
+            "profile": {
+              "type": "string",
+              "maxLength": 63,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+              "default": "",
+              "description": "The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise."
+            }
+          }
+        }
+      }
     },
     "modules": {
       "type": "object",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build every patched module offline, the way ArgoCD does.
 
-For each rendered Application with inline `spec.source.kustomize.patches` or with
-`spec.ignoreDifferences`, add the
+For each rendered Application with inline `spec.source.kustomize.patches`, with
+`spec.source.kustomize.namespace` or with `spec.ignoreDifferences`, set the namespace and add the
 patches to the upstream path's kustomization (from .cache/upstream/<tag>) and run
 `kustomize build`. Fails when a patch does not apply, or applies but changes
 nothing (for example, a target that matches no resource).
@@ -12,8 +12,11 @@ unpatched upstream build. An upstream rename then fails here instead of silently
 disabling the rule. A `/rules` entry on a ClusterRole also needs `aggregationRule`.
 
 Dex drift guard: when a patch replaces the Dex config.yaml, every key except
-DEX_MANAGED (and staticPasswords, when kept) must equal upstream's at the tag, so an upstream
-bump that changes them fails here instead of being silently overwritten.
+DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
+the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
+
+Dex issuer guard (#257): every connector redirectURI must be the Dex issuer + /callback, and
+the dex-jwt RequestAuthentication and oauth2-proxy must expect the issuer that Dex signs with.
 
 Kind issuer guard: the namespace RequestAuthentication for profiles with groups (#66)
 lists keelson.profiles.kindServiceAccountIssuers. Their issuer and jwksUri must equal the
@@ -24,6 +27,25 @@ RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
+
+Hub catalog guard (#162): the unpatched model-catalog build has exactly one init container on
+Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
+--performance-metrics arg.
+
+Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
+ClusterRoleBinding subject in the build is in that namespace.
+
+Hub registry guard (#162): for model-registry, every VirtualService route host and DestinationRule
+host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
+namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
+
+Untagged image guard (hard rule 3): no image in any built Application lacks a tag or a digest.
+This covers every kustomize source: each distinct (path, targetRevision) that no check above
+builds unpatched is built once, deduplicated across all rendered scenarios.
+
+Unpublished image guard (#179): each module named in hack/unpublished_images.py is built (with
+its patches) and its entries are checked: the workload is present, is the only user of the image
+in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
@@ -44,9 +66,13 @@ import tempfile
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import unpublished_images  # noqa: E402
+
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
+UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
 # after all patches, only these kinds may remain (#14). Catches new upstream objects at bump time.
@@ -80,6 +106,8 @@ RESTATED = {
 UPSTREAM_REFS = {
     ("common/cert-manager/overlays/kubeflow", "ClusterIssuer", "kubeflow-self-signing-issuer"):
         "templates/components/tls.yaml",
+    ("common/istio/kubeflow-istio-resources/base", "Gateway", "kubeflow-gateway"):
+        "templates/components/mlflow.yaml",
 }
 
 
@@ -154,12 +182,46 @@ def checked_apps(rendered: pathlib.Path):
             src = doc.get("spec", {}).get("source", {})
             patches = (src.get("kustomize") or {}).get("patches") or []
             ignore = doc.get("spec", {}).get("ignoreDifferences") or []
+            ns = (src.get("kustomize") or {}).get("namespace")
             # Only kustomize paths can be built. A Helm chart source has no `path`.
-            if (patches or ignore) and src.get("path"):
+            if src.get("chart") and not src.get("path"):
+                if src.get("chart") != "keelson":
+                    # A third-party chart (ADR 0005): `make helm-check` renders it instead.
+                    print(f"NOTE {f.name}:{doc['metadata']['name']}: chart source {src.get('repoURL')}/{src['chart']} "
+                          "skipped (make helm-check renders it)")
+                continue
+            if (patches or ignore or ns or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
-def build(tree: pathlib.Path, path: str, patches):
+def plain_sources(rendered: pathlib.Path):
+    """(path, targetRevision) -> first 'file:app' for every kustomize source with no patches and
+    no kustomize namespace, deduplicated across scenarios. The untagged image guard builds each
+    one that checked_apps did not already build unpatched."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    out = {}
+    for f in files:
+        for doc in yaml.safe_load_all(f.read_text()):
+            if not isinstance(doc, dict) or doc.get("kind") != "Application":
+                continue
+            src = doc.get("spec", {}).get("source", {})
+            k = src.get("kustomize") or {}
+            if src.get("path") and not k.get("patches") and not k.get("namespace"):
+                out.setdefault((src["path"], str(src["targetRevision"])), f"{f.name}:{doc['metadata']['name']}")
+    return out
+
+
+def check_unpublished(where, built: str, errors, guarded):
+    """Run the unpublished image guard on one module's build (with its patches)."""
+    module = where.split(":")[-1]
+    if module in UNPUBLISHED_MODULES:
+        guarded.add(module)
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
+
+
+def build(tree: pathlib.Path, path: str, patches, namespace=None):
+    """kustomize build of path with patches appended. `namespace` sets the kustomization's
+    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace."""
     d = tree / path
     kfile = next((d / k for k in KFILES if (d / k).exists()), None)
     if kfile is None:
@@ -168,6 +230,8 @@ def build(tree: pathlib.Path, path: str, patches):
     try:
         k = yaml.safe_load(original)
         k["patches"] = (k.get("patches") or []) + patches
+        if namespace:
+            k["namespace"] = namespace
         kfile.write_text(yaml.safe_dump(k, sort_keys=False))
         r = subprocess.run([KUSTOMIZE, "build", str(d)], capture_output=True, text=True)
         return r.returncode, r.stdout if r.returncode == 0 else r.stderr
@@ -187,9 +251,61 @@ def check_dex_config(where, base: str, patched: str, errors):
     if up is None or ours is None or up == ours:
         return
     managed = DEX_MANAGED - ({"staticPasswords"} if "staticPasswords" in ours else set())
+    if ours.get("connectors"):
+        managed |= {"issuer"}
+    for c in ours.get("connectors") or []:
+        uri = (c.get("config") or {}).get("redirectURI")
+        if uri != f"{ours.get('issuer')}/callback":
+            errors.append(f"{where}: Dex connector '{c.get('id')}' redirectURI {uri} is not the Dex issuer + /callback")
     for k in sorted((set(up) | set(ours)) - managed):
         if ours.get(k) != up.get(k):
             errors.append(f"{where}: Dex config key '{k}' differs from upstream (update keelson.dex.upstreamConfig)")
+
+
+def oauth2_proxy_issuers(built: str):
+    """The Dex issuer and keys URL that an oauth2-proxy build expects, or None without dex-jwt.
+
+    Keys: jwt and jwksUri (RequestAuthentication dex-jwt), proxy (OAUTH2_PROXY_OIDC_ISSUER_URL,
+    else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
+    """
+    out, env = {}, None
+    for d in yaml.safe_load_all(built):
+        if not isinstance(d, dict):
+            continue
+        name = (d.get("metadata") or {}).get("name", "")
+        if d.get("kind") == "RequestAuthentication" and name == "dex-jwt":
+            rule = ((d.get("spec") or {}).get("jwtRules") or [{}])[0]
+            out.update(jwt=rule.get("issuer"), jwksUri=rule.get("jwksUri"))
+        elif d.get("kind") == "ConfigMap" and "oauth2_proxy.cfg" in (d.get("data") or {}):
+            for key, cfg_key in (("proxy", "oidc_issuer_url"), ("jwks", "oidc_jwks_url")):
+                m = re.search(rf'^{cfg_key}\s*=\s*"([^"]*)"', d["data"]["oauth2_proxy.cfg"], re.M)
+                out[key] = m.group(1) if m else None
+        elif d.get("kind") == "Deployment" and name == "oauth2-proxy":
+            for e in d["spec"]["template"]["spec"]["containers"][0].get("env") or []:
+                if e.get("name") == "OAUTH2_PROXY_OIDC_ISSUER_URL":
+                    env = e.get("value")
+    if "jwt" not in out:
+        return None
+    if env:
+        out["proxy"] = env
+    return out
+
+
+def check_dex_issuers(where, dex_issuer, proxy, errors):
+    """The issuer Dex signs with must be the one the gateway and oauth2-proxy expect (#257).
+
+    dex-jwt must fetch keys from the same in-cluster URL as oauth2-proxy (oidc_jwks_url).
+    """
+    if proxy is None:
+        errors.append(f"{where}: Dex issuer {dex_issuer} is patched, but no oauth2-proxy build checks dex-jwt")
+        return
+    for what, got in (("RequestAuthentication dex-jwt issuer", proxy.get("jwt")),
+                      ("oauth2-proxy OIDC issuer", proxy.get("proxy"))):
+        if got != dex_issuer:
+            errors.append(f"{where}: {what} {got} differs from the Dex issuer {dex_issuer}")
+    if proxy.get("jwksUri") != proxy.get("jwks"):
+        errors.append(f"{where}: RequestAuthentication dex-jwt jwksUri {proxy.get('jwksUri')} "
+                      f"differs from oauth2-proxy oidc_jwks_url {proxy.get('jwks')}")
 
 
 def check_ignore_differences(where, built: str, entries, errors, path=None):
@@ -265,6 +381,133 @@ def check_external_db(where, base: str, patched: str, errors):
         errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
 
 
+def _containers(doc, key="containers"):
+    spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or doc.get("spec") or {})
+    return spec.get(key) or []
+
+
+def _pod_containers(obj):
+    """Every container, init container and ephemeral container in obj, at any depth (CronJob too)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("containers", "initContainers", "ephemeralContainers") and isinstance(v, list):
+                yield from (c for c in v if isinstance(c, dict))
+            else:
+                yield from _pod_containers(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _pod_containers(v)
+
+
+def untagged_images(text: str):
+    """Sorted 'Kind/name: image' for each container image with no tag and no digest."""
+    out = set()
+    for d in yaml.safe_load_all(text):
+        if not isinstance(d, dict):
+            continue
+        for c in _pod_containers(d.get("spec")):
+            img = str(c.get("image") or "")
+            if img and "@" not in img and ":" not in img.rsplit("/", 1)[-1]:
+                out.add(f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}: {img}")
+    return sorted(out)
+
+
+def check_untagged_images(where, built: str, errors):
+    for i in untagged_images(built):
+        errors.append(f"{where}: image without a tag or digest (hard rule 3): {i}")
+
+
+CATALOG_DEPLOYMENT = "model-catalog-server"
+CATALOG_INIT = "perf-data-init"
+
+
+def _deployment(text: str, name: str):
+    for d in yaml.safe_load_all(text):
+        if isinstance(d, dict) and d.get("kind") == "Deployment" and (d.get("metadata") or {}).get("name") == name:
+            return d
+    return None
+
+
+def check_model_catalog(where, base: str, patched: str, errors):
+    """Hub catalog guard (#162): the demo init container is the only one, and the patch drops it and its arg."""
+    b, p = _deployment(base, CATALOG_DEPLOYMENT), _deployment(patched, CATALOG_DEPLOYMENT)
+    if b is None or p is None:
+        errors.append(f"{where}: no Deployment/{CATALOG_DEPLOYMENT} in the build")
+        return
+    names = [c.get("name") for c in _containers(b, "initContainers")]
+    if names != [CATALOG_INIT]:
+        errors.append(f"{where}: upstream Deployment/{CATALOG_DEPLOYMENT} init containers are {names}, "
+                      f"expected exactly [{CATALOG_INIT}] (update keelson.translate.hub)")
+    if _containers(p, "initContainers"):
+        errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has init containers after the patches")
+    args = [a for c in _containers(p) for a in (c.get("args") or []) if str(a).startswith("--performance-metrics")]
+    if args:
+        errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
+
+
+# Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
+# missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
+# "in namespace None". Add kinds when a new module uses kustomize.namespace.
+CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
+                 "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
+                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer"}
+REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
+
+
+def _docs(text: str):
+    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+
+
+def _id(d):
+    return f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
+
+
+def check_namespace(where, built: str, ns: str, errors):
+    """Namespace guard (#162): source.kustomize.namespace moved every namespaced object and
+    every ClusterRoleBinding subject."""
+    for d in _docs(built):
+        got = (d.get("metadata") or {}).get("namespace")
+        if (got or d.get("kind") not in CLUSTER_KINDS) and got != ns:
+            errors.append(f"{where}: {_id(d)} is in namespace {got!r}, not {ns}")
+        if d.get("kind") == "ClusterRoleBinding":
+            for s in d.get("subjects") or []:
+                if s.get("kind") == "ServiceAccount" and s.get("namespace") != ns:
+                    errors.append(f"{where}: {_id(d)} subject {s.get('name')} is in namespace "
+                                  f"{s.get('namespace')!r}, not {ns}")
+
+
+def check_model_registry(where, built: str, ns: str, errors):
+    """Hub registry guard (#162): the hosts name Services in ns, and no upstream namespace is left."""
+    docs = _docs(built)
+    services = {f"{(d.get('metadata') or {}).get('name')}.{ns}.svc.cluster.local"
+                for d in docs if d.get("kind") == "Service"}
+    for d in docs:
+        hosts = []
+        if d.get("kind") == "VirtualService":
+            hosts = [((r.get("destination") or {}).get("host")) for h in (d.get("spec") or {}).get("http") or []
+                     for r in h.get("route") or []]
+        elif d.get("kind") == "DestinationRule":
+            hosts = [(d.get("spec") or {}).get("host")]
+        for h in hosts:
+            if h not in services:
+                errors.append(f"{where}: {_id(d)} host {h!r} is not a Service in namespace {ns} "
+                              f"(update keelson.translate.hub)")
+    if ns != REGISTRY_UPSTREAM_NS and REGISTRY_UPSTREAM_NS in built:
+        left = sorted({_id(d) for d in docs if REGISTRY_UPSTREAM_NS in yaml.safe_dump(d)})
+        errors.append(f"{where}: {REGISTRY_UPSTREAM_NS} is still in {left} after the move to {ns} "
+                      f"(update keelson.translate.hub)")
+
+
+def check_final(where, src, built: str, errors):
+    """Checks on the final build (patched, or unpatched when there are no patches)."""
+    check_untagged_images(where, built, errors)
+    ns = (src.get("kustomize") or {}).get("namespace")
+    if ns:
+        check_namespace(where, built, ns, errors)
+    if where.split(":")[-1] == "model-registry":
+        check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+
+
 def check_version(upstream: pathlib.Path):
     m = re.search(r'KUSTOMIZE_VERSION="(v[0-9.]+)"', (upstream / "tests/kustomize_install.sh").read_text())
     if not m:
@@ -281,7 +524,7 @@ def main():
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
-    errors, checked, trees = [], 0, {}
+    errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -296,9 +539,10 @@ def main():
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
+    plain, plain_built = plain_sources(a.rendered), 0
     with tempfile.TemporaryDirectory() as tmp:
-        for where, src, patches, ignore in checked_apps(a.rendered):
-            tag = str(src["targetRevision"])
+
+        def tree_for(tag):
             if tag not in trees:
                 upstream = a.cache / tag
                 if not upstream.is_dir():
@@ -309,8 +553,12 @@ def main():
                     sys.exit(f"kustomize_check: {e}")
                 trees[tag] = pathlib.Path(tmp) / tag
                 shutil.copytree(upstream, trees[tag], ignore=shutil.ignore_patterns(".git"))
-            tree = trees[tag]
-            rc, base = build(tree, src["path"], [])
+            return trees[tag]
+
+        for where, src, patches, ignore in checked_apps(a.rendered):
+            tree = tree_for(str(src["targetRevision"]))
+            ns = (src.get("kustomize") or {}).get("namespace")
+            rc, base = build(tree, src["path"], [], ns)
             if rc:
                 errors.append(f"{where}: unpatched build fails: {base.strip()}")
                 continue
@@ -325,15 +573,19 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
+                check_final(where, src, base, errors)
+                if not ns:
+                    plain.pop((src["path"], str(src["targetRevision"])), None)
+                check_unpublished(where, base, errors, guarded)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
-                rc, out = build(tree, src["path"], [p])
+                rc, out = build(tree, src["path"], [p], ns)
                 if rc:
                     errors.append(f"{where}:patches[{i}]: does not apply: {out.strip()}")
                 elif out == base:
                     errors.append(f"{where}:patches[{i}]: applies but changes nothing")
-            rc, out = build(tree, src["path"], patches)
+            rc, out = build(tree, src["path"], patches, ns)
             if rc:
                 errors.append(f"{where}: patches together fail: {out.strip()}")
             elif (allowed := ONLY_KINDS.get(where.split(":")[-1])) is not None:
@@ -343,12 +595,36 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
+                file = where.split(":")[0]
+                if (cfg := dex_config(out)) and cfg.get("issuer") != (dex_config(base) or {}).get("issuer"):
+                    issuers.setdefault(file, {})["dex"] = cfg["issuer"]
+                if (proxy := oauth2_proxy_issuers(out)) is not None:
+                    issuers.setdefault(file, {})["proxy"] = proxy
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+                if where.split(":")[-1] == "model-catalog":
+                    check_model_catalog(where, base, out, errors)
+            if rc == 0:
+                check_final(where, src, out, errors)
+                check_unpublished(where, out, errors, guarded)
             checked += 1
+        # Untagged image guard for sources that no check above built unpatched.
+        for (path, tag), where in sorted(plain.items()):
+            rc, out = build(tree_for(tag), path, [])
+            if rc:
+                errors.append(f"{where}: build fails: {out.strip()}")
+                continue
+            check_untagged_images(where, out, errors)
+            plain_built += 1
+    for module in sorted(UNPUBLISHED_MODULES - guarded):
+        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
+    for file, i in sorted(issuers.items()):
+        if "dex" in i:
+            check_dex_issuers(file, i["dex"], i.get("proxy"), errors)
     for e in errors:
         print(f"FAIL {e}")
-    print(f"kustomize_check: {checked} Application(s) built, {len(errors)} problem(s)")
+    print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "
+          f"for the image guard, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
 
 

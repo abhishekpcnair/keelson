@@ -1,0 +1,67 @@
+# Keelson values converted by hack/deploykf-convert from: input.yaml
+# Review before use. Each TODO is a report item: something to do by hand or not converted.
+# TODO: deployKF serves HTTPS by default. Keelson defaults to plain HTTP: choose tls.issuer (docs/configuration/domain-and-tls.md)
+# TODO: deployKF serves other tools on subdomains of kubeflow.example.com. Keelson uses only kubeflow.example.com; those subdomains have no Keelson equivalent
+# TODO: not converted: deploykf_core.deploykf_istio_gateway.gateway.tls: set tls.issuer instead (docs/configuration/domain-and-tls.md)
+# TODO: not converted: deploykf_core.deploykf_istio_gateway.gatewayService: Keelson does not change the Istio ingress gateway Service
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.insecureEnableGroups: false or not set; Keelson always enables groups from the ID token
+# TODO: not converted: deploykf_core.deploykf_auth.dex.connectors[0].config.redirectURI: Keelson sets it from domain
+# TODO: kubectl -n auth create secret generic dex-corp-sso --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: kubectl -n auth create secret generic dex-github --from-literal=clientID=<client id> --from-literal=clientSecret=<client secret>
+# TODO: for production set environment: production, auth.oidcClient.secretRef and auth.cookie.secretRef, and auth.staticUsers.enabled: false (docs/configuration/authentication.md)
+# TODO: not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user admin@example.com: Keelson has only upstream's user@example.com (Kind and dev)
+# TODO: the owner of every profile is user@example.com (from --owner), with admin access to the profile
+# TODO: create Secret kfp-mysql in namespace kubeflow on the new cluster, with the MySQL user name and password
+# TODO: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
+# TODO: not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
+# TODO: not converted: kubeflow_tools.katib.mysqlDatabase: Keelson's Katib module uses upstream's bundled database (#167)
+# TODO: not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host s3.example.com, bucket kfp-artifacts, Secret kfp-object-store
+# TODO: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38
+# TODO: not read: kubeflow_tools.notebooks
+# TODO: not read: argo-cd
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+    - type: oidc
+      id: corp-sso
+      name: Corp SSO
+      issuer: https://idp.example.com/realms/corp
+      scopes:
+      - openid
+      - profile
+      - email
+      groupsClaim: roles
+      secretRef:
+        name: dex-corp-sso
+    - type: github
+      id: github
+      name: GitHub
+      orgs:
+      - name: example-org
+        teams:
+        - ml-platform
+      teamNameField: name
+      secretRef:
+        name: dex-github
+profiles:
+- name: team-1
+  owner: user@example.com
+  contributors:
+  - alice@example.com
+  viewers:
+  - bob@example.com
+  - carol@example.com
+- name: team-2
+  owner: user@example.com
+  contributors:
+  - bob@example.com
+database:
+  mode: external
+  external:
+    host: mysql.db.example.com
+    secretRef:
+      name: kfp-mysql
+      usernameKey: user
+    databases:
+      pipeline: kfp_pipelines

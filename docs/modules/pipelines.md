@@ -3,6 +3,8 @@
 The `pipelines` module installs multi-user Kubeflow Pipelines from
 `applications/pipeline/overlays` at the pinned `kubeflow/manifests` tag. Wave 20.
 
+To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](../guides/client-tools.md).
+
 ## What it installs
 - The KFP API server, UI, persistence agent, scheduled workflow and cache server, in `kubeflow`.
 - Argo Workflows (the workflow controller).
@@ -12,7 +14,7 @@ The `pipelines` module installs multi-user Kubeflow Pipelines from
 All images are upstream images. Keelson sets none.
 
 ## Bundled storage is not for production
-- SeaweedFS and MySQL run as single pods with one PVC each. There is no backup and no high availability.
+- SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.
 - Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) and external object storage (#38) replace it. PostgreSQL is not in v0.1 (#40).
 
@@ -42,9 +44,7 @@ kubectl -n kubeflow create secret generic kfp-db --from-literal=username=kfp --f
   them on first start. Either grant the user `CREATE` at global level, or create the three yourself
   and grant `ALL` on each, for example `GRANT ALL ON mlpipeline.* TO 'kfp'@'%';`.
 - The name `mysql-secret` is rejected: it is upstream's Secret, which this mode deletes.
-- **TLS:** at `26.10.0` the upstream manifests have no setting for a TLS connection to MySQL.
-  A server that requires TLS (for example Azure Database for MySQL with `require_secure_transport=ON`)
-  is not supported yet (#146). Do not turn TLS off on a production server to work around it.
+- **TLS to the database is not supported** ([TLS limit](#tls-limit), #146).
 - KFP pods have Istio sidecars. With the default mesh setting (`ALLOW_ANY`) they reach the server.
   If your mesh uses `REGISTRY_ONLY`, or the server listens on a port other than 3306, add a
   `ServiceEntry` for its host and port with `protocol: TCP`.
@@ -53,6 +53,24 @@ kubectl -n kubeflow create secret generic kfp-db --from-literal=username=kfp --f
   prunes the bundled MySQL, including its PVC `mysql-pv-claim`, so all pipeline runs and metadata in
   it are gone. Nothing is moved. Dump the three databases first (for example with `mysqldump` from
   the `mysql` pod) and load them into your server, then switch.
+
+### TLS limit
+Keelson does not offer TLS between Pipelines and MySQL. A server that requires TLS (for example
+Azure Database for MySQL with `require_secure_transport=ON`) can't be used with `database.mode: external`.
+Do not turn TLS off on a production server to work around it.
+
+Two of the three consumers could use TLS. ML Metadata can't:
+
+- The API server and the cache server could use TLS. Their Go MySQL driver checks the certificate and the host name.
+- ML Metadata `1.14.0` (image `gcr.io/tfx-oss-public/ml_metadata_store_server:1.14.0` at `26.10.0`)
+  can't. Its MySQL client is MariaDB Connector/C `v3.0.8`, built on BoringSSL. That client passes a
+  host-name length of 0 to `X509_check_host`, so the host-name check fails for every server certificate.
+- With `verify_server_cert` off, the same client falls back to plain text, without a word, when the
+  server does not offer TLS. That is not a secure connection.
+
+This comes from reading the source at the pinned versions. It has not been run.
+Keelson will add TLS when ML Metadata ships a MySQL client that checks the host name, or when upstream
+ships MySQL TLS for `applications/pipeline` (#146).
 
 ## Resources
 Upstream lists Pipelines at about 970m CPU, 3.5 GiB of RAM and 35 GB of storage.
@@ -86,10 +104,11 @@ and sync waves do not order them. Installing through a root Application orders t
 If `/pipeline` returns `503` after a plain `helm` install, list the pods with their containers:
 
 ```sh
-kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name,INIT:.spec.initContainers[*].name'
 ```
 
-Restart only the Deployments whose pods have no `istio-proxy` and are not in the list above, for example:
+Upstream runs `istio-proxy` as a native sidecar, so it shows under `INIT`, not `CONTAINERS`.
+Restart only the Deployments whose pods have no `istio-proxy` in `CONTAINERS` or `INIT` and are not in the list above, for example:
 
 ```sh
 kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui deployment/ml-pipeline

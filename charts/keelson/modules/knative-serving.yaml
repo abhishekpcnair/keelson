@@ -1,0 +1,26 @@
+name: knative-serving
+wave: 30
+source:
+  type: kustomize
+  path: common/knative/knative-serving/overlays/gateways
+namespace: knative-serving
+# The build writes the Service knative-local-gateway into istio-system.
+namespaces: [knative-serving, istio-system]
+# kubeflow-istio-resources: config-istio names the Gateway kubeflow/kubeflow-gateway.
+# cluster-local-gateway: the knative-local-gateway Gateway and Service select its pods.
+# cert-manager-kubeflow: Advisor decision (#156). The Knative webhooks sign their own certificates,
+# and the internal Certificate routing-serving-certs is not cert-manager's.
+dependsOn: [istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-local-gateway]
+# Add-on module: opt-in (ADR 0008).
+defaultEnabled: false
+stability: experimental
+translations: []
+# The Knative webhook computes admission rules at runtime. Upstream's draft chart leaves out these two
+# fields for the same reason (common/knative/knative-serving/helm/README.md). No webhook ships a caBundle,
+# and the aggregated ClusterRoles ship no `rules` key, so they need no entry. Listed by name, so drift
+# on the other webhooks still shows.
+ignoreDifferences:
+  - {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: webhook.serving.knative.dev, jqPathExpressions: [".webhooks[]?.rules"]}
+  - {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration, name: validation.webhook.serving.knative.dev, jqPathExpressions: [".webhooks[]?.rules"]}
+smokeTest: tests/e2e/knative.sh
+upstreamHelmChart: common/knative/knative-serving/helm

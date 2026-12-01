@@ -1,0 +1,12 @@
+# katib: kind-core plus the opt-in katib module. This is what `make e2e MODULES=katib` installs.
+# pipelines, workspaces and workspace-kinds are off: e2e runs one add-on per Kind run (Advisor
+# decision #73 item 9), because a Kind cluster can't hold every module, and Katib adds MySQL and
+# two PyTorch trials. Core and the dashboard stay on.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  katib: {enabled: true}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}

@@ -1,0 +1,16 @@
+name: model-registry
+wave: 40
+source:
+  type: kustomize
+  path: applications/hub/overlays/model-registry   # registry, UI, bundled PostgreSQL (not for production)
+# Upstream's fixed namespace, which `make namespaces` keeps checking. The hub translation moves the
+# whole module to hub.modelRegistry.profile (source.kustomize.namespace and four host patches, #162).
+namespace: kubeflow-user-example-com
+namespaces: [kubeflow-user-example-com]
+# keelson-profiles and dashboard make the profile namespace; oauth2-proxy guards the gateway routes.
+dependsOn: [keelson-profiles, dashboard, istio, kubeflow-istio-resources, oauth2-proxy]
+defaultEnabled: false   # opt-in add-on
+stability: experimental
+translations: [hub]
+smokeTest: tests/e2e/model-registry.sh
+upstreamHelmChart: applications/hub/helm   # Draft, and locked to kubeflow-user-example-com; ADR 0002

@@ -1,0 +1,20 @@
+name: keelson-mlflow
+wave: 55
+source:
+  type: keelson            # Keelson-owned resources, chart component mode (ADR 0004)
+  component: mlflow        # templates/components/mlflow.yaml: one VirtualService per opted-in profile
+  values: [profiles]       # values keys copied into helm.valuesObject
+  namespacesFrom: profiles # each VirtualService lives in its profile namespace
+# The module contract needs namespace and namespaces. Nothing is written into kubeflow:
+# the VirtualServices go into the profile namespaces (namespacesFrom).
+namespace: kubeflow
+namespaces: [kubeflow]
+# After the MLflow instances (wave 50) and the Gateway kubeflow/kubeflow-gateway.
+dependsOn: [mlflow, kubeflow-istio-resources]
+# ADR 0009 point 9: the opt-in is profiles[].mlflow.enabled. The mlflowRoutes translation
+# returns skip when no profile opts in: then there is no Application and dependsOn is not checked.
+defaultEnabled: true
+stability: experimental
+translations: [mlflowRoutes]
+smokeTest: none  # tests/e2e/mlflow.sh (the mlflow module's smoke test) goes through these routes
+upstreamHelmChart: none  # Keelson-owned; no upstream chart

@@ -25,7 +25,7 @@ tls:
     #     subscriptionID: "<subscription-id>"
     #     resourceGroupName: "<dns-zone-resource-group>"
     #     hostedZoneName: example.com
-    #     managedIdentity: { clientID: "<client-id>" }   # or clientID + tenantID + clientSecretRef
+    #     managedIdentity: { clientID: "<client-id>" }   # or workloadIdentity: { clientID: ... }, or clientID + tenantID + clientSecretRef
 # dev | production. production rejects static users and needs a Dex connector.
 environment: dev
 auth:
@@ -75,6 +75,10 @@ argocd:
 #     viewers: [carol@example.com]      # view access
 #     groups:                           # IdP groups: RBAC, Workspaces, workload access
 #       - { name: ml-vision, role: edit }   # role: edit (default) | view
+#     mlflow:                           # an MLflow server at /mlflow/team-vision/ (docs/modules/mlflow.md)
+#       enabled: true                   # default false; SQLite and a PVC (not for production)
+#       backendStore: { secretRef: { name: mlflow-db } }        # Secret key `uri`: postgresql://...
+#       artifacts: { destination: s3://bucket/team-vision }     # S3 keys: artifacts.s3.secretRef
 profiles: []
 # Where component Applications (keelson-profiles, ...) pull this chart from
 # (ADR 0004). The default works only for a published release. Set it for a
@@ -99,6 +103,11 @@ database:
   #   port: 3306
   #   secretRef: { name: kfp-db }   # in namespace kubeflow; keys username, password
   #   databases: {}                 # optional: pipeline, cache, metadata
+# Hub (#162). One Model Registry, in this profile namespace (a profiles[].name). Required
+# when modules.model-registry.enabled is true. See docs/modules/hub.md.
+hub:
+  modelRegistry:
+    profile: ""
 # Turn modules on or off by name: `modules.<name>.enabled`. Defaults come from
 # charts/keelson/modules/<name>.yaml (defaultEnabled). See docs/modules/README.md.
 modules: {}

@@ -7,12 +7,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform rules kustomize-check namespaces health-check values-ref values-ref-check e2e kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform rules kustomize-check namespaces health-check values-ref-check ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat error-codes ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -43,18 +43,44 @@ kubeconform: ## Validate rendered manifests
 	@ls $(RENDER_DIR)/*.yaml >/dev/null 2>&1 || { echo "no rendered scenarios yet"; exit 0; }; \
 	kubeconform -strict -summary $(KUBECONFORM_SCHEMAS) $(RENDER_DIR)/*.yaml
 
+# Third-party charts (ADR 0005) into .cache/charts/ (gitignored). Fails if a pulled chart's digest
+# differs from the module's source.helm.digest.
+chart-cache: ## Pull the pinned third-party Helm charts into .cache/charts (checks each digest)
+	python3 hack/helm_check.py pull --modules $(CHART)/modules --out .cache/charts
+
+# Renders each helm Application in $(RENDER_DIR) offline from .cache/charts. Without the cache it
+# prints SKIP and passes, except with CI=true.
+helm-check: ## Render third-party chart Applications from the chart cache and check their output
+	python3 -m unittest hack/test_helm_check.py
+	python3 hack/helm_check.py check --rendered $(RENDER_DIR) --cache .cache/charts
+
 rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_check_rules.py
+	python3 -m unittest hack/test_gen_values_ref.py
 	python3 -m unittest hack/test_upstream_watch.py
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_image_digests.py
+	python3 -m unittest hack/test_unpublished_images.py
+	python3 -m unittest hack/test_image_watch.py
 	python3 -m unittest hack/test_release_notes.py
+	python3 -m unittest hack/test_deploykf_convert.py
+	python3 -m unittest hack/test_e2e_matrix.py
+	python3 -m unittest hack/test_upgrade_check.py
 	hack/test_sbom.sh
 	hack/test_kind_up_diagnostics.sh
+	tests/e2e/test_gateway_values.sh
+	tests/e2e/test_db_mysql_check.sh
+	hack/test_kind_up_prepull.sh
+	hack/test_image_cache.sh
 	python3 -m unittest hack/test_kustomize_check.py
+	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
-	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates
+	python3 -m unittest hack/test_check_downloads.py
+	python3 hack/check_downloads.py --repo .
+	tests/e2e/test_lib_exit.sh
+	tests/e2e/test_kserve_classify.sh
+	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates --modules $(CHART)/modules
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
 	python3 -m unittest hack/test_check_namespaces.py
@@ -64,17 +90,29 @@ kustomize-check: upstream-cache ## Build patched modules against .cache/upstream
 	python3 -m unittest hack/test_kustomize_check_restated.py
 	python3 hack/kustomize_check.py --rendered $(RENDER_DIR)
 
-values-ref: ## Regenerate docs/reference/values.md from the schema
+values-ref: ## Regenerate docs/reference/values.md and the module stability table (after a schema or module file change)
 	python3 hack/gen_values_ref.py --write
 
-values-ref-check: ## Fail if docs/reference/values.md is stale or a schema property has no description
+values-ref-check: ## Fail if docs/reference/values.md or the docs/modules/README.md stability table is stale, or a schema property has no description
 	python3 hack/gen_values_ref.py --check
+
+# Base: the newest v* tag reachable from HEAD (SKIP without one). Override with SCHEMA_COMPAT_BASE=<ref>.
+schema-compat: ## Fail on a removed key, narrowed type or enum, or changed default since the last release (#186)
+	python3 -m unittest hack/test_schema_compat.py
+	python3 hack/schema_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
+
+error-codes: ## Check that every KSN-NNN code printed by a script is in docs/troubleshooting/codes.md, and the reverse
+	python3 -m unittest hack/test_check_error_codes.py
+	python3 hack/check_error_codes.py
 
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
 
-e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|all; needs make kind-up)
+e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|external-mysql|knative|kserve|katib|trainer|hub|mlflow|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)
+
+e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag, upgrade to this commit (MODULES=profiles|core, E2E_UPGRADE_FROM=<tag>)
+	E2E_UPGRADE_FROM="$(E2E_UPGRADE_FROM)" tests/e2e/upgrade.sh $(if $(filter all,$(MODULES)),profiles,$(MODULES))
 
 kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
 	UPSTREAM_TAG=$(TAG) hack/kind-up.sh

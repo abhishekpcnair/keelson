@@ -1,0 +1,5 @@
+# hub.modelRegistry.profile is a DNS-1123 label, like profiles[].name (#162).
+# expect: /hub/modelRegistry/profile
+hub:
+  modelRegistry:
+    profile: Team_A

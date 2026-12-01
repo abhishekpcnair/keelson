@@ -5,12 +5,14 @@ source:
   component: profiles      # templates/components/profiles.yaml
   values: [profiles]       # values keys copied into helm.valuesObject; all empty → no Application
   context: [platform, auth.serviceAccountIssuers]  # also copied; never enables the component (groups, #66)
+  dexIssuer: true          # with auth.dex.connectors, also pass keelson.dexIssuer (#257)
   namespacesFrom: profiles # each profiles[].name is a destination (contributor RoleBindings live there)
 namespace: kubeflow
 namespaces: [kubeflow]
 # The Profile CRD and profile controller come from the dashboard module.
 dependsOn: [dashboard]
 defaultEnabled: true
+stability: experimental
 translations: []
 smokeTest: tests/e2e/profiles.sh
 upstreamHelmChart: none  # Keelson-owned; no upstream chart

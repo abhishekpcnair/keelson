@@ -1,0 +1,8 @@
+# A profile opts in to MLflow while the module is off: the render fails and names both (#161, ADR 0009 point 3).
+# expect: profiles: team-a set mlflow.enabled: true, but modules.mlflow.enabled is false
+modules:
+  mlflow: {enabled: false}
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow: {enabled: true}

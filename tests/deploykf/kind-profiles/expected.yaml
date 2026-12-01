@@ -1,0 +1,10 @@
+# Keelson values converted by hack/deploykf-convert from: input.yaml
+# Review before use. Each TODO is a report item: something to do by hand or not converted.
+# TODO: the owner of every profile is user@example.com (from --owner), with admin access to the profile
+# TODO: if deployKF used its embedded MySQL, Keelson starts with an empty bundled database: Pipelines runs and experiments are not moved
+# TODO: if deployKF used its embedded MinIO, Keelson starts with an empty bundled SeaweedFS: Pipelines artifacts are not moved
+profiles:
+- name: kubeflow-user-example-com
+  owner: user@example.com
+  contributors:
+  - bob@example.com

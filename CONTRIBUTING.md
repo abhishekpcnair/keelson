@@ -27,7 +27,7 @@ Download it from the `v3.6.2` release on GitHub and check it against the release
 
 ```sh
 make upstream-cache      # clone the pinned kubeflow/manifests into .cache/upstream/
-make verify              # lint, schema, golden-check, kubeconform, rules, kustomize-check, namespaces, health-check (must pass)
+make verify              # lint, schema, golden-check, kubeconform, rules, kustomize-check, namespaces, health-check, schema-compat, error-codes (must pass)
 make e2e MODULES=core    # Kind + ArgoCD smoke test
 ```
 
@@ -42,6 +42,8 @@ make kind-down           # delete the cluster
 
 Plan for RAM. A full Kubeflow install needs about 16 GB for Docker. `MODULES=core` needs less. The script needs `kind` v0.33.0 or newer (the version upstream pins for 26.10.0), `kubectl` and Docker (or Podman, with `KIND_EXPERIMENTAL_PROVIDER=podman`). An older kind fails at the start with a clear message. It does not download tools or use `sudo`. On Linux it warns if your inotify limits are lower than upstream recommends.
 
+If you remove a values key, narrow its type or enum, or change a default, add a row to [`docs/deprecations.md`](docs/deprecations.md). `make verify` runs `make schema-compat`, which compares the schema and defaults with the last release tag and fails without that row.
+
 If you change rendered output, run `make golden` and **read the diff** before you commit it.
 
 ## Pull requests
@@ -49,7 +51,7 @@ If you change rendered output, run `make golden` and **read the diff** before yo
 - Fill in the pull request template. Link the issue with `Closes #<n>`.
 - Add a change fragment, `changes/<issue>.md` (see [`changes/README.md`](changes/README.md)).
 - Update the schema, golden scenario and docs in the same PR as the code.
-- PRs are squash-merged. The PR title becomes the commit message.
+- PRs are squash-merged. The PR title becomes the commit message. The maintainer's own milestone work uses integration branches and `--no-ff` merges instead (see [`docs/development-factory.md`](docs/development-factory.md)).
 
 ## Sign-off (DCO)
 We use the [Developer Certificate of Origin](https://developercertificate.org/). Sign each commit with `git commit -s`. This certifies that you have the right to submit the change under the project license.

@@ -40,7 +40,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `auth.dex.connectors[].enterprise.rootCASecretRef` | object | — | — | Optional. Secret in namespace auth with the server's CA certificate. Without it, Dex uses the system CAs. The Secret must exist, or Dex does not start. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.key` | string | "ca.crt" | pattern `^[-._a-zA-Z0-9]+$` | Key of the PEM CA certificate in the Secret. |
 | `auth.dex.connectors[].enterprise.rootCASecretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(dex-oidc-client\|dex-passwords)$` | Secret in namespace auth. A name only. Not dex-oidc-client or dex-passwords: those names are upstream's Secrets. |
-| `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key` | Unsupported. Merged last into the connector config. No secret-like keys. ASCII letters, digits and _ only. |
+| `auth.dex.connectors[].extraConfig` | object | — | names match `^[A-Za-z0-9_]+$`; names not matching `(?i)secret\|password\|token\|key\|^redirectURI$` | Unsupported. Merged last into the connector config. No secret-like keys, no redirectURI (Keelson sets it from the Dex issuer). ASCII letters, digits and _ only. |
 | `auth.dex.connectors[].groupNameFormat` | string | "name" | one of `name`, `id` | microsoft: return groups as names or as object IDs. |
 | `auth.dex.connectors[].groupsClaim` | string | "groups" | min length 1 | oidc: claim that Dex reads groups from. |
 | `auth.dex.connectors[].id` | string, required | — | max length 63; pattern `^[a-z0-9-]+$` | Unique. Also names the Dex env vars. |
@@ -72,7 +72,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `component` | string | — | one of ``, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
+| `component` | string | — | one of ``, `mlflow`, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
 
 ## `database`
 
@@ -110,11 +110,20 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `global` | object | — | — | Helm global values. Allowed so parent charts and --set global.* keep working. |
 
+## `hub`
+
+| Key | Type | Default | Allowed | Description |
+|---|---|---|---|---|
+| `hub` | object | — | — | Kubeflow Hub modules (model-catalog, model-registry). Both are off by default. |
+| `hub.modelRegistry` | object | — | — | The one Model Registry instance. |
+| `hub.modelRegistry.profile` | string | "" | max length 63; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise. |
+
 ## `keelson`
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `keelson` | object | — | — | Settings for Keelson's own chart, used by component Applications (ADR 0004). |
+| `keelson.dexIssuer` | string | — | pattern `^https?://[^/\s]+/dex$` | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
 | `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). |
 | `keelson.selfSource.chart` | string, required | — | pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Chart name in the registry. |
 | `keelson.selfSource.repoURL` | string, required | — | pattern `^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$` | OCI registry path, no scheme (e.g. ghcr.io/org/charts). |
@@ -126,6 +135,42 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `modules` | object | — | names match `^[a-z0-9-]+$` | Per-module switches keyed by module name. Unknown names fail at render time. |
 | `modules.<name>.enabled` | boolean | — | — | Turn the module on or off. The default comes from the module file (defaultEnabled). |
+
+## Module stability
+
+Each module file in `charts/keelson/modules/` sets `stability`. It is not a values key.
+Default is the module's state when you don't set `modules.<name>.enabled`.
+Some Keelson components are on but render nothing until their values are set (`profiles`, `tls.issuer`, `profiles[].mlflow`).
+See [Stability](../modules/README.md#stability).
+
+| Module | Default | Stability |
+|---|---|---|
+| `cert-manager` | on | `experimental` |
+| `cert-manager-kubeflow` | on | `experimental` |
+| `cluster-local-gateway` | off | `experimental` |
+| `dashboard` | on | `experimental` |
+| `dex` | on | `experimental` |
+| `istio` | on | `experimental` |
+| `istio-crds` | on | `experimental` |
+| `istio-namespace` | on | `experimental` |
+| `katib` | off | `experimental` |
+| `keelson-mlflow` | on | `experimental` |
+| `keelson-profiles` | on | `experimental` |
+| `keelson-tls` | on | `experimental` |
+| `knative-serving` | off | `experimental` |
+| `kserve` | off | `experimental` |
+| `kserve-ui` | off | `experimental` |
+| `kubeflow-istio-resources` | on | `experimental` |
+| `kubeflow-namespace` | on | `experimental` |
+| `kubeflow-roles` | on | `experimental` |
+| `mlflow` | per profile | `experimental` |
+| `model-catalog` | off | `experimental` |
+| `model-registry` | off | `experimental` |
+| `oauth2-proxy` | on | `experimental` |
+| `pipelines` | on | `experimental` |
+| `trainer` | off | `experimental` |
+| `workspace-kinds` | on | `experimental` |
+| `workspaces` | on | `experimental` |
 
 ## `platform`
 
@@ -148,6 +193,23 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `profiles[].groups` | array | — | — | IdP groups with access to this namespace: Kubernetes RBAC, Workspaces and workload network access. Not the dashboard namespace list or Pipelines. Names must be unique in the profile (checked at render time). See docs/configuration/profiles.md. |
 | `profiles[].groups[].name` | string, required | — | max length 256; min length 1; pattern `^[^*].*[^*]$\|^[^*]$` | Group name exactly as the IdP emits it in the groups claim. Can't start or end with *: Istio reads that as a wildcard. |
 | `profiles[].groups[].role` | string | "edit" | one of `edit`, `view` | edit (ClusterRole kubeflow-edit) or view (ClusterRole kubeflow-view). |
+| `profiles[].mlflow` | object | — | — | An MLflow tracking server for this profile, from MLflow's own chart, served at /mlflow/<name>/ (#161, ADR 0009). See docs/modules/mlflow.md. |
+| `profiles[].mlflow.artifacts` | object | — | — | Where MLflow stores artifacts. Empty destination: /mlflow/artifacts on the PVC. |
+| `profiles[].mlflow.artifacts.destination` | string | "" | pattern `^$\|^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9](/[^@\s]*)?$` | An s3://bucket/prefix URI. No credentials (no @): keys come from s3.secretRef. |
+| `profiles[].mlflow.artifacts.s3` | object | — | — | S3 settings for an s3:// destination. |
+| `profiles[].mlflow.artifacts.s3.endpointURL` | string | "" | pattern `^$\|^https?://[^@\s]+$` | Endpoint of an S3-compatible store (MLFLOW_S3_ENDPOINT_URL). No credentials (no @). Empty: AWS S3. |
+| `profiles[].mlflow.artifacts.s3.secretRef` | object | — | — | A Secret in the profile namespace with the S3 keys. Not set: ambient credentials (for example workload identity). |
+| `profiles[].mlflow.artifacts.s3.secretRef.accessKeyKey` | string | "accesskey" | pattern `^[-._a-zA-Z0-9]+$` | Key that holds the access key ID (AWS_ACCESS_KEY_ID). |
+| `profiles[].mlflow.artifacts.s3.secretRef.name` | string, required | — | max length 253; min length 1; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Secret name. |
+| `profiles[].mlflow.artifacts.s3.secretRef.secretKeyKey` | string | "secretkey" | pattern `^[-._a-zA-Z0-9]+$` | Key that holds the secret access key (AWS_SECRET_ACCESS_KEY). |
+| `profiles[].mlflow.backendStore` | object | — | — | Where MLflow keeps runs and metadata. Empty: SQLite on the PVC (not for production). |
+| `profiles[].mlflow.backendStore.secretRef` | object | — | — | A Secret in the profile namespace whose key holds the backend store URI (for example postgresql://...). A name only: the URI never goes in values. |
+| `profiles[].mlflow.backendStore.secretRef.key` | string | "uri" | pattern `^[-._a-zA-Z0-9]+$` | Key in the Secret that holds the URI. |
+| `profiles[].mlflow.backendStore.secretRef.name` | string | "" | max length 253; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Secret name. Empty: SQLite on the PVC. |
+| `profiles[].mlflow.enabled` | boolean | false | — | Run an MLflow tracking server in this profile's namespace (Application mlflow-<name>). |
+| `profiles[].mlflow.storage` | object | — | — | The PVC for SQLite and local artifacts. Not made when both the backend store and the artifacts are external. |
+| `profiles[].mlflow.storage.size` | string | "10Gi" | pattern `^[0-9]+(\.[0-9]+)?(Ki\|Mi\|Gi\|Ti\|Pi\|Ei\|k\|M\|G\|T\|P\|E)?$` | PVC size, a Kubernetes quantity such as 10Gi. |
+| `profiles[].mlflow.storage.storageClassName` | string | "" | — | PVC storage class. Empty: the cluster default. |
 | `profiles[].name` | string, required | — | max length 63; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Profile and namespace name (DNS-1123 label). |
 | `profiles[].owner` | string, required | — | pattern `^[^@\s]+@[^@\s]+\.[^@\s]+$` | Owner email: the kubeflow-userid header value. |
 | `profiles[].viewers` | array | — | — | Emails with view access (ClusterRole kubeflow-view). |
@@ -165,7 +227,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `tls` | object | — | — | Where HTTPS ends. See docs/configuration/domain-and-tls.md. |
 | `tls.acme` | object | — | — | Let's Encrypt settings for issuer letsencrypt. See docs/configuration/domain-and-tls.md. |
 | `tls.acme.dns01` | object | — | — | DNS-01 solver. v0.1 supports Azure DNS only. Required for letsencrypt. |
-| `tls.acme.dns01.azureDNS` | object | — | — | Azure DNS zone that holds domain. Set exactly one of managedIdentity or clientSecretRef. |
+| `tls.acme.dns01.azureDNS` | object | — | — | Azure DNS zone that holds domain. Set exactly one of managedIdentity, workloadIdentity or clientSecretRef. |
 | `tls.acme.dns01.azureDNS.clientID` | string | — | min length 1 | Service principal: application (client) ID. Needs clientSecretRef. |
 | `tls.acme.dns01.azureDNS.clientSecretRef` | object | — | — | Service principal: the Secret in the cert-manager namespace that holds the client secret. A name only. |
 | `tls.acme.dns01.azureDNS.clientSecretRef.key` | string | — | min length 1 | Key in the Secret. Empty: client-secret. |
@@ -176,6 +238,8 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `tls.acme.dns01.azureDNS.resourceGroupName` | string, required | — | min length 1 | Resource group of the DNS zone. |
 | `tls.acme.dns01.azureDNS.subscriptionID` | string, required | — | min length 1 | Azure subscription ID of the DNS zone. |
 | `tls.acme.dns01.azureDNS.tenantID` | string | — | min length 1 | Service principal: Microsoft Entra tenant ID. Needs clientSecretRef. |
+| `tls.acme.dns01.azureDNS.workloadIdentity` | object | — | — | Log in with Azure Workload Identity. Keelson labels the cert-manager controller pod and annotates its ServiceAccount. No Secret. |
+| `tls.acme.dns01.azureDNS.workloadIdentity.clientID` | string, required | — | min length 1 | Client ID of the user-assigned managed identity with a federated credential for system:serviceaccount:cert-manager:cert-manager. |
 | `tls.acme.email` | string | — | pattern `^$\|^[^@\s]+@[^@\s]+\.[^@\s]+$` | Contact email of the ACME account. Let's Encrypt sends expiry notices to it. Required for letsencrypt. |
 | `tls.acme.server` | string | "staging" | one of `staging`, `production` | staging: Let's Encrypt staging, not trusted by browsers, high rate limits. production: trusted certificates. Test with staging first. |
 | `tls.issuer` | string | "none" | one of `none`, `existing`, `external`, `selfsigned`, `letsencrypt` | none: HTTP. existing: Istio terminates TLS with secretRef. external: TLS ends in front of the cluster; cookies are secure. selfsigned: Keelson issues a self-signed certificate (Secret keelson-tls). letsencrypt: Keelson issues a Let's Encrypt certificate with acme (Secret keelson-tls). |
@@ -209,9 +273,10 @@ The chart fails to render when one of these rules is broken.
 - If `tls.issuer` is `external`, then `domain` is not empty.
 - If `tls.issuer` is `selfsigned`, then `domain` is not empty.
 - If `tls.issuer` is `letsencrypt`, then `domain` is not empty; `tls.acme.dns01.azureDNS` is set; `tls.acme.email` is not empty.
-- If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
-- If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `clientID`, `tenantID`, `clientSecretRef`.
-- If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
-- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].issuer` is set.
+- If `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `workloadIdentity`, `clientSecretRef`, then `tls.acme.dns01.azureDNS.managedIdentity` is set.
+- If `tls.acme.dns01.azureDNS.managedIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `workloadIdentity`, `clientID`, `tenantID`, `clientSecretRef`.
+- If `tls.acme.dns01.azureDNS.clientSecretRef` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `workloadIdentity`; `tls.acme.dns01.azureDNS.clientID` is set; `tls.acme.dns01.azureDNS.tenantID` is set.
+- If `tls.acme.dns01.azureDNS.workloadIdentity` is set, then `tls.acme.dns01.azureDNS` has none of the keys `managedIdentity`, `clientID`, `tenantID`, `clientSecretRef`.
+- If `auth.dex.connectors[].type` is `oidc`, then `auth.dex.connectors[]` has none of the keys `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^issuer$`; `auth.dex.connectors[].issuer` is set.
 - If `auth.dex.connectors[].type` is `microsoft`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `orgs`, `teamNameField`, `useLoginAsID`, `enterprise`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(tenant\|groups\|useGroupsAsWhitelist)$`; `auth.dex.connectors[].tenant` is set.
 - If `auth.dex.connectors[].type` is `github`, then `auth.dex.connectors[]` has none of the keys `issuer`, `scopes`, `groupsClaim`, `tenant`, `allowedGroups`, `onlySecurityGroups`, `groupNameFormat`, `emailToLowercase`; `auth.dex.connectors[].extraConfig` has no key matching `(?i)^(orgs?\|hostName\|rootCA)$`; `auth.dex.connectors[].orgs` is set.

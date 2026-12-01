@@ -1,0 +1,78 @@
+# Written by hand from key names in deployKF's public docs
+# (github.com/deployKF/website at commit 0c48542). Not copied from deployKF code or sample files.
+# secrets-inline: every secret is inline. No value under config, password or auth may reach the
+# output or the report (hack/test_deploykf_convert.py checks each one).
+deploykf_core:
+  deploykf_istio_gateway:
+    gateway:
+      hostname: kubeflow.example.com
+  deploykf_auth:
+    dex:
+      staticPasswords:
+        - email: plain@example.com
+          password:
+            value: leak-static-password-1
+        - email: hash@example.com
+          password:
+            value: "$2y$10$leakBcryptHashExampleOnlyxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      connectors:
+        - type: oidc
+          id: idp
+          name: IdP
+          config:
+            issuer: https://idp.example.com
+            clientID: leak-oidc-client-id
+            clientSecret: leak-oidc-client-secret
+            redirectURI: https://leak-redirect.example.com/dex/callback
+        - type: ldap
+          id: ldap
+          name: LDAP
+          config:
+            host: leak-ldap.example.com:636
+            bindDN: cn=leak-bind-dn,dc=example,dc=com
+            bindPW: leak-ldap-bind-password
+        - type: microsoft
+          id: entra
+          config:
+            tenant: corp.example
+            clientID: leak-entra-client-id
+            clientSecret: leak-entra-client-secret
+            groups: [leak-group-not-allow-list]
+            someExtraKey: leak-extra-value
+        - type: github
+          id: github
+          config:
+            clientID: leak-github-client-id
+            clientSecret: leak-github-client-secret
+            orgs:
+              - name: example-org
+                someTeamKey: leak-team-value
+            rootCA: /leak/ca.pem
+            hostName: "https://leak-host.example.com"
+        - type: oidc
+          id: other
+          configExistingSecret: leak-config-secret-name
+          configExistingSecretKey: leak-config-secret-key
+kubeflow_tools:
+  pipelines:
+    mysql:
+      useExternal: true
+      host: mysql.example.com
+      auth:
+        username: leak-mysql-user
+        password: leak-mysql-password
+    bucket:
+      name: kfp-bucket
+    objectStore:
+      useExternal: true
+      host: minio.example.com
+      auth:
+        accessKey: leak-s3-access-key
+        secretKey: leak-s3-secret-key
+  katib:
+    mysql:
+      useExternal: true
+      host: mysql.example.com
+      auth:
+        username: leak-katib-user
+        password: leak-katib-password

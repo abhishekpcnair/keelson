@@ -5,5 +5,5 @@ Each folder holds `values.yaml` (input) and `expected.yaml` (committed `helm tem
 
 e2e installs a scenario's `values.yaml` as-is (`kind-core` for `make e2e MODULES=core`, see `tests/e2e/README.md`). Changing a scenario's values also changes what e2e installs.
 
-Scenarios: `kind-core`, `domain-only`, `domain-tls-existing`, `domain-tls-external`, `connectors-oidc`, `production-oidc`, `aks-entra-external`, `connectors-github`, `tls-selfsigned`, `tls-selfsigned-component`, `tls-letsencrypt`.
+Scenarios: `kind-core`, `domain-only`, `domain-tls-existing`, `domain-tls-external`, `connectors-oidc`, `production-oidc`, `aks-entra-external`, `connectors-github`, `tls-selfsigned`, `tls-selfsigned-component`, `tls-letsencrypt`, `connectors-profiles-groups`, `profiles-groups-connectors`, `tls-letsencrypt-workload-identity`, `tls-letsencrypt-workload-identity-component`, `knative` (the opt-in `knative-serving` and `cluster-local-gateway`, ADR 0008), `kserve` (`knative` plus the opt-in `kserve` and `kserve-ui`), `katib` (the opt-in `katib`), `trainer` (the opt-in `trainer`).
 Planned: `byo-istio-certmanager`, `modules-minimal`.

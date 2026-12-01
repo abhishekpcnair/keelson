@@ -8,6 +8,7 @@ namespace: kubeflow-workspaces
 namespaces: []
 dependsOn: [workspaces]
 defaultEnabled: true
+stability: experimental
 translations: [workspaceKinds]
 smokeTest: none  # covered by tests/e2e/workspaces.sh
 upstreamHelmChart: applications/workspaces/helm

@@ -12,6 +12,7 @@ adds no tool to the release runner.
 - A single manifest: the registry's Docker-Content-Digest header, or the sha256 of the
   body. Its platform is not checked here; syft's `--platform linux/amd64` checks it.
 - An image already pinned by digest (`...@sha256:...`) is used as it is and never asked for.
+  `check_pinned` asks the registry whether it still serves that digest (#211).
 
 Each request is retried 3 times (after 2s, 4s and 8s, or the registry's Retry-After) on
 HTTP 429, on a 5xx status, and on a network error or timeout. One rate limit or one
@@ -42,7 +43,11 @@ PLATFORM = ("linux", "amd64")
 
 
 class ResolveError(Exception):
-    pass
+    """`status` is the manifest request's HTTP status, when that request failed; otherwise None."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def is_pinned(image: str) -> bool:
@@ -55,6 +60,11 @@ def parse_ref(image: str):
     name, sep, tag = image.rpartition(":")
     if not sep or "/" in tag:
         raise ResolveError(f"{image}: no tag")
+    return (*parse_name(name), tag)
+
+
+def parse_name(name: str):
+    """(registry API host, repository) of an image name with no tag or digest."""
     first, slash, rest = name.partition("/")
     if slash and ("." in first or ":" in first or first == "localhost"):
         host, repo = first, rest
@@ -64,7 +74,16 @@ def parse_ref(image: str):
         host = "registry-1.docker.io"
         if "/" not in repo:
             repo = f"library/{repo}"
-    return host, repo, tag
+    return host, repo
+
+
+def parse_digest_ref(image: str):
+    """(registry API host, repository, digest) of `name[:tag]@sha256:...`. The tag is ignored:
+    the registry serves the digest whatever the tag points to now."""
+    name, _, digest = image.partition("@")
+    if not DIGEST.match(digest):
+        raise ResolveError(f"{image}: no sha256 digest")
+    return (*parse_name(repository_of(name)), digest)
 
 
 def repository_of(image: str) -> str:
@@ -159,10 +178,10 @@ def with_retry(get, sleep=time.sleep, delays=RETRY_DELAYS):
 http_get = with_retry(get_once)
 
 
-def resolve(image: str, get=http_get) -> str:
-    """The linux/amd64 digest of a tag reference."""
-    host, repo, tag = parse_ref(image)
-    url = f"https://{host}/v2/{repo}/manifests/{tag}"
+def get_manifest(image: str, host: str, repo: str, ref: str, get=http_get):
+    """(status, headers, body) of `GET /v2/<repo>/manifests/<ref>`, with an anonymous
+    bearer token when the registry answers 401 with a challenge."""
+    url = f"https://{host}/v2/{repo}/manifests/{ref}"
     headers = {"Accept": ACCEPT}
     status, h, body = get(url, headers)
     if status == 401:
@@ -178,12 +197,26 @@ def resolve(image: str, get=http_get) -> str:
         if not token:
             raise ResolveError(f"{image}: token response has no token")
         status, h, body = get(url, {**headers, "Authorization": f"Bearer {token}"})
+    return status, h, body
+
+
+def resolve(image: str, get=http_get) -> str:
+    """The linux/amd64 digest of a tag reference."""
+    status, h, body = get_manifest(image, *parse_ref(image), get)
     if status != 200:
-        raise ResolveError(f"{image}: manifest request returned HTTP {status}")
+        raise ResolveError(f"{image}: manifest request returned HTTP {status}", status)
     try:
         return pick_digest(h.get("Content-Type", ""), body, h.get("Docker-Content-Digest", ""))
     except (ResolveError, ValueError) as e:
         raise ResolveError(f"{image}: {e}") from None
+
+
+def check_pinned(image: str, get=http_get) -> None:
+    """Raise ResolveError unless the registry still serves the manifest a digest reference
+    names (#211). Same auth and retries as `resolve`."""
+    status, _, _ = get_manifest(image, *parse_digest_ref(image), get)
+    if status != 200:
+        raise ResolveError(f"{image}: manifest request returned HTTP {status}", status)
 
 
 def resolve_all(images, get=http_get):

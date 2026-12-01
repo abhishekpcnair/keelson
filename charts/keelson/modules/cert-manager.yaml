@@ -7,6 +7,7 @@ namespace: cert-manager
 namespaces: [cert-manager, kube-system]
 dependsOn: []
 defaultEnabled: true
-translations: []
+stability: experimental
+translations: [domain]
 smokeTest: none  # Healthy is the check: no user-facing endpoint
 upstreamHelmChart: common/cert-manager/helm

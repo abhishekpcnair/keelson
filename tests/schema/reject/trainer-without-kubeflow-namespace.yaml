@@ -1,0 +1,15 @@
+# expect: module trainer depends on kubeflow-namespace, which is disabled
+# Trainer installs into kubeflow-system, which the kubeflow-namespace module makes. The other
+# modules that need kubeflow-namespace (directly or through istio) are off too, so the error
+# names trainer.
+modules:
+  trainer: {enabled: true}
+  kubeflow-namespace: {enabled: false}
+  istio: {enabled: false}
+  dex: {enabled: false}
+  oauth2-proxy: {enabled: false}
+  kubeflow-istio-resources: {enabled: false}
+  dashboard: {enabled: false}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}

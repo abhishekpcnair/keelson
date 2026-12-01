@@ -76,6 +76,34 @@ class ParseRef(unittest.TestCase):
                 d.parse_ref(image)
 
 
+class ParseDigestRef(unittest.TestCase):
+    def test_tag_and_digest(self):
+        self.assertEqual(d.parse_digest_ref("gcr.io/knative-releases/x/queue:v1@sha256:" + "c" * 64),
+                         ("gcr.io", "knative-releases/x/queue", "sha256:" + "c" * 64))
+
+    def test_docker_hub_digest_only(self):
+        self.assertEqual(d.parse_digest_ref("mysql@sha256:" + "c" * 64),
+                         ("registry-1.docker.io", "library/mysql", "sha256:" + "c" * 64))
+
+    def test_bad_digest_is_an_error(self):
+        with self.assertRaises(d.ResolveError):
+            d.parse_digest_ref("ghcr.io/x/y@sha256:abc")
+
+
+class CheckPinned(unittest.TestCase):
+    IMAGE = "ghcr.io/x/y:1@sha256:" + "c" * 64
+
+    def test_served_digest_passes(self):
+        calls = []
+        d.check_pinned(self.IMAGE, lambda url, headers: (calls.append(url), (200, {}, b"{}"))[1])
+        self.assertEqual(calls, ["https://ghcr.io/v2/x/y/manifests/sha256:" + "c" * 64])
+
+    def test_missing_digest_fails_with_status(self):
+        with self.assertRaises(d.ResolveError) as cm:
+            d.check_pinned(self.IMAGE, lambda url, headers: (404, {}, b""))
+        self.assertEqual(cm.exception.status, 404)
+
+
 class RepositoryOf(unittest.TestCase):
     def test_drops_only_the_tag(self):
         self.assertEqual(d.repository_of("localhost:5000/x/y:1"), "localhost:5000/x/y")
@@ -165,6 +193,25 @@ class Resolve(unittest.TestCase):
     def test_http_error_names_the_image(self):
         with self.assertRaisesRegex(d.ResolveError, r"ghcr.io/x/gone:1: manifest request returned HTTP 404"):
             d.resolve("ghcr.io/x/gone:1", lambda url, headers: (404, {}, b""))
+
+    def test_manifest_status_is_kept(self):
+        # #179: list_images.py tolerates 401 or 404 only from the manifest request of an unpublished image.
+        with self.assertRaises(d.ResolveError) as cm:
+            d.resolve("ghcr.io/x/gone:1", lambda url, headers: (404, {}, b""))
+        self.assertEqual(cm.exception.status, 404)
+
+    def test_manifest_401_after_the_token_keeps_status_401(self):
+        get = FakeRegistry(failures=[(401, {"WWW-Authenticate": CHALLENGE}, b""), (200, {}, json.dumps({"token": "t0k"}).encode()),
+                                     (401, {}, b"")])
+        with self.assertRaises(d.ResolveError) as cm:
+            d.resolve("mysql:8.4", get)
+        self.assertEqual(cm.exception.status, 401)
+
+    def test_token_failure_has_no_status(self):
+        get = FakeRegistry(failures=[(401, {"WWW-Authenticate": CHALLENGE}, b""), (404, {}, b"")])
+        with self.assertRaisesRegex(d.ResolveError, "token request returned HTTP 404") as cm:
+            d.resolve("mysql:8.4", get)
+        self.assertIsNone(cm.exception.status)
 
     def test_resolve_all_skips_pinned_and_collects_errors(self):
         pinned = "ghcr.io/x/p:1@sha256:" + "f" * 64

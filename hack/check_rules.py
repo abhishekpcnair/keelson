@@ -2,14 +2,20 @@
 """Machine-check Keelson's hard rules (CLAUDE.md) on rendered chart output, patch files and the git index.
 
 Usage:
-  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>] [--allow-repo URL ...]
+  hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
+                      [--modules <dir>] [--allow-repo URL ...]
 
 Checks:
-  R1  Every ArgoCD Application source points to an allowed repo.
+  R1  Every ArgoCD Application source points to an allowed repo. A third-party
+      chart source (ADR 0005: any chart source except this chart's own `keelson`
+      chart) must be a repo and chart listed in CHART_REPOS. A module file can't
+      add one: a new chart needs a change here and a row in ADR 0005 point 4.
   R2  No floating revisions (HEAD, master, main, latest, empty) in Applications.
       A Helm chart source (`chart:` set, e.g. keelson.selfSource) needs an exact
       SemVer version: ArgoCD resolves anything else as a semver constraint, and
-      it has no digest form for Helm OCI charts.
+      it has no digest form for Helm OCI charts. A third-party chart source
+      needs a stable version (X.Y.Z: no -prerelease, no +build, ADR 0005
+      point 3). The self-source may be a prerelease (0.1.0-alpha.1).
   R3  Every Application has an argocd.argoproj.io/sync-wave annotation.
   R4  Every patch file and inline kustomize patch starts with purpose/upstream/
       remove-when header lines. A strict JSON patch file can't hold # lines,
@@ -19,12 +25,19 @@ Checks:
       has an `image` key at any depth or a JSON6902 path ending in /image.
       Same rule as keelson.checkPatchImage in the chart.
       Component-mode output (ADR 0004) and helm.valuesObject may hold no
-      `image` key at all.
+      `image` key at all. A third-party valuesObject may also hold none of
+      THIRD_PARTY_FORBIDDEN (extra containers, pull secrets, pod annotations
+      and labels that could drop the Istio sidecar, RBAC, ingress, volumes).
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
+  M1  Every --modules *.yaml file has `stability` set to the string
+      `experimental` or `ga` (#190). Fails on a missing field, any other value
+      (`GA`, `beta`, `true`, empty, a list) and a folder with no *.yaml file.
+      The engine never reads the field. hack/gen_values_ref.py calls the same
+      check before it writes the module stability table.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -38,10 +51,22 @@ import yaml
 FLOATING = {"", "head", "master", "main", "latest"}
 # kubeflow/manifests, and this chart's own OCI repo (release.yaml) for component Applications.
 DEFAULT_ALLOWED = ["https://github.com/kubeflow/manifests", "ghcr.io/abhishekpcnair/charts"]
+# Third-party Helm chart sources (ADR 0005 point 4): repo -> chart names. Each repo is also allowed by R1.
+CHART_REPOS = {"ghcr.io/mlflow/charts": {"mlflow"}}
+# The chart name of this chart's own source (keelson.selfSource). Any other chart is third-party.
+SELF_CHART = "keelson"
+# valuesObject keys a third-party chart source may not set, at any depth (#161, advisor amendment 7).
+THIRD_PARTY_FORBIDDEN = {
+    "extraContainers", "extraInitContainers", "imagePullSecrets",
+    "podAnnotations", "podLabels", "cluster_rbac", "namespace_rbac", "ingress", "extraVolumes",
+}
+STABLE_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
+STABILITY = ("experimental", "ga")
 
 
 def load_docs(path: pathlib.Path):
@@ -111,8 +136,11 @@ def check_app(f, app, allowed, errors):
             errors.append(f"R2 {where}: chart targetRevision '{rev}' is not an exact SemVer version")
         if s.get("chart") and (repo.startswith("oci://") or "path" in s):
             errors.append(f"R1 {where}: chart source must be Helm OCI form (no oci:// scheme, no path)")
-        if any(k == "image" for k, _ in walk((s.get("helm") or {}).get("valuesObject") or {})):
+        values = (s.get("helm") or {}).get("valuesObject") or {}
+        if any(k == "image" for k, _ in walk(values)):
             errors.append(f"R5 {where}: helm.valuesObject sets an image")
+        if s.get("chart") and (s["chart"] != SELF_CHART or repo in CHART_REPOS):
+            check_third_party_chart(where, repo, s["chart"], rev, values, errors)
         for i, p in enumerate((s.get("kustomize") or {}).get("patches") or []):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
         for k, v in walk(s.get("kustomize", {})):
@@ -120,6 +148,16 @@ def check_app(f, app, allowed, errors):
                 errors.append(f"R5 {where}: inline patch sets an image")
             if k == "images":
                 errors.append(f"R5 {where}: kustomize.images override is not allowed")
+
+
+def check_third_party_chart(where, repo, chart, rev, values, errors):
+    """R1, R2 and R5 for a chart source that is not this chart's own (ADR 0005)."""
+    if chart not in CHART_REPOS.get(repo, set()):
+        errors.append(f"R1 {where}: chart {repo}/{chart} is not in CHART_REPOS (ADR 0005 point 4)")
+    if not STABLE_SEMVER.match(rev):
+        errors.append(f"R2 {where}: third-party chart targetRevision '{rev}' is not a stable X.Y.Z version")
+    for k in sorted({k for k, _ in walk(values) if k in THIRD_PARTY_FORBIDDEN}):
+        errors.append(f"R5 {where}: helm.valuesObject sets '{k}' (not allowed for a third-party chart)")
 
 
 def check_resource(f, doc, errors):
@@ -204,15 +242,47 @@ def check_templates(tdir: pathlib.Path, errors):
     return checked, len(files)
 
 
+def check_modules(mdir: pathlib.Path, errors, root: pathlib.Path = None):
+    """Check M1 in mdir/*.yaml. Return [(file, parsed module)] for every file that parses.
+
+    Error paths are relative to root when root is given (for hack/gen_values_ref.py).
+    """
+    if not mdir.is_dir():
+        errors.append(f"M1 {mdir}: not a directory")
+        return []
+    files = sorted(mdir.glob("*.yaml"))
+    if not files:
+        errors.append(f"M1 {mdir}: no module files (*.yaml)")
+        return []
+    out = []
+    for f in files:
+        where = f.relative_to(root) if root else f
+        try:
+            doc = yaml.safe_load(f.read_text())
+        except yaml.YAMLError as e:
+            errors.append(f"M1 {where}: not valid YAML: {e}")
+            continue
+        if not isinstance(doc, dict):
+            errors.append(f"M1 {where}: not a YAML mapping")
+            continue
+        out.append((f, doc))
+        if "stability" not in doc:
+            errors.append(f"M1 {where}: missing stability")
+        elif not isinstance(doc["stability"], str) or doc["stability"] not in STABILITY:
+            errors.append(f"M1 {where}: stability must be one of {', '.join(STABILITY)}, got {doc['stability']!r}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
     ap.add_argument("--patches", type=pathlib.Path)
     ap.add_argument("--repo", type=pathlib.Path)
     ap.add_argument("--templates", type=pathlib.Path)
+    ap.add_argument("--modules", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
-    allowed = DEFAULT_ALLOWED + a.allow_repo
+    allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
     errors, apps = [], 0
     if a.rendered and a.rendered.exists():
         for f, doc in load_docs(a.rendered):
@@ -229,6 +299,10 @@ def main():
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why
             print(f"check_rules: T1 checked {n} doc comment(s) in {m} file(s)")
+    if a.modules:
+        mods = check_modules(a.modules, errors)
+        if mods:
+            print(f"check_rules: M1 checked {len(mods)} module file(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")
