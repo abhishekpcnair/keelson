@@ -51,6 +51,8 @@ jobs:
       # istio-cni needs them; the runner default (128 instances) crash-loops it.
       - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
       - run: make kind-up
+        # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
+        env: { PREPULL_TRIES: "7" }
       - name: Check the kind-up health apply (#70)
         run: tests/e2e/check_kind_up_health.sh
       # run.sh creates .cache/e2e/venv from tests/e2e/requirements.txt
@@ -166,6 +168,8 @@ jobs:
       # Same limits as the kind job above (istio-cni needs them).
       - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
       - run: make kind-up
+        # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
+        env: { PREPULL_TRIES: "7" }
       - name: Check the kind-up health apply (#70)
         run: tests/e2e/check_kind_up_health.sh
       - name: make e2e

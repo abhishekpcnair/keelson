@@ -94,6 +94,10 @@ kq() { k --request-timeout="${kq_timeout}s" "$@"; }
 KIND_UP_DIAG="$ROOT/.cache/e2e/diagnostics/kind-up"
 # shellcheck source=hack/lib/rollout_diagnostics.sh
 source "$ROOT/hack/lib/rollout_diagnostics.sh"
+# Pull images inside each Kind node with retries (#228).
+PREPULL_PROVIDER="$provider"
+# shellcheck source=hack/lib/prepull.sh
+source "$ROOT/hack/lib/prepull.sh"
 rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
 # 2. Cluster.
@@ -170,6 +174,10 @@ curl -fsSL "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}
 got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
+# public.ecr.aws rate-limits anonymous pulls (429), so pull with retries in each node first (#228).
+prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
+  || die "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (registry rate limit or network?). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun."
+prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
   rollout_or_diagnose argocd "$r" 600s
