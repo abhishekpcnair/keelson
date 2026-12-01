@@ -3,6 +3,8 @@
 The `pipelines` module installs multi-user Kubeflow Pipelines from
 `applications/pipeline/overlays` at the pinned `kubeflow/manifests` tag. Wave 20.
 
+To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](../guides/client-tools.md).
+
 ## What it installs
 - The KFP API server, UI, persistence agent, scheduled workflow and cache server, in `kubeflow`.
 - Argo Workflows (the workflow controller).

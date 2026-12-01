@@ -24,6 +24,10 @@ workspaces:
 - The samples path also has two PVCs, a Secret, a ConfigMap and a sample Workspace. Keelson deletes them with inline patches. They are not part of an install.
 - `make kustomize-check` fails if upstream adds a new object to that path.
 
+## Client tools
+
+To use the KFP SDK, Kale or the Kubeflow SDK in a Workspace, see [Client tools in a Workspace](../guides/client-tools.md). Keelson installs nothing for them.
+
 ## Turn it off
 
 ```yaml
