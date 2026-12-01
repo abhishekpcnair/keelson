@@ -2,6 +2,8 @@
 
 ## v0.1.0
 
+<!-- pending: #257, #248, #250 entries fold in when they merge -->
+
 ### Features
 
 - `tls.issuer: selfsigned` and `tls.issuer: letsencrypt` issue a cert-manager `Certificate` for `domain` in a new `keelson-tls` component Application (wave -55, just before the Gateway): self-signed by upstream's issuer, or from Let's Encrypt (staging by default) with a DNS-01 Azure DNS solver. The Gateway serves it with an HTTP to HTTPS redirect and secure cookies. (#23)
@@ -21,6 +23,12 @@
 - the nightly e2e run is opt-in: it runs only when the repository variable `NIGHTLY_E2E` is `true`. Push, PR and manual runs are unchanged. (#147)
 - the schema rejects `dex-oidc-client` and `dex-passwords` as Dex connector `secretRef.name` and `enterprise.rootCASecretRef.name`: those are upstream Secrets in `auth`. (#148)
 - the `Application` health check reports Progressing while a child's sync operation is still running, so sync waves wait for it. Re-apply `hack/argocd/argocd-cm-health.yaml`. (#163)
+- the e2e workflow runs a release matrix, one runner per module and install mode, from a manual run with a `scopes` input or from the `e2e-release` PR label; the release checklist uses it as the e2e gate, and AKS becomes a post-release check (#183)
+- every tool download in CI and `make kind-up` retries on transient errors, and the kubeconform download is now checked against a pinned sha256 (#208)
+- e2e scripts register every cleanup with `on_exit`, so a failure after `port_forward_gateway` still collects diagnostics and restores the release; the `groups.sh` sidecar check and the Pipelines doc's sidecar check accept a native `istio-proxy` sidecar (an init container) (#226)
+- `make kind-up` pre-pulls the ArgoCD images inside each Kind node with retries, so a registry rate limit (429) no longer fails the install; it also sets ArgoCD's `imagePullPolicy` to `IfNotPresent` on the Kind cluster, so an existing cluster restarts ArgoCD once on the next `make kind-up` (#228)
+- e2e smoke tests reach a Gateway that serves only `domain` at http(s)://<domain> through the port-forward, so the tls scope no longer gets 403 from http://localhost. Upstream's tests hard-code http://localhost:8080, so in the tls scope they are skipped and a smaller API authorization check runs instead: no pipeline runs under TLS. The `core` scope still runs upstream's tests (#230)
+- the e2e external MySQL check waits for mysqld, runs before the smoke tests, and keeps the MySQL pod evidence in the job log and diagnostics (#234)
 
 ### Docs
 
