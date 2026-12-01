@@ -61,6 +61,11 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - When a reviewer finding or a CI failure happens twice, add a rule to `CLAUDE.md` → "Lessons", or a check to `hack/check_rules.py`.
 - Decisions that bend a design principle become ADRs in `docs/adr/`.
 
+## Workflow rules
+- Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.
+- Grant no write scope at workflow level. Grant it on the job that needs it. A dry run (a pull request or a manual run) gets a read-only token.
+- `scorecard.yaml` runs OpenSSF Scorecard weekly, on push to `main` and on branch-protection changes, and publishes the results.
+
 ## The upstream-bump loop (the reason this project exists)
 
 1. The weekly bot finds a new `kubeflow/manifests` tag and opens an `upstream-bump` issue with the component table and the changed `example/kustomization.yaml` entries.

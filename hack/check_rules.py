@@ -3,7 +3,7 @@
 
 Usage:
   hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
-                      [--modules <dir>] [--ledger docs/verification.md] [--allow-repo URL ...]
+                      [--modules <dir>] [--ledger docs/verification.md] [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
   R1  Every ArgoCD Application source points to an allowed repo. A third-party
@@ -48,6 +48,11 @@ Checks:
   V2  Every ledger row has as many cells as its header and a known Status. A
       `verified` row links its run; a `failing` row links its issue (`#NNN` or
       a link) in the Last green run cell.
+  W1  Every `uses:` in --workflows *.yaml/*.yml pins a full 40-character commit
+      SHA (hard rule 3, #197), with the tag as a `# vX.Y.Z` comment on the same
+      line for Dependabot. Block and flow (`{ uses: ... }`) mappings are both
+      checked. Local `./` actions and local reusable workflows are exempt; a
+      `docker://` image needs an `@sha256:` digest.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -363,6 +368,35 @@ def check_ledger(repo: pathlib.Path, ledger: str, md_files, errors):
     return notes, len(rows)
 
 
+# Block style (`uses: x` or `- uses: x`) and flow style (`{ uses: x }`, `{ a: b, uses: x }`).
+USES_RE = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)uses:\s*["']?([^"'\s#,}]*)""")
+PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+TAG_COMMENT = re.compile(r"#\s*v?\d")
+
+
+def check_workflows(wdir: pathlib.Path, errors):
+    """Check W1 in wdir/*.yaml and *.yml. Return the number of uses: keys checked."""
+    if not wdir.is_dir():
+        errors.append(f"W1 {wdir}: not a directory")
+        return 0
+    checked = 0
+    for f in sorted([*wdir.glob("*.yaml"), *wdir.glob("*.yml")]):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for m in USES_RE.finditer(line):
+                checked += 1
+                ref = m.group(1)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref):
+                    continue
+                if not PINNED_ACTION.match(ref):
+                    errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
+                elif not TAG_COMMENT.search(line, m.end()):
+                    errors.append(f"W1 {f}:{n}: '{ref}' has no `# vX.Y.Z` tag comment for Dependabot")
+    return checked
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
@@ -371,6 +405,7 @@ def main():
     ap.add_argument("--templates", type=pathlib.Path)
     ap.add_argument("--modules", type=pathlib.Path)
     ap.add_argument("--ledger", help="verification ledger, relative to --repo (V1, V2)")
+    ap.add_argument("--workflows", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
@@ -399,6 +434,8 @@ def main():
             ap.error("--ledger needs --repo")
         n, m = check_ledger(a.repo, a.ledger, tracked_markdown(a.repo, errors), errors)
         print(f"check_rules: V1 found {n} page(s) with a 'not yet verified' note; {m} ledger row(s)")
+    if a.workflows:
+        print(f"check_rules: W1 checked {check_workflows(a.workflows, errors)} uses: line(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")
