@@ -29,7 +29,7 @@ Checked on 2026-12-01 against the tags, releases and CI runs of this repository.
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
 | `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
 | `v0.3.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
-| `v0.4.0` | Merged on `main` at `70db251`. The tag is pending, so it is not released yet. Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. |
+| `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
