@@ -12,6 +12,16 @@ The [verification ledger](verification.md) has one row per feature or check, and
 
 This rule applies to every tag from v0.1.0 on. Only the owner can make an exception.
 
+## Human sign-off (every release)
+
+Agents draft the release PR, but only a human maintainer releases (see [How Keelson is built](how-keelson-is-built.md)). An agent's `Signed-off-by` line does not count here.
+
+- [ ] Squash-merge the release PR yourself. In GitHub's merge dialog, add your own `Signed-off-by:` line to the commit message (the same identity as `git commit -s` on your machine)
+- [ ] Check the merge commit: `git log -1 --format=%B <merge-commit>` shows your `Signed-off-by` line
+- [ ] For v0.1.0 only: the release PR (#175) merged before this rule, with an agent's sign-off. Skip the two boxes above. Your signed tag is your sign-off for this release
+
+Create the tag last, after every "Before the tag" box below (see "Tag (last step)").
+
 ## Prereleases (alpha, beta)
 
 Before the tag:
@@ -58,3 +68,16 @@ Other checks:
 - [ ] Support matrix updated (`docs/support-matrix.md`)
 - [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 - [ ] Release notes: upstream version, breaking changes, migration notes
+
+## Tag (last step, after every "Before the tag" box)
+
+Pushing the tag publishes the release. Create it yourself as a signed tag (GPG or SSH signing, set up once with `git config user.signingkey`), and check it before you push it:
+
+```sh
+git fetch origin
+git tag -s v<version> <merge-commit> -m "Release v<version>"
+git tag -v v<version>   # shows a good signature from your key
+git push origin v<version>
+```
+
+Neither the sign-off check nor the tag check is automated.
