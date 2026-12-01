@@ -46,6 +46,28 @@ upstream_dir() {
   printf '%s\n' "$E2E_ROOT/.cache/upstream/$tag"
 }
 
+# restart_without_sidecar <namespace>: a helm install has no sync waves, so pods can start before
+# istiod's injector is ready and run without an istio-proxy sidecar. Upstream's DestinationRules
+# require mesh mTLS, so the gateway then gets a 503 from such a pod (#12, #235). With E2E_INSTALL=helm
+# this restarts those Deployments; with the root Application (waves ordered) it is a failure.
+deploys_without_sidecar() {
+  kubectl -n "$1" get pods -o json | python3 "$(dirname "${BASH_SOURCE[0]}")/lib/no_sidecar.py"
+}
+restart_without_sidecar() {
+  local ns="$1" deploys
+  deploys="$(deploys_without_sidecar "$ns")"
+  [[ -n "$deploys" ]] || return 0
+  [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
+  if [[ "$E2E_INSTALL" != helm ]]; then
+    fail "Deployments in $ns have no istio-proxy sidecar although the sync waves order the install: $deploys"
+  fi
+  log "restarting Deployments in $ns with no istio-proxy sidecar (helm install, no wave order): $deploys"
+  for d in $deploys; do kubectl -n "$ns" rollout restart "deployment/$d" >/dev/null; done
+  for d in $deploys; do kubectl -n "$ns" rollout status "deployment/$d" --timeout=300s >/dev/null; done
+  deploys="$(deploys_without_sidecar "$ns")"
+  [[ -z "$deploys" ]] || fail "still no istio-proxy sidecar in $ns after the restart: $deploys"
+}
+
 # gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
 # The values come from release keelson (helm mode) or, with no release, from the root Application
 # keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither
