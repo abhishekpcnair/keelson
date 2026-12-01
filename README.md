@@ -27,8 +27,8 @@ Checked on 2026-12-01 against the tags, releases and CI runs of this repository.
 |---|---|
 | `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the public registry, then failed at signing. That chart is not signed and has no GitHub release. |
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
-| `v0.2.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. |
-| `v0.3.0` | Merged on `main` (`Chart.yaml` says `0.3.0`). Not tagged or published yet. Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
+| `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
+| `v0.3.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
 | `v0.4` | On the `integration/v0.4` branch, not on `main`. Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Not released. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
@@ -49,7 +49,7 @@ What the chart on `main` (`0.3.0`) installs, and how far each part is tested. "C
 | Modules | Profile access for IdP groups (`profiles[].groups`) | Not yet verified end to end |
 | Modules | TLS from cert-manager (`tls.issuer: selfsigned` or `letsencrypt`) | Not yet verified end to end |
 | Modules | Opt-in Knative, KServe, Katib and Trainer (`v0.2.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application |
-| Modules | Opt-in MLflow per profile and Hub (`v0.3.0`, not tagged yet) | Not yet verified end to end. See the [verification ledger](docs/verification.md) |
+| Modules | Opt-in MLflow per profile and Hub (`v0.3.0`) | Not yet verified end to end. See the [verification ledger](docs/verification.md) |
 | Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
 | Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
 | Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |
@@ -94,8 +94,6 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ## Install
-
-> The newest published release is `v0.2.0`. The commands below use `0.3.0`, which is merged on `main` but not tagged or published yet (see [Status](#status)). Until it is, use `--version 0.2.0`, or `helm install` fails with `not found`.
 
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
