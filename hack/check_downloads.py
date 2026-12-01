@@ -5,7 +5,9 @@ Scans .github/workflows/*.yaml, hack/*.sh, hack/lib/*.sh and the Makefile. Test 
 (hack/test_*) and comment lines are skipped, and so are local probes (a curl whose URL is
 localhost or 127.0.0.1, or one that writes to /dev/null): they download nothing. Lines that end
 in a backslash are joined first. Only the curl command itself is checked: the text after the
-first unquoted |, ||, && or ; belongs to another command. For each line that runs curl or wget:
+first unquoted |, ||, && or ; belongs to another command. Any curl followed by an argument is a
+call, except curl --help, curl --version, a "for bin in ... curl" word list and text inside single
+quotes. For each line that runs curl or wget:
   D1 FAIL  wget is used. Use curl, so every download has the same retry flags.
   D2 FAIL  the curl call lacks one of: -f (or --fail), --retry 5, --retry-all-errors,
            --retry-delay, --connect-timeout, --max-time. Without -f an HTTP error is not an error, so
@@ -23,9 +25,11 @@ import re
 import sys
 
 WINDOW = 4
-# A curl call: "curl" then a flag or a URL. "for bin in kind curl ..." is not a call, and
-# neither is "curl --help" or "curl --version". "@" is a Makefile recipe prefix ("\t@curl ...").
-CURL = re.compile(r"(^|[\s;&|(`$@])curl\s+(?!--(help|version)\b)(-|[\"']?https?://)")
+# A curl call: "curl" then any argument (a flag, a URL or a quoted variable such as "$URL").
+# "curl --help" and "curl --version" are not calls. "@" is a Makefile recipe prefix ("\t@curl ...").
+CURL = re.compile(r"(^|[\s;&|(`$@])curl\s+(?!--(help|version)\b)\S")
+# "for bin in kind curl ...": curl is a word in a list, not a call.
+FOR_LIST = re.compile(r"\bfor\s+\w+\s+in\s[^;]*$")
 WGET = re.compile(r"(^|[\s;&|(`$@])wget\s")
 SHA = re.compile(r"sha256sum|shasum|\bsha256 ")
 FAIL_FLAG = re.compile(r"\s-[a-zA-Z]*f[a-zA-Z]*\s|--fail\b")
@@ -74,6 +78,27 @@ def command_only(text: str) -> str:
     return text
 
 
+def in_single_quotes(text: str, pos: int) -> bool:
+    """True if text[pos] is inside a single-quoted string (the shell runs nothing there)."""
+    quote = None
+    for c in text[:pos]:
+        if quote:
+            if c == quote:
+                quote = None
+        elif c in "'\"":
+            quote = c
+    return quote == "'"
+
+
+def find_curl(code: str):
+    """Return the first curl call in code, or None."""
+    for m in CURL.finditer(code):
+        if FOR_LIST.search(code[:m.start()]) or in_single_quotes(code, m.start() + len(m.group(1))):
+            continue
+        return m
+    return None
+
+
 def check_text(name: str, text: str):
     errors = []
     lines = text.splitlines()
@@ -84,7 +109,7 @@ def check_text(name: str, text: str):
         if WGET.search(code):
             errors.append(f"D1 {where}: wget is used; use curl with the retry flags")
             continue
-        m = CURL.search(code)
+        m = find_curl(code)
         if not m:
             continue
         cmd = command_only(code[m.start():].lstrip(";&|(`$@ \t"))

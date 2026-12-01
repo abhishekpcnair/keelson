@@ -35,6 +35,12 @@ class CheckText(unittest.TestCase):
     def test_url_first_is_a_call(self):
         self.assertEqual(self.codes("curl https://e.test/x -o x\nsha256sum -c s\n"), ["D2"])
 
+    def test_quoted_variable_first_is_a_call(self):
+        self.assertEqual(self.codes('curl "$URL" -o tool\n'), ["D2", "D3"])
+
+    def test_quoted_braced_variable_piped_is_a_call(self):
+        self.assertEqual(self.codes('curl "${BASE}/tool.tgz" | tar xz\n'), ["D2", "D3"])
+
     def test_long_fail_flag(self):
         self.assertEqual(self.codes(f"curl --fail -sSL {FLAGS} -o x u\nsha256sum -c s\n"), [])
 
