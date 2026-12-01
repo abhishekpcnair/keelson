@@ -43,10 +43,26 @@ jobs:
       - uses: actions/checkout@v7
       - uses: azure/setup-helm@v5
         with: { version: v4.3.2 }
-      - uses: helm/kind-action@v1
-        # kind binary only; the cluster comes from make kind-up. Keep these in step with
-        # KIND_VERSION and the node image in upstream's tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
-        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # kind and kubectl only; the cluster comes from make kind-up. The pins in
+      # hack/install_kind_tools.sh follow KIND_VERSION and the node image in upstream's
+      # tests/install_KinD_create_KinD_cluster_install_kustomize.sh (its test checks this).
+      - name: Install kind and kubectl (pinned, checksum-verified, #259)
+        run: |
+          hack/install_kind_tools.sh "$RUNNER_TEMP/kind-bin"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+      # GITHUB_PATH applies from this step on: fail unless PATH finds the pinned versions.
+      - name: Check kind and kubectl versions (#259)
+        run: |
+          want_kind=$(sed -nE 's/^KIND_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          want_kubectl=$(sed -nE 's/^KUBECTL_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          kind version
+          kubectl version --client
+          have_kind=$(kind version | awk '{print $2}')
+          have_kubectl=$(kubectl version --client -o json | jq -r .clientVersion.gitVersion)
+          if [[ -z "$want_kind" || -z "$want_kubectl" || "$have_kind" != "$want_kind" || "$have_kubectl" != "$want_kubectl" ]]; then
+            echo "::error::want kind $want_kind and kubectl $want_kubectl, got kind $have_kind ($(command -v kind)) and kubectl $have_kubectl ($(command -v kubectl))"
+            exit 1
+          fi
       # Same limits as upstream tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
       # istio-cni needs them; the runner default (128 instances) crash-loops it.
       - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
@@ -190,9 +206,24 @@ jobs:
         with: { fetch-depth: "${{ matrix.fetch_depth }}" }
       - uses: azure/setup-helm@v5
         with: { version: v4.3.2 }
-      - uses: helm/kind-action@v1
-        # Same kind and kubectl as the kind job above.
-        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # Same kind and kubectl as the kind job above.
+      - name: Install kind and kubectl (pinned, checksum-verified, #259)
+        run: |
+          hack/install_kind_tools.sh "$RUNNER_TEMP/kind-bin"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+      # GITHUB_PATH applies from this step on: fail unless PATH finds the pinned versions.
+      - name: Check kind and kubectl versions (#259)
+        run: |
+          want_kind=$(sed -nE 's/^KIND_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          want_kubectl=$(sed -nE 's/^KUBECTL_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          kind version
+          kubectl version --client
+          have_kind=$(kind version | awk '{print $2}')
+          have_kubectl=$(kubectl version --client -o json | jq -r .clientVersion.gitVersion)
+          if [[ -z "$want_kind" || -z "$want_kubectl" || "$have_kind" != "$want_kind" || "$have_kubectl" != "$want_kubectl" ]]; then
+            echo "::error::want kind $want_kind and kubectl $want_kubectl, got kind $have_kind ($(command -v kind)) and kubectl $have_kubectl ($(command -v kubectl))"
+            exit 1
+          fi
       # ubuntu-latest now ships Python 3.14; the kserve SDK supports 3.10 to 3.13 (tests/e2e/kserve.sh).
       - uses: actions/setup-python@v7
         with: { python-version: "3.13" }

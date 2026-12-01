@@ -72,6 +72,7 @@ rules: ## Check design rules on rendered output and patches
 	tests/e2e/test_db_mysql_check.sh
 	hack/test_kind_up_prepull.sh
 	hack/test_image_cache.sh
+	hack/test_install_kind_tools.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
