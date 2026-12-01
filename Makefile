@@ -7,7 +7,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes e2e e2e-upgrade kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes status e2e e2e-upgrade kind-up kind-down upstream-cache upstream-watch clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -77,6 +77,8 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
 	python3 -m unittest hack/test_check_downloads.py
+	python3 -m unittest hack/test_app_status.py
+	hack/test_status.sh
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
 	tests/e2e/test_kserve_classify.sh
@@ -107,6 +109,9 @@ error-codes: ## Check that every KSN-NNN code printed by a script is in docs/tro
 
 health-check: ## Test the argocd-cm health scripts offline against tests/health fixtures
 	hack/test_health.sh
+
+status: ## Read-only summary of the Keelson Applications on the current kube context, with KSN codes (ARGOCD_NS=argocd)
+	@hack/status.sh
 
 e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|tls|external-mysql|knative|kserve|katib|trainer|hub|mlflow|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)

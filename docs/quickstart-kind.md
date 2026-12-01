@@ -133,6 +133,8 @@ The root Application `keelson` itself has no `part-of` label and is not in this 
 Use the full name `applications.argoproj.io`: Pipelines installs a second `Application` kind (`applications.app.k8s.io`), and plain `applications` can pick that one.
 The core modules are in [`docs/modules/core.md`](modules/core.md). The dashboard is in [`docs/modules/dashboard.md`](modules/dashboard.md), Workspaces in [`docs/modules/workspaces.md`](modules/workspaces.md) and Pipelines in [`docs/modules/pipelines.md`](modules/pipelines.md).
 
+`make status` shows the same list by sync wave, with an [error code](troubleshooting/codes.md#check-an-install-make-status) for each known problem. It only reads from the cluster.
+
 `istio` can show `Degraded` for a short time while it starts. This is normal.
 After a plain Helm install, `/pipeline` can return `503` later. See [Istio sidecar](modules/pipelines.md#istio-sidecar).
 

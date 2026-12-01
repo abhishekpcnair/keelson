@@ -117,6 +117,8 @@ Check them against the new release.
 
 3. Log in to the dashboard and open a workspace and a pipeline run in a profile.
 
+`make status` lists the same Applications with an [error code](troubleshooting/codes.md) for each known problem.
+
 If an Application stays `Progressing` or `Degraded`, read its sync result:
 
 ```sh
