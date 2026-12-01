@@ -130,7 +130,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 - Pod Security baseline on profile namespaces. No forked images, so image CVEs are reported upstream and fixed by a bump.
 - A published threat model. `SECURITY.md` names a private route and a response target.
 
-**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page says "not yet verified end to end" for a GA feature.
+**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page marks a GA feature as unverified end to end.
 
 **GA and experimental at v1.0**
 
