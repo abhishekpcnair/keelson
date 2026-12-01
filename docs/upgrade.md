@@ -3,8 +3,9 @@
 An upgrade moves your install to a newer Keelson release. Each release pins one upstream Kubeflow
 version, the chart's `appVersion`.
 
-The upgrade from one release to the next is **not yet verified end to end**. It is on the release
-checklist (AKS, "Upgrade from the previous minor release"), and there is no automated upgrade test yet.
+The release matrix runs an automated upgrade test on Kind (`make e2e-upgrade`, #191): it installs the
+previous release tag, upgrades to the new chart with the same values, and reruns the smoke tests.
+An upgrade on AKS is **not yet verified end to end**; it is on the release checklist.
 
 ## How to upgrade
 
@@ -93,6 +94,13 @@ Check them against the new release.
   the chart version that Keelson components pull (`0.2.0` becomes `0.3.0`).
 - The AppProject allows one more source, MLflow's chart (`ghcr.io/mlflow/charts`), only when a profile
   turns MLflow on.
+
+### v0.3 to v0.4
+
+- No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
+  scenario of v0.3.0, the only change in v0.4.0 is the chart version that Keelson components pull
+  (`0.3.0` becomes `0.4.0`).
+- `make verify` now checks values compatibility with the last release (#186).
 
 ## After an upgrade
 
