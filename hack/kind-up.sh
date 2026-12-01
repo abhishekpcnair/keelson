@@ -32,6 +32,9 @@ UPSTREAM_SCRIPT_REL="tests/install_KinD_create_KinD_cluster_install_kustomize.sh
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+# ksn KSN-NNN "<message>": error codes, documented in docs/troubleshooting/codes.md (#212).
+# shellcheck source=hack/lib/ksn.sh
+source "$ROOT/hack/lib/ksn.sh"
 
 # 1. Prerequisites. We never download binaries or use sudo.
 provider="${KIND_EXPERIMENTAL_PROVIDER:-docker}"
@@ -63,11 +66,11 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     if [[ "${KIND_UP_ALLOW_LOW_INOTIFY:-}" == "1" ]]; then
       log "warning: inotify limits are low (instances=$inst, watches=$watches); continuing (KIND_UP_ALLOW_LOW_INOTIFY=1)"
     else
-      die "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
+      die "$(ksn KSN-001 "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
   sudo sysctl fs.inotify.max_user_instances=2280
   sudo sysctl fs.inotify.max_user_watches=1255360
 To keep them after a restart, put the same two settings in /etc/sysctl.d/99-kind.conf.
-Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway."
+Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway.")"
     fi
   fi
 fi
@@ -179,7 +182,8 @@ k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 argocd_tmp="$tmp_dir/argocd-install.yaml"
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp" \
+  || die "$(ksn KSN-003 "could not download ArgoCD $ARGOCD_VERSION install.yaml from raw.githubusercontent.com (curl error above). Check the network and rerun.")"
 got="$(sha256 "$argocd_tmp")"
 [[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
@@ -189,7 +193,12 @@ prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
 prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
-  rollout_or_diagnose argocd "$r" 600s
+  # Keep the rollout's exit code, as rollout_or_diagnose does (hack/test_kind_up_diagnostics.sh).
+  rollout_or_diagnose argocd "$r" 600s || {
+    rc=$?
+    printf 'error: %s\n' "$(ksn KSN-002 "$r in namespace argocd did not become ready in 600s. The diagnostics are printed above.")" >&2
+    exit "$rc"
+  }
 done
 
 # 4b. metrics-server, pinned (dev/CI only, ADR 0003). The istio HPAs need it; without it the
@@ -203,7 +212,8 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].image}')" == *":${METRICS_SE
 else
   log "Installing metrics-server $METRICS_SERVER_VERSION"
   ms_tmp="$tmp_dir/metrics-server.yaml"
-  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml" -o "$ms_tmp" \
+    || die "$(ksn KSN-003 "could not download metrics-server $METRICS_SERVER_VERSION components.yaml from github.com (curl error above). Check the network and rerun.")"
   got="$(sha256 "$ms_tmp")"
   [[ "$got" == "$METRICS_SERVER_SHA256" ]] \
     || die "metrics-server $METRICS_SERVER_VERSION components.yaml sha256 is $got, expected $METRICS_SERVER_SHA256. The release asset may have changed, or METRICS_SERVER_SHA256 wasn't bumped with METRICS_SERVER_VERSION."
@@ -216,7 +226,11 @@ if [[ "$(ms_get '{.spec.template.spec.containers[0].args}')" != *'--kubelet-inse
   k -n kube-system patch deployment metrics-server --type=json \
     -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null
 fi
-rollout_or_diagnose kube-system deployment/metrics-server 300s
+rollout_or_diagnose kube-system deployment/metrics-server 300s || {
+  rc=$?
+  printf 'error: %s\n' "$(ksn KSN-002 "deployment/metrics-server in namespace kube-system did not become ready in 300s. The diagnostics are printed above.")" >&2
+  exit "$rc"
+}
 k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=300s
 
 # 5. Health customisations from #2, if present.
