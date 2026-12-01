@@ -13,7 +13,11 @@ fail() { printf 'e2e: FAIL: %s\n' "$*" >&2; exit 1; }
 # on_exit <command>: run <command> when the script exits, after the commands added before it.
 # Each call adds to one list, so several cleanups don't replace each other's EXIT trap (#109).
 # Commands run in reverse order, and each one runs with `|| true`. Expansion happens at exit.
-# E2E_EXIT_RC holds the script's exit code while they run.
+# E2E_EXIT_RC holds the script's exit code while they run; cleanups read it, not `$?`.
+# Never set a raw `trap ... EXIT` next to on_exit: a raw EXIT trap and on_exit replace each other,
+# whichever runs second wins (#226).
+# The final `exit "$E2E_EXIT_RC"` is defensive: bash already keeps the script's exit code after an
+# EXIT trap that ends without `exit`, even when the trap's last command fails.
 E2E_ON_EXIT=()
 on_exit() {
   E2E_ON_EXIT+=("$1")
@@ -25,6 +29,7 @@ _e2e_run_on_exit() {
   for (( i=${#E2E_ON_EXIT[@]}-1; i>=0; i-- )); do
     eval "${E2E_ON_EXIT[$i]}" || true
   done
+  exit "$E2E_EXIT_RC"
 }
 
 # Python with PyYAML and requests, from the harness venv when run.sh created it.
@@ -41,22 +46,125 @@ upstream_dir() {
   printf '%s\n' "$E2E_ROOT/.cache/upstream/$tag"
 }
 
+# restart_without_sidecar <namespace>: a helm install has no sync waves, so pods can start before
+# istiod's injector is ready and run without an istio-proxy sidecar. Upstream's DestinationRules
+# require mesh mTLS, so the gateway then gets a 503 from such a pod (#12, #235). With E2E_INSTALL=helm
+# this restarts those Deployments; with the root Application (waves ordered) it is a failure.
+deploys_without_sidecar() {
+  kubectl -n "$1" get pods -o json | python3 "$(dirname "${BASH_SOURCE[0]}")/lib/no_sidecar.py"
+}
+restart_without_sidecar() {
+  local ns="$1" deploys
+  deploys="$(deploys_without_sidecar "$ns")"
+  [[ -n "$deploys" ]] || return 0
+  [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
+  if [[ "$E2E_INSTALL" != helm ]]; then
+    fail "Deployments in $ns have no istio-proxy sidecar although the sync waves order the install: $deploys"
+  fi
+  log "restarting Deployments in $ns with no istio-proxy sidecar (helm install, no wave order): $deploys"
+  for d in $deploys; do kubectl -n "$ns" rollout restart "deployment/$d" >/dev/null; done
+  for d in $deploys; do kubectl -n "$ns" rollout status "deployment/$d" --timeout=300s >/dev/null; done
+  deploys="$(deploys_without_sidecar "$ns")"
+  [[ -z "$deploys" ]] || fail "still no istio-proxy sidecar in $ns after the restart: $deploys"
+}
+
+# gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
+# The values come from release keelson (helm mode) or, with no release, from the root Application
+# keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither
+# readable, it fails. Otherwise, with no values, it falls back to http://localhost.
+#
+# With `domain` set, the Gateway serves only that domain (_translate_domain.tpl), so http://localhost
+# gets no route. Then GATEWAY_LOCALHOST=0, every request goes to the port-forward with
+# --connect-to (empty host and port: redirects too, with the domain in SNI and Host), and
+# NO_PROXY and no_proxy get the domain, so a proxy in the shell does not take the request.
+#   tls.issuer selfsigned, letsencrypt or existing: Istio serves HTTPS on 443 and port 80 only redirects.
+#     GATEWAY_TLS=1, GATEWAY_TARGET_PORT=443, GATEWAY_BASE=https://<domain>:$GATEWAY_PORT,
+#     GATEWAY_CURL=(-k --connect-to ::127.0.0.1:$GATEWAY_PORT). -k: the certificate may be self-signed.
+#   tls.issuer none or external: HTTP on 80.
+#     GATEWAY_TLS=0, GATEWAY_TARGET_PORT=80, GATEWAY_BASE=http://<domain>:$GATEWAY_PORT,
+#     GATEWAY_CURL=(--connect-to ::127.0.0.1:$GATEWAY_PORT)
+# With no `domain`: GATEWAY_LOCALHOST=1, GATEWAY_TLS=0, GATEWAY_TARGET_PORT=80,
+# GATEWAY_BASE=http://localhost:$GATEWAY_PORT, GATEWAY_CURL=() (no extra options).
+# GATEWAY_CURL is an array, so it is not exported; use it as: curl ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"}
+gateway_values() {
+  local ns="${ARGOCD_NS:-argocd}" src=release values parsed domain issuer
+  GATEWAY_TLS=0
+  GATEWAY_LOCALHOST=1
+  GATEWAY_TARGET_PORT=80
+  GATEWAY_BASE="http://localhost:$GATEWAY_PORT"
+  GATEWAY_CURL=()
+  if ! values="$(helm get values keelson -n "$ns" -o yaml 2>/dev/null)"; then
+    src=root-app
+    if ! values="$(kubectl -n "$ns" get applications.argoproj.io keelson-root -o json 2>/dev/null)"; then
+      [[ "${E2E_INSTALL:-}" != root-app ]] \
+        || fail "E2E_INSTALL=root-app, but the root Application keelson-root in $ns could not be read"
+      log "could not read the values of release keelson or of the root Application keelson-root; reaching the gateway at $GATEWAY_BASE"
+      export GATEWAY_TLS GATEWAY_LOCALHOST GATEWAY_BASE
+      return 0
+    fi
+  fi
+  parsed="$(printf '%s\n' "$values" | py -c '
+import sys, yaml
+v = yaml.safe_load(sys.stdin) or {}
+if sys.argv[1] == "root-app":
+    v = (((v.get("spec") or {}).get("source") or {}).get("helm") or {}).get("valuesObject") or {}
+print(v.get("domain") or "-", (v.get("tls") or {}).get("issuer") or "none")
+' "$src")" || fail "could not parse the values from the $src"
+  read -r domain issuer <<<"$parsed"
+  if [[ "$domain" != - ]]; then
+    GATEWAY_LOCALHOST=0
+    if [[ "$issuer" != none && "$issuer" != external ]]; then
+      GATEWAY_TLS=1
+      GATEWAY_TARGET_PORT=443
+      GATEWAY_BASE="https://$domain:$GATEWAY_PORT"
+      GATEWAY_CURL=(-k --connect-to "::127.0.0.1:$GATEWAY_PORT")
+    else
+      GATEWAY_BASE="http://$domain:$GATEWAY_PORT"
+      GATEWAY_CURL=(--connect-to "::127.0.0.1:$GATEWAY_PORT")
+    fi
+    [[ ",${NO_PROXY:-}," == *",$domain,"* ]] || NO_PROXY="$domain${NO_PROXY:+,$NO_PROXY}"
+    [[ ",${no_proxy:-}," == *",$domain,"* ]] || no_proxy="$domain${no_proxy:+,$no_proxy}"
+    export NO_PROXY no_proxy
+  fi
+  export GATEWAY_TLS GATEWAY_LOCALHOST GATEWAY_BASE
+}
+
+# gateway_authz_check <path> <profile> <what>: through the gateway, a default-editor token from
+# <profile> gets 200 at <path>, and the default token of namespace default (not a profile) gets 403.
+# A small check of our own for a Gateway that upstream's tests can't reach (they call
+# http://localhost:8080; #230). Call port_forward_gateway first.
+gateway_authz_check() {
+  local path="$1" ns="$2" what="$3" token code
+  token="$(kubectl -n "$ns" create token default-editor)" || fail "$what: no default-editor token in $ns"
+  code="$(curl -s -o /dev/null --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' \
+    -H "Authorization: Bearer $token" "$GATEWAY_BASE$path")" || true
+  [[ "$code" == 200 ]] || fail "$what: GET $GATEWAY_BASE$path with a default-editor token from $ns -> ${code:-no answer}, want 200"
+  token="$(kubectl -n default create token default)" || fail "$what: no default token in namespace default"
+  code="$(curl -s -o /dev/null --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' \
+    -H "Authorization: Bearer $token" "$GATEWAY_BASE$path")" || true
+  [[ "$code" == 403 ]] || fail "$what: GET $GATEWAY_BASE$path with the default token of namespace default -> ${code:-no answer}, want 403"
+  log "$what: 200 for default-editor, 403 for default/default at $GATEWAY_BASE"
+}
+
 # Forward the Istio ingress gateway to localhost:$GATEWAY_PORT, as upstream's
 # tests/port_forward_gateway.sh does. The forward is stopped when the calling shell exits.
+# It forwards port 443 or 80, as gateway_values decides, and sets the GATEWAY_* values above.
 port_forward_gateway() {
   local svc i
+  gateway_values
   svc="$(kubectl get svc -n istio-system -l app=istio-ingressgateway -o jsonpath='{.items[0].metadata.name}')" \
     || fail "no istio-ingressgateway Service in istio-system"
   [[ -n "$svc" ]] || fail "no istio-ingressgateway Service in istio-system"
   mkdir -p "$E2E_CACHE"
-  kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:80" >"$E2E_CACHE/port-forward.log" 2>&1 &
+  log "Forwarding the gateway port $GATEWAY_TARGET_PORT to localhost:$GATEWAY_PORT ($GATEWAY_BASE)"
+  kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:$GATEWAY_TARGET_PORT" >"$E2E_CACHE/port-forward.log" 2>&1 &
   E2E_PF_PID=$!
   # shellcheck disable=SC2016  # expanded at exit, on purpose
   on_exit 'kill "${E2E_PF_PID:-}" 2>/dev/null'
   for i in $(seq 1 30); do
-    if curl -s -o /dev/null "http://localhost:$GATEWAY_PORT/"; then return 0; fi
+    if curl -s -o /dev/null ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"; then return 0; fi
     kill -0 "$E2E_PF_PID" 2>/dev/null || fail "port-forward exited: $(cat "$E2E_CACHE/port-forward.log")"
     sleep 2
   done
-  fail "gateway did not answer on localhost:$GATEWAY_PORT after 60s"
+  fail "gateway did not answer at $GATEWAY_BASE (localhost:$GATEWAY_PORT) after 60s"
 }

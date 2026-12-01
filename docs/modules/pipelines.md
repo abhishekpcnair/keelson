@@ -102,10 +102,11 @@ and sync waves do not order them. Installing through a root Application orders t
 If `/pipeline` returns `503` after a plain `helm` install, list the pods with their containers:
 
 ```sh
-kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name'
+kubectl -n kubeflow get pods -o custom-columns='NAME:.metadata.name,CONTAINERS:.spec.containers[*].name,INIT:.spec.initContainers[*].name'
 ```
 
-Restart only the Deployments whose pods have no `istio-proxy` and are not in the list above, for example:
+Upstream runs `istio-proxy` as a native sidecar, so it shows under `INIT`, not `CONTAINERS`.
+Restart only the Deployments whose pods have no `istio-proxy` in `CONTAINERS` or `INIT` and are not in the list above, for example:
 
 ```sh
 kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui deployment/ml-pipeline

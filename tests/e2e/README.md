@@ -12,11 +12,13 @@ make kind-down
 
 `make e2e` runs `tests/e2e/run.sh <MODULES>`. Extra arguments after `MODULES` go to `helm upgrade --install`, for example `tests/e2e/run.sh core --set ...`.
 
-A full Kubeflow install needs about 16 GB of RAM. On a smaller machine, run only `MODULES=core`, and use CI for anything heavier: add the `needs-e2e` label to the PR, or run `gh workflow run e2e.yaml --ref <branch>`.
+A full Kubeflow install needs about 16 GB of RAM. On a smaller machine, run only `MODULES=core`, and use CI for anything heavier: add the `needs-e2e` label to the PR, or start the release matrix by hand (see [Release matrix](#release-matrix-183)).
 
 ## Cleanup helper
 
 Scripts that create state in the cluster or start a process register the cleanup with `on_exit <command>` (from `lib.sh`). Each call adds to one list, and all the commands run in reverse order when the script exits, even on failure. Example: `on_exit 'kubectl delete -f "$fixture" --ignore-not-found'` before the `apply`.
+
+Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT trap and `on_exit` replace each other, whichever runs second wins, and `port_forward_gateway` calls `on_exit` (#226). A cleanup function reads the exit code from `E2E_EXIT_RC`, not `$?`, and doesn't call `exit`; the script keeps its exit code after the cleanups run. `tests/e2e/test_lib_exit.sh` (run by `make rules`) checks this.
 
 ## Environment variables
 
@@ -25,8 +27,24 @@ Scripts that create state in the cluster or start a process register the cleanup
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:8080` open after a passing run, so you can look around. Press Ctrl-C to stop it. |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main`, nightly and `workflow_dispatch`; PRs use `helm`. |
+| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
+
+## Reaching the gateway
+
+Smoke tests reach the Istio gateway through `port_forward_gateway` (from `lib.sh`). It reads `domain` and `tls.issuer` from the release (`helm get values keelson`), or from the root Application `keelson-root` when there is no release (`E2E_INSTALL=root-app`). It then sets how to call the gateway (#230):
+
+| Values | Forwards | `GATEWAY_BASE` | `GATEWAY_CURL` |
+|---|---|---|---|
+| no `domain` | port 80 | `http://localhost:$GATEWAY_PORT` | nothing |
+| `domain` set, `tls.issuer` is `none` or `external` | port 80 | `http://<domain>:$GATEWAY_PORT` | `--connect-to ::127.0.0.1:$GATEWAY_PORT` |
+| `domain` set, `tls.issuer` is `selfsigned`, `letsencrypt` or `existing` | port 443 | `https://<domain>:$GATEWAY_PORT` | `-k --connect-to ::127.0.0.1:$GATEWAY_PORT` |
+
+With `domain` set, the Gateway serves only `<domain>`, so `http://localhost` gets no route. The request must carry the domain as its Host, and `--connect-to` sends it to the port-forward. The domain is also added to `NO_PROXY` and `no_proxy`, so a proxy in your shell does not take the request.
+
+Call the gateway the same way in a new smoke test, for example `curl -s ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"`. `GATEWAY_CURL` is an array, so it is not exported. `GATEWAY_BASE`, `GATEWAY_TLS` and `GATEWAY_LOCALHOST` (`1` or `0`) are. `dashboard.py` reads them too. With `E2E_INSTALL=root-app`, the tests fail when the root Application can't be read; they don't fall back to `localhost`.
+
+Upstream's own tests hard-code `http://localhost:8080`. So with `domain` set (the `tls` scope) these steps are skipped with a log line: `dex-login.sh` (`dashboard.py` still does a Dex login), steps 1 and 2 of `pipelines.sh`, and upstream's `workspaces_test.sh` in step 4 of `workspaces.sh`. In their place, `gateway_authz_check` (from `lib.sh`) checks the Pipelines and Workspaces APIs at `$GATEWAY_BASE`: 200 with a `default-editor` token from the profile, 403 with a token from namespace `default`. No pipeline runs in the `tls` scope. The `core` scope runs upstream's tests. This is not yet verified end to end.
 
 ## Root-Application mode (`E2E_INSTALL=root-app`)
 
@@ -36,7 +54,7 @@ Scripts that create state in the cluster or start a process register the cleanup
 4. A root Application `keelson-root` (project `default`) renders the chart with the same values as `helm` mode.
 5. After every Application is Synced and Healthy, the harness checks that no Application in a higher wave started its first deploy before every lower-wave Application had finished. On failure it prints a table of wave, application, start and end times.
 
-Run it from a branch with `gh workflow run e2e.yaml --ref <branch>`. The `kind` job uses `root-app` for any event that is not a pull request.
+The `kind` job uses `root-app` on `main` and nightly. To run it from a branch, start the release matrix with a `root-app` scope, for example `gh workflow run e2e.yaml --ref <branch> -f scopes='["profiles:root-app"]'`.
 
 ## Scenarios
 
@@ -46,13 +64,13 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 |---|---|
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
-| `mlflow` | `tests/golden/mlflow-profiles/values.yaml`: `profiles` plus an MLflow server in two profiles (#161). Uses the in-cluster registry like `profiles`. ArgoCD pulls the MLflow chart from ghcr.io, and the nodes pull `ghcr.io/mlflow/mlflow:v3.18.0-full`, a large image: set `E2E_TIMEOUT=45m`. CI does not run this scope yet; run it locally. |
-| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. CI does not run this scope; run it locally. |
-| `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. CI does not run this scope; run it locally (see below). |
-| `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. CI does not run this scope; run it locally (see below). |
+| `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Right after all Applications are Healthy, and before the smoke tests, `db-mysql.sh check` prints the MySQL pod's restart count, waits up to 120 s for `mysqladmin ping`, and checks the KFP databases. If the check fails, it prints the pods, `describe`, the previous container log and the Warning events (#234). Offline test: `tests/e2e/test_db_mysql_check.sh`. Only the release matrix runs this scope in CI. |
+| `mlflow` | `tests/golden/mlflow-profiles/values.yaml`: `profiles` plus an MLflow server in two profiles (#161). Uses the in-cluster registry like `profiles`. ArgoCD pulls the MLflow chart from ghcr.io, and the nodes pull `ghcr.io/mlflow/mlflow:v3.18.0-full`, a large image: set `E2E_TIMEOUT=45m`. Only the release matrix runs this scope in CI. |
+| `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
+| `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
-| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 200 instead of 403, because the `base` local gateway does not check JWTs. Then upstream tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172)). CI does not run this scope yet; run it locally. |
+| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Only the release matrix runs this scope in CI (see below). |
 | `hub` | `tests/golden/hub/values.yaml`: `core` plus the opt-in `model-catalog` and `model-registry` modules (#162), with the registry in profile `ml-team`. Like `profiles`, it serves the chart under test from the in-cluster registry. `profiles.py` and `model-registry.sh` use `ml-team`. Run it alone on a fresh cluster: the registry UI requests 2Gi of memory. A re-run also needs a fresh cluster: upstream's test 2 creates the model `test-model`, and a second run may fail on that name. CI does not run this scope; run it locally. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
@@ -108,7 +126,7 @@ On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At
 
 `groups.sh` runs after `make e2e MODULES=profiles`, on the same cluster. It needs the `keelson.selfSource` override that `run.sh` sets for that scope.
 1. `idp-keycloak.sh` starts upstream's test Keycloak from `.cache/upstream/<tag>/tests/keycloak` (`keycloak.yaml` and `realm.json` only). It adds a throwaway admin with a random password, and uses the admin API to allow the Dex callback and turn off PKCE for the client.
-2. The release is upgraded with `tests/e2e/scenarios/groups/values.yaml`: a Dex `oidc` connector to Keycloak, and a profile `keelson-e2e-groups` with `groups: [kubeflow-users]` and another owner.
+2. The release is upgraded with `tests/e2e/scenarios/groups/values.yaml`: a Dex `oidc` connector to Keycloak, and a profile `keelson-e2e-groups` with `groups: [kubeflow-users]` and another owner. The script waits until the oauth2-proxy Deployment has `OAUTH2_PROXY_OIDC_ISSUER_URL=http://kubeflow.example.com/dex` and its Application is `Synced/Healthy` (#257).
 3. `kubectl auth can-i create pods` is `yes` for `user@example.com` with the group, and `no` without it.
 4. m2m: a pod in the namespace (the registry image from `registry.yaml`, pinned by digest) calls itself through its Service. A malformed token must get `401`. A service-account token must not.
 5. `groups.py` logs in through Dex and Keycloak. The Workspaces API gives `200`, and the dashboard does not list the namespace (the documented caveat).
@@ -120,15 +138,65 @@ On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At
 make e2e MODULES=profiles && tests/e2e/groups.sh
 ```
 
-CI does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. Run it by hand for each release (`docs/release-checklist.md`) and for any PR that changes group access.
+The `kind` job does not run `groups.sh`: it starts Keycloak and logs in twice, which adds a lot to the `profiles` job. The release matrix runs it after `profiles:helm`. Run that scope for each release (`docs/release-checklist.md`) and for any PR that changes group access.
+
+## Release matrix (#183)
+
+The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
+
+| Scope | Follow-on checks |
+|---|---|
+| `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
+| `profiles:root-app` | `pss.sh` |
+| `tls:helm` | `tls_selfsigned.sh` |
+| any other | none; `run.sh` runs the modules' smoke tests |
+
+`auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
+
+Two ways to start it:
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes).
+  ```sh
+  gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
+  ```
+- **The `e2e-release` label** on a PR. It runs the default list of the PR's branch, from `hack/e2e_matrix.py`. A release PR from `integration/v0.2` or `integration/v0.3` into `main` uses its head branch's list. A PR between integration branches uses its base branch's list. A new push re-runs it while the label is on.
+
+| Branch | Default scopes |
+|---|---|
+| `main` | `profiles:helm`, `profiles:root-app`, `external-mysql:helm`, `tls:helm` |
+| `integration/v0.2` | the `main` list, plus `knative`, `kserve`, `katib` and `trainer`, each in `helm` and `root-app` |
+| `integration/v0.3` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
+
+The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
 
 ### Knative (`knative.sh`, #156)
 
 `run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
 
+## ArgoCD image cache (#250)
+
+Some GitHub runners get `429 toomanyrequests: Data limit exceeded` from public.ecr.aws for ArgoCD's redis image. Retries can't get past a per-IP data quota. So the `kind` job in `.github/workflows/e2e.yaml` keeps the bytes of the three ArgoCD images (argocd, dex, redis) between runs with `actions/cache`.
+
+- **Restore:** every run of the `kind` job (pull requests, `main`, nightly). `make kind-up` imports each cached image into each Kind node with `ctr images import`, then checks its digest. On a mismatch it deletes the image and pulls it. The import uses the snapshotter of the node's CRI (from `containerd config dump`, default `overlayfs`), as `kind load` does.
+- **Save:** only on a push to `main`, after `make kind-up` worked, and only when every image has an entry. Pull requests never save.
+- **Fallback:** a miss, a failed import or a wrong digest falls back to the pull with retries (#228). A cache problem never fails the job.
+- **Off:** the `release` job (the release matrix, by hand or with the `e2e-release` label) never uses the cache. It is the release's do-not-tag proof, so it must show that the upstream registries serve every image.
+
+The cache holds each image under its upstream reference, for the node's platform only. No image reference changes, and there is no mirror registry. The key is the month (UTC), the node platform, the sha256 of the pinned ArgoCD `install.yaml` and the sha256 of its image references (`hack/image_cache_key.sh`). A new ArgoCD pin gives a new key.
+
+The digest check compares the image with the digest upstream served when the entry was saved. It does not ask the registry again. Upstream can rebuild a tag under the same name (the Docker official `redis` image is rebuilt when its base image changes). The month in the key makes `main` save a fresh entry from an upstream pull at least once a month. Early in a month, pull requests miss until the first `main` run saves.
+
+To tell a cold run from a cached one, read the `make kind-up` log or the job's summary. It ends with one line:
+
+```text
+==> image cache: off (cold run); 9 pulled from the upstream registries
+==> image cache: on; 9 restored from the cache, 0 pulled, 0 exported
+```
+
+On a miss, the first node pulls and exports each image, and the other nodes import that export. So a `kind` run on a pull request also tests the export and the import. Kind deletes the compressed layers after a pull (`discard_unpacked_layers = true`), and the export needs them, so the first node fetches them again with `ctr content fetch` before it exports. A miss run asks the registry for each image twice, not three times (once per node) as a cold run does. A failed fetch or export only skips the cache, and the log line says why. `IMAGE_CACHE_DIR` turns it on outside CI too; leave it unset for a normal `make kind-up`. Not yet verified end to end. Offline test: `hack/test_image_cache.sh` (run by `make rules`).
+
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<module>-<install>` in the release matrix). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 
@@ -154,4 +222,4 @@ A component Application (`keelson-profiles`) pulls this chart from `keelson.self
 
 The override exists only in the harness. No chart default or golden scenario sets `keelson.selfSource`, and `check_rules.py` is unchanged.
 
-CI runs `profiles` on `main`, nightly (only when the repository variable `NIGHTLY_E2E` is `true`), on manual runs, and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.
+CI runs `profiles` on `main`, nightly (only when the repository variable `NIGHTLY_E2E` is `true`), and on PRs that change the profiles component, the component engine (`source.type: keelson`), the e2e harness or its workflow. Other PRs run `core`.

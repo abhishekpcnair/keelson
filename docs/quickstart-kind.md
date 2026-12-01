@@ -18,14 +18,15 @@ You need these tools on your `PATH`:
 | `kind` | v0.33.0 or newer |
 | `kubectl` | v1.37.0 is the version CI uses. Stay within one minor version of it. |
 | `helm` | v4.x |
-| `git`, `make`, `curl` | Any recent version |
+| `git`, `make` | Any recent version |
+| `curl` | 7.71.0 or later (kind-up uses `--retry-all-errors`) |
 | `python3` | Any recent version, with the `venv` module (Debian and Ubuntu: `python3-venv`) and network access for `pip`. `make e2e` makes a virtual environment. |
 
 The scripts never download tools and never use `sudo`.
 
 Plan for RAM. This install needs about 16 GB for Docker: Pipelines alone needs about 3.5 GiB of RAM and 35 GB of disk.
 CI runs it on a runner with 16 GB RAM and 4 CPUs.
-On Linux, `make kind-up` warns when the inotify limits are low.
+On Linux, `make kind-up` stops when the inotify limits are below upstream's values (`fs.inotify.max_user_instances=2280`, `fs.inotify.max_user_watches=1255360`) and prints the `sysctl` commands. Below them, `istio-cni-node` crash-loops and the install never gets Healthy.
 
 On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
 
@@ -45,6 +46,8 @@ make kind-up
 This creates a Kind cluster named `keelson` with 1 control-plane node and 2 workers.
 It installs ArgoCD `v3.6.2`, metrics-server, and the ArgoCD health checks that Keelson needs.
 The kubectl context is `kind-keelson`.
+It pulls the ArgoCD images inside each Kind node first, one at a time, and retries each pull for a few minutes when a registry limits pulls.
+It sets ArgoCD's image pull policy to `IfNotPresent`, so the cluster uses the pulled images. Not yet verified end to end.
 If a rollout fails, `make kind-up` prints what went wrong and saves it to `.cache/e2e/diagnostics/kind-up/`.
 When the cluster already exists, `make kind-up` does not switch the context. Switch it yourself, so that the next steps use this cluster:
 

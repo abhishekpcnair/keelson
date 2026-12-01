@@ -36,6 +36,29 @@ staticClients:
   secretEnv: OIDC_CLIENT_SECRET
 {{- end -}}
 
+{{/* keelson.dex.hasConnectors: "true" when auth.dex.connectors is set, else empty. Call with the root. */}}
+{{- define "keelson.dex.hasConnectors" -}}
+{{- if dig "dex" "connectors" list (.Values.auth | default dict) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+keelson.dex.issuer: the Dex issuer. Call with the root. With connectors it is
+<domain URL>/dex, so it matches each connector's redirectURI (#257, as upstream's
+common/dex/README.md example). Otherwise upstream's in-cluster issuer. A component
+Application gets the parent's value in keelson.dexIssuer (source.dexIssuer).
+*/}}
+{{- define "keelson.dex.issuer" -}}
+{{- if and .Values.component (.Values.keelson).dexIssuer -}}
+{{- .Values.keelson.dexIssuer -}}
+{{- else if include "keelson.dex.hasConnectors" . -}}
+{{- $url := include "keelson.domain.url" . -}}
+{{- if not $url -}}{{- fail "auth.dex.connectors: set domain; the Dex issuer must be the public URL of the connector redirectURI" -}}{{- end -}}
+{{- printf "%s/dex" $url -}}
+{{- else -}}
+{{- (include "keelson.dex.upstreamConfig" . | fromYaml).issuer -}}
+{{- end -}}
+{{- end -}}
+
 {{/* keelson.dex.envPrefix: KEELSON_DEX_<ID>, from a connector id. */}}
 {{- define "keelson.dex.envPrefix" -}}
 {{- printf "KEELSON_DEX_%s" (. | upper | replace "-" "_") -}}
@@ -48,7 +71,7 @@ staticClients:
 {{- $cfg := dict
     "clientID" (printf "$%s_CLIENT_ID" $env)
     "clientSecret" (printf "$%s_CLIENT_SECRET" $env)
-    "redirectURI" (printf "%s/dex/callback" (include "keelson.domain.url" .root)) -}}
+    "redirectURI" (printf "%s/callback" (include "keelson.dex.issuer" .root)) -}}
 {{- if eq $c.type "oidc" -}}
 {{- $_ := set $cfg "issuer" $c.issuer -}}
 {{- $_ := set $cfg "scopes" ($c.scopes | default (list "openid" "profile" "email" "groups")) -}}
@@ -92,6 +115,7 @@ upstream (static users on, no connectors).
 {{- $patches := list -}}
 {{- if and (eq .module.name "dex") (or (not $static) $connectors) -}}
 {{- $cfg := include "keelson.dex.upstreamConfig" . | fromYaml -}}
+{{- $_ := set $cfg "issuer" (include "keelson.dex.issuer" .root) -}}
 {{- if not $static -}}
 {{- $_ := set $cfg "enablePasswordDB" false -}}
 {{- $_ := unset $cfg "staticPasswords" -}}
@@ -133,6 +157,11 @@ upstream (static users on, no connectors).
 {{- if and (eq .module.name "oauth2-proxy") (or $oidc $cookie) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.auth.oauth2proxySecrets" (dict "oidc" $oidc "cookie" $cookie)) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "oauth2-proxy")) -}}
 {{- end -}}
+{{- if and (eq .module.name "oauth2-proxy") $connectors -}}
+{{- $issuer := dict "issuer" (include "keelson.dex.issuer" .root) "upstream" (include "keelson.dex.upstreamConfig" . | fromYaml).issuer -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.auth.dexJwt" $issuer) "target" (dict "group" "security.istio.io" "version" "v1beta1" "kind" "RequestAuthentication" "name" "dex-jwt")) -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.auth.oauth2proxyIssuer" $issuer) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "oauth2-proxy")) -}}
+{{- end -}}
 {{- if and (eq .module.name "dex") $oidc -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.auth.dexSecrets" $oidc) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "dex")) -}}
 {{- end -}}
@@ -171,6 +200,41 @@ upstream's generator adds a hash to it. Secret key names stay the same as upstre
   path: /spec/template/spec/containers/0/env/2/valueFrom/secretKeyRef/name
   value: {{ .cookie | quote }}
 {{- end }}
+{{- end -}}
+
+{{/*
+With connectors, Dex signs tokens with the public issuer (#257). The ingress gateway checks them
+against it, but fetches keys in-cluster, so istiod never runs discovery against the public URL.
+The `test` op fails the sync if upstream changes the first rule.
+*/}}
+{{- define "keelson.translate.auth.dexJwt" -}}
+# purpose: the gateway accepts Dex tokens from the public issuer that connectors need
+# upstream: none
+# remove-when: never (Keelson intent: auth.dex.connectors)
+- op: test
+  path: /spec/jwtRules/0/issuer
+  value: {{ .upstream | quote }}
+- op: replace
+  path: /spec/jwtRules/0/issuer
+  value: {{ .issuer | quote }}
+- op: add
+  path: /spec/jwtRules/0/jwksUri
+  value: {{ printf "%s/keys" .upstream | quote }}
+{{- end -}}
+
+{{/*
+oauth2-proxy checks the ID token issuer against oidc_issuer_url. The env var overrides
+upstream's oauth2_proxy.cfg value; discovery stays off and redeem and JWKS stay in-cluster.
+*/}}
+{{- define "keelson.translate.auth.oauth2proxyIssuer" -}}
+# purpose: oauth2-proxy expects the public Dex issuer that connectors need
+# upstream: none
+# remove-when: never (Keelson intent: auth.dex.connectors)
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: OAUTH2_PROXY_OIDC_ISSUER_URL
+    value: {{ .issuer | quote }}
 {{- end -}}
 
 {{/*

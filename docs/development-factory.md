@@ -39,7 +39,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - The change must include: code, a schema update, a golden scenario or an update to one, docs, and a `changes/<issue>.md` fragment.
 
 ### 4. Verify: `/verify`
-- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`) and `health-check`.
+- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`) and `health-check`.
 - Optionally runs `make e2e`: Kind plus ArgoCD sync plus smoke tests. This is required for module, auth or upstream-bump changes.
 - **Gate:** every check is green locally before a PR is opened.
 
@@ -82,7 +82,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - Running Kind locally takes about 16 GB of RAM for a full install. Use `make e2e MODULES=core` to test a subset.
 
 ## Labels
-`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `good-first-issue`
+`type/feature` `type/bug` `type/upstream-bump` `type/docs` · `module/<name>` · `size/S|M|L` · `plan-approved` · `needs-adr` · `needs-e2e` · `e2e-release` · `good-first-issue`
 
 ## Definition of done
 - [ ] Linked issue with an approved plan

@@ -1,0 +1,11 @@
+# expect: invalid propertyName 'RedirectURI'
+# Keelson sets redirectURI from the Dex issuer (#257). Dex reads keys in any letter case.
+domain: kubeflow.example.com
+auth:
+  dex:
+    connectors:
+      - type: oidc
+        id: corp
+        issuer: https://idp.example.com/realms/corp
+        secretRef: { name: dex-corp }
+        extraConfig: { RedirectURI: https://other.example.com/callback }
