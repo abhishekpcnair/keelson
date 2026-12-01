@@ -29,13 +29,13 @@ Checked on 2026-12-01 against the tags, releases and CI runs of this repository.
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
 | `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
 | `v0.3.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
-| `v0.4` | On the `integration/v0.4` branch, not on `main`. Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Not released. |
+| `v0.4.0` | Merged on `main` at `70db251`. The tag is pending, so it is not released yet. Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
 ## What you get
 
-What the chart on `main` (`0.3.0`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+What the chart on `main` (`0.4.0`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
 
 | Area | Item | State |
 |---|---|---|
@@ -88,6 +88,7 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 - Design: [`docs/design/0001-architecture.md`](docs/design/0001-architecture.md)
 - How we build it: [How Keelson is built](docs/how-keelson-is-built.md) (AI agents draft, a human maintainer signs off) and the [development factory](docs/development-factory.md)
+- Roadmap to v1.0: [`docs/roadmap.md`](docs/roadmap.md)
 - Governance: [`GOVERNANCE.md`](GOVERNANCE.md) · Maintainers: [`MAINTAINERS.md`](MAINTAINERS.md)
 - Backlog: [`docs/backlog.md`](docs/backlog.md)
 - Decisions: [`docs/adr/`](docs/adr/)
@@ -95,16 +96,18 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
+> The commands below work once the maintainer has tagged and published `v0.4.0`. Until then, use the latest published release.
+
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.3.0
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.0
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.3.0 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
@@ -112,7 +115,7 @@ cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.3.0 \
 From `0.1.0`, each release also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest). Check the attestations:
 
 ```sh
-cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.3.0 \
+cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```

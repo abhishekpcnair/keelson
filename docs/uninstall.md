@@ -49,20 +49,20 @@ With a root Application, delete it **without** cascade, so the module Applicatio
 First check that it has no finalizer:
 
 ```sh
-kubectl -n argocd get application keelson -o jsonpath='{.metadata.finalizers}'
+kubectl -n argocd get applications.argoproj.io keelson -o jsonpath='{.metadata.finalizers}'
 ```
 
 If this prints a finalizer, remove it, or ArgoCD deletes the module Applications without their resources:
 
 ```sh
-kubectl -n argocd patch application keelson --type json \
+kubectl -n argocd patch applications.argoproj.io keelson --type json \
   -p '[{"op":"remove","path":"/metadata/finalizers"}]'
 ```
 
 Then delete it:
 
 ```sh
-kubectl -n argocd delete application keelson
+kubectl -n argocd delete applications.argoproj.io keelson
 ```
 
 If Git or a parent Application manages your root Application, remove it there too, or it comes back.
@@ -75,7 +75,9 @@ ArgoCD does not delete the namespaces it created or the CRDs it installed. Save 
 The namespaces:
 
 ```sh
-kubectl -n argocd get appproject keelson -o jsonpath='{.spec.destinations[*].namespace}'; echo
+kubectl -n argocd get appproject keelson -o jsonpath='{range .spec.destinations[*]}{.namespace}{"\n"}{end}' \
+  | grep -v -x -E 'kube-system|default|argocd|\*' | sort -u > keelson-namespaces.txt
+cat keelson-namespaces.txt
 ```
 
 The CRDs that your modules installed, from the Applications' status:
@@ -94,10 +96,10 @@ resources first, and waits:
 
 ```sh
 delete_app() {
-  kubectl -n argocd get application "$1" >/dev/null 2>&1 || return 0
-  kubectl -n argocd patch application "$1" --type merge \
+  kubectl -n argocd get applications.argoproj.io "$1" >/dev/null 2>&1 || return 0
+  kubectl -n argocd patch applications.argoproj.io "$1" --type merge \
     -p '{"metadata":{"finalizers":["resources-finalizer.argocd.argoproj.io"]}}'
-  kubectl -n argocd delete application "$1" --timeout=15m
+  kubectl -n argocd delete applications.argoproj.io "$1" --timeout=15m
 }
 ```
 
@@ -136,7 +138,7 @@ kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keel
     done
 ```
 
-If an Application does not go away, read why: `kubectl -n argocd get application <name> -o yaml`.
+If an Application does not go away, read why: `kubectl -n argocd get applications.argoproj.io <name> -o yaml`.
 
 ### 5. Delete the CRDs
 
@@ -161,6 +163,20 @@ Delete the AppProject, or with plain Helm, the release:
 ```sh
 kubectl -n argocd delete appproject keelson      # root Application
 helm uninstall keelson                           # plain Helm: use the namespace you installed into
+```
+
+Delete the webhook configurations whose webhooks call a service in one of those namespaces.
+They are cluster-wide, so they outlive their namespace and would block or slow API calls
+(cert-manager, Istio, the Pipelines cache, PodDefaults, Workspaces):
+
+```sh
+kubectl get mutatingwebhookconfigurations,validatingwebhookconfigurations -o json \
+  | jq -r --rawfile ns keelson-namespaces.txt '
+      ($ns | split("\n") | map(select(length > 0))) as $list
+      | .items[]
+      | select([.webhooks[]?.clientConfig.service.namespace // empty] | any(. as $n | $list | index($n)))
+      | "\(.kind | ascii_downcase)/\(.metadata.name)"' \
+  | xargs -r kubectl delete --ignore-not-found
 ```
 
 Delete the namespaces from step 2 that still exist. **Never delete `kube-system`, `default` or `argocd`.**
