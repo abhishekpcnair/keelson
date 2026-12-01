@@ -27,7 +27,7 @@ Add-on modules are opt-in (ADR 0008): an upgrade from v0.1 adds no Applications.
 - Pipelines external MySQL cannot use TLS: ML Metadata 1.14.0 cannot check the server host name. This is a documented limit, not a feature, and waits for upstream (#146).
 - Remote sync of the bundled object store (ADR 0007) is not in this release. Its proof gate has not run (#38).
 - The cluster-local gateway does not check JWTs (upstream `base`), so KServe predictors with an allow policy are reachable in-cluster without a token (#172).
-- The kserve smoke test does not exercise upstream's KServe tests 5 to 7. On `base`, test 5 reaches a gateway port with no routes and gets 404, and the script stops there (#262).
+- The kserve smoke test does not exercise upstream's KServe tests 5 to 7. On `base`, test 5 reaches a gateway port with no routes and gets 404, and the script stops there (#262). It does not show path-based routing to work: test 2a with a token gets 404, which upstream accepts (#263).
 - The SBOM does not cover `kserve/kserve-kernelcachenode-agent:v0.21.0`. Upstream does not publish it, and its DaemonSet runs no pods. `images.json` lists it under `unpublished` (#179).
 
 ## v0.1.0

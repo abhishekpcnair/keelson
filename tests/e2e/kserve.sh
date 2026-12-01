@@ -9,9 +9,9 @@
 #
 # Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes at
 # 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262; the
-# m2m-auth overlay gives upstream CI its 403, #172). The script stops there: tests 6 and 7 do not run,
-# and this row does not test cluster-local auth. Test 2b can race upstream's policy poll; the wrapper
-# then runs upstream's script once more, with a ::warning. lib/kserve_classify.sh holds both rules.
+# m2m-auth overlay likely gives upstream CI its 403, unverified, #172). The script stops there: tests
+# 6 and 7 do not run, and this row does not test cluster-local auth. Test 2b can race upstream's policy
+# poll; the wrapper then runs upstream's script once more, with a ::warning (lib/kserve_classify.sh).
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -101,13 +101,13 @@ if [[ -x "$VENV/bin/python" ]] && ! py_ok "$VENV/bin/python" 2>/dev/null; then r
 "$VENV/bin/pip" install --quiet --disable-pip-version-check "${KSERVE_PIP_PINS[@]}" \
   || fail "pip install of ${KSERVE_PIP_PINS[*]} failed"
 
-# 6. Cleanup on every exit and before a re-run. Upstream stops at the first failure and keeps its
-# fixtures and its 8081 port-forward. Kill only that port-forward, matched on its whole command line.
+# 6. Cleanup on every exit and before a re-run (foreground: each ISVC outlives its Knative Service).
+# Upstream keeps its fixtures and its 8081 port-forward. Kill only that port-forward, by whole command.
 delete_fixtures() {
   pkill -f "^([^ ]*/)?${LOCAL_PF}\$" 2>/dev/null || true
-  kubectl -n "$PROFILE" delete inferenceservices.serving.kserve.io isvc-sklearn sklearn-iris isvc-sklearn-raw --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete inferenceservices.serving.kserve.io isvc-sklearn sklearn-iris isvc-sklearn-raw --ignore-not-found --cascade=foreground --wait=false >/dev/null 2>&1 || true
   kubectl -n "$PROFILE" delete authorizationpolicies.security.istio.io allow-isvc-sklearn allow-isvc-sklearn-raw --ignore-not-found >/dev/null 2>&1 || true
-  kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-predictor --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete services.serving.knative.dev secure-model-predictor --ignore-not-found --cascade=foreground --wait=false >/dev/null 2>&1 || true
   kubectl delete namespace attacker-namespace --ignore-not-found --wait=false >/dev/null 2>&1 || true
   rm -f /tmp/kserve_xcrf.txt
 }
@@ -117,7 +117,7 @@ on_exit delete_fixtures
 wait_fixtures_gone() {
   kubectl -n "$PROFILE" wait --for=delete inferenceservices.serving.kserve.io/isvc-sklearn \
     inferenceservices.serving.kserve.io/sklearn-iris inferenceservices.serving.kserve.io/isvc-sklearn-raw \
-    --timeout=60s >/dev/null 2>&1 || true
+    services.serving.knative.dev/secure-model-predictor --timeout=120s >/dev/null 2>&1 || true
 }
 wait_fixtures_gone
 
@@ -142,7 +142,7 @@ grep -iE '^(kserve|kubernetes|pytest|requests)==' "$FREEZE" | sed 's/^/  /' || t
 
 # Upstream accepts 404 for test 2a with a token, so path-based routing is not shown to work (#263).
 code2a="$(sed -nE 's/^Test 2a path-based \(with token\): HTTP ([0-9]+) .*/\1/p' "$OUT" | head -n 1)"
-tried="attempt $attempt of 2; test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
+tried="$( ((attempt == 2)) && echo "attempt 2 of 2" || echo "no re-run"); test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
 if (( rc == 0 )); then
   ok "upstream kserve_test.sh passed tests 1 to 7 ($tried)"
   exit 0

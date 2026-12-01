@@ -1,5 +1,5 @@
 # Classifiers for upstream kserve_test.sh stdout (#262), tested by tests/e2e/test_kserve_classify.sh.
-# Whole stdout lines only: upstream runs `set -x`, so stderr repeats every `echo 'FAIL: ...'`.
+# Whole stdout lines only (stderr has `set -x` echoes). `^FAIL` also catches pytest `FAILED`: keep it exact.
 
 # kserve_test5_on_base <stdout>: the one failure accepted on base. Test 5 forwards
 # svc/cluster-local-gateway 8081:80, a Gateway port with no routes, so both requests get 404 and the

@@ -64,7 +64,7 @@ What this allows depends on the gateway:
 
 ## URLs
 
-- Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`.
+- Path-based, through `kubeflow-gateway`: `/serving/<namespace>/<name>/v1/models/<name>:predict`. KServe binds this route to its `ingressDomain` (upstream's `example.com`, see [#164](https://github.com/abhishekpcnair/keelson/issues/164)), so the request needs `Host: example.com`. A request with the gateway's address as Host gets 404 from the dashboard. Not yet verified end to end; the smoke test does not exercise it ([#263](https://github.com/abhishekpcnair/keelson/issues/263)).
 - Host-based, Serverless mode: `<name>.<namespace>.example.com`. Standard mode uses `<name>-<namespace>.example.com`. KServe's `ingressDomain` keeps upstream's `example.com`. It does not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
 
 ## Deployment modes
