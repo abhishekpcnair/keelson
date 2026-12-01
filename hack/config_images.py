@@ -2,16 +2,13 @@
 
 KServe injects its storage initializer, agent and router into user pods from
 ConfigMap/inferenceservice-config and ClusterStorageContainer/default. hack/list_images.py adds
-the `fields` images to the release image list, so the SBOMs cover them. extract() runs on each
-build of a listed module (with Keelson's patches) and fails when a `fields` location holds no
-image (stale); when a non-CRD object of the module has, outside container lists and WorkspaceKind
-image options, a key whose lower-cased name ends in `image(s)` or a string shaped like
-`[host/]repo/name:tag` or `...@sha256:` that is not classified here (drift); when an `off` field
-is missing or changed; or when a `floating` version is not the recorded tag. A floating image is
-listed under `unpinned` and not scanned: a digest of a moving tag says little about what runs.
-A listed ConfigMap is read as JSON per data key (`_example` left out). Not caught: an image with
-no slash (`busybox:1.36`) under another key, and images built into controller binaries.
-A new row, or a new `floating` entry, needs its own issue and an Advisor approval comment.
+the `fields` images to the release image list. extract() runs on each build of a listed module
+and fails on a stale `fields` entry; on drift (an unclassified key named `*image(s)`, or an
+image-shaped string, in a non-CRD object outside container lists and WorkspaceKind image options);
+on a changed `off` field; and on a changed `floating` entry. A listed ConfigMap is read as JSON
+per data key (not `_example`). A floating image goes under `unpinned` and is not scanned.
+Not caught: an image with no slash (`busybox:1.36`) under another key, or one built into a binary.
+A new row or `floating` entry needs its own issue and an Advisor approval comment.
 """
 import json
 import re
@@ -33,7 +30,8 @@ CONFIG_IMAGES = {
 }
 
 _DIGEST = r"@sha256:[0-9a-f]{64}"
-_REF = rf"(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)+(?::\w[\w.-]{{0,127}}(?:{_DIGEST})?|{_DIGEST})"
+_TAG = rf":\w[\w.-]{{0,127}}(?:{_DIGEST})?"
+_REF = rf"(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)+(?:{_TAG}|{_DIGEST})"
 IMAGE = re.compile(rf"(?<![\w.:/@-])({_REF})(?![\w.:/@-])")
 PINNED = re.compile(r"v?[0-9]+(?:\.[0-9]+)*(?:[-+.][\w.-]+)?")
 CONTAINER_LISTS = ("containers", "initContainers", "ephemeralContainers")
@@ -101,6 +99,9 @@ def extract(module, docs, table=CONFIG_IMAGES):
         known = set(row["fields"].get(obj, []))
         if d.get("kind") == "WorkspaceKind":
             known |= {p for p, _ in hits if WSK_OPTION.fullmatch(p)}
+        if obj in seen:  # listed objects are keyed Kind/name, so one name in two namespaces is ambiguous
+            errors.append(f"{obj} is in the {module} build more than once {fix}")
+            continue
         seen |= {obj} & listed
         for loc in row["fields"].get(obj, []):
             v = _get(tree, loc)
@@ -111,10 +112,12 @@ def extract(module, docs, table=CONFIG_IMAGES):
         for loc, ver_loc, tag in floats.get(obj, []):
             known |= {loc, ver_loc}
             base, ver = _get(tree, loc), _get(tree, ver_loc)
-            if isinstance(base, str) and base and ver == tag:
+            bare = isinstance(base, str) and base and "@" not in base and ":" not in base.rsplit("/", 1)[-1]
+            if bare and ver == tag:
                 floating.setdefault(f"{base}:{ver}", []).append(f"{obj} {loc} + {ver_loc}")
-            elif isinstance(ver, str) and PINNED.fullmatch(ver) and isinstance(base, str) and base:
-                errors.append(f"{obj} {ver_loc} is {ver!r}: the default is pinned now; list the joined {loc}:{ver_loc} image in `fields` (needs a pair entry in extract(), own issue) {fix}")
+            elif bare and isinstance(ver, str) and PINNED.fullmatch(ver):
+                errors.append(f"{obj} {ver_loc} is {ver!r}: pinned now; list the joined image in `fields` "
+                              f"(needs a pair entry in extract(), own issue) {fix}")
             else:
                 errors.append(f"{obj} {loc} is {base!r} and {ver_loc} is {ver!r}, not {tag!r}: the floating entry changed {fix}")
         for key, want in offs.get(obj, {}).items():

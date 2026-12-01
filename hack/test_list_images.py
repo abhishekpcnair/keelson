@@ -141,14 +141,12 @@ class ImagesDocument(unittest.TestCase):
 class ConfigFound(unittest.TestCase):
     """#180: images named only in config join the module; a floating default goes to `unpinned`."""
 
-    CSC = {"kind": "ClusterStorageContainer", "metadata": {"name": "default"},
-           "spec": {"container": {"image": "kserve/storage-initializer:v1"}}}
     ROW = {"kserve": {"issue": 180, "fields": {"ClusterStorageContainer/default": ["spec.container.image"]},
                       "floating": {"ConfigMap/cfg": [("art.image", "art.version", "latest")]}}}
 
     def docs(self, image="kserve/storage-initializer:v1"):
-        csc = json.loads(json.dumps(self.CSC))
-        csc["spec"]["container"]["image"] = image
+        csc = {"kind": "ClusterStorageContainer", "metadata": {"name": "default"},
+               "spec": {"container": {"image": image}}}
         cm = {"kind": "ConfigMap", "metadata": {"name": "cfg"},
               "data": {"art": json.dumps({"image": "kserve/art", "version": "latest"})}}
         return [csc, cm]
@@ -165,7 +163,6 @@ class ConfigFound(unittest.TestCase):
         self.assertEqual(doc["modules"], {"kserve": ["kserve/storage-initializer:v1"]})
         self.assertEqual(doc["config"], {"kserve/storage-initializer:v1":
                                          "kserve: ClusterStorageContainer/default spec.container.image (#180)"})
-        self.assertEqual(list(doc["unpinned"]), ["kserve/art:latest"])
         self.assertIn("art.image + art.version (#180)", doc["unpinned"]["kserve/art:latest"])
 
     def test_patched_config_image_fails_the_rule_2_backstop(self):

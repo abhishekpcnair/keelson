@@ -222,7 +222,7 @@ def unguarded(guarded):
             for f, mods in tables for m in sorted(mods - guarded)]
 
 
-def check_image_guards(where, built: str, errors, guarded):
+def check_unpublished(where, built: str, errors, guarded):
     """Run the unpublished and config image guards on one module's build (with its patches)."""
     module = where.split(":")[-1]
     if module in GUARDED_MODULES:
@@ -588,7 +588,7 @@ def main():
                 check_final(where, src, base, errors)
                 if not ns:
                     plain.pop((src["path"], str(src["targetRevision"])), None)
-                check_image_guards(where, base, errors, guarded)
+                check_unpublished(where, base, errors, guarded)
                 checked += 1
                 continue
             for i, p in enumerate(patches):
@@ -618,7 +618,7 @@ def main():
                     check_model_catalog(where, base, out, errors)
             if rc == 0:
                 check_final(where, src, out, errors)
-                check_image_guards(where, out, errors, guarded)
+                check_unpublished(where, out, errors, guarded)
             checked += 1
         # Untagged image guard for sources that no check above built unpatched.
         for (path, tag), where in sorted(plain.items()):

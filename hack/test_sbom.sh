@@ -45,7 +45,7 @@ hack/sbom.sh "$tmp/images.json" "$tmp/out6" 2 > /dev/null 2> "$tmp/log" || { cat
 # #180: images under `unpinned` are not scanned either.
 rm -f "$tmp/bin/scanned"
 echo '{"modules": {"a": ["ghcr.io/x/ok:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'"}, "unpinned": {"ghcr.io/x/art:latest": "a: ConfigMap/c art.image (#180)"}}' > "$tmp/images.json"
-hack/sbom.sh "$tmp/images.json" "$tmp/out7" 2 > /dev/null
+hack/sbom.sh "$tmp/images.json" "$tmp/out7" 2 > /dev/null 2> "$tmp/log" || { cat "$tmp/log"; exit 1; }
 [ "$(cat "$tmp/bin/scanned")" = "ghcr.io/x/ok@$d1" ] || { echo "FAIL: unpinned image scanned:"; cat "$tmp/bin/scanned"; exit 1; }
 
 echo '{"modules": {}, "digests": {}}' > "$tmp/empty.json"

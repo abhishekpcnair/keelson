@@ -29,11 +29,10 @@ setting images; this checks the built result.
 A third-party Helm chart Application (ADR 0005) is rendered from --charts with its
 valuesObject instead; its images must be the chart's defaults (hack/helm_check.py).
 
-Scope: `image:` fields in container specs of the built manifests, the image options of a
-WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`), and images named
-only in module config, from hack/config_images.py (#180; `config` says where; a floating
-default tag is under `unpinned` only, not scanned). Images in other config or env, or built
-into controller binaries, are not listed. hack/sbom.sh makes an SBOM for each image in `modules` (#61).
+Scope: `image:` fields in container specs of the built manifests, and the image options of
+a WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`). Images that a
+controller reads from its own ConfigMap or env at run time are listed only from hack/config_images.py
+(#180; a floating tag goes under `unpinned`). hack/sbom.sh makes a full SBOM for each listed image (#61).
 
 Not listed, on purpose: the notebook images in upstream's `spawner_ui_config.yaml` (a
 ConfigMap of the notebooks-v1 Jupyter web app). Keelson does not offer notebooks-v1, so
@@ -120,15 +119,14 @@ def upstream_source(app):
 
 
 def images_document(by_module: dict, digests: dict, unpublished=(), config=None, unpinned=None) -> dict:
-    """The images.json content. `config` and `unpinned` map an image to where modules name it (#180)."""
+    """The images.json content."""
     return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items())),
             "unpublished": {i: unpublished_images.reason(i) for i in sorted(unpublished)},
             "config": dict(sorted((config or {}).items())), "unpinned": dict(sorted((unpinned or {}).items()))}
 
 
 def config_found(name, docs, base_docs, config, unpinned):
-    """Images `name` names only in config (hack/config_images.py), and its guard errors.
-    Rule 2 backstop: the patched build may name no config image the unpatched build lacks."""
+    """Config images of `name` (hack/config_images.py) and errors, with a rule 2 backstop against the base."""
     images, floating, errs = config_images.extract(name, docs)
     up_images, up_floating, _ = config_images.extract(name, base_docs)
     errs = [f"config image guard: {name}: {e}" for e in errs]

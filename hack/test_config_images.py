@@ -62,8 +62,6 @@ class Extract(unittest.TestCase):
 
     def test_new_image_key_is_drift(self):
         self.assertFails(build(lambda d: d.update(foo={"image": "kserve/foo:v1"})), "foo.image", "new image key")
-
-    def test_new_nested_image_key_is_drift(self):
         self.assertFails(build(lambda d: d["router"].update(bar={"sidecarImage": "x"})), "router.bar.sidecarImage")
 
     def test_images_list_is_drift_for_each_string(self):
@@ -77,10 +75,8 @@ class Extract(unittest.TestCase):
         for s in ("http://default-broker", "kserve/kserve-ingress-gateway", "svc.ns.svc:4317", "busybox:1.36"):
             self.assertFalse(c.IMAGE.search(s), s)
 
-    def test_removed_key_is_stale(self):
+    def test_removed_key_or_non_string_is_stale(self):
         self.assertFails(build(lambda d: d["router"].pop("image")), "router.image", "stale")
-
-    def test_non_string_is_stale(self):
         self.assertFails(build(lambda d: d["agent"].update(image=5)), "agent.image", "stale")
         self.assertTrue(c.is_image("x/helper@sha256:" + "a" * 64))
 
@@ -93,13 +89,16 @@ class Extract(unittest.TestCase):
         other["metadata"]["name"] = "hf"
         self.assertFails(build(extra=[other]), "ClusterStorageContainer/hf spec.container.image")
 
-    def test_unlisted_configmap_raw_value_is_scanned(self):
+    def test_unlisted_configmap_raw_value_and_image_key_are_drift(self):
         cm = {"kind": "ConfigMap", "metadata": {"name": "other"}, "data": {"cfg": "a: 1\nhelper: quay.io/x/y:2\n"}}
         self.assertFails(build(extra=[cm]), "ConfigMap/other data.cfg", "quay.io/x/y:2")
-
-    def test_unlisted_configmap_image_key_is_drift(self):
-        cm = {"kind": "ConfigMap", "metadata": {"name": "other"}, "data": {"queue-sidecar-image": "busybox"}}
+        cm["data"] = {"queue-sidecar-image": "busybox"}
         self.assertFails(build(extra=[cm]), "data.queue-sidecar-image")
+
+    def test_listed_object_twice_fails(self):
+        cm = copy.deepcopy(build()[0])
+        cm["metadata"]["namespace"] = "other"
+        self.assertFails(build(extra=[cm]), "ConfigMap/inferenceservice-config is in the kserve build more than once")
 
     def test_kernelcache_on_or_missing_fails(self):
         for edit in (lambda d: d["kernelcache"].update(enabled=True), lambda d: d["kernelcache"].pop("enabled"),
@@ -110,9 +109,9 @@ class Extract(unittest.TestCase):
         self.assertFails(build(lambda d: d["explainers"]["art"].update(defaultImageVersion="v0.21.0")),
                          "pinned now", "needs a pair entry in extract()")
 
-    def test_floating_changed_to_empty_or_another_floating_tag(self):
-        for tag in ("", "nightly"):
-            errs = errors(build(lambda d: d["explainers"]["art"].update(defaultImageVersion=tag)))
+    def test_floating_changed_to_empty_or_another_tag_or_a_tagged_image(self):
+        for art in ({"defaultImageVersion": ""}, {"defaultImageVersion": "nightly"}, {"image": "kserve/art-explainer:v0.22.0"}):
+            errs = errors(build(lambda d: d["explainers"]["art"].update(art)))
             self.assertEqual(len(errs), 1, errs)
             self.assertIn("floating entry changed", errs[0])
 
