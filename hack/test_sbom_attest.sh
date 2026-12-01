@@ -8,18 +8,22 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 # stub cosign, state in $tmp/bin:
 #   store/<n>.json   one in-toto statement per attestation
-#   verify-mode      "nomatch", "broken" or "bundle" (default: the legacy .payload line)
+#   verify-mode      "nomatch" (no attestation at all), "othertype" (only another predicate
+#                    type), "broken" or "bundle" (default: the legacy .payload line)
+#   eat-stdin        when present, every call reads its stdin to the end
 #   fail             SBOM file names whose attest fails with the real Rekor 502
 #   calls            one line per call: its argv
 cat > "$tmp/bin/cosign" <<'STUB'
 #!/usr/bin/env bash
 d=$(dirname "$0")
 printf '%s\n' "$*" >> "$d/calls"
+[ ! -e "$d/eat-stdin" ] || cat > /dev/null
 mode=$(cat "$d/verify-mode" 2> /dev/null)
 case "$1" in
   verify-attestation)
     case "$mode" in
-      nomatch) echo "Error: none of the attestations matched the predicate type: no matching attestations" >&2; exit 1 ;;
+      nomatch) echo "Error: no matching attestations: " >&2; exit 1 ;;
+      othertype) echo "Error: none of the attestations matched the predicate type: cyclonedx, found: https://cosign.sigstore.dev/attestation/v1" >&2; exit 1 ;;
       broken) echo "Error: GET https://ghcr.io/v2/: unauthorized" >&2; exit 1 ;;
     esac
     for s in "$d"/store/*.json; do
@@ -55,7 +59,7 @@ sbom() {  # sbom <file> <name> <version>: a CycloneDX SBOM
 }
 # reset <files...>: a fresh sbom dir with these files in unique.txt (a<n> is image n), an empty store.
 reset() {
-  rm -rf "$tmp/sbom" "$tmp/bin/store" "$tmp/bin/fail" "$tmp/bin/verify-mode"
+  rm -rf "$tmp/sbom" "$tmp/bin/store" "$tmp/bin/fail" "$tmp/bin/verify-mode" "$tmp/bin/eat-stdin"
   : > "$tmp/bin/calls"; mkdir -p "$tmp/sbom"
   for f in "$@"; do sbom "m/$f.cdx.json" "quay.io/x/$f" "$(dig "${f#a}")"; echo "m/$f.cdx.json"; done > "$tmp/sbom/unique.txt"
 }
@@ -100,6 +104,35 @@ reset a1 a2; store a1; echo nomatch > "$tmp/bin/verify-mode"
 run "no matching attestations" 0
 want_attested "a1 a2"
 [ "$(grep -c '^verify-attestation' "$tmp/bin/calls")" = 1 ] || fail "no matching attestations was retried"
+grep -q "no SBOM is attested yet" "$tmp/out" || fail "not seen as nothing attested"
+grep -q "warning" "$tmp/err" && fail "warning for nothing attested"
+
+# A real first run: the chart digest has only the images.json attestation of another type.
+reset a1 a2; echo othertype > "$tmp/bin/verify-mode"
+run "only another type" 0
+want_attested "a1 a2"
+grep -q "no SBOM is attested yet" "$tmp/out" || fail "not seen as nothing attested"
+grep -q "warning" "$tmp/err" && fail "warning for another type"
+
+# A cosign that reads stdin must not eat the list: every SBOM is still attested.
+reset a1 a2 a3; touch "$tmp/bin/eat-stdin"
+run "cosign reads stdin" 0
+want_attested "a1 a2 a3"
+grep -q "attested=3 skipped=0 failed=0 not-tried=0" "$tmp/out" || fail "counts"
+
+reset a1; rm "$tmp/sbom/unique.txt"
+run "no unique.txt" 1
+grep -q "unique.txt is missing or empty" "$tmp/err" || fail "no message"
+: > "$tmp/sbom/unique.txt"
+run "empty unique.txt" 1
+[ -s "$tmp/bin/calls" ] && fail "cosign called"
+
+# A listed file that is missing fails with a readable line.
+reset a1 a2; rm "$tmp/sbom/m/a2.cdx.json"
+run "missing SBOM file" 1
+grep -q "^FAIL attest: m/a2.cdx.json (missing bytes): " "$tmp/out" || fail "failure line"
+grep -q "^missing m/a2.cdx.json$" "$tmp/out" || fail "sizes"
+grep -q "sbom_attest.sh: .*No such file" "$tmp/err" && fail "shell error for the missing file"
 
 reset a1 a2; store a1; echo broken > "$tmp/bin/verify-mode"
 run "verify broken" 0

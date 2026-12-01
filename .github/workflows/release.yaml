@@ -243,6 +243,8 @@ jobs:
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # One attestation for each unique image (unique.txt), not for each module copy. A re-run
           # skips the SBOMs this workflow's identity already attested (#278).
+          # GITHUB_REF is the tag. `gh run rerun` keeps it, so a re-run matches its own earlier
+          # attestations. Do not change the re-run into a dispatch from main.
           export COSIGN_VERIFY_FLAGS="--certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml@${GITHUB_REF}"
           hack/sbom_attest.sh "$REF" sbom
       - name: Dry run only, attest with a throwaway key to a local registry

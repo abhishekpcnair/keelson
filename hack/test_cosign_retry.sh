@@ -43,6 +43,9 @@ run "real 502 twice" 0 3 "10 20" "1|$real" "1|$real" "0|"
 [ "$(grep -cF "$real" "$tmp/err")" = 2 ] || fail "cosign's stderr is not shown on every try"
 grep -q "cosign: try 1 of 5 failed (rekor.sigstore.dev status 502), next in 10s" "$tmp/err" || fail "no try line"
 run "fulcio 503" 0 2 "10" '1|Error: getting signer: Post "https://fulcio.sigstore.dev/api/v2/signingCert": status 503' "0|"
+# Not real cosign messages (not yet verified end to end): a 5xx with only its reason phrase.
+run "fulcio 503 phrase" 0 2 "10" '1|Error: getting signer: fulcio.sigstore.dev: 503 Service Unavailable' "0|"
+run "rekor 504 phrase" 0 2 "10" '1|Error: rekor.sigstore.dev returned 504 Gateway Timeout' "0|"
 run "rekor deadline" 0 2 "10" '1|Error: Post "https://rekor.sigstore.dev/api/v1/log/entries": context deadline exceeded' "0|"
 run "fulcio timeout" 0 2 "10" '1|Error: Post "https://fulcio.sigstore.dev/api/v2/signingCert": dial tcp: i/o timeout' "0|"
 run "rekor reset" 0 2 "10" '1|Error: Post "https://rekor.sigstore.dev/api/v1/log/entries": read: connection reset by peer' "0|"
@@ -55,5 +58,8 @@ run "plain 400" 1 1 "" '1|Error: status 400 Bad Request'
 run "ghcr 500" 1 1 "" '1|Error: PUT https://ghcr.io/v2/x/manifests/sha256-1.att: status 500'
 run "no match" 1 1 "" '1|Error: no matching attestations: rekor.sigstore.dev timeout'
 run "host and status on other lines" 1 1 "" '1|Error: Post "https://rekor.sigstore.dev/api/v1/log/entries"\nstatus 502'
+run "fulcio 404 phrase" 1 1 "" '1|Error: fulcio.sigstore.dev: 404 Not Found'
+run "EOF in a word" 1 1 "" '1|Error: rekor.sigstore.dev: EOFError in /tmp/x'
+run "rekor bare EOF" 0 2 "10" '1|Error: Get "https://rekor.sigstore.dev/api/v1/log": EOF' "0|"
 run "exit code kept" 3 1 "" "3|Error: unauthorized"
 echo "test_cosign_retry: ok"
