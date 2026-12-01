@@ -75,7 +75,7 @@ jobs:
           IMAGE_CACHE_DIR: ${{ github.workspace }}/.cache/e2e/image-cache
       # Saved right after kind-up, so a later e2e failure does not lose it. Only on a push to main,
       # on a miss, and only when every image has an entry (the "complete" file). Keys are immutable,
-      # so a saved entry is never overwritten; a new ArgoCD pin gives a new key.
+      # so a saved entry is never overwritten; a new ArgoCD pin or a new month gives a new key.
       - name: Save the ArgoCD image cache
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&

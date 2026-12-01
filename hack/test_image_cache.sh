@@ -14,7 +14,11 @@ printf '%s\n' "example.org/multi:v1 $D1" "example.org/other:v2 $D2" > "$tmp/regi
 # Stub docker. Each node has a store, $tmp/state/store.<node>, of "<image> <digest>" lines, and a
 # file system, $tmp/state/fs.<node>.<path>. An export archive is a text file:
 # "ARCHIVE <image> <digest> <platform>". An import adds that image with that digest; an archive
-# that says "CORRUPT" fails the import. EXPORT_FAIL=1 fails every export.
+# that says "CORRUPT" fails the import. EXPORT_FAIL=1 fails every export. Like Kind
+# (discard_unpacked_layers = true), a `crictl pull` leaves no layer blobs, so an export fails until
+# `ctr content fetch` has fetched them ($tmp/state/blobs.<node>); FETCH_FAIL=1 fails that fetch.
+# CRI_BLIND=1 makes `crictl inspecti` fail. NODE_SNAPSHOTTER sets the CRI snapshotter in `containerd config dump`
+# (containerd 2 format); an import must name that snapshotter.
 cat > "$tmp/bin/docker" <<STUB
 #!/usr/bin/env bash
 echo "docker \$*" >> "$tmp/calls"
@@ -27,25 +31,37 @@ store="\$st/store.\$node"; touch "\$store"
 has() { awk -v r="\$1" '\$1 == r {f=1} END {exit !f}' "\$store"; }
 case "\$*" in
   "uname -m") echo "\${NODE_ARCH:-x86_64}" ;;
-  "crictl inspecti "*) has "\$3" ;;
+  "crictl inspecti "*) [ "\${CRI_BLIND:-0}" = 1 ] && exit 1; has "\$3" ;;
+  "containerd config dump")
+    echo "version = 3"
+    echo "[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc]"
+    echo "  snapshotter = ''"
+    echo "[plugins.'io.containerd.cri.v1.images']"
+    echo "  snapshotter = '\${NODE_SNAPSHOTTER:-overlayfs}'" ;;
   "timeout "*" crictl pull "*)
     image="\$5"
     case "\$image" in *broken*) echo "429" >&2; exit 1 ;; esac
     d=\$(awk -v r="\$image" '\$1 == r {print \$2}' "$tmp/registry")
     grep -v "^\$image " "\$store" > "\$store.n" || true; mv "\$store.n" "\$store"
     echo "\$image \$d" >> "\$store" ;;
+  "timeout "*" ctr -n k8s.io content fetch --platform "*)
+    [ "\${FETCH_FAIL:-0}" = 1 ] && { echo "429 Too Many Requests" >&2; exit 1; }
+    has "\${10}" || { echo "no image \${10}" >&2; exit 1; }
+    echo "\${10}" >> "\$st/blobs.\$node" ;;
   "ctr -n k8s.io images ls")
     echo "REF TYPE DIGEST SIZE PLATFORMS LABELS"
     while read -r i d; do echo "\$i application/vnd.oci.image.index.v1+json \$d 10.0 MiB linux/amd64,linux/arm64 io.cri-containerd.image=managed"; done < "\$store" ;;
   "ctr -n k8s.io images export --platform "*)
     [ "\${EXPORT_FAIL:-0}" = 1 ] && { echo "export failed" >&2; exit 1; }
     plat="\$7" out="\$8" image="\$9"
+    grep -qx "\$image" "\$st/blobs.\$node" 2>/dev/null || { echo "ctr: content digest sha256:abc: not found" >&2; exit 1; }
     d=\$(awk -v r="\$image" '\$1 == r {print \$2}' "\$store")
     echo "ARCHIVE \$image \$d \$plat" > "\$st/fs.\$node.\$(echo "\$out" | tr / _)" ;;
   "cat "*) cat "\$st/fs.\$node.\$(echo "\$2" | tr / _)" ;;
   "rm -f "*) rm -f "\$st/fs.\$node.\$(echo "\$3" | tr / _)" ;;
-  "ctr -n k8s.io images import --platform "*" -")
+  "ctr -n k8s.io images import --platform "*" --snapshotter "*" -")
     [ "\$stdin" = 1 ] || { echo "import without -i" >&2; exit 2; }
+    [ "\$9" = "\${NODE_SNAPSHOTTER:-overlayfs}" ] || { echo "wrong snapshotter \$9" >&2; exit 1; }
     read -r kind image d plat || true
     [ "\$kind" = ARCHIVE ] || { echo "ctr: import failed: unexpected EOF" >&2; exit 1; }
     [ "\$plat" = "\$7" ] || { echo "platform mismatch" >&2; exit 1; }
@@ -89,11 +105,16 @@ out=$(GITHUB_STEP_SUMMARY="$summary" prepull_images "$m" test)
 [ "$(pulls)" = 2 ] || fail "miss: want 1 pull per image, on the first node: $(cat "$tmp/calls")"
 grep -q '^docker exec test-control-plane timeout [0-9]* crictl pull example.org/multi:v1$' "$tmp/calls" || fail "miss: first node should pull"
 [ "$(exports)" = 2 ] || fail "miss: want 2 exports: $(cat "$tmp/calls")"
+grep -q '^docker exec test-control-plane timeout [0-9]* ctr -n k8s.io content fetch --platform linux/amd64 example.org/multi:v1$' "$tmp/calls" \
+  || fail "the layer blobs must be fetched again before the export: $(cat "$tmp/calls")"
+[ "$(grep -c ' content fetch ' "$tmp/calls")" = 2 ] || fail "miss: one fetch per image, on the exporting node only: $(cat "$tmp/calls")"
 grep -q '^docker exec test-control-plane ctr -n k8s.io images export --platform linux/amd64 /tmp/keelson-image-cache.tar example.org/multi:v1$' "$tmp/calls" \
   || fail "export must name the node platform: $(cat "$tmp/calls")"
 ! grep -q 'all-platforms' "$tmp/calls" || fail "never --all-platforms"
 [ "$(imports)" = 4 ] || fail "miss: want 2 images x 2 other nodes = 4 imports: $(cat "$tmp/calls")"
-grep -q '^docker exec -i test-worker ctr -n k8s.io images import --platform linux/amd64 -$' "$tmp/calls" || fail "import must name the node platform"
+grep -q '^docker exec -i test-worker ctr -n k8s.io images import --platform linux/amd64 --snapshotter overlayfs -$' "$tmp/calls" \
+  || fail "import must name the node platform and snapshotter: $(cat "$tmp/calls")"
+[ "$(grep -c ' containerd config dump$' "$tmp/calls")" = 2 ] || fail "the snapshotter is read once per importing node: $(cat "$tmp/calls")"
 for n in $nodes; do grep -qx "example.org/multi:v1 $D1" "$tmp/state/store.$n" || fail "multi not on $n"; done
 [ "$(ls "$cache"/*.tar | wc -l)" = 2 ] && [ "$(ls "$cache"/*.digest | wc -l)" = 2 ] || fail "want 2 entries: $(ls "$cache")"
 grep -qx "example.org/multi:v1 linux/amd64 $D1" "$cache"/*.digest || fail "digest file: $(cat "$cache"/*.digest)"
@@ -143,9 +164,15 @@ grep -q 'crictl pull example.org/multi:v1$' "$tmp/calls" || fail "bad digest lin
 # 6. A failed export never fails kind-up and leaves no partial entry; complete is not written.
 fresh; rm -rf "$cache"
 out=$(EXPORT_FAIL=1 prepull_images "$m" test) || fail "a failed export must not fail prepull_images"
-grep -q 'warning: export of example.org/multi:v1 from test-control-plane failed; not caching it' <<<"$out" || fail "export failure not logged: $out"
+grep -q 'warning: export of example.org/multi:v1 from test-control-plane failed; not caching it (export: export failed)' <<<"$out" || fail "export failure not logged with its error: $out"
 [ -z "$(ls -A "$cache" 2>/dev/null)" ] || fail "failed export left files: $(ls -A "$cache")"
 [ "$(pulls)" = 6 ] || fail "failed export: every node pulls: $(cat "$tmp/calls")"
+
+# 6b. A failed content fetch (a 429): same, with the error in the log.
+fresh; rm -rf "$cache"
+out=$(FETCH_FAIL=1 prepull_images "$m" test) || fail "a failed fetch must not fail prepull_images"
+grep -q 'export of example.org/multi:v1 from test-control-plane failed; not caching it (content fetch: 429 Too Many Requests)' <<<"$out" || fail "fetch failure: $out"
+[ -z "$(ls -A "$cache" 2>/dev/null)" ] && [ "$(exports)" = 0 ] || fail "failed fetch: no export, no entry"
 
 # 7. A pull that never works still fails as before (the cache is not a way around it).
 fresh; rm -rf "$cache"
@@ -183,7 +210,33 @@ fresh
 out=$(KIND_NODES=test-worker prepull_images "$tmp/pinned.yaml" test)
 grep -q 'is not valid' <<<"$out" || fail "a pinned digest must match the entry: $out"
 
-# The cache key: platform, manifest sha256 and image references; refused on a wrong manifest.
+# 11. Another snapshotter (for example on rootless Podman): the import names it.
+fresh; rm -rf "$cache"; cp -r "$tmp/good" "$cache"
+out=$(NODE_SNAPSHOTTER=fuse-overlayfs prepull_images "$m" test)
+grep -q ' images import --platform linux/amd64 --snapshotter fuse-overlayfs -$' "$tmp/calls" || fail "snapshotter: $(cat "$tmp/calls")"
+echo "$out" | grep -q '6 restored from the cache, 0 pulled' || fail "snapshotter summary: $out"
+# The parser: containerd 1.x (config version 2) and 2.x (version 3) formats; default overlayfs.
+v2=$'version = 2\n[plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]\n  snapshotter = ""\n[plugins."io.containerd.grpc.v1.cri".containerd]\n  snapshotter = "native"'
+[ "$(_image_cache_parse_snapshotter <<<"$v2")" = native ] || fail "parse v2 config"
+[ "$(_image_cache_parse_snapshotter <<<"version = 3")" = overlayfs ] || fail "parse default"
+
+# 12. The CRI does not see an imported image: pull, keep the entry, skip the cache for the rest of the run.
+fresh; rm -rf "$cache"; cp -r "$tmp/good" "$cache"
+out=$(CRI_BLIND=1 prepull_images "$m" test)
+grep -q 'the CRI on test-control-plane does not see the imported example.org/multi:v1; pulling, and not using the cache for the rest of this run' <<<"$out" \
+  || fail "CRI blind not logged: $out"
+[ "$(imports)" = 1 ] && [ "$(pulls)" = 6 ] || fail "CRI blind: one import, then pulls: $(cat "$tmp/calls")"
+[ "$(ls "$cache"/*.tar | wc -l)" = 2 ] || fail "CRI blind: entries must be kept"
+# The flag lasts one run only.
+fresh
+out=$(prepull_images "$m" test)
+echo "$out" | grep -q '6 restored from the cache, 0 pulled' || fail "the broken flag must reset: $out"
+
+# 13. A relative IMAGE_CACHE_DIR is refused.
+rc=0; err=$(IMAGE_CACHE_DIR=rel/cache prepull_images "$m" test 2>&1) || rc=$?
+(( rc != 0 )) && grep -q 'IMAGE_CACHE_DIR must be an absolute path' <<<"$err" || fail "relative dir: $err"
+
+# The cache key: month, platform, manifest sha256 and image references; refused on a wrong manifest.
 unset IMAGE_CACHE_DIR
 sha="$(sed -n 's/^ARGOCD_INSTALL_SHA256="\([0-9a-f]*\)".*/\1/p' hack/kind-up.sh)"
 rc=0; err=$(hack/image_cache_key.sh "$m" 2>&1) || rc=$?
@@ -193,10 +246,17 @@ fake_root="$tmp/root"; mkdir -p "$fake_root/hack/lib"
 cp hack/image_cache_key.sh "$fake_root/hack/"; cp hack/lib/prepull.sh hack/lib/image_cache.sh "$fake_root/hack/lib/"
 msha="$(sha256sum "$m" | cut -d' ' -f1)"
 printf 'ARGOCD_VERSION="v9.9.9"\nARGOCD_INSTALL_SHA256="%s"\n' "$msha" > "$fake_root/hack/kind-up.sh"
+export IMAGE_CACHE_MONTH=2026-12
 k1=$(IMAGE_CACHE_HOST_ARCH=x86_64 "$fake_root/hack/image_cache_key.sh" "$m")
 k2=$(IMAGE_CACHE_HOST_ARCH=aarch64 "$fake_root/hack/image_cache_key.sh" "$m")
-[[ "$k1" =~ ^kind-up-argocd-images-v1-linux-amd64-${msha}-[0-9a-f]{64}$ ]] || fail "key format: $k1"
-[[ "$k2" == kind-up-argocd-images-v1-linux-arm64-* && "${k1##*-}" == "${k2##*-}" ]] || fail "arm64 key: $k2"
+[[ "$k1" =~ ^kind-up-argocd-images-v1-2026-12-linux-amd64-${msha}-[0-9a-f]{64}$ ]] || fail "key format: $k1"
+k4=$(IMAGE_CACHE_MONTH=2027-01 IMAGE_CACHE_HOST_ARCH=x86_64 "$fake_root/hack/image_cache_key.sh" "$m")
+[[ "$k4" == kind-up-argocd-images-v1-2027-01-linux-amd64-* && "${k4#*-2027-01-}" == "${k1#*-2026-12-}" ]] || fail "a new month must give a new key: $k4"
+k5=$(unset IMAGE_CACHE_MONTH; IMAGE_CACHE_HOST_ARCH=x86_64 "$fake_root/hack/image_cache_key.sh" "$m")
+[[ "$k5" == "kind-up-argocd-images-v1-$(date -u +%Y-%m)-linux-amd64-"* ]] || fail "default month: $k5"
+rc=0; IMAGE_CACHE_MONTH=12-2026 "$fake_root/hack/image_cache_key.sh" "$m" >/dev/null 2>&1 || rc=$?
+(( rc != 0 )) || fail "key: a bad month must fail"
+[[ "$k2" == kind-up-argocd-images-v1-2026-12-linux-arm64-* && "${k1##*-}" == "${k2##*-}" ]] || fail "arm64 key: $k2"
 printf '  - image: example.org/multi:v1\n  - image: example.org/other:v3\n' > "$tmp/m2.yaml"
 msha2="$(sha256sum "$tmp/m2.yaml" | cut -d' ' -f1)"
 sed -i "s/$msha/$msha2/" "$fake_root/hack/kind-up.sh"

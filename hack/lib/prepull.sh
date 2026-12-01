@@ -94,8 +94,8 @@ prepull_images() {
   PREPULL_FAILED_IMAGE=""
   PREPULL_FAILED_NODE=""
   PREPULL_PULLED=0
-  IMAGE_CACHE_RESTORED=0
-  IMAGE_CACHE_EXPORTED=0
+  image_cache_check_dir
+  image_cache_reset
   images="$(manifest_images "$file")"
   [[ -n "$images" ]] || die "no image: fields found in $file; cannot pre-pull its images"
   nodes="$(kind get nodes --name "$cluster")" || die "could not list the nodes of Kind cluster $cluster"
