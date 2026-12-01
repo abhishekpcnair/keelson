@@ -3,7 +3,11 @@
 # Run: tests/e2e/test_db_mysql_check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# shellcheck source=tests/e2e/lib.sh
+source tests/e2e/lib.sh   # on_exit: no raw EXIT trap in tests/e2e (#226)
+tmp=$(mktemp -d)
+# shellcheck disable=SC2016  # expanded at exit, on purpose
+on_exit 'rm -rf "$tmp"'
 mkdir "$tmp/bin"
 # stub: `mysqladmin ping` fails $PINGS_FAIL times (counted in $tmp/pings), then answers.
 # SHOW DATABASES prints $DBS. Bundled MySQL in kubeflow is gone. Evidence calls echo a marker.
