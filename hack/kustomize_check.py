@@ -75,6 +75,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
+PARSED = {}  # text -> parsed documents; each build output is checked several times (#166)
+
+
+def load_all(text: str):
+    """yaml.safe_load_all with libyaml when present, cached by text. Callers must not change the result."""
+    if text not in PARSED:
+        PARSED[text] = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+    return PARSED[text]
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
@@ -220,19 +228,16 @@ def check_unpublished(where, built: str, errors, guarded):
     module = where.split(":")[-1]
     if module in UNPUBLISHED_MODULES:
         guarded.add(module)
-        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(load_all(built))})]
 
 
 BUILDS = {}  # (tree, path, patches as JSON, namespace) -> (rc, output): many scenarios share Applications
-BUILD_STATS = {"run": 0, "cached": 0}
 
 
 def build(tree: pathlib.Path, path: str, patches, namespace=None):
     """kustomize build of path with patches appended. `namespace` sets the kustomization's
-    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace.
-    Results are cached: the same build in another scenario runs kustomize once (#166)."""
+    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace. Cached (#166)."""
     key = (str(tree), path, json.dumps(patches, sort_keys=True), namespace)
-    BUILD_STATS["cached" if key in BUILDS else "run"] += 1
     if key not in BUILDS:
         BUILDS[key] = _build(tree, path, patches, namespace)
     return BUILDS[key]
@@ -257,7 +262,7 @@ def _build(tree: pathlib.Path, path: str, patches, namespace=None):
 
 
 def dex_config(manifests: str):
-    for doc in yaml.safe_load_all(manifests):
+    for doc in load_all(manifests):
         if isinstance(doc, dict) and doc.get("kind") == "ConfigMap" and doc["metadata"].get("name") == "dex":
             return yaml.safe_load(doc["data"]["config.yaml"])
     return None
@@ -286,7 +291,7 @@ def oauth2_proxy_issuers(built: str):
     else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
     """
     out, env = {}, None
-    for d in yaml.safe_load_all(built):
+    for d in load_all(built):
         if not isinstance(d, dict):
             continue
         name = (d.get("metadata") or {}).get("name", "")
@@ -332,7 +337,7 @@ def check_ignore_differences(where, built: str, entries, errors, path=None):
     returns silently. A `/rules` entry on a ClusterRole is for aggregated roles only,
     so each matched role must still have `aggregationRule`.
     """
-    docs = [d for d in yaml.safe_load_all(built) if isinstance(d, dict) and d.get("metadata")]
+    docs = [d for d in load_all(built) if isinstance(d, dict) and d.get("metadata")]
     where_in = f", which is not in {path}" if path else ", which is not in the built overlay"
     for i, e in enumerate(entries):
         group, kind, name, ns = e.get("group", ""), e.get("kind"), e.get("name"), e.get("namespace")
@@ -419,7 +424,7 @@ def _pod_containers(obj):
 def untagged_images(text: str):
     """Sorted 'Kind/name: image' for each container image with no tag and no digest."""
     out = set()
-    for d in yaml.safe_load_all(text):
+    for d in load_all(text):
         if not isinstance(d, dict):
             continue
         for c in _pod_containers(d.get("spec")):
@@ -472,7 +477,7 @@ REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 
 def _docs(text: str):
-    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+    return [d for d in load_all(text) if isinstance(d, dict)]
 
 
 def _id(d):
@@ -707,8 +712,7 @@ def main():
     for e in errors:
         print(f"FAIL {e}")
     print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "
-          f"for the image guard, {BUILD_STATS['run']} kustomize build(s) run, {BUILD_STATS['cached']} cached, "
-          f"{len(errors)} problem(s)")
+          f"for the image guard, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
 
 

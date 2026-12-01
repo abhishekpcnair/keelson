@@ -379,16 +379,14 @@ to every object of that kind. Call with (dict "root" $ "module" $m). Returns YAM
 */}}
 {{- define "keelson.keepPatches" -}}
 {{- $kinds := dict
-  "crds" (dict "group" "apiextensions.k8s.io" "kind" "CustomResourceDefinition" "short" "a CRD" "why" "pruning one deletes every resource of its kind")
-  "pvcs" (dict "group" "" "kind" "PersistentVolumeClaim" "short" "a PVC" "why" "pruning one deletes its data") -}}
+  "crds" (dict "api" "apiextensions.k8s.io/v1" "target" (dict "group" "apiextensions.k8s.io" "version" "v1" "kind" "CustomResourceDefinition") "short" "a CRD" "why" "pruning one deletes every resource of its kind")
+  "pvcs" (dict "api" "v1" "target" (dict "version" "v1" "kind" "PersistentVolumeClaim") "short" "a PVC" "why" "pruning one deletes its data") -}}
 {{- $on := .root.Values.argocd.pruneProtection | default dict -}}
 {{- $keep := .module.keep | default list -}}
 {{- $patches := list -}}
 {{- range $k := list "crds" "pvcs" -}}
 {{- if and (has $k $keep) (get $on $k) -}}
 {{- $d := get $kinds $k -}}
-{{- $target := dict "version" "v1" "kind" $d.kind -}}
-{{- with $d.group -}}{{- $_ := set $target "group" . -}}{{- end -}}
 {{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (#166)
 # upstream: none
 # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.%s
@@ -397,8 +395,8 @@ kind: %s
 metadata:
   name: keelson-prune-protection  # ignored: the target selects the objects
   annotations:
-    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why $k (ternary (printf "%s/v1" $d.group) "v1" (ne $d.group "")) $d.kind -}}
-{{- $patches = append $patches (dict "target" $target "patch" $patch) -}}
+    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why $k $d.api $d.target.kind -}}
+{{- $patches = append $patches (dict "target" $d.target "patch" $patch) -}}
 {{- end -}}
 {{- end -}}
 {{- dict "patches" $patches | toYaml -}}
@@ -415,9 +413,7 @@ Call with (dict "path" $path "module" $m).
 {{- if ne (toString .module.source.type) "kustomize" -}}
 {{- fail (printf "%s: keep is only for source.type kustomize (#166); a %s source cannot be patched" .path (toString .module.source.type)) -}}
 {{- end -}}
-{{- range $k -}}
-{{- if not (has (toString .) (list "crds" "pvcs")) -}}{{- fail (printf "%s: keep item %v is not crds or pvcs" $.path .) -}}{{- end -}}
-{{- end -}}
+{{- range $k -}}{{- if not (has (toString .) (list "crds" "pvcs")) -}}{{- fail (printf "%s: keep item %v is not crds or pvcs" $.path .) -}}{{- end -}}{{- end -}}
 {{- if ne (len $k) (len (uniq $k)) -}}{{- fail (printf "%s: keep has a duplicate item" .path) -}}{{- end -}}
 {{- end -}}
 

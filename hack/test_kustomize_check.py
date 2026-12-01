@@ -455,8 +455,8 @@ class Keep(unittest.TestCase):
                           "add crds to keep in modules/m.yaml (#166)"])
         self.assertIn("add pvcs to keep", self.run_check({"crds"}, obj() + PVC)[0])
 
-    def test_no_crd_or_pvc_passes(self):
-        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1")), [])
+    def test_no_crd_or_pvc_or_no_module_file_passes(self):
+        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1")) + self.run_check(None, obj()), [])
 
     def test_kept_kind_missing_from_build_fails(self):
         self.assertEqual(self.run_check({"crds", "pvcs"}, obj(), obj(opts="Prune=false"), [KEEP_CRD]),
@@ -479,9 +479,6 @@ class Keep(unittest.TestCase):
         # cert-manager and Istio CRDs carry helm.sh/resource-policy: keep; only sync-options counts.
         self.assertEqual(self.run_check({"crds"}, obj().replace("profiles.kubeflow.org", "c, annotations: {helm.sh/resource-policy: keep}")), [])
 
-    def test_unknown_module_is_skipped(self):
-        self.assertEqual(self.run_check(None, obj()), [])
-
     def test_registry_keep_and_app_modules(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
@@ -498,19 +495,13 @@ class Keep(unittest.TestCase):
 
 
 class BuildCache(unittest.TestCase):
-    """#166: the same build in another scenario runs kustomize once."""
-
-    def test_same_build_runs_once(self):
-        calls = []
-        real = kc._build
+    def test_same_build_runs_once(self):  # #166: scenarios share Applications
+        calls, real = [], kc._build
         kc._build = lambda *a: calls.append(a) or (0, "out")
         try:
-            kc.BUILDS.clear()
-            p = [{"patch": "x", "target": {"kind": "ConfigMap"}}]
-            self.assertEqual(kc.build(pathlib.Path("/t"), "a", p), (0, "out"))
-            self.assertEqual(kc.build(pathlib.Path("/t"), "a", [{"target": {"kind": "ConfigMap"}, "patch": "x"}]), (0, "out"))
-            kc.build(pathlib.Path("/t"), "a", p, "ml-team")
-            kc.build(pathlib.Path("/t"), "a", [])
+            for p, ns in (([{"patch": "x", "target": {"kind": "C"}}], None), ([{"target": {"kind": "C"}, "patch": "x"}], None),
+                          ([], None), ([], "ml-team")):
+                self.assertEqual(kc.build(pathlib.Path("/t"), "a", p, ns), (0, "out"))
             self.assertEqual(len(calls), 3)
         finally:
             kc._build = real
