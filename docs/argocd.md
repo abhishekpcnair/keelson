@@ -67,6 +67,7 @@ spec:
 ```
 
 The first Keelson release is `v0.1.0`. Use a release tag or a commit SHA for `targetRevision`.
+To upgrade, change `targetRevision` ([Upgrade](upgrade.md)). To remove Keelson, see [Uninstall](uninstall.md).
 
 With a plain `helm install`, ArgoCD creates every Application at once. They still converge,
 because each Application retries with backoff, but nothing waits for the waves.
