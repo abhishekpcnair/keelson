@@ -36,10 +36,10 @@ Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credit
 | Images | Upstream only. `hack/check_rules.py` fails the build on a non-upstream image ([rules][k-rules]) | Upstream | Upstream (same payloads as Kustomize) ([dashboard chart][u-helm-dash]) |
 | Identity providers | Dex and oauth2-proxy. Connectors: OIDC, Microsoft Entra ID, GitHub; static users outside `environment: production` ([authentication][k-auth]) | Dex and oauth2-proxy. Any Dex connector, configured by hand ([README][u-readme]) | Dex and oauth2-proxy charts exist ([tree][u-tree]). Connector options not verified |
 | Profiles as code | Yes, in `values.yaml` ([profiles][k-profiles]) | No profile list. The example installs one profile, `kubeflow-user-example-com` ([README][u-readme]) | Not verified |
-| Group-based access | Partial. Groups grant Kubernetes RBAC, Workspaces and workload network access. The dashboard namespace list and Pipelines still need per-user bindings, because upstream does not read groups there at `26.10.0` ([profiles][k-profiles-groups], [#28][k-28]). Workspaces access works only for users in one group, and the RBAC covers checks made with the Dex groups, not always `kubectl` ([profiles][k-profiles-groups]). The groups e2e test (`tests/e2e/groups.sh`) has no recorded run yet | Per user by default. Group RoleBindings work for Workspaces only, added by hand. Upstream's dashboard, KFAM and Pipelines don't read groups at `26.10.0` ([#28][k-28]) | Same as Kustomize |
+| Group-based access | Partial. Groups grant Kubernetes RBAC, Workspaces and workload network access. The dashboard namespace list and Pipelines still need per-user bindings, because upstream does not read groups there at `26.10.0` ([profiles][k-profiles-groups], [#28][k-28]). Workspaces access works only for users in one group, and the RBAC covers checks made with the Dex groups, not always `kubectl` ([profiles][k-profiles-groups]). The groups e2e test (`tests/e2e/groups.sh`) is not yet verified end to end ([ledger][k-ledger]) | Per user by default. Group RoleBindings work for Workspaces only, added by hand. Upstream's dashboard, KFAM and Pipelines don't read groups at `26.10.0` ([#28][k-28]) | Same as Kustomize |
 | Upgrades | A weekly job opens a bump issue; the `/upstream-bump` command makes the PR and runs e2e ([design §11][k-design-upgrades]). No upstream bump has shipped yet | Manual. The README gives "a rough description for advanced users" ([README][u-upgrade]) | The pipelines chart says some upgrades are "not yet verified" and the chart is a "Draft" ([pipelines chart][u-helm-kfp]) |
-| Supply chain | The release workflow signs the chart with cosign and attests a CycloneDX SBOM per upstream image. The SBOM job passed a dry run on 2026-11-30. No signed stable release is published yet ([design §13][k-design-release], [run][k-sbom-run]) | Not verified | Not verified |
-| Maintenance | One maintainer. Pre-release: the latest tag on 2026-11-30 is `v0.1.0-alpha.1`, on a commit dated 2026-11-27 ([tags][k-tags]) | Active. Two releases a year; each is supported for about six months, best effort ([README][u-readme]) | Active. Marked experimental or draft at `26.10.0` ([README][u-readme], [pipelines chart][u-helm-kfp]). Upstream closed the Helm proposal on 2026-10-31 with "the beta is available" ([#2730][u-2730]) |
+| Supply chain | The release workflow signs the chart with cosign and attests a CycloneDX SBOM per upstream image. Releases from `v0.1.0` (2026-12-01) are signed. The SBOM archive is on `v0.1.0`; the `v0.2.0` SBOM job failed, so that release has none ([design §13][k-design-release], [releases][k-releases]) | Not verified | Not verified |
+| Maintenance | One maintainer. First releases on 2026-12-01: `v0.1.0`, then `v0.2.0` ([tags][k-tags]) | Active. Two releases a year; each is supported for about six months, best effort ([README][u-readme]) | Active. Marked experimental or draft at `26.10.0` ([README][u-readme], [pipelines chart][u-helm-kfp]). Upstream closed the Helm proposal on 2026-10-31 with "the beta is available" ([#2730][u-2730]) |
 
 Keelson's platform support: Kind is tested in CI. AKS has a manual checklist and is **not yet validated** ([support matrix][k-matrix]).
 The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profiles in the verification ledger passed on 2026-11-29 ([run][k-e2e-run]). This does not mean `main` is green today; check the [e2e workflow runs][k-e2e-runs].
@@ -58,9 +58,9 @@ The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profile
 | Profiles as code | Yes | Yes ([values][d-values-groups]) | Not verified | No |
 | Group-based access | Partial, see above. Groups come from the identity provider's `groups` claim | Groups are lists of users declared in the values file ([values][d-values-groups]) | Not verified | No |
 | Upgrades | Weekly bump issue, then a bump PR with e2e; none shipped yet | Manual port per Kubeflow release; stopped at 1.8 ([deployKF#256][d-256]) | Juju handles day-2 operations ([README][c-readme]). 1.11; upstream's latest is `26.10.0` | Change `kubeflowManifestsRepoBranch` ([values][t-values]) |
-| Supply chain | Signed chart and SBOMs in the release workflow; no signed stable release yet | Not verified | Not verified | Not verified |
+| Supply chain | Signed releases from `v0.1.0`; SBOMs on `v0.1.0` | Not verified | Not verified | Not verified |
 | Commercial support | No | None found | Yes, from Canonical ([Kubeflow support page][kf-support]) | None found |
-| Maintenance (last release or change) | Pre-release, one maintainer. Latest tag `v0.1.0-alpha.1` (2026-11-27) | Last release `v0.1.5`, 2024-05-27, on Kubeflow 1.8. Not archived ([repo][d-repo]); see [deployKF#256][d-256] | Active. 1.11 bundle released 2026-04-15 ([commit][c-bundle]) | Chart last changed 2026-01-04 ([commit][t-commit]) |
+| Maintenance (last release or change) | One maintainer. Latest release `v0.2.0` (2026-12-01) | Last release `v0.1.5`, 2024-05-27, on Kubeflow 1.8. Not archived ([repo][d-repo]); see [deployKF#256][d-256] | Active. 1.11 bundle released 2026-04-15 ([commit][c-bundle]) | Chart last changed 2026-01-04 ([commit][t-commit]) |
 
 ## When not to pick Keelson
 
@@ -69,7 +69,7 @@ The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profile
 - **Your nodes are ARM64.** ARM64 is a non-goal for Keelson ([design §3][k-design-goals]). Upstream warns that some images may not exist for `linux/arm64` ([README][u-readme-arm]).
 - **You need a commercially supported product.** Keelson has no vendor behind it. Look at Charmed Kubeflow or the other [packaged distributions](https://www.kubeflow.org/docs/started/installing-kubeflow/).
 - **You can't depend on one maintainer.** Keelson has one maintainer today. If that maintainer stops, you keep a working install of plain upstream manifests, but no new releases.
-- **You need modules beyond core today.** On `main`, Keelson ships core, the dashboard, Pipelines and Workspaces. KServe, Katib, Trainer, MLflow and Hub sit on integration branches, will ship as experimental, and have no green end-to-end run yet.
+- **You need modules beyond core today.** Keelson's stable set is core, the dashboard, Pipelines and Workspaces. Knative, KServe, Katib and Trainer (`v0.2.0`), and MLflow and Hub (`v0.3.0`) are opt-in and experimental. They are not yet verified end to end ([ledger][k-ledger]).
 - **You need group-based access in the dashboard or in Pipelines.** Upstream does not read groups there at `26.10.0`. Keelson waits for upstream here ([#28][k-28]).
 - **You need a platform other than Kind or AKS.** Only Kind is tested in CI. AKS is not yet validated. Anything else, such as EKS or GKE, is untested ([support matrix][k-matrix]).
 
@@ -102,6 +102,8 @@ Issues are linked as they were on 2026-11-30: deployKF#256 was opened on 2025-05
 [k-matrix]: support-matrix.md
 [k-28]: https://github.com/abhishekpcnair/keelson/issues/28
 [k-tags]: https://github.com/abhishekpcnair/keelson/tags
+[k-releases]: https://github.com/abhishekpcnair/keelson/releases
+[k-ledger]: verification.md
 [k-e2e-run]: https://github.com/abhishekpcnair/keelson/actions/runs/46312079204
 [k-e2e-runs]: https://github.com/abhishekpcnair/keelson/actions/workflows/e2e.yaml
 [k-sbom-run]: https://github.com/abhishekpcnair/keelson/actions/runs/46511667061

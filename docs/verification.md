@@ -42,7 +42,7 @@ Move a page's marker away when its note reaches `main`.
 | Core, dashboard, workspaces, pipelines and profiles; sync-wave order; Pod Security labels (#11, #22) | | `make e2e MODULES=profiles && tests/e2e/pss.sh` (CI `e2e` on `main`) | root-app | v1.37.0 | [46312079204](https://github.com/abhishekpcnair/keelson/actions/runs/46312079204) on `42a6c5b` (release PR #175) | 2026-11-29 | `verified` |
 | The same, with `helm upgrade --install` | | `E2E_INSTALL=helm make e2e MODULES=profiles && tests/e2e/pss.sh` | helm |  | [#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7293419395) on `42a6c5b` | 2026-11-30 | `verified` |
 | Dex OIDC connector (#43) | | `tests/e2e/auth_oidc.sh`, after the helm run above | helm |  | [#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7293419395) on `42a6c5b` | 2026-11-30 | `verified` |
-| Profile groups (#66) | `README.md` | `tests/e2e/groups.sh`, after the helm run above | helm |  | #226: the check misses the native `istio-proxy` sidecar ([#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7293419395) on `42a6c5b`) | 2026-11-30 | `failing` |
+| Profile groups (#66) | `README.md`, `docs/comparison.md` | `tests/e2e/groups.sh`, after the helm run above | helm |  | #226: the check misses the native `istio-proxy` sidecar ([#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7293419395) on `42a6c5b`) | 2026-11-30 | `failing` |
 | Profile viewers (`profiles[].viewers`) (#9) | `README.md` | Add a viewer to a profile; the viewer can read but not change its resources | helm | | | | `pending-owner-run` |
 | External MySQL for Pipelines (#39) | `README.md` | `make e2e MODULES=external-mysql` | helm | | | | `pending-owner-run` |
 | Self-signed TLS (#23) | `README.md` | `make e2e MODULES=tls && tests/e2e/tls_selfsigned.sh` | helm | | | | `pending-owner-run` |
@@ -58,13 +58,13 @@ These modules are on the `integration/v0.2` and `integration/v0.3` branches. Eac
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
-| Knative (#156) | `docs/modules/knative.md` *(integration)*, `tests/e2e/README.md` *(integration)* | `make e2e MODULES=knative` | helm, root-app | | | | `pending-owner-run` |
-| KServe, Serverless mode; first-sync webhook retry; the example AuthorizationPolicy (#157) | `docs/modules/kserve.md` *(integration)* | `make e2e MODULES=kserve` | helm, root-app | | | | `pending-owner-run` |
+| Knative (#156) | `docs/modules/knative.md` *(integration)*, `tests/e2e/README.md` *(integration)*, `docs/comparison.md` | `make e2e MODULES=knative` | helm, root-app | | | | `pending-owner-run` |
+| KServe, Serverless mode; first-sync webhook retry; the example AuthorizationPolicy (#157) | `docs/modules/kserve.md` *(integration)*, `docs/comparison.md` | `make e2e MODULES=kserve` | helm, root-app | | | | `pending-owner-run` |
 | KServe Standard mode (#157) | `docs/modules/kserve.md` *(integration)* | Not in the smoke test yet. Deploy one InferenceService with `serving.kserve.io/deploymentMode: Standard` | helm | | | | `pending-owner-run` |
-| Katib, including the webhook `ignoreDifferences` (#158) | `docs/modules/katib.md` *(integration)*, `tests/e2e/README.md` *(integration)* | `make e2e MODULES=katib` | helm, root-app | | | | `pending-owner-run` |
-| Trainer (#159) | `docs/modules/trainer.md` *(integration)*, `tests/e2e/README.md` *(integration)* | `make e2e MODULES=trainer` | helm, root-app | | | | `pending-owner-run` |
-| MLflow, per profile (#161) | `docs/modules/mlflow.md` *(integration)*, `docs/support-matrix.md` *(integration)*, `README.md` | `make e2e MODULES=mlflow` | helm, root-app | | | | `pending-owner-run` |
-| Hub: Model Registry and Model Catalog; no access policy on the API yet (#162, #173) | `docs/modules/hub.md` *(integration)*, `README.md` | `make e2e MODULES=hub` | helm, root-app | | | | `pending-owner-run` |
+| Katib, including the webhook `ignoreDifferences` (#158) | `docs/modules/katib.md` *(integration)*, `tests/e2e/README.md` *(integration)*, `docs/comparison.md` | `make e2e MODULES=katib` | helm, root-app | | | | `pending-owner-run` |
+| Trainer (#159) | `docs/modules/trainer.md` *(integration)*, `tests/e2e/README.md` *(integration)*, `docs/comparison.md` | `make e2e MODULES=trainer` | helm, root-app | | | | `pending-owner-run` |
+| MLflow, per profile (#161) | `docs/modules/mlflow.md` *(integration)*, `docs/support-matrix.md` *(integration)*, `README.md`, `docs/comparison.md` | `make e2e MODULES=mlflow` | helm, root-app | | | | `pending-owner-run` |
+| Hub: Model Registry and Model Catalog; no access policy on the API yet (#162, #173) | `docs/modules/hub.md` *(integration)*, `README.md`, `docs/comparison.md` | `make e2e MODULES=hub` | helm, root-app | | | | `pending-owner-run` |
 | Move from deployKF: database, connector Secrets, converted profiles (#160, #171) | `docs/guides/from-deploykf.md` *(integration)* | Convert a real deployKF install with the converter and install the result | helm | | | | `pending-owner-run` |
 | External object store: `weed` proof gate (#38) | | Plan section 0 on #38 | n/a | | | | `pending-owner-run` |
 
@@ -100,7 +100,7 @@ These checks run by hand after a release. They don't block a tag (Advisor decisi
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
-| AKS manual checklist, `aks-entra-external` scenario | | `docs/release-checklist.md`, "AKS manual test" | helm | | | | `pending-owner-run` |
+| AKS manual checklist, `aks-entra-external` scenario | `docs/comparison.md` | `docs/release-checklist.md`, "AKS manual test" | helm | | | | `pending-owner-run` |
 | Let's Encrypt staging with Azure DNS DNS-01 (#23) | | `docs/release-checklist.md`, "Let's Encrypt staging issuance" | helm | | | | `pending-owner-run` |
 | cert-manager Workload Identity for Azure DNS (#150) | `docs/configuration/domain-and-tls.md` *(integration)*, `docs/release-checklist.md` *(integration)* | `docs/release-checklist.md`, "Let's Encrypt with Workload Identity" | helm | | | | `pending-owner-run` |
 | ArgoCD single sign-on with Entra ID, and RBAC groups (#215) | `docs/guides/argocd-sso.md` *(integration)*, `docs/guides/aks.md` *(integration)*, `docs/release-checklist.md` *(integration)* | `docs/release-checklist.md`, "ArgoCD SSO" | helm | | | | `pending-owner-run` |
