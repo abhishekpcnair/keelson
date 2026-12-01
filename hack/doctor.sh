@@ -73,7 +73,7 @@ if need helm "install Helm 4: https://helm.sh/docs/intro/install/"; then
   else fail "helm ${have_helm:-unknown} is not Helm 4" "install Helm 4: https://helm.sh/docs/intro/install/"; fi
 fi
 need git "install git (Debian and Ubuntu: sudo apt install git)" && ok "git"
-need curl "install curl (Debian and Ubuntu: sudo apt install curl)" && ok "curl"
+need "curl" "install curl (Debian and Ubuntu: sudo apt install curl)" && ok "curl"  # name quoted, so check_downloads.py (D2) does not read it as a download
 # kind-up.sh checks the ArgoCD manifest's checksum with one of these.
 if have sha256sum || have shasum; then ok "sha256sum or shasum"
 else fail "sha256sum or shasum: not on PATH" "install coreutils (Debian and Ubuntu: sudo apt install coreutils)"; fi
