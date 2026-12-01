@@ -53,7 +53,7 @@ wait_until() {
 }
 root_pending() {   # the root Application synced the new chart, and the sync succeeded
   local got
-  got="$(kd -n "$ns" get application keelson-root \
+  got="$(kd -n "$ns" get applications.argoproj.io keelson-root \
     -o jsonpath='{.status.sync.revision}/{.status.operationState.phase}/{.status.operationState.syncResult.revision}')"
   [[ "$got" == "$E2E_CHART_VERSION/Succeeded/$E2E_CHART_VERSION" ]] || echo "keelson-root revision/phase/synced: $got"
 }
