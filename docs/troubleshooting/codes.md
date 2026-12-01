@@ -46,13 +46,18 @@ On WSL, run the commands inside the WSL distribution.
 
 ## KSN-002: a workload did not become ready during kind-up
 
-Printed by `make kind-up`. Seen in [#145](https://github.com/abhishekpcnair/keelson/issues/145): `argocd-redis` did not start in 10 minutes, in CI. A rerun passed.
+Printed by `make kind-up` in two places: when an ArgoCD image pull runs out of tries before the install, and when a rollout times out.
+Seen in [#145](https://github.com/abhishekpcnair/keelson/issues/145): `argocd-redis` did not start in CI. [#228](https://github.com/abhishekpcnair/keelson/issues/228) found the cause: a registry rate limit.
 
-**Cause.** An ArgoCD or metrics-server workload did not finish its rollout in time.
+**Cause.** kind-up could not pull an ArgoCD image after its retries.
+GitHub runners get `429 Too Many Requests` or `Data limit exceeded` from `public.ecr.aws`.
+That registry serves `argocd-redis`'s image, the pinned upstream redis image. Keelson does not change it.
+Or an ArgoCD or metrics-server workload did not finish its rollout in time.
 Usual reasons: a slow or failed image pull, or too little memory or CPU for Docker.
 
 **Check.** `make kind-up` prints `describe` for the workload and its pods, and the recent events, just above the code.
 It also saves them in `.cache/e2e/diagnostics/kind-up/`. Look for `ErrImagePull`, `ImagePullBackOff`, `FailedScheduling` or `OOMKilled`.
+For a rate limit, search the kind-up output and the saved events for `429`, for example `grep -ri 429 .cache/e2e/diagnostics/kind-up/`.
 
 ```sh
 kubectl --context kind-keelson -n argocd get pods
@@ -62,6 +67,7 @@ kubectl --context kind-keelson -n kube-system get pods -l k8s-app=metrics-server
 If you set `CLUSTER_NAME`, use `kind-$CLUSTER_NAME` in place of `kind-keelson`.
 
 **Fix.** Rerun `make kind-up`. It is safe to rerun, and a slow image pull often passes the second time.
+For a rate limit, wait a few minutes, then rerun. To retry more times, with longer waits in between, run `PREPULL_TRIES=7 make kind-up`.
 If the events show too little memory or CPU, give Docker more (about 16 GB of RAM for a full install).
 If a pull keeps failing, check that Docker can reach the image registry named in the events.
 

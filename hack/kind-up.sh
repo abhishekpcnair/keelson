@@ -189,7 +189,7 @@ got="$(sha256 "$argocd_tmp")"
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
 # public.ecr.aws rate-limits anonymous pulls (429), so pull with retries in each node first (#228).
 prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
-  || die "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (registry rate limit or network?). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun."
+  || die "$(ksn KSN-002 "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (registry rate limit, often HTTP 429 from public.ecr.aws). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun.")"
 prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do

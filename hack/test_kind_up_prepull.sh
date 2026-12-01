@@ -130,8 +130,9 @@ rc=0; prepull_images "$b" test >/dev/null 2>&1 || rc=$?
 [ "$(grep -c '^docker exec test-control-plane crictl pull example.org/broken:v1$' "$tmp/calls")" = 5 ] || fail "want 5 tries"
 ! grep -q '^docker exec test-worker' "$tmp/calls" || fail "should stop after the first node fails"
 [ "$(grep '^sleep' "$tmp/calls" | tr '\n' ' ')" = "sleep 8 sleep 16 sleep 32 sleep 64 " ] || fail "backoff wrong for 5 tries"
-grep -q 'die "could not pull \$PREPULL_FAILED_IMAGE after \$PREPULL_TRIES tries' hack/kind-up.sh \
-  || fail "kind-up.sh should stop with a clear message when prepull_images fails"
+# KSN[-]002 keeps the code out of this file for make error-codes (E4: codes only in user-facing scripts).
+grep -q 'die "\$(ksn KSN[-]002 "could not pull \$PREPULL_FAILED_IMAGE after \$PREPULL_TRIES tries' hack/kind-up.sh \
+  || fail "kind-up.sh should stop with its error code and a clear message when prepull_images fails"
 
 # A hung pull is stopped by the timeout inside the node and counts as a failed try.
 h="$tmp/hang.yaml"; printf '  - image: example.org/hang:v1\n' > "$h"
