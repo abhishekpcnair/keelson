@@ -6,7 +6,7 @@
 
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
 Scope per release is a candidate list. An issue still needs `plan-approved` before anyone builds it.
-Dates are targets, not promises. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
+Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issues/273): dates are fixed and scope moves. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
 
 ## Upstream facts this plan rests on
 
