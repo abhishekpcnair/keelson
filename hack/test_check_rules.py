@@ -10,7 +10,7 @@ import os  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_kind_cache_rendered, check_kind_cache_repo, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -381,6 +381,66 @@ class CheckModules(unittest.TestCase):
         ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
         self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
+class KindCacheScope(unittest.TestCase):
+    """K1 (#251): the dev-only Kind image cache stays in hack/, the Makefile and its dev docs."""
+
+    def repo(self, d, files):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["GIT_CEILING_DIRECTORIES"] = str(pathlib.Path(d).parent)
+        root = pathlib.Path(d)
+        for path, text in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text)
+        with mock.patch.dict(os.environ, env, clear=True):
+            import subprocess
+            subprocess.run(["git", "init", "-q", d], check=True)
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            errors, out = [], io.StringIO()
+            with contextlib.redirect_stdout(out):
+                n = check_kind_cache_repo(root, errors)
+        return errors, n
+
+    def test_allowed_places_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors, n = self.repo(d, {
+                "hack/kind-up.sh": "KIND_CACHE=1\n", "hack/lib/kind_cache.sh": "keelson-cache-quay-io\n",
+                "Makefile": "KIND_CACHE=$(KIND_CACHE)\n", "tests/e2e/README.md": "make kind-up KIND_CACHE=1\n",
+                "changes/251.md": "feature: KIND_CACHE=1 (#251)\n", "CHANGELOG.md": "KIND_CACHE=1\n",
+                "README.md": "nothing here\n"})
+        self.assertEqual(errors, [])
+        self.assertEqual(n, 1)  # only README.md is read
+
+    def test_forbidden_places_fail(self):
+        bad = {
+            ".github/workflows/e2e.yaml": "env:\n  KIND_CACHE: '1'\n",
+            "charts/keelson/values.yaml": "x: keelson-cache-docker-io\n",
+            "charts/keelson/modules/core.yaml": "# KIND_CACHE\n",
+            "tests/golden/kind-core/values.yaml": "# io.keelson.kind-cache=251\n",
+            "tests/e2e/run.sh": "export KIND_CACHE=1\n",
+            "docs/quickstart-kind.md": "make kind-up KIND_CACHE=1\n",
+            "hackx/a.sh": "KIND_CACHE=1\n",
+        }
+        with tempfile.TemporaryDirectory() as d:
+            errors, _ = self.repo(d, bad)
+        self.assertEqual(sorted(e.split()[1] for e in errors), sorted(bad))
+        self.assertTrue(all(e.startswith("K1 ") for e in errors))
+
+    def test_rendered_output_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "ok.yaml").write_text("kind: ConfigMap\n")
+            (pathlib.Path(d) / "bad.yaml").write_text("data:\n  m: '# keelson-kind-cache'\n")
+            errors = []
+            check_kind_cache_rendered(pathlib.Path(d), errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("bad.yaml", errors[0])
+
+    def test_real_repo_passes(self):
+        errors = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            check_kind_cache_repo(REPO, errors)
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

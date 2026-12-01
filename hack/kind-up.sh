@@ -15,6 +15,8 @@
 #   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
 #   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
 #                    hack/lib/image_cache.sh, #250)
+#   KIND_CACHE       1: use a local pull-through image cache, for a developer's laptop (default
+#                    empty: off). Never for a proof run. hack/lib/kind_cache.sh, #251
 set -euo pipefail
 
 ARGOCD_VERSION="v3.6.2"
@@ -110,10 +112,23 @@ source "$ROOT/hack/lib/rollout_diagnostics.sh"
 PREPULL_PROVIDER="$provider"
 # shellcheck source=hack/lib/prepull.sh
 source "$ROOT/hack/lib/prepull.sh"
+# Opt-in local pull-through image cache (#251). Off unless KIND_CACHE=1.
+KIND_CACHE_PROVIDER="$provider"
+# shellcheck source=hack/lib/kind_cache.sh
+source "$ROOT/hack/lib/kind_cache.sh"
+cache_on=0
+if kind_cache_enabled; then cache_on=1; fi
 rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
+if (( cache_on )); then
+  log "image cache: on (KIND_CACHE=1, dev only; not for a proof run). Starting the proxies"
+  kind_cache_start
+fi
+
 # 2. Cluster.
+cluster_existed=0
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+  cluster_existed=1
   log "Kind cluster '$CLUSTER_NAME' already exists; skipping create"
   kq get --raw /readyz >/dev/null 2>&1 \
     || die "cluster '$CLUSTER_NAME' exists but its API server is unreachable (containers stopped?). Start it, or run 'make kind-down && make kind-up'."
@@ -173,6 +188,19 @@ nodes:
 - role: worker
   image: ${KIND_NODE_IMAGE}
 EOF
+fi
+
+# 3b. Image cache (#251). With the cache off, remove what an earlier KIND_CACHE=1 run left behind.
+if (( cache_on )); then
+  kind_cache_configure "$CLUSTER_NAME"
+  log "image cache: on for ${KIND_CACHE_NODES} node(s); registries: ${KIND_CACHE_ACTIVE:-none}. Upstream is the fallback. 'make kind-cache-down' deletes the cache."
+elif (( cluster_existed )); then
+  cleared="$(kind_cache_clear "$CLUSTER_NAME")"
+  if [[ -n "$cleared" ]]; then
+    log "warning: image cache: removed the cache config of an earlier KIND_CACHE=1 run:"
+    sed 's/^/    /' <<<"$cleared"
+    log "warning: images already in the nodes came through the cache. For a proof run, use 'make kind-down && make kind-up'."
+  fi
 fi
 
 # 4. ArgoCD, pinned. Server-side apply because the CRDs exceed the client-side annotation limit.
@@ -255,3 +283,6 @@ Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-se
   e2e smoke tests:  make e2e MODULES=core
   delete cluster:   make kind-down
 EOF
+if (( cache_on )); then
+  echo "  image cache:      on (KIND_CACHE=1). Not a proof run. Delete it with 'make kind-cache-down'."
+fi

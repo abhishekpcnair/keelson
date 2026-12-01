@@ -197,6 +197,31 @@ To tell a cold run from a cached one, read the `make kind-up` log or the job's s
 
 On a miss, the first node pulls and exports each image, and the other nodes import that export. So a `kind` run on a pull request also tests the export and the import. Kind deletes the compressed layers after a pull (`discard_unpacked_layers = true`), and the export needs them, so the first node fetches them again with `ctr content fetch` before it exports. A miss run asks the registry for each image twice, not three times (once per node) as a cold run does. A failed fetch or export only skips the cache, and the log line says why. `IMAGE_CACHE_DIR` turns it on outside CI too; leave it unset for a normal `make kind-up`. Not yet verified end to end. Offline test: `hack/test_image_cache.sh` (run by `make rules`).
 
+## Local image cache for Kind (`KIND_CACHE=1`, #251)
+
+`make kind-down` deletes the Kind nodes and every image in them. So each new cluster downloads many GB again. On your own laptop, you can keep those images in a local cache:
+
+```sh
+make kind-up KIND_CACHE=1
+make e2e MODULES=core
+make kind-down          # the cache stays
+make kind-cache-down    # deletes the cache
+```
+
+It is off unless `KIND_CACHE=1`. It is for development only. Never use it for a proof run: the run that lifts "Not yet verified end to end", or any release proof. Those must show that the upstream registries serve every image. CI never uses it, and `hack/check_rules.py` (K1) keeps `KIND_CACHE` out of the chart, the modules, the golden tests, rendered output and the workflows.
+
+How it works:
+- `make kind-up` starts one `registry:2` pull-through proxy container per upstream registry, for example `keelson-cache-quay-io` for `quay.io`. The image is pinned by tag and digest, the same pin as `tests/e2e/registry.yaml`. Each proxy keeps the image bytes in a volume with the same name. Proxies and volumes survive `make kind-down`.
+- In each node, it writes `/etc/containerd/certs.d/<registry>/hosts.toml`. It lists the proxy first and the upstream registry as the fallback. If a proxy is stopped or fails, containerd pulls from upstream.
+- No image reference changes. Manifests keep the upstream registry, repository, tag and digest, and containerd checks every blob by digest.
+- The registries are in `hack/kind_cache_registries.txt`, made from `hack/list_images.py`. After an upstream bump, run `make kind-cache-registries` (needs `make chart-cache`). A registry not in the file is pulled from upstream.
+- A cache problem never fails `make kind-up`. It prints a warning, and that registry or node pulls from upstream.
+- Kind node images from kind v0.27.0 on point containerd at `/etc/containerd/certs.d`. `make kind-up` checks this in each node and skips the cache on a node without it.
+
+To go back to a cold cluster, run `make kind-down && make kind-up` without `KIND_CACHE`. If you rerun `make kind-up` without it on a cluster made with the cache, it removes the cache files from the nodes and warns you. The images already in the nodes came through the cache, so that cluster still is not a proof.
+
+`registry:2` keeps each cached image for 7 days, then fetches it again on the next pull. Not yet verified end to end, including Podman (`KIND_EXPERIMENTAL_PROVIDER=podman`). Offline tests: `hack/test_kind_cache.sh` and `hack/test_kind_cache.py` (run by `make rules`).
+
 ## Upgrade test (#191)
 
 `make e2e-upgrade` (`tests/e2e/upgrade.sh`) checks that a user can move from the last release to this commit without losing data:
