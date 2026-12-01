@@ -8,8 +8,9 @@
 #   2. Wait for the group resources, the new Dex config, and oauth2-proxy with the public Dex issuer (#257).
 #   3. RBAC: the group member may create pods; the same user without the group may not.
 #   4. m2m: a service-account token to a workload in the namespace does not get 401.
-#   5. groups.py: log in through Dex and Keycloak; Workspaces gives 200; the dashboard does not
-#      list the namespace (the documented v0.1 caveat).
+#   5. groups.py: log in through Dex and Keycloak. Workspaces gives 403, an expected failure until
+#      #260; a client-sent kubeflow-groups header is not trusted; the dashboard does not list the
+#      namespace (the documented v0.1 caveat).
 #   6. Comma caveat (#28): add a second group to the user, log in again, and record the Workspaces
 #      status. The result is printed, not asserted: docs/configuration/profiles.md states it.
 # At the end it deletes the test objects and upgrades the release back to the values it had before.
@@ -141,8 +142,8 @@ port_forward_gateway
 export KEELSON_GROUPS_NAMESPACE="$NS" KEELSON_GROUPS_DOMAIN="$DOMAIN" KEELSON_GROUPS_CONNECTOR=keycloak \
   KEELSON_GROUPS_USER="$KEYCLOAK_USER" KEELSON_GROUPS_PASSWORD="$KEYCLOAK_PASSWORD" \
   KEELSON_GROUPS_EMAIL="$KEYCLOAK_EMAIL" KEELSON_GROUPS_KEYCLOAK_HOST="$KEYCLOAK_HOST" \
-  KEELSON_GROUPS_KEYCLOAK_PORT="$KEYCLOAK_PORT"
-log "5/6 Login through Dex and Keycloak: Workspaces and the dashboard"
+  KEELSON_GROUPS_KEYCLOAK_PORT="$KEYCLOAK_PORT" KEELSON_GROUPS_GROUP="$GROUP"
+log "5/6 Login through Dex and Keycloak; Workspaces 403 is an expected failure (#260); no header spoofing"
 py "$E2E_ROOT/tests/e2e/groups.py" check
 log "6/6 Comma caveat (#28): $KEYCLOAK_USER in $GROUP and $SECOND_GROUP"
 keycloak_add_group "$SECOND_GROUP"
