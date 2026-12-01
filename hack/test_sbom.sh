@@ -7,13 +7,17 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/syft" <<'STUB'
 #!/usr/bin/env bash
 # stub: syft registry:<image> --platform P -o cyclonedx-json=<file> -q ; fails for any image named *bad*
-case "$1" in *bad*) exit 1 ;; esac
+# Each scan has its own empty TMPDIR (#266); the stub leaves work files there, as syft would.
+[ -z "$(ls -A "$TMPDIR")" ] || { echo "stub: TMPDIR not empty" >&2; exit 2; }
+echo layer > "$TMPDIR/layer.tar"
+case "$1" in *bad*) for i in $(seq 1 25); do echo "err line $i" >&2; done; echo "no space left on device" >&2; exit 1 ;; esac
 image=${1#registry:}
 echo "$image" >> "$(dirname "$0")/scanned"
 for a in "$@"; do case "$a" in cyclonedx-json=*) echo "{\"image\": \"$image\"}" > "${a#cyclonedx-json=}" ;; esac; done
 STUB
 chmod +x "$tmp/bin/syft"
 export PATH="$tmp/bin:$PATH"
+mkdir "$tmp/t"; export TMPDIR="$tmp/t"
 
 d1=sha256:1111111111111111111111111111111111111111111111111111111111111111; d2=sha256:2222222222222222222222222222222222222222222222222222222222222222; pin=sha256:9999999999999999999999999999999999999999999999999999999999999999
 cat > "$tmp/images.json" <<JSON
@@ -57,4 +61,11 @@ echo "$err" | grep -q 'not sha256:<64 hex> for: ghcr.io/x/broken:1' || { echo "F
 echo '{"modules": {"a": ["ghcr.io/x/ok:1", "ghcr.io/x/bad:1"]}, "digests": {"ghcr.io/x/ok:1": "'"$d1"'", "ghcr.io/x/bad:1": "'"$d2"'"}}' > "$tmp/images.json"
 if err=$(hack/sbom.sh "$tmp/images.json" "$tmp/out2" 2 2>&1 >/dev/null); then echo "FAIL: a bad image should fail"; exit 1; fi
 echo "$err" | grep -q "FAIL sbom: ghcr.io/x/bad:1 (ghcr.io/x/bad@$d2)" || { echo "FAIL: error does not name the image"; exit 1; }
+# #266: the last 20 lines of syft's stderr follow, each naming the image; then the disk.
+echo "$err" | grep -A1 "^FAIL sbom: ghcr.io/x/bad:1" | grep -qx "  ghcr.io/x/bad:1: err line 7" || { echo "FAIL: stderr tail: $err"; exit 1; }
+[ "$(echo "$err" | grep -c '^  ghcr.io/x/bad:1: ')" = 20 ] || { echo "FAIL: stderr tail is not 20 lines: $err"; exit 1; }
+echo "$err" | grep -q 'ghcr.io/x/bad:1: no space left on device' || { echo "FAIL: last stderr line missing"; exit 1; }
+echo "$err" | grep -q "sbom: disk of $TMPDIR" || { echo "FAIL: no df on failure"; exit 1; }
+# No per-scan work directory is left, after a pass or a failure.
+[ -z "$(ls -A "$TMPDIR")" ] || { echo "FAIL: work files left in TMPDIR:"; ls -A "$TMPDIR"; exit 1; }
 echo "test_sbom: ok"

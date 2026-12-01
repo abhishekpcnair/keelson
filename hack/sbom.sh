@@ -43,21 +43,32 @@ if bad=$(awk '$3 == "BAD" {print $2}' "$work/pairs" | sort -u) && [ -n "$bad" ];
 fi
 sort -u -k2,2 "$work/pairs" > "$work/scans"
 
+# Free space where syft unpacks layers (#266): the workflow points TMPDIR at the freed disk.
+disk() { echo "sbom: disk of ${TMPDIR:-/tmp}:"; df -h "${TMPDIR:-/tmp}"; }
+
 scan() {   # scan <module> <out-dir> <image> <ref>
-  local dir="$2/$1" file
+  local dir="$2/$1" file tmp
   mkdir -p "$dir"
   file="$dir/$(name_of "$3").cdx.json"
-  if syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q; then
-    echo "sbom: $3 ($4)"
+  # Its own temp dir, removed when the scan ends. -q keeps stdout quiet; stderr is kept for a failure.
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/sbom-scan.XXXXXX") && mkdir "$tmp/syft"
+  if TMPDIR="$tmp/syft" syft "registry:$4" --platform linux/amd64 -o cyclonedx-json="$file" -q 2> "$tmp/stderr"; then
+    echo "sbom: $3 ($4)"; rm -rf "$tmp"
   else
-    echo "FAIL sbom: $3 ($4)" >&2; rm -f "$file"; return 1
+    echo "FAIL sbom: $3 ($4)" >&2
+    tail -n 20 "$tmp/stderr" | sed "s|^|  $3: |" >&2
+    rm -rf "$tmp"; disk >&2; rm -f "$file"; return 1
   fi
 }
-export -f scan name_of
+export -f scan name_of disk
 
 # Time is the risk (#61): log it, so the release notes can record it.
 start=$SECONDS
-xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || { echo "sbom: some images failed" >&2; exit 1; }
+disk
+failed=0
+xargs -P "$parallel" -L 1 bash -c 'scan "$0" "'"$out"'" "$1" "$2"' < "$work/scans" || failed=1
+disk
+[ "$failed" = 0 ] || { echo "sbom: some images failed" >&2; exit 1; }
 
 # Copy each SBOM to the other modules that use the same image.
 while read -r module image _; do
