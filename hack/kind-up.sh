@@ -17,10 +17,10 @@
 #                    hack/lib/image_cache.sh, #250)
 set -euo pipefail
 
-ARGOCD_VERSION="v3.6.2"
+ARGOCD_VERSION="v3.6.3"
 # sha256 of manifests/install.yaml at ARGOCD_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://raw.githubusercontent.com/argoproj/argo-cd/<version>/manifests/install.yaml | sha256sum
-ARGOCD_INSTALL_SHA256="c948064d38294d857712ef78444768749a14293613098932f8533e37d067a2a2"
+ARGOCD_INSTALL_SHA256="22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
 METRICS_SERVER_VERSION="v0.9.1"
 # sha256 of the components.yaml release asset at METRICS_SERVER_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://github.com/kubernetes-sigs/metrics-server/releases/download/<version>/components.yaml | sha256sum
