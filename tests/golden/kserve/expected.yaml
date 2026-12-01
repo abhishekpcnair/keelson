@@ -828,6 +828,25 @@ spec:
     name: kubeflow-kserve-admin
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: pin the ART explainer's default image tag; upstream's default is `latest` (hard rule 3)
+          # upstream: none
+          # remove-when: applications/kserve/kserve sets explainers.art.defaultImageVersion to a release tag
+          - op: replace
+            path: /data/explainers
+            value: |-
+              {
+                  "art": {
+                      "image" : "kserve/art-explainer",
+                      "defaultImageVersion": "v0.21.0"
+                  }
+              }
+        target:
+          kind: ConfigMap
+          name: inferenceservice-config
+          version: v1
     path: applications/kserve/kserve
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0

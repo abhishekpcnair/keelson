@@ -24,6 +24,8 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
 # shellcheck source=tests/e2e/lib/kserve_classify.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race
+# shellcheck source=tests/e2e/lib/kserve_art.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_art.sh"   # kserve_art_default_check (#223)
 
 # Python packages for upstream's script. Upstream gives version ranges only (kserve_test.sh runs
 # pip install "pytest>=7.0.0" "kserve>=0.16.0" "kubernetes>=18.20.0,<37" "requests>=2.18.4") and its
@@ -83,6 +85,9 @@ for _ in $(seq 60); do kubectl -n "$PROFILE" get serviceaccount default-editor >
 kubectl -n "$PROFILE" get serviceaccount default-editor >/dev/null 2>&1 \
   || fail "no default-editor ServiceAccount in $PROFILE after 300s"
 ok "profile namespace $PROFILE with default-editor"
+
+# 3b. The ART explainer default tag is pinned (#223): a server-side dry run, no pod, no image pull.
+kserve_art_default_check "$PROFILE"
 
 # 4. The gateway on localhost:8080, then upstream CI's wait for the local gateway config to propagate.
 port_forward_gateway

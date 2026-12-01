@@ -28,6 +28,10 @@ Checks:
       `image` key at all. A third-party valuesObject may also hold none of
       THIRD_PARTY_FORBIDDEN (extra containers, pull secrets, pod annotations
       and labels that could drop the Istio sidecar, RBAC, ingress, volumes).
+      One narrow exception (#223): a patch matching a R5_PINNED_CONFIG row exactly
+      (kubeflow/manifests source, row path and target, one JSON6902 `replace` whose JSON
+      value is the row's, with an exact vX.Y.Z tag). R4 still runs on it. A new row needs
+      its own issue and an Advisor approval (ADR 0007 amendment 2).
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
@@ -41,6 +45,7 @@ Checks:
 Exit code 1 if any rule fails.
 """
 import argparse
+import json
 import pathlib
 import re
 import subprocess
@@ -65,6 +70,13 @@ EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# R5 exception (#223): (source path, target kind, target name, JSON6902 path) -> the JSON value
+# without its tag key, and the path of that key. The tag must match PINNED_TAG; nothing else may differ.
+R5_PINNED_CONFIG = {
+    ("applications/kserve/kserve", "ConfigMap", "inferenceservice-config", "/data/explainers"):
+        ({"art": {"image": "kserve/art-explainer"}}, ("art", "defaultImageVersion")),
+}
+PINNED_TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")  # no -rc, no digest, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
 
@@ -115,6 +127,34 @@ def patch_sets_image(text: str) -> bool:
     return False
 
 
+def _unique_pairs(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def pinned_config_exempt(source, entry) -> bool:
+    """True if a {patch, target} entry matches a R5_PINNED_CONFIG row exactly (#223). Fails closed."""
+    target, text = (entry or {}).get("target"), (entry or {}).get("patch")
+    if set(entry or {}) != {"patch", "target"} or not isinstance(target, dict) or not isinstance(text, str) \
+            or (source.get("repoURL") or "").rstrip("/") != DEFAULT_ALLOWED[0] \
+            or set(target) - {"group", "version", "kind", "name"} or target.get("group", "") \
+            or target.get("version", "v1") != "v1" or len(IMAGE_RE.findall(text)) != 1:
+        return False
+    try:
+        (op,) = yaml.safe_load(text)
+        row = R5_PINNED_CONFIG.get((source.get("path"), target.get("kind"), target.get("name"), op["path"]))
+        value = json.loads(op["value"], object_pairs_hook=_unique_pairs)
+        node = value
+        for k in row[1][:-1]:
+            node = node[k]
+        tag = node.pop(row[1][-1])
+    except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return set(op) == {"op", "path", "value"} and op["op"] == "replace" and value == row[0] \
+        and isinstance(tag, str) and bool(PINNED_TAG.match(tag))
+
+
 def check_app(f, app, allowed, errors):
     name = app.get("metadata", {}).get("name", "<unnamed>")
     where = f"{f}:{name}"
@@ -141,9 +181,13 @@ def check_app(f, app, allowed, errors):
             errors.append(f"R5 {where}: helm.valuesObject sets an image")
         if s.get("chart") and (s["chart"] != SELF_CHART or repo in CHART_REPOS):
             check_third_party_chart(where, repo, s["chart"], rev, values, errors)
-        for i, p in enumerate((s.get("kustomize") or {}).get("patches") or []):
+        kz = s.get("kustomize") or {}
+        for i, p in enumerate(kz.get("patches") or []):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
-        for k, v in walk(s.get("kustomize", {})):
+        # R5 skips only the patches that match a R5_PINNED_CONFIG row (#223). R4 ran on them above.
+        if isinstance(kz.get("patches"), list):
+            kz = {**kz, "patches": [p for p in kz["patches"] if not pinned_config_exempt(s, p)]}
+        for k, v in walk(kz):
             if k == "patch" and isinstance(v, str) and patch_sets_image(v):
                 errors.append(f"R5 {where}: inline patch sets an image")
             if k == "images":

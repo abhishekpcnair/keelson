@@ -32,6 +32,13 @@ Hub catalog guard (#162): the unpatched model-catalog build has exactly one init
 Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
 --performance-metrics arg.
 
+KServe ART guard (#223): the unpatched kserve build's ConfigMap/inferenceservice-config `explainers`
+parses to exactly upstream's {art: {image: kserve/art-explainer, defaultImageVersion: latest}}. The
+patched build's is the same with the tag of the kserve-controller image in that build. Every other key
+is byte-identical, and no key KServe reads (all but `_example`) still names art-explainer with latest.
+It fails closed: a missing ConfigMap, key or controller image is an error, and so is a run where no
+scenario built the kserve module with its patches.
+
 Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
 ClusterRoleBinding subject in the build is in that namespace.
 
@@ -56,6 +63,7 @@ The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -445,6 +453,48 @@ def check_model_catalog(where, base: str, patched: str, errors):
         errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
 
 
+KSERVE_CONFIG = "inferenceservice-config"
+KSERVE_CONTROLLER = ("kserve-controller-manager", "manager", "kserve/kserve-controller:")
+ART_UPSTREAM = {"art": {"image": "kserve/art-explainer", "defaultImageVersion": "latest"}}
+KSERVE_UNREAD_KEYS = {"_example"}  # upstream's commented sample; KServe does not read it
+
+
+def check_kserve_art(where, base: str, patched: str, errors):
+    """KServe ART guard (#223): the patch pins explainers.art.defaultImageVersion to the controller tag."""
+    data, tags, explainers = {}, {}, {}
+    for name, text in (("unpatched", base), ("patched", patched)):
+        docs = _docs(text)
+        cm = next((d for d in docs if _id(d) == f"ConfigMap/{KSERVE_CONFIG}"), None)
+        data[name] = (cm or {}).get("data") or {}
+        dep = next((d for d in docs if _id(d) == f"Deployment/{KSERVE_CONTROLLER[0]}"), None)
+        tags[name] = next((c["image"][len(KSERVE_CONTROLLER[2]):] for c in (_containers(dep) if dep else [])
+                           if c.get("name") == KSERVE_CONTROLLER[1]
+                           and str(c.get("image")).startswith(KSERVE_CONTROLLER[2])), None)
+        if tags[name] is None:
+            errors.append(f"{where}: no {KSERVE_CONTROLLER[2]} image on Deployment/{KSERVE_CONTROLLER[0]} "
+                          f"container {KSERVE_CONTROLLER[1]} in the {name} build")
+        try:
+            explainers[name] = json.loads(data[name]["explainers"])
+        except (KeyError, ValueError) as e:
+            errors.append(f"{where}: no JSON explainers in ConfigMap/{KSERVE_CONFIG} in the {name} build ({e!r})")
+    if len(explainers) < 2 or None in tags.values():
+        return
+    if explainers["unpatched"] != ART_UPSTREAM:
+        errors.append(f"{where}: upstream explainers is {explainers['unpatched']}, expected {ART_UPSTREAM} "
+                      f"(update or remove keelson.translate.kserve)")
+    want = {"art": {**ART_UPSTREAM["art"], "defaultImageVersion": tags["patched"]}}
+    if explainers["patched"] != want or tags["unpatched"] != tags["patched"]:
+        errors.append(f"{where}: patched explainers is {explainers['patched']}, expected {want}: the ART tag "
+                      f"must equal the kserve-controller tag (update keelson.translate.kserve)")
+    b, p = data["unpatched"], data["patched"]
+    for key in sorted((set(b) | set(p)) - {"explainers"}):
+        if b.get(key) != p.get(key):
+            errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} differs after the patches")
+    for key in sorted(set(p) - KSERVE_UNREAD_KEYS):
+        if "art-explainer" in str(p[key]) and "latest" in str(p[key]):
+            errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} still names art-explainer with latest")
+
+
 # Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
 # missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
 # "in namespace None". Add kinds when a new module uses kustomize.namespace.
@@ -525,6 +575,7 @@ def main():
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
     errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
+    art_checked = False
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -604,6 +655,9 @@ def main():
                     check_external_db(where, base, out, errors)
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
+                if where.split(":")[-1] == "kserve":
+                    check_kserve_art(where, base, out, errors)
+                    art_checked = True
             if rc == 0:
                 check_final(where, src, out, errors)
                 check_unpublished(where, out, errors, guarded)
@@ -616,6 +670,9 @@ def main():
                 continue
             check_untagged_images(where, out, errors)
             plain_built += 1
+    if not art_checked:
+        errors.append(f"KServe ART guard (#223): no scenario built module kserve with its patches, "
+                      "so its guard did not run")
     for module in sorted(UNPUBLISHED_MODULES - guarded):
         errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
     for file, i in sorted(issuers.items()):

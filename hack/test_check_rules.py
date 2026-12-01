@@ -10,7 +10,9 @@ import os  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+import yaml  # noqa: E402
+
+from check_rules import CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, check_app, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image, pinned_config_exempt  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -381,6 +383,73 @@ class CheckModules(unittest.TestCase):
         ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
         self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
+ART_HEADER = """\
+# purpose: pin the ART explainer's default image tag; upstream's default is `latest` (hard rule 3)
+# upstream: none
+# remove-when: applications/kserve/kserve sets explainers.art.defaultImageVersion to a release tag
+"""
+
+
+def art_patch(op="replace", image="kserve/art-explainer", version="v0.21.0", extra="", header=ART_HEADER):
+    return header + (f"- op: {op}\n  path: /data/explainers\n  value: |-\n"
+                     f'    {{"art": {{"image" : "{image}", "defaultImageVersion": "{version}"{extra}}}}}\n')
+
+
+class PinnedConfigTest(unittest.TestCase):
+    """R5 exception for the pinned KServe ART explainer tag (#223): exactly one shape passes."""
+
+    TARGET = {"version": "v1", "kind": "ConfigMap", "name": "inferenceservice-config"}
+    STRATEGIC = ART_HEADER + ("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: inferenceservice-config}\ndata:\n"
+                              "  explainers: '{\"art\": {\"image\" : \"kserve/art-explainer\", \"defaultImageVersion\": \"v0.21.0\"}}'\n")
+    # name -> run_app kwargs; each must still fail R5.
+    FAILS = {
+        "latest": {"patch": art_patch(version="latest")},
+        "rc tag": {"patch": art_patch(version="v0.21.0-rc1")},
+        "digest": {"patch": art_patch(version="v0.21.0@sha256:" + "a" * 64)},
+        "other repository": {"patch": art_patch(image="ghcr.io/x/art-explainer")},
+        "second image key": {"patch": art_patch(extra=', "sidecar": {"image": "kserve/art-explainer"}')},
+        "capitalised Image key (Go's decoder matches it)": {"patch": art_patch(extra=', "Image": "evil.io/x"')},
+        "duplicate image key": {"patch": art_patch(extra=', "image" : "kserve/art-explainer"')},
+        "other target name": {"target": {**TARGET, "name": "other-config"}},
+        "target with labelSelector": {"target": {**TARGET, "labelSelector": "a=b"}},
+        "other module path": {"path": "applications/kserve/kserve-ui"},
+        "wrong repoURL": {"repo": "https://example.com/fork"},
+        "strategic-merge patch": {"patch": STRATEGIC},
+        "two ops": {"patch": art_patch() + "- op: remove\n  path: /data/_example\n"},
+        "test op": {"patch": art_patch(op="test")},
+        "non-JSON value": {"patch": art_patch(extra=",,")},
+    }
+
+    def run_app(self, patch=None, target=None, path="applications/kserve/kserve",
+                repo="https://github.com/kubeflow/manifests", entry=None):
+        entry = entry or {"patch": patch or art_patch(), "target": target or self.TARGET}
+        src = {"repoURL": repo, "targetRevision": "26.10.0", "path": path, "kustomize": {"patches": [entry]}}
+        app = {"metadata": {"name": "kserve", "annotations": {"argocd.argoproj.io/sync-wave": "40"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, DEFAULT_ALLOWED + ["https://example.com/fork"], errors)
+        return errors
+
+    def test_exact_patch_is_exempt(self):
+        self.assertEqual(self.run_app(), [])
+
+    def test_rendered_golden_patch_is_exempt(self):
+        docs = yaml.safe_load_all((REPO / "tests/golden/kserve/expected.yaml").read_text())
+        src = next(d for d in docs if d and d["kind"] == "Application" and d["metadata"]["name"] == "kserve")["spec"]["source"]
+        self.assertTrue(pinned_config_exempt(src, src["kustomize"]["patches"][0]))
+
+    def test_other_shapes_still_fail_r5(self):
+        for name, kwargs in self.FAILS.items():
+            with self.subTest(name):
+                errors = self.run_app(**kwargs)
+                self.assertTrue(any(e.startswith("R5 ") and "inline patch sets an image" in e for e in errors), errors)
+
+    def test_header_still_checked(self):
+        errors = self.run_app(art_patch(header=""))
+        self.assertTrue(any(e.startswith("R4 ") for e in errors), errors)
+        self.assertFalse(any(e.startswith("R5 ") for e in errors), errors)
 
 
 if __name__ == "__main__":

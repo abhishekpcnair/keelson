@@ -153,7 +153,7 @@ advanced:
 | — | notebooks-v1 | not offered (Q5) | ✗ |
 | 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
-| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
+| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`); a headed patch pins the ART explainer default tag (#223) | v0.2, opt-in (ADR 0008) |
 | 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
 | 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
 | 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
@@ -232,7 +232,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 | Schema | `values.schema.json` validated against every scenario's values | CI |
 | Golden render | `helm template` per scenario in `tests/golden/<scenario>/` compared with the committed `expected.yaml` | CI (blocking) |
 | Manifest validity | `kubeconform` on rendered output (with ArgoCD CRD schemas) | CI |
-| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch | CI (blocking) |
+| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch, no image in a patch (R5; two narrow exceptions: ADR 0007 amendment 2 and the #223 `R5_PINNED_CONFIG` row) | CI (blocking) |
 | E2E | Kind plus ArgoCD; sync to Healthy; smoke tests: log in through Dex, create a profile, start a workspace, run a sample pipeline | CI on `main` + nightly (opt-in, #147) + bump PRs |
 | AKS | Manual checklist before each minor release | release |
 
