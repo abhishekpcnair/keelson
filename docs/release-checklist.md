@@ -57,6 +57,7 @@ Before the tag:
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
 - [ ] Copy the `REFERENCE:` lines of that dry run (the step summary) into the release's changelog section, under known limits. Each one is an SBOM over 16 MiB that gets a signed reference, not a full attestation (#278). A new name on that list needs a look: is the image new, or did an SBOM grow?
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
+- [ ] `images.json` `config` lists the KServe `storage-initializer`, `agent` and `router` images, and `art-explainer` at the KServe controller tag (#180, #223)
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated
 
 After the release:

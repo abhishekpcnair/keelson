@@ -12,6 +12,8 @@ Status: the Serverless smoke test passes on Kind in both install modes ([verific
 
 Images are upstream only. The serving runtime images (for example vLLM, Triton and the KServe model servers) are pulled only when a model uses that runtime.
 
+KServe also runs images that only its config names: `storage-initializer` (for every model with a `storageUri`), `agent` (logger and batcher), `router` (InferenceGraph) and the ART explainer default, `art-explainer:v0.21.0` (#223). The release image list and SBOMs include them (#180). The list covers images named in manifests and in module config, not images built into controller binaries.
+
 ## Turn it on
 
 Turn on all four modules:
@@ -102,7 +104,7 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 - **Shared CRDs.** The build includes four CRDs that are not KServe's own: `inferencepools` (in `inference.networking.k8s.io` and `inference.networking.x-k8s.io`), and `inferenceobjectives` and `inferencemodelrewrites` in `llm-d.ai`. Don't install another Gateway API Inference Extension or llm-d next to KServe.
 - **Not offered:** setup for the kernel cache and the local model cache.
 - **Kernel-cache agent image.** Upstream installs the kernel-cache DaemonSet, but its node affinity matches no node, so it runs no pods. Its image, `kserve/kserve-kernelcachenode-agent:v0.21.0`, is not published, so the release SBOM does not cover it (#179). Don't label a node `serving.kserve.io/kernelcache-agent=disabled`: the pod would fail to pull its image.
-- **Image list.** The release image list and the SBOM leave out opt-in modules. Follow-up: [#165](https://github.com/abhishekpcnair/keelson/issues/165).
+- **Image list.** The release image list and SBOMs cover the modules turned on in `hack/release-values.yaml` (#165).
 - Turning a module off leaves its resources running. See [README.md](README.md#turning-a-module-off-leaves-its-resources-running).
 
 ## Smoke test

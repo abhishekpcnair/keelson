@@ -53,6 +53,8 @@ builds unpatched is built once, deduplicated across all rendered scenarios.
 Unpublished image guard (#179): each module named in hack/unpublished_images.py is built (with
 its patches) and its entries are checked: the workload is present, is the only user of the image
 in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
+Config image guard (#180): the same builds run hack/config_images.py extract(). A bump that adds,
+moves or turns on an image named only in config fails here.
 
 Keep guard (#166): on every built source, the module's registry `keep` names every kind (crds, pvcs)
 of CRD or PVC in the final build, and each kept kind is in the unpatched build (a translation may
@@ -80,6 +82,7 @@ import tempfile
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import config_images  # noqa: E402
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
@@ -96,6 +99,7 @@ def load_all(text: str):
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
+GUARDED_MODULES = UNPUBLISHED_MODULES | set(config_images.CONFIG_IMAGES)
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
 # after all patches, only these kinds may remain (#14). Catches new upstream objects at bump time.
@@ -212,7 +216,7 @@ def checked_apps(rendered: pathlib.Path):
                     print(f"NOTE {f.name}:{doc['metadata']['name']}: chart source {src.get('repoURL')}/{src['chart']} "
                           "skipped (make helm-check renders it)")
                 continue
-            if (patches or ignore or ns or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
+            if (patches or ignore or ns or doc["metadata"]["name"] in GUARDED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
@@ -233,12 +237,20 @@ def plain_sources(rendered: pathlib.Path):
     return out
 
 
+def unguarded(guarded):
+    """Errors for each guard table row whose module no scenario built, so the guards fail closed."""
+    tables = (("hack/unpublished_images.py", UNPUBLISHED_MODULES), ("hack/config_images.py", set(config_images.CONFIG_IMAGES)))
+    return [f"{f}: no scenario built module {m} with its patches, so its guard did not run"
+            for f, mods in tables for m in sorted(mods - guarded)]
+
+
 def check_unpublished(where, built: str, errors, guarded):
-    """Run the unpublished image guard on one module's build (with its patches)."""
+    """Run the unpublished and config image guards on one module's build (with its patches)."""
     module = where.split(":")[-1]
-    if module in UNPUBLISHED_MODULES:
+    if module in GUARDED_MODULES:
         guarded.add(module)
-        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(load_all(built))})]
+        docs = list(load_all(built))
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: docs}) + config_images.extract(module, docs)[1]]
 
 
 BUILDS = {}  # (tree, path, patches as JSON, namespace) -> (rc, output): many scenarios share Applications
@@ -766,8 +778,7 @@ def main():
     if not art_checked:
         errors.append(f"KServe ART guard (#223): no scenario built module kserve with its patches, "
                       "so its guard did not run")
-    for module in sorted(UNPUBLISHED_MODULES - guarded):
-        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
+    errors += unguarded(guarded)
     for file, i in sorted(issuers.items()):
         if "dex" in i:
             check_dex_issuers(file, i["dex"], i.get("proxy"), errors)
