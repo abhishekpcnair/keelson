@@ -150,6 +150,86 @@ class CheckRestatedKfp(unittest.TestCase):
                       self.check(api_extra={"volumeMounts": [{"name": "c", "mountPath": "/config"}]})[0])
 
 
+HOSTS = ["./*", "kubeflow/*", "istio-system/*"]
+
+
+def sidecar(name, ns, spec):
+    return {"apiVersion": "networking.istio.io/v1", "kind": "Sidecar", "metadata": {"name": name, "namespace": ns},
+            "spec": spec}
+
+
+def deployment(name, labels, sa):
+    return {"kind": "Deployment", "metadata": {"name": name, "namespace": "kubeflow"},
+            "spec": {"template": {"metadata": {"labels": labels}, "spec": {"serviceAccountName": sa}}}}
+
+
+class CheckSidecarEgress(unittest.TestCase):
+    """#220 amendment 25: the root Sidecar guard, (a) to (d)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.chart = pathlib.Path(self.tmp.name)
+        (self.chart / "restated").mkdir()
+        (self.chart / kustomize_check.RESTATED_SIDECAR).write_text("# purpose: x\nhosts:\n" + "".join(
+            f'  - "{h}"\n' for h in HOSTS))
+        self.root = sidecar("default", "istio-system", {"egress": [{"hosts": list(HOSTS)}]})
+        self.ui = sidecar("ml-pipeline-ui-exception", "kubeflow",
+                          {"workloadSelector": {"labels": {"app": "ml-pipeline-ui"}}, "egress": [{"hosts": ["*/*"]}]})
+        self.kfp = [deployment("ml-pipeline", {"app": "ml-pipeline"}, "ml-pipeline"),
+                    deployment("ml-pipeline-ui", {"app": "ml-pipeline-ui"}, "ml-pipeline-ui")]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, istio=None, kfp=None):
+        istio = [self.root, self.ui] if istio is None else istio
+        return kustomize_check.check_sidecar_egress(self.chart, yaml.safe_dump_all(istio),
+                                                    yaml.safe_dump_all(self.kfp if kfp is None else kfp), "istio/path")
+
+    def test_upstream_shape_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_restated_missing_fails(self):
+        (self.chart / kustomize_check.RESTATED_SIDECAR).unlink()
+        self.assertIn("missing or has no hosts", self.check()[0])
+
+    def test_a_root_default_gone_fails(self):
+        self.assertIn("may no longer be needed", self.check(istio=[self.ui])[0])
+
+    def test_a_root_default_with_selector_fails(self):
+        self.root["spec"]["workloadSelector"] = {"labels": {"app": "x"}}
+        self.assertIn("may no longer be needed", self.check()[0])
+
+    def test_b_changed_host_fails(self):
+        self.root["spec"]["egress"][0]["hosts"][1] = "kubeflow-other/*"
+        self.assertIn("drift", self.check()[0])
+
+    def test_b_second_egress_entry_fails(self):
+        self.root["spec"]["egress"].append({"hosts": ["x/*"]})
+        self.assertIn("drift", self.check()[0])
+
+    def test_b_other_spec_field_fails(self):
+        self.root["spec"]["outboundTrafficPolicy"] = {"mode": "REGISTRY_ONLY"}
+        self.assertIn("drift", self.check()[0])
+
+    def test_c_upstream_sidecar_selects_ml_pipeline_fails(self):
+        extra = sidecar("ml-pipeline-exception", "kubeflow",
+                        {"workloadSelector": {"labels": {"app": "ml-pipeline"}}, "egress": [{"hosts": ["*/*"]}]})
+        self.assertIn("selects app: ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+
+    def test_d_label_changed_fails(self):
+        self.kfp[0] = deployment("ml-pipeline", {"app": "ml-pipeline-api"}, "ml-pipeline")
+        self.assertIn("Deployment ml-pipeline", self.check()[0])
+
+    def test_d_service_account_changed_fails(self):
+        self.kfp[0] = deployment("ml-pipeline", {"app": "ml-pipeline"}, "kfp-api")
+        self.assertIn("Deployment ml-pipeline", self.check()[0])
+
+    def test_d_other_pod_template_with_label_fails(self):
+        self.assertIn("Deployment/other also has pod label app: ml-pipeline",
+                      self.check(kfp=self.kfp + [deployment("other", {"app": "ml-pipeline"}, "x")])[0])
+
+
 class CheckUpstreamRefs(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -32,6 +32,11 @@ keys. Each left-out key needs its replacement in the built overlay: OBJECTSTOREC
 ml-pipeline-api-server, and CACHE_IMAGE on cache-server from pipeline-install-config/cacheImage.
 ml-pipeline-api-server must have no command, no args and no mount at /config.
 
+Root Sidecar guard (#220): the build of the istio module's source.path has a Sidecar istio-system/default
+without a workloadSelector, whose spec is exactly {egress: [{hosts: <restated/istio-default-sidecar-egress.yaml>}]};
+no upstream Sidecar in kubeflow (istio and pipelines builds) selects app: ml-pipeline; and in the pipelines
+build only Deployment ml-pipeline has pod label app: ml-pipeline, with serviceAccountName ml-pipeline.
+
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
 
@@ -244,6 +249,58 @@ def check_restated_kfp(chart: pathlib.Path, upstream: pathlib.Path, built: str):
     if not any(e.get("name") == key and e.get("valueFrom") == want
                for (n, _), c in containers.items() if n == dep for e in c.get("env") or []):
         errors.append(f"{where}: {key} is left out, but Deployment {dep} does not set it from {cm}/{cm_key}")
+    return errors
+
+
+# Istio's root Sidecar (#220 amendments 24, 25): its egress hosts are re-stated for the Keelson Sidecar
+# keelson-ml-pipeline-mlflow (templates/_translate_mlflow.tpl), which replaces it for app: ml-pipeline.
+RESTATED_SIDECAR = "restated/istio-default-sidecar-egress.yaml"
+ML_PIPELINE = ("ml-pipeline", "ml-pipeline")   # (pod label app, serviceAccountName) of Deployment ml-pipeline
+
+
+def _pod_templates(d):
+    """(labels, pod spec) of each pod template in d: workloads, CronJob and bare Pods."""
+    spec = d.get("spec") or {}
+    tpl = ((spec.get("jobTemplate") or {}).get("spec") or spec).get("template")
+    if d.get("kind") == "Pod":
+        tpl = d
+    return [((tpl.get("metadata") or {}).get("labels") or {}, tpl.get("spec") or {})] if isinstance(tpl, dict) else []
+
+
+def _nsname(d):
+    m = d.get("metadata") or {}
+    return m.get("namespace"), m.get("name")
+
+
+def check_sidecar_egress(chart: pathlib.Path, istio_built: str, kfp_built: str, istio_path: str):
+    """Errors when the re-stated root Sidecar egress, or the ml-pipeline facts the Keelson Sidecar relies on, drift."""
+    f, errors = chart / RESTATED_SIDECAR, []
+    ours = (yaml.safe_load(f.read_text()) or {}).get("hosts") if f.is_file() else None
+    if not ours:
+        errors.append(f"{f}: missing or has no hosts")
+    istio, kfp = _docs(istio_built), _docs(kfp_built)
+    sidecars = [d for d in istio + kfp if d.get("kind") == "Sidecar"]
+    root = [d for d in sidecars if _nsname(d) == ("istio-system", "default")
+            and "workloadSelector" not in (d.get("spec") or {})]
+    if not root:
+        errors.append(f"{istio_path}: no Sidecar istio-system/default without a workloadSelector; the Keelson Sidecar "
+                      "keelson-ml-pipeline-mlflow may no longer be needed (#220)")
+    elif ours and root[0].get("spec") != {"egress": [{"hosts": ours}]}:
+        errors.append(f"{f}: drift from Sidecar istio-system/default in {istio_path}: spec is {root[0].get('spec')}")
+    for d in sidecars:
+        sel = ((d.get("spec") or {}).get("workloadSelector") or {}).get("labels") or {}
+        if _nsname(d)[0] == "kubeflow" and sel.get("app") == ML_PIPELINE[0]:
+            errors.append(f"upstream Sidecar kubeflow/{_nsname(d)[1]} selects app: {ML_PIPELINE[0]}; two Sidecars on one "
+                          "workload are undefined in Istio (#220)")
+    for d in kfp:
+        for labels, pod in _pod_templates(d):
+            if d.get("kind") == "Deployment" and _nsname(d)[1] == KFP_API_DEPLOYMENT:
+                if (labels.get("app"), pod.get("serviceAccountName")) != ML_PIPELINE:
+                    errors.append(f"{KFP_PATH}: Deployment {KFP_API_DEPLOYMENT} no longer has pod label app: "
+                                  f"{ML_PIPELINE[0]} and serviceAccountName {ML_PIPELINE[1]} (#220 Sidecar, policy)")
+            elif labels.get("app") == ML_PIPELINE[0]:
+                errors.append(f"{KFP_PATH}: {d.get('kind')}/{_nsname(d)[1]} also has pod label app: {ML_PIPELINE[0]}; "
+                              "the Keelson Sidecar would select it")
     return errors
 
 
@@ -773,6 +830,10 @@ def main():
         errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")
     else:
         errors += check_restated_kfp(a.chart, a.cache / tag, r.stdout)
+        istio_path = yaml.safe_load((a.chart / "modules/istio.yaml").read_text())["source"]["path"]
+        ri = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / istio_path)], capture_output=True, text=True)
+        errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
+                   else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     plain, plain_built = plain_sources(a.rendered), 0
     modules = app_modules(a.rendered)
 
