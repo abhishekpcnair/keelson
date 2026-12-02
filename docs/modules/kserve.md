@@ -69,7 +69,7 @@ What this allows depends on the gateway:
   - With `domain`, `ingressDomain` is your domain (#164), for example `https://kubeflow.example.com/serving/<namespace>/<name>/v1/models/<name>:predict`. `urlScheme` is `https` when `tls.issuer` is not `none`.
   - Not yet verified end to end; the smoke test does not exercise it ([#263](https://github.com/abhishekpcnair/keelson/issues/263)).
 - Host-based, Serverless mode: `<name>.<namespace>.<domain>` (Knative's `config-domain`). Standard mode uses `<name>-<namespace>.<domain>`. Without `domain`, both use upstream's `example.com`.
-- With `domain` set, `kubeflow-gateway` serves only `domain`, not the host-based names. So Serverless InferenceServices are likely not Ready until the gateway bug tracked from [#164](https://github.com/abhishekpcnair/keelson/issues/164) is fixed (likely, from source; not yet verified on a cluster).
+- With `domain` set, `kubeflow-gateway` serves only `domain`, not the host-based names. So Serverless InferenceServices are likely not Ready until the gateway problem in the [follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147) is fixed (likely, from source; not yet verified on a cluster).
 
 ## Deployment modes
 
