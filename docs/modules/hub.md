@@ -18,7 +18,7 @@ modules:
 It installs upstream's `applications/hub/overlays/model-catalog` into `kubeflow`:
 - the catalog server (`Deployment/model-catalog-server`) and its Service;
 - the demo model, MCP and skill lists, as ConfigMaps;
-- a PostgreSQL StatefulSet on an `emptyDir`. Its data is lost on restart; the server reads the lists again.
+- a PostgreSQL StatefulSet on an `emptyDir`, unless you use your own server (below). Its data is lost on restart; the server reads the lists again.
 
 It has no gateway route. Other Kubeflow components call it inside the cluster.
 
@@ -31,12 +31,43 @@ image, so it can't pin that one. A headed patch removes the init container and t
 `make kustomize-check` fails if upstream changes that init container. It also fails if any
 image in any built Application has no tag.
 
-### Catalog: not for production
+### Catalog: bundled database (not for production)
 
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
-real Hugging Face key or database password yet: ArgoCD reverts edits to upstream Secrets. See #169.
+real Hugging Face key yet: ArgoCD reverts edits to upstream Secrets. See #169.
+For production, see "Model Catalog: production database" below.
+
+### Model Catalog: production database
+
+Use your own PostgreSQL server. The keys are the same as for the registry (below), but the Secret
+goes in namespace `kubeflow`:
+
+```yaml
+hub:
+  modelCatalog:
+    database:
+      mode: external
+      external:
+        host: pg.example.internal
+        database: model_catalog          # must exist; the server creates its own tables
+        secretRef: { name: catalog-db }  # in namespace kubeflow; keys username, password
+```
+
+Create the Secret before you switch. Namespace `kubeflow` exists before the catalog is installed.
+Until the Secret exists, the catalog pod waits with `CreateContainerConfigError`.
+
+The server reads the connection from `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE`, `PGUSER` and
+`PGPASSWORD` (and `PGSSLROOTCERT=system` with `verify-full`). Keelson sets them, and deletes the
+bundled StatefulSet, Service and Secret `model-catalog-postgres`. There is no data to move: the
+bundled database is on an `emptyDir`, and the server reads its lists again. After you change the
+password, restart the server: `kubectl -n kubeflow rollout restart deploy/model-catalog-server`.
+
+Catalog database traffic goes through the Istio sidecar. Istio proxies it as opaque TCP; with
+`require` or `verify-full` the PostgreSQL TLS session is kept end to end (see "TLS to the
+database"). With `outboundTrafficPolicy: REGISTRY_ONLY`, add a ServiceEntry for the database host.
+This is not yet verified end to end.
 
 ## Model Registry (`model-registry`)
 
@@ -100,8 +131,84 @@ no policy yet (#173). This is not yet verified end to end.
   end. Back it up first, and delete the old PVC by hand when you no longer need it.
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
 
-### Registry: not for production
+### Registry: bundled database (not for production)
 
 - The bundled PostgreSQL uses upstream's literal Secret `model-registry-db-secrets` (`root`/`test`).
   Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 - The UI requests 500m CPU and 2Gi of memory. On Kind, run it without other add-on modules.
+
+For production, see "Model Registry: production database" below.
+
+### Model Registry: production database
+
+**Switching an existing registry to `mode: external` deletes the bundled PostgreSQL Deployment,
+Service, Secret and ConfigMap. ArgoCD keeps PVC `metadata-postgres` and its data
+(`Prune=false`, #166, see [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)). The
+`model-registry` Application stays OutOfSync until you delete that PVC by hand. Move the data first
+(below).**
+
+```yaml
+hub:
+  modelRegistry:
+    profile: ml-team
+    database:
+      mode: external
+      external:
+        host: pg.example.internal
+        port: 5432                       # default 5432
+        database: model_registry         # must exist
+        sslMode: require                 # disable | require (default) | verify-full
+        secretRef: { name: registry-db } # in the profile namespace; keys username, password
+```
+
+Create the database first, and make the user its owner. The server creates its own tables:
+
+```sql
+CREATE DATABASE model_registry OWNER registry;
+```
+
+Create the Secret in the profile namespace once the profile controller has made it, for example
+with your secrets tool. Until then the registry pod waits with `CreateContainerConfigError`.
+
+```sh
+kubectl -n ml-team create secret generic registry-db \
+  --from-literal=username=registry --from-literal=password='<password>'
+```
+
+The server's connection string holds no user name or password. The server reads them from
+`PGUSER` and `PGPASSWORD`, which come from your Secret (`usernameKey` and `passwordKey` change the
+key names). Keelson deletes the bundled PostgreSQL Deployment, Service, Secret and ConfigMap.
+ArgoCD keeps PVC `metadata-postgres` (`Prune=false`, #166), so the Application stays OutOfSync until
+you delete the PVC by hand. Rendering fails if `host`, `database` or `secretRef.name` is missing. After you change
+the password, restart the server: `kubectl -n ml-team rollout restart deploy/model-registry-deployment`.
+Database traffic skips the Istio sidecar, as upstream sets it up, so
+`outboundTrafficPolicy: REGISTRY_ONLY` doesn't apply to it and no ServiceEntry is needed.
+
+Move the data from the bundled database before you switch. Stop writes to the registry, then dump
+the bundled database and load it into your server:
+
+```sh
+kubectl -n ml-team exec deploy/model-registry-db -- \
+  sh -c 'pg_dump --no-owner -U "$POSTGRES_USER" "$POSTGRES_DB"' > registry.sql
+psql "host=pg.example.internal dbname=model_registry user=registry sslmode=require" -f registry.sql
+```
+
+The dump comes from upstream's `postgres:16-alpine`. Load it into PostgreSQL 16 or newer, or use a
+`pg_dump` that matches your server's version.
+
+Once the registry works on your server, delete the old volume. The Application is then in sync:
+
+```sh
+kubectl -n ml-team delete pvc metadata-postgres
+```
+
+This is not yet verified end to end.
+
+### TLS to the database
+
+- `disable`: no TLS. Use it only inside a trusted network.
+- `require` (the default): the connection is encrypted, but the server certificate is not checked.
+- `verify-full`: the certificate and host name are checked against the public CAs in the server
+  image. A private CA is not supported yet.
+
+Neither TLS mode is verified end to end. `verify-full` was checked by reading the pgx source only.

@@ -5,6 +5,36 @@
   "$comment": "Unknown top-level keys are rejected. A new top-level values key must be declared here.",
   "additionalProperties": false,
   "$defs": {
+    "hubDatabase": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PostgreSQL database of one Hub module. bundled: upstream's PostgreSQL pod (not for production). external: your PostgreSQL server (#169).",
+      "properties": {
+        "mode": { "type": "string", "enum": ["bundled", "external"], "default": "bundled", "description": "bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data." },
+        "external": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required.",
+          "properties": {
+            "host": { "type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$", "maxLength": 253, "description": "Host name or IPv4 address of the PostgreSQL server. No scheme, user, port or path." },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 5432, "description": "PostgreSQL port." },
+            "database": { "type": "string", "pattern": "^[A-Za-z0-9_]+$", "maxLength": 63, "description": "Database name. It must exist, and the user must be able to create tables in it." },
+            "sslMode": { "type": "string", "enum": ["disable", "require", "verify-full"], "default": "require", "description": "disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image." },
+            "secretRef": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "description": "Secret with the PostgreSQL user name and password, in the module's namespace. Keelson never creates it.",
+              "properties": {
+                "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$", "maxLength": 253, "not": { "pattern": "^(model-registry-db-secrets|model-catalog-postgres)$" }, "description": "Secret name. Not model-registry-db-secrets or model-catalog-postgres: those are upstream's Secrets with public literals." },
+                "usernameKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "username", "description": "Key of the user name in the Secret." },
+                "passwordKey": { "type": "string", "pattern": "^[-._a-zA-Z0-9]+$", "default": "password", "description": "Key of the password in the Secret." }
+              }
+            }
+          }
+        }
+      }
+    },
     "connector": {
       "type": "object",
       "additionalProperties": false,
@@ -615,7 +645,16 @@
               "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
               "default": "",
               "description": "The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise."
-            }
+            },
+            "database": { "$ref": "#/$defs/hubDatabase", "description": "The registry database. The Secret goes in the profile namespace." }
+          }
+        },
+        "modelCatalog": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The Model Catalog.",
+          "properties": {
+            "database": { "$ref": "#/$defs/hubDatabase", "description": "The catalog database. The Secret goes in namespace kubeflow." }
           }
         }
       }

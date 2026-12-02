@@ -1,0 +1,5 @@
+# expect: additional properties 'url' not allowed
+# No connection URL: it would put credentials in values (hard rule 6). Use host, port and database (#169).
+hub:
+  modelRegistry:
+    database: { mode: external, external: { url: "postgresql://pg.example.internal/model_registry", secretRef: { name: registry-db } } }

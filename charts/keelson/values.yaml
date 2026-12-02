@@ -116,6 +116,17 @@ database:
 hub:
   modelRegistry:
     profile: ""
+    # bundled: upstream's PostgreSQL pod and PVC (not for production). external: your PostgreSQL
+    # server (#169). Switching deletes the bundled pod, Service, Secret and ConfigMap. ArgoCD keeps
+    # PVC metadata-postgres (Prune=false, #166) and the Application stays OutOfSync until you delete
+    # it by hand after moving the data. See docs/modules/hub.md.
+    database:
+      mode: bundled
+      # external: { host: pg.example.internal, port: 5432, database: model_registry,
+      #             sslMode: require, secretRef: { name: registry-db } }   # Secret in the profile namespace
+  modelCatalog:
+    database:   # the same keys; the Secret goes in namespace kubeflow
+      mode: bundled
 # Turn modules on or off by name: `modules.<name>.enabled`. Defaults come from
 # charts/keelson/modules/<name>.yaml (defaultEnabled). See docs/modules/README.md.
 modules: {}
