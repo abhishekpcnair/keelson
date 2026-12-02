@@ -80,7 +80,7 @@ before you turn on `katib.enabled`. The dump drops and recreates the tables,
 so a later load wipes newer metrics. Load as the server's admin user: the `katib` user can't drop
 or lock tables. This subsection is not yet verified end to end.
 
-Don't start Experiments between the dump and the switch: their metrics would be lost. Load into
+Experiments that run between the dump and the switch lose their metrics, including ones already running. Load into
 the database you set in `katib.database` (default `katib`).
 
 ```sh
