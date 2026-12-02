@@ -205,6 +205,15 @@ spec: {template: {spec: {containers: [{name: catalog, env: [%s]}]}}}
         self.assertEqual(len(errors), 1)
         self.assertIn("PG* env", errors[0])
 
+    def test_changed_upstream_env_shape_fails(self):
+        optional = self.BASE.replace("key: POSTGRES_USER}", "key: POSTGRES_USER, optional: true}")
+        from_ref = self.BASE.replace("{name: PGHOST, value: model-catalog-postgres}",
+                                     "{name: PGHOST, valueFrom: {configMapKeyRef: {name: c, key: h}}}")
+        for base, var in ((optional, "PGUSER"), (from_ref, "PGHOST")):
+            errors = self.run_check(base, self.CLEAN)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn(f"env {var} has shape", errors[0])
+
 M2M = """
 apiVersion: security.istio.io/v1beta1
 kind: RequestAuthentication

@@ -1,0 +1,6 @@
+# expect: hub.modelCatalog.database.external.host is required
+# mode external needs the server host (#169). Checked at render time: the keys are ignored while the module is off.
+modules: { model-catalog: { enabled: true } }
+hub:
+  modelCatalog:
+    database: { mode: external, external: { database: model_catalog, secretRef: { name: catalog-db } } }
