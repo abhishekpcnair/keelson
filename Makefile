@@ -170,8 +170,19 @@ kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and
 kind-down: ## Delete Kind cluster 'keelson'
 	hack/kind-down.sh
 
-upstream-cache: ## Shallow-clone kubeflow/manifests at TAG into .cache/upstream/TAG
+# Also fetches one reference file for kustomize-check (#220): kubeflow/pipelines config.json at the tag
+# that appVersion names in pipeline-install-config, as a one-file sparse clone in .kfp/<appVersion>.
+# Pinned to that tag. No template reads it. A failed fetch leaves .kfp/<appVersion>: delete it and rerun.
+KFP_INSTALL_CONFIG := applications/pipeline/upstream/base/installs/generic/pipeline-install-config.yaml
+KFP_CONFIG_JSON    := backend/src/apiserver/config/config.json
+upstream-cache: ## Shallow-clone kubeflow/manifests at TAG into .cache/upstream/TAG (plus the KFP config.json reference copy)
 	@test -d .cache/upstream/$(TAG) || git clone -q --depth 1 --branch $(TAG) https://github.com/kubeflow/manifests.git .cache/upstream/$(TAG)
+	@v=$$(sed -n 's/^ *appVersion: *"\{0,1\}\([^" ]*\)"\{0,1\} *$$/\1/p' .cache/upstream/$(TAG)/$(KFP_INSTALL_CONFIG) | head -n1); \
+	  if [ -z "$$v" ]; then echo "upstream-cache: no appVersion in $(KFP_INSTALL_CONFIG) at $(TAG)"; exit 1; fi; \
+	  d=.cache/upstream/$(TAG)/.kfp/$$v; test -s $$d/$(KFP_CONFIG_JSON) && exit 0; \
+	  git clone -q --depth 1 --branch $$v --filter=blob:none --no-checkout https://github.com/kubeflow/pipelines.git $$d \
+	    && git -C $$d sparse-checkout set --no-cone /$(KFP_CONFIG_JSON) && git -C $$d checkout -q \
+	    && test -s $$d/$(KFP_CONFIG_JSON) || { echo "upstream-cache: KFP $$v config.json fetch failed; delete $$d and rerun"; exit 1; }
 	@echo ".cache/upstream/$(TAG)"
 
 upstream-watch: ## Is there a newer upstream release?

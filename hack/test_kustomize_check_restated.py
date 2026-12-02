@@ -1,8 +1,11 @@
 """Unit tests for the restated-file and upstream-name guards in hack/kustomize_check.py. Run: python3 -m unittest hack/test_kustomize_check_restated.py"""
+import json
 import pathlib
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import kustomize_check  # noqa: E402
@@ -47,6 +50,93 @@ class CheckRestated(unittest.TestCase):
         (self.upstream / THEIRS).unlink()
         self.assertIn("missing", self.check(UPSTREAM)[0])
 
+
+KFP_UPSTREAM = {"DBConfig": {"DBName": "mlpipeline", "ExtraParams": {}},
+                "ObjectStoreConfig": {"AccessKey": "minio", "SecretAccessKey": "minio123", "BucketName": "mlpipeline"},
+                "CacheEnabled": "true", "CACHE_IMAGE": "example.invalid/alpine:1@sha256:0"}
+KFP_OURS = 'DBConfig: {DBName: mlpipeline, ExtraParams: {}}\nObjectStoreConfig: {BucketName: mlpipeline}\nCacheEnabled: "true"\n'
+
+
+def kfp_built(app_version="2.18.0", api_env=("OBJECTSTORECONFIG_ACCESSKEY", "OBJECTSTORECONFIG_SECRETACCESSKEY"),
+              cache_ref=("pipeline-install-config", "cacheImage"), api_extra=None):
+    api = {"name": "ml-pipeline-api-server", "env": [{"name": n, "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
+                                                      for n in api_env], **(api_extra or {})}
+    cache_env = [{"name": "CACHE_IMAGE", "valueFrom": {"configMapKeyRef": {"name": cache_ref[0], "key": cache_ref[1]}}}]
+    data = {"appVersion": app_version} if app_version else {}
+    docs = [{"kind": "ConfigMap", "metadata": {"name": "pipeline-install-config"}, "data": data},
+            {"kind": "Deployment", "metadata": {"name": "ml-pipeline"}, "spec": {"template": {"spec": {"containers": [api]}}}},
+            {"kind": "Deployment", "metadata": {"name": "cache-server"},
+             "spec": {"template": {"spec": {"containers": [{"name": "server", "env": cache_env}]}}}}]
+    return yaml.safe_dump_all(docs)
+
+
+class CheckRestatedKfp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        self.chart, self.upstream = root / "chart", root / "26.10.0"
+        (self.chart / "restated").mkdir(parents=True)
+        self.ref = self.upstream / ".kfp/2.18.0" / kustomize_check.KFP_CONFIG_JSON
+        self.ref.parent.mkdir(parents=True)
+        self.ref.write_text(json.dumps(KFP_UPSTREAM))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, ours=KFP_OURS, **built):
+        (self.chart / kustomize_check.RESTATED_KFP).write_text(ours)
+        return kustomize_check.check_restated_kfp(self.chart, self.upstream, kfp_built(**built))
+
+    def test_equal_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_left_out_keys_differ_passes(self):
+        self.ref.write_text(json.dumps({**KFP_UPSTREAM, "CACHE_IMAGE": "other",
+                                        "ObjectStoreConfig": {"AccessKey": "a", "SecretAccessKey": "b", "BucketName": "mlpipeline"}}))
+        self.assertEqual(self.check(), [])
+
+    def test_key_added_upstream_fails(self):
+        self.ref.write_text(json.dumps({**KFP_UPSTREAM, "NewKey": "x"}))
+        self.assertIn("drift", self.check()[0])
+
+    def test_changed_value_fails(self):
+        self.assertIn("drift", self.check(KFP_OURS.replace('"true"', '"false"'))[0])
+
+    def test_left_out_key_in_ours_fails(self):
+        self.assertIn("must be left out", self.check(KFP_OURS + "CACHE_IMAGE: x\n")[0])
+
+    def test_left_out_key_gone_upstream_fails(self):
+        self.ref.write_text(json.dumps({k: v for k, v in KFP_UPSTREAM.items() if k != "CACHE_IMAGE"}))
+        self.assertIn("no longer in upstream", self.check()[0])
+
+    def test_app_version_missing_fails(self):
+        self.assertIn("no appVersion", self.check(app_version=None)[0])
+
+    def test_reference_missing_fails(self):
+        self.ref.unlink()
+        self.assertIn("missing or empty", self.check()[0])
+
+    def test_reference_empty_fails(self):
+        self.ref.write_text("\n")
+        self.assertIn("missing or empty", self.check()[0])
+
+    def test_reference_for_other_app_version_fails(self):
+        self.assertIn("missing or empty", self.check(app_version="2.19.0")[0])
+
+    def test_object_store_env_missing_fails(self):
+        self.assertIn("no OBJECTSTORECONFIG_SECRETACCESSKEY",
+                      self.check(api_env=("OBJECTSTORECONFIG_ACCESSKEY",))[0])
+
+    def test_cache_image_not_from_configmap_fails(self):
+        self.assertIn("does not set it from pipeline-install-config/cacheImage",
+                      self.check(cache_ref=("pipeline-install-config", "other"))[0])
+
+    def test_api_server_args_fails(self):
+        self.assertIn("command or args", self.check(api_extra={"args": ["--config=/etc"]})[0])
+
+    def test_api_server_config_mount_fails(self):
+        self.assertIn("already mounts /config",
+                      self.check(api_extra={"volumeMounts": [{"name": "c", "mountPath": "/config"}]})[0])
 
 
 class CheckUpstreamRefs(unittest.TestCase):
