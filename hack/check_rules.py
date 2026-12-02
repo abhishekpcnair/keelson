@@ -56,7 +56,16 @@ Checks:
       SHA (hard rule 3, #197), with the tag as a `# vX.Y.Z` comment on the same
       line for Dependabot. Block and flow (`{ uses: ... }`) mappings are both
       checked. Local `./` actions and local reusable workflows are exempt; a
-      `docker://` image needs an `@sha256:` digest.
+      `docker://` image needs an `@sha256:` digest. One named exemption (#243):
+      the two SLSA provenance generators,
+      slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml
+      and generator_container_slsa3.yml, pass at an exact `@vX.Y.Z` tag and
+      nothing else. The upstream README says they "MUST be referenced by tag",
+      because slsa-verifier checks that tag in the builder ID; a SHA or a short
+      tag fails verification. Nothing else from that repo, and nothing from any
+      other repo, passes by tag. A tag can move, so release.yaml checks that the
+      tag still points at the expected commit before it pushes anything. That
+      check detects a moved tag; it cannot prevent GitHub from running it.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -417,6 +426,11 @@ USES_RE = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)uses:\s*["']?([^"'\s#,}]*)""")
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 TAG_COMMENT = re.compile(r"#\s*v?\d")
+# The W1 exemption for the SLSA generators (#243): the whole uses: value, an exact vX.Y.Z tag.
+# Only in release.yaml, because its tag check reads only that file.
+SLSA_GENERATOR = re.compile(
+    r"slsa-framework/slsa-github-generator/\.github/workflows/"
+    r"generator_(?:generic|container)_slsa3\.yml@v[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def check_workflows(wdir: pathlib.Path, errors):
@@ -432,7 +446,8 @@ def check_workflows(wdir: pathlib.Path, errors):
             for m in USES_RE.finditer(line):
                 checked += 1
                 ref = m.group(1)
-                if ref.startswith("./") or PINNED_DOCKER.match(ref):
+                slsa = f.name == "release.yaml" and SLSA_GENERATOR.fullmatch(ref)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref) or slsa:
                     continue
                 if not PINNED_ACTION.match(ref):
                     errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")

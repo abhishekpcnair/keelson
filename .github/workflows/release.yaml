@@ -25,10 +25,11 @@ on:
 # No scopes at workflow level. Each job grants only what it needs (#197).
 permissions: {}
 jobs:
-  # A tag push publishes. Only this job gets write scopes.
+  # A tag push publishes.
   publish:
     if: github.event_name == 'push'
-    # Only this job writes SLSA build provenance, so only it gets attestations: write (#203).
+    # Only this job gets attestations: write, for the L2 provenance (#203). The L3 provenance
+    # jobs below get their own job-level scopes (#243).
     permissions:
       contents: write       # gh release create
       packages: write       # helm push to ghcr.io
@@ -37,6 +38,11 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
+      # For the SLSA generator jobs (#243): the OCI name and digest, and the chart archive.
+      name: ${{ steps.push.outputs.name }}
+      digest: ${{ steps.push.outputs.digest }}
+      hashes: ${{ steps.subjects.outputs.hashes }}
+      version: ${{ steps.subjects.outputs.version }}
     env: &publish-env
       # Only a tag push publishes.
       DRY_RUN: ${{ github.event_name != 'push' }}
@@ -93,6 +99,31 @@ jobs:
           else:
               print(f"keelson.selfSource.repoURL matches the push target: {got}")
           EOF
+      - name: Check the SLSA generator tag has not moved
+        # The provenance jobs below call slsa-github-generator by tag, because its README says
+        # they MUST (#243). GitHub resolves that tag when the run starts, so this step detects a
+        # moved tag; it cannot prevent it. It runs before anything is pushed, signed or released,
+        # and fails closed: no answer, or any other commit, stops the release. It only reads,
+        # so dry runs run it too. A bump of the tag must also update SLSA_GENERATOR_SHA.
+        env:
+          SLSA_GENERATOR_SHA: f7dd8c54c2067bafc12ca7a55595d5ee9b75204a   # v2.1.0
+        run: |
+          # The tag comes from the uses: lines below, so a bump that misses the SHA fails here.
+          tags=$(grep -oE 'slsa-github-generator/\.github/workflows/generator_[a-z]+_slsa3\.yml@[^ ]+' \
+            .github/workflows/release.yaml | sed 's/.*@//' | sort -u)
+          [[ "$tags" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "want one vX.Y.Z tag for both generators, got: $tags"; exit 1; }
+          got=""
+          for i in 1 2 3; do
+            got=$(git ls-remote https://github.com/slsa-framework/slsa-github-generator "refs/tags/${tags}" | awk '{print $1}')
+            [ -n "$got" ] && break
+            echo "attempt $i: no answer from git ls-remote"
+            if [ "$i" -lt 3 ]; then sleep 10; fi
+          done
+          if [ "$got" != "$SLSA_GENERATOR_SHA" ]; then
+            echo "slsa-github-generator ${tags} is '${got}', want ${SLSA_GENERATOR_SHA}: the tag moved, or the lookup failed"
+            exit 1
+          fi
+          echo "slsa-github-generator ${tags} is still ${got}"
       - name: Package and push
         id: push
         env:
@@ -115,6 +146,18 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "could not parse the pushed digest from helm's output"; exit 1; }
           echo "ref=${registry}/charts/keelson@${digest}" >> "$GITHUB_OUTPUT"
           { echo "name=${registry}/charts/keelson"; echo "digest=${digest}"; } >> "$GITHUB_OUTPUT"
+      - name: Provenance subjects for the SLSA generator
+        # sha256sum output, base64-encoded, as generator_generic_slsa3.yml reads it (#243).
+        # It runs before the release is created, on tags and dry runs alike, and fails on an
+        # empty subject or one that does not name and match the archive.
+        id: subjects
+        run: |
+          version=$(grep '^version:' charts/keelson/Chart.yaml | awk '{print $2}')
+          h=$(cd dist && sha256sum "keelson-${version}.tgz" | base64 -w0)
+          [ -n "$h" ] || { echo "no sha256sum subject for dist/keelson-${version}.tgz"; exit 1; }
+          (cd dist && echo "$h" | base64 -d | sha256sum -c)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "hashes=${h}" >> "$GITHUB_OUTPUT"
       - name: Dry run only, pull the chart back
         if: env.DRY_RUN == 'true'
         run: |
@@ -143,8 +186,9 @@ jobs:
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify "${verify[@]}" "$ref"
           cosign verify-attestation "${verify[@]}" --type custom "$ref"
-      # SLSA v1 build provenance, Build L2 (#203): one attestation for the chart archive, and one
-      # for the pushed OCI digest, stored on GitHub and pushed next to the chart on ghcr.io.
+      # SLSA v1 build provenance, L2, kept beside the L3 jobs until L3 is verified on a tag (#243).
+      # One attestation for the chart archive (#203), and one for the pushed OCI digest, stored
+      # on GitHub and pushed next to the chart on ghcr.io.
       # Storage records are for organization repositories only, so they are off.
       - name: Build provenance for the chart archive
         if: env.DRY_RUN == 'false'
@@ -166,7 +210,7 @@ jobs:
           NAME: ${{ steps.push.outputs.name }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          # The push step already fails on a bad digest.
+          # The push step already fails on a bad digest, and the subjects step on a bad archive hash.
           echo "would attest: $(ls dist/keelson-*.tgz), and ${NAME}@${DIGEST}"
       - name: GitHub release
         if: env.DRY_RUN == 'false'
@@ -189,8 +233,65 @@ jobs:
     services: *publish-services
     steps: *publish-steps
 
+  # SLSA v1 provenance, Build L3 (#243), not yet verified on a tagged release. Two isolated jobs
+  # from slsa-github-generator sign it: the release job's steps can't reach their signing
+  # identity. They run only on a tag push, because they always write to the public Rekor log.
+  # The generators MUST be called by an exact vX.Y.Z tag (their README; W1 exempts only these
+  # two lines, and only in release.yaml). The publish job checks the tag's commit first. No
+  # other job needs these jobs, so a generator failure does not block the sbom job or change
+  # the release; the L2 attestations from publish stay.
+  provenance-chart-archive:
+    needs: publish
+    if: github.event_name == 'push'
+    permissions:
+      actions: read     # the generator reads the workflow run
+      id-token: write   # keyless signing in the generator's own job
+      contents: write   # its upload-assets job asks for it at load time; that job is off here
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0 # v2.1.0
+    with:
+      base64-subjects: ${{ needs.publish.outputs.hashes }}
+      # Off: its upload edits the existing release (name, notes, draft and prerelease are sent
+      # back), or creates one if it is missing. The next job only adds the file.
+      upload-assets: false
+      provenance-name: keelson-${{ needs.publish.outputs.version }}.tgz.intoto.jsonl
+
+  # Attach the archive's provenance to the GitHub release. Only adds the file (#243).
+  provenance-chart-archive-upload:
+    needs: provenance-chart-archive
+    if: github.event_name == 'push'
+    permissions:
+      contents: write   # gh release upload
+    runs-on: ubuntu-latest
+    steps:
+      # Not hash-checked here: the generator does not output the file's sha256. slsa-verifier,
+      # which checks the signature, is the check.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "${{ needs.provenance-chart-archive.outputs.provenance-name }}" }
+      - name: Upload the provenance to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ needs.provenance-chart-archive.outputs.provenance-name }}
+        run: |
+          # --clobber: a re-run replaces the file. Notes, prerelease flag and other assets are untouched.
+          gh release upload "${GITHUB_REF_NAME}" "$FILE" --clobber -R "$GITHUB_REPOSITORY"
+
+  provenance-chart-oci:
+    needs: publish
+    if: github.event_name == 'push'
+    permissions:
+      actions: read     # the generator reads the workflow run
+      id-token: write   # keyless signing in the generator's own job
+      packages: write   # cosign attest pushes the provenance next to the chart on ghcr.io
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0 # v2.1.0
+    with:
+      image: ${{ needs.publish.outputs.name }}
+      digest: ${{ needs.publish.outputs.digest }}
+      registry-username: ${{ github.actor }}
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
+
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
-  # A final tag push attests and uploads. Only this job gets write scopes.
+  # A final tag push attests and uploads.
   sbom:
     needs: publish
     if: github.event_name == 'push' && !contains(github.ref_name, '-')
