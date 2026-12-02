@@ -47,9 +47,10 @@ Unpublished image guard (#179): each module named in hack/unpublished_images.py 
 its patches) and its entries are checked: the workload is present, is the only user of the image
 in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
 
-Keep guard (#166): on every built source, the module's registry `keep` lists exactly the kinds
-(crds, pvcs) of CRDs and PVCs in the final build; a keep-patched kind has Prune=false on every object
-after all patches; and upstream sets no argocd.argoproj.io/sync-options on them.
+Keep guard (#166): on every built source, the module's registry `keep` names every kind (crds, pvcs)
+of CRD or PVC in the final build, and each kept kind is in the unpatched build (a translation may
+delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
+upstream sets no argocd.argoproj.io/sync-options on them.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
@@ -83,6 +84,8 @@ def load_all(text: str):
     if text not in PARSED:
         PARSED[text] = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
     return PARSED[text]
+
+
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
@@ -573,7 +576,10 @@ def check_keep(where, module, keep, base: str, final: str, patches, errors):
         if k not in keep:
             for d in docs:
                 errors.append(f"{where}: module {module} ships {_id(d)}; add {k} to keep in {f} (#166)")
-    for k in sorted(keep - set(found)):
+    # Rule 4 reads the unpatched build: a translation may delete a kept object (#169 drops the
+    # metadata PVC with an external database), and keep still applies to the default build.
+    base_kinds = {KEEP_KINDS[d["kind"]] for d in _docs(base) if d.get("kind") in KEEP_KINDS}
+    for k in sorted(keep - base_kinds):
         errors.append(f"{where}: {f} keeps {k}, but the build has none; remove it from keep (#166)")
     for k in sorted(keep_patched(patches)):
         for d in found.get(k, []):

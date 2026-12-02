@@ -375,7 +375,7 @@ ignoreDifferences:
 {{/*
 keelson.keepPatches: (#166) for each kind in the module's `keep` that argocd.pruneProtection
 turns on (crds, then pvcs), one patch that adds argocd.argoproj.io/sync-options: Prune=false
-to every object of that kind. Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
+to every object of that kind. A missing or null key counts as on; only false turns it off. Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 */}}
 {{- define "keelson.keepPatches" -}}
 {{- $kinds := dict
@@ -385,7 +385,7 @@ to every object of that kind. Call with (dict "root" $ "module" $m). Returns YAM
 {{- $keep := .module.keep | default list -}}
 {{- $patches := list -}}
 {{- range $k := list "crds" "pvcs" -}}
-{{- if and (has $k $keep) (get $on $k) -}}
+{{- if and (has $k $keep) (ne (toString (get $on $k)) "false") -}}
 {{- $d := get $kinds $k -}}
 {{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (#166)
 # upstream: none

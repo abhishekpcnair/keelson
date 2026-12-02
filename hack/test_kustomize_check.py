@@ -462,6 +462,10 @@ class Keep(unittest.TestCase):
         self.assertEqual(self.run_check({"crds", "pvcs"}, obj(), obj(opts="Prune=false"), [KEEP_CRD]),
                          ["s.yaml:m: modules/m.yaml keeps pvcs, but the build has none; remove it from keep (#166)"])
 
+    def test_kept_kind_deleted_by_a_translation_passes(self):
+        # #169 deletes the bundled metadata PVC; keep reads the unpatched build.
+        self.assertEqual(self.run_check({"pvcs"}, PVC, obj("ConfigMap", "c", api="v1"), []), [])
+
     def test_keep_patch_applied_or_switched_off_passes(self):
         self.assertEqual(self.run_check({"crds"}, obj(), obj(opts="ServerSideApply=true, Prune=false"), [KEEP_CRD]), [])
         self.assertEqual(self.run_check({"crds"}, obj()), [])

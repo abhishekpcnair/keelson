@@ -109,12 +109,16 @@ module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ## What ArgoCD never prunes
 
 Every module Application syncs with `prune: true`: ArgoCD deletes an object that leaves the rendered
-source. Keelson stops this for CRDs and PVCs ([ADR 0010](adr/0010-argocd-never-prunes-crds-and-pvcs.md), #166).
+source. Keelson stops this for CRDs and PVCs ([ADR 0011](adr/0011-argocd-never-prunes-crds-and-pvcs.md), #166).
 Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data.
 
 The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD and PVC that a kustomize
 module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
 Pipelines. `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs` (both `true`) turn it off.
+
+**An override can replace the annotation.** `appSpecOverride` patches come after the keep patch. If one
+sets `argocd.argoproj.io/sync-options` on a CRD or PVC, include `Prune=false` in the value, for example
+`Replace=true,Prune=false`.
 
 **A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
 Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A manual

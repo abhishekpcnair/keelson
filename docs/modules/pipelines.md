@@ -50,7 +50,7 @@ kubectl -n kubeflow create secret generic kfp-db --from-literal=username=kfp --f
   `ServiceEntry` for its host and port with `protocol: TCP`.
 - A change to `database.external` restarts the three consumers (the patches carry a hash of it).
 - **Switching an existing install from bundled to external stops the bundled MySQL.** ArgoCD
-  prunes the bundled MySQL Deployment, Service and Secret. Nothing is moved. Dump the three databases
+  prunes the bundled MySQL objects (Deployment, Service, Secret, AuthorizationPolicy). Nothing is moved. Dump the three databases
   first (for example with `mysqldump` from the `mysql` pod) and load them into your server, then switch.
 - **Behaviour change from v0.4: the PVC `mysql-pv-claim` is kept.** In v0.4, the switch deleted it with
   its data. From v0.5, ArgoCD keeps it (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)),
