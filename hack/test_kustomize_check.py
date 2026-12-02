@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import unittest
@@ -515,6 +516,57 @@ ENV = '[{name: OAUTH2_PROXY_OIDC_ISSUER_URL, value: "%s"}]' % PUBLIC
 KEYS = UP["issuer"] + "/keys"
 
 
+def isvc_cm(ingress):
+    raw = ingress if isinstance(ingress, str) else json.dumps(ingress)
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"},
+                           "data": {"ingress": raw}})
+
+
+KSERVE_UP = {"ingressGateway": "kubeflow/kubeflow-gateway", "ingressDomain": "example.com", "urlScheme": "http",
+             "pathTemplate": "/serving/{{ .Namespace }}/{{ .Name }}"}
+
+
+class KServeIngress(unittest.TestCase):
+    """#164: a patched KServe ingress keeps upstream's keys and values, except ingressDomain and urlScheme."""
+
+    def check(self, ingress, patched=None):
+        errors = []
+        self.ran = kc.check_kserve_ingress("m.yaml:kserve", isvc_cm(KSERVE_UP), patched or isvc_cm(ingress), errors)
+        return errors
+
+    def test_only_managed_keys_changed_passes(self):
+        self.assertEqual(self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", urlScheme="https")), [])
+        self.assertTrue(self.ran)
+
+    def test_extra_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", newKey=True))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("extra ['newKey']", errors[0])
+
+    def test_missing_key_fails(self):
+        cfg = dict(KSERVE_UP, ingressDomain="kubeflow.example.com")
+        del cfg["pathTemplate"]
+        errors = self.check(cfg)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing ['pathTemplate']", errors[0])
+
+    def test_removed_ingress_key_fails(self):
+        errors = self.check(None, isvc_cm(KSERVE_UP).replace("ingress:", "other:"))
+        self.assertEqual((len(errors), self.ran), (1, False))
+        self.assertIn("KServe ingress key removed", errors[0])
+
+    def test_changed_unmanaged_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", ingressGateway="kubeflow/other"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'ingressGateway'", errors[0])
+
+    def test_not_json_or_not_object_is_an_error(self):
+        for bad in ("{not json", "[1, 2]"):
+            errors = self.check(bad)
+            self.assertEqual(len(errors), 1, bad)
+            self.assertIn("update keelson.kserve.upstreamIngress", errors[0])
+
+
 class OAuth2ProxyIssuers(unittest.TestCase):
     def issuers(self, jwt, env, jwks=KEYS):
         return kc.oauth2_proxy_issuers(OAUTH2_PROXY % (jwt, jwks, env))
@@ -665,10 +717,11 @@ class BuildCache(unittest.TestCase):
             kc._build = real
             kc.BUILDS.clear()
 def kserve_build(version="latest", controller="kserve/kserve-controller:v0.21.0", ingress="{}",
-                 image="kserve/art-explainer", explainers=None, configmap=True):
+                 image="kserve/art-explainer", explainers=None, configmap=True, extra=None):
     """A minimal kserve build: the controller Deployment and ConfigMap/inferenceservice-config (#223)."""
     data = {"ingress": ingress, "_example": "art-explainer latest",
             "explainers": explainers or '{"art": {"image" : "%s", "defaultImageVersion": "%s"}}' % (image, version)}
+    data.update(extra or {})
     if explainers is False:
         del data["explainers"]
     docs = [{"kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"}, "data": data}] if configmap else []
@@ -690,7 +743,7 @@ class KserveArt(unittest.TestCase):
         "controller bump without a patch update": ({"controller": V22}, {"controller": V22},
                                                    "must equal the kserve-controller tag"),
         "other repository": ({}, {"image": "ghcr.io/x/art-explainer"}, "must equal the kserve-controller tag"),
-        "another key differs": ({}, {"ingress": "{1}"}, "key ingress differs"),
+        "another key differs": ({}, {"extra": {"logger": "{1}"}}, "key logger differs"),
         "latest left in a key KServe reads": ({"ingress": "kserve/art-explainer:latest"},
                                               {"ingress": "kserve/art-explainer:latest"}, "key ingress still names"),
         "controller image missing": ({}, {"controller": None}, "no kserve/kserve-controller: image"),
@@ -706,6 +759,9 @@ class KserveArt(unittest.TestCase):
 
     def test_clean_patch_passes(self):
         self.assertEqual(self.run_check({}, {}), [])
+
+    def test_ingress_change_is_left_to_the_ingress_guard(self):
+        self.assertEqual(self.run_check({}, {"ingress": '{"ingressDomain": "kubeflow.test"}'}), [])
 
     def test_each_case_fails_once(self):
         for name, (base, patched, want) in self.CASES.items():

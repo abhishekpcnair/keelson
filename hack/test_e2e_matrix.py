@@ -107,6 +107,11 @@ class Build(unittest.TestCase):
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
 
+    def test_kserve_domain_check(self):
+        got = m.build(["kserve:helm", "kserve:root-app"], self.mods)["include"]
+        self.assertEqual(got[0]["checks"], "tests/e2e/kserve_domain.sh")
+        self.assertEqual(got[1]["checks"], "")
+
     def test_lite(self):
         # Entry shape of the lite scopes from fixture modules; the real run.sh is in Main.test_v05_list_builds_with_lite.
         got = m.build(["lite:helm", "lite:root-app"], self.mods)["include"]

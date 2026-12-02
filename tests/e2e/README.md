@@ -189,11 +189,12 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
 | `profiles:root-app` | `pss.sh` |
 | `tls:helm` | `tls_selfsigned.sh` |
+| `kserve:helm` | `kserve_domain.sh` (#164): upgrades the release with `domain: kubeflow.test` (`scenarios/kserve-domain/values.yaml`). It checks Knative's `config-domain`, KServe's `ingressDomain`, and the Route URL of a test Knative Service. It prints the Route's `Ready` condition as a `note` only. It restores the installed values at the end. |
 | `lite:<install>` | `pss.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
-`auth_oidc.sh`, `groups.sh` and `tls_selfsigned.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
+`auth_oidc.sh`, `groups.sh`, `tls_selfsigned.sh` and `kserve_domain.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
 - **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>`, whose job stops after 160 minutes).

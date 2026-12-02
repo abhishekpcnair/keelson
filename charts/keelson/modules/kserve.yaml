@@ -13,8 +13,10 @@ dependsOn: [knative-serving, cluster-local-gateway, cert-manager-kubeflow]
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
 stability: experimental
+# domain (#164): the patch restates upstream's whole `ingress` JSON in inferenceservice-config;
+# make kustomize-check guards the restated keys against the pinned tag.
 # kserve: pins the ART explainer default image tag; upstream ships `latest` (#223).
-translations: [kserve]
+translations: [domain, kserve]
 keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/kserve.sh
 upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002

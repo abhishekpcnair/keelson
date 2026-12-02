@@ -294,6 +294,29 @@ kubectl delete clusterissuer keelson-letsencrypt-staging
 kubectl -n cert-manager delete secret keelson-letsencrypt-staging
 ```
 
+## Knative and KServe
+
+With `domain` set, the opt-in `knative-serving` and `kserve` modules use it too:
+- Knative's `config-domain` has your domain instead of upstream's `example.com`.
+  A Knative Service URL is `<name>.<namespace>.<domain>`.
+- KServe's `ingressDomain` is your domain. KServe's `urlScheme` is `https` when `tls.issuer` is not `none`.
+
+A path-based InferenceService URL then looks like this:
+
+```
+https://kubeflow.example.com/serving/<namespace>/<name>/v1/models/<name>:predict
+```
+
+Limits:
+- Path routing on `domain` is not yet verified end to end.
+- `kubeflow-gateway` serves only `domain`, not the host-based names `<name>.<namespace>.<domain>`.
+  So, with `domain` set, Serverless InferenceServices and external Knative Services are likely not Ready
+  (likely, from source; not yet verified on a cluster). See the [gateway follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147).
+- Knative Service URLs keep `http://` on a TLS install.
+- A host name has at most 63 characters per label and 253 in total. Long `<name>.<namespace>.<domain>` names fail (Knative likely reports it on the Route; not yet verified).
+
+Without `domain`, both modules keep upstream's `example.com`.
+
 ## What doesn't change
 
 - Without Dex connectors, the Dex issuer stays the upstream in-cluster URL

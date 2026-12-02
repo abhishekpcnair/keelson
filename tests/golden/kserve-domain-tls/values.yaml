@@ -1,0 +1,12 @@
+# kserve-domain-tls: kserve-domain with HTTPS (#164). KServe's urlScheme is https.
+platform: kind
+domain: kubeflow.example.com
+tls:
+  issuer: existing
+  secretRef:
+    name: kubeflow-tls
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}

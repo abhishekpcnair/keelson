@@ -1,0 +1,44 @@
+# Test fixture for tests/e2e/kserve_domain.sh (#164): one external Knative Service, and an ALLOW
+# AuthorizationPolicy for its pods. Upstream's mesh-wide global-deny-all would otherwise deny traffic
+# to the sidecar-injected pod. The image, security context and policy are the ones upstream's
+# tests/knative_serving_helm_smoke_test.sh uses.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: keelson-domain-echo
+spec:
+  template:
+    metadata:
+      labels:
+        keelson-e2e: keelson-domain-echo
+      annotations:
+        autoscaling.knative.dev/min-scale: "1"
+    spec:
+      containers:
+      - image: hashicorp/http-echo:1.0.0
+        args: ["-listen=:8080", "-text=keelson-domain-ok"]
+        ports:
+        - containerPort: 8080
+        resources:
+          requests: {cpu: 50m, memory: 32Mi}
+          limits: {cpu: 200m, memory: 64Mi}
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          seccompProfile:
+            type: RuntimeDefault
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: keelson-domain-echo
+spec:
+  selector:
+    matchLabels:
+      keelson-e2e: keelson-domain-echo
+  action: ALLOW
+  rules:
+  - {}

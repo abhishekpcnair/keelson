@@ -106,7 +106,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `domain` | string | — | empty or max length 253; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$` | Hostname for Kubeflow, no scheme, lowercase only (e.g. kubeflow.example.com). Empty keeps the upstream default: Gateway hosts "*", HTTP. |
+| `domain` | string | — | empty or max length 253; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$` | Hostname for Kubeflow, no scheme, lowercase only (e.g. kubeflow.example.com). Empty keeps the upstream default: Gateway hosts "*", HTTP. Also sets Knative's config-domain and KServe's ingressDomain. |
 
 ## `environment`
 

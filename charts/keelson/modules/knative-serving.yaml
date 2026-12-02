@@ -14,7 +14,7 @@ dependsOn: [istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-loca
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
 stability: experimental
-translations: []
+translations: [domain]
 keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 # The Knative webhook computes admission rules at runtime. Upstream's draft chart leaves out these two
 # fields for the same reason (common/knative/knative-serving/helm/README.md). No webhook ships a caBundle,
