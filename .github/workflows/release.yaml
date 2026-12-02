@@ -17,6 +17,7 @@ on:
       - hack/list_images.py
       - hack/image_digests.py
       - hack/unpublished_images.py
+      - hack/config_images.py
       - hack/release-values.yaml
       - hack/release_notes.py
       - hack/cosign_retry.sh

@@ -21,7 +21,7 @@ The main promise is **staying current**. Each new Kubeflow release produces an a
 - **deployKF** (Apache-2.0) set the bar for user experience: one values file, ArgoCD-native delivery, bring-your-own dependencies, OIDC with any provider, and profiles defined as code. Its last release was v0.1.5 in May 2024, and it never got past Kubeflow 1.8. It re-templated every upstream component into gomplate (682 generator files) and kept forked images. That made each upgrade a manual port, and that is most likely why it stalled.
 - **treebeardtech/kubeflow-bootstrap** (Apache-2.0, stalled since April 2024) showed the "Helm chart that emits ArgoCD Applications" pattern, with phased sync waves and Terraform/AKS examples.
 - **TheCodingSheikh/helm-charts `kubeflow`** (Apache-2.0, maintained, on Kubeflow 1.11) has a minimal engine: it loops over a map of upstream paths and renders one Application per entry. It has no opinionated configuration layer.
-- **Upstream 26.10** now includes *draft* Helm charts for most components, generated from Kustomize. Kustomize is still the source of truth (`applications/*/helm`, `common/*/helm`).
+- **Upstream 26.10** now includes Helm charts for most components, generated from Kustomize (`applications/*/helm`, `common/*/helm`). Kustomize is still the source of truth. At 26.10.0 upstream's README calls only the charts under `experimental/helm/` experimental; most others have no status line, and some say draft. [ADR 0010](../adr/0010-upstream-kubeflow-helm-charts.md) sets when a module switches.
 
 Keelson combines the engine from the third project, the phasing from the second and the user experience from the first. It is designed to move onto upstream Helm charts as they mature.
 
@@ -188,7 +188,7 @@ translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
 # keep: [crds, pvcs]             # optional, kustomize only: kinds ArgoCD never prunes (ADR 0011)
-upstreamHelmChart: applications/pipeline/helm  # tracked; switch when not Draft
+upstreamHelmChart: applications/pipeline/helm  # tracked; a switch follows ADR 0010
 ```
 
 A translation helper may also return `namespace` (#162). The engine then moves the whole module there: destination, AppProject destinations, `source.kustomize.namespace`, and `CreateNamespace=false`. Only a `kustomize` module whose `namespaces` is exactly `[<namespace>]` may use it. Hub's `model-registry` is the only user.
@@ -223,7 +223,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `.github/workflows/upstream-watch.yaml` runs weekly. When `kubeflow/manifests` has a new release tag, it opens an `upstream-bump` issue containing the changed `example/kustomization.yaml` entries and the component version table.
 - The same workflow asks each registry for every pinned image, each week (#211). It lists the release images (`hack/release-values.yaml`) and, in a separate section, the images only the Kind overlays use. Images pinned by digest are checked by their digest. When an image does not resolve, it opens one issue that names the image and its module, and comments on it each week. It closes the issue when every image resolves again. Not yet verified in a scheduled run.
 - The `/upstream-bump` factory command then bumps the ref, re-renders the golden scenarios, verifies every module path still exists, refreshes or removes patches, and runs e2e.
-- **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. Switch `source.type` to `helm` once (a) the upstream chart README no longer says Draft, (b) upstream's helm-vs-kustomize comparison test covers the scenario we use, and (c) our golden diff is empty or explained. Do this one module per PR.
+- **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. A module switches only when it meets criteria C1 to C7 of [ADR 0010](../adr/0010-upstream-kubeflow-helm-charts.md), one module per PR, and not before v1.0.0. Each `/upstream-bump` re-checks them.
 
 ## 12. Testing strategy
 
@@ -246,7 +246,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
   - The generators are the only `uses:` pinned by tag, not by SHA: their README says they MUST be called by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks it. W1 exempts only those two files at an exact tag. `publish` first checks with `git ls-remote` that the tag still points at the expected commit (`SLSA_GENERATOR_SHA`). GitHub resolves the tag when the run starts, so this check detects a moved tag; it cannot prevent it. It runs before anything is pushed, signed or released.
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
-  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141). An image that upstream references but no registry serves is listed under `unpublished` and not scanned, only while its workload cannot schedule (`hack/unpublished_images.py`, #179).
+  - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141). An image that upstream references but no registry serves is listed under `unpublished` and not scanned, only while its workload cannot schedule (`hack/unpublished_images.py`, #179). Images that KServe names only in its config are listed from `hack/config_images.py` (#180; other modules: #222).
 - A support policy: the current and previous upstream release, documented in `docs/support-matrix.md`.
 
 ## 14. Security
@@ -278,7 +278,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **Q1** Final project name (check GitHub org, domain, ArtifactHub and trademarks).
 - ~~**Q2** ArgoCD: should v0.1 ship a bootstrap script that installs ArgoCD, or only document "bring your own ArgoCD"?~~ **Resolved:** a bootstrap script installs ArgoCD for Kind, dev and CI only; everywhere else is bring-your-own ArgoCD. See [ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md).
 - ~~**Q3** Kyverno vs `ValidatingAdmissionPolicy` for the Pod Security baseline.~~ **Resolved for v0.1:** neither. Pod Security Admission, through upstream's labels (#11).
-- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob); delivered in v0.2.
+- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob). Not built yet: planned (#38).
 - **Q5** *(resolved, #14)* Do not offer notebooks-v1 in v0.1, not even opt-in. Upstream removes it in Kubeflow 27.03 (`example/kustomization.yaml` at 26.10.0). Workspaces is the default.
 
 ## 19. Attribution
