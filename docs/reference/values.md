@@ -129,7 +129,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `hub.modelCatalog.database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
 | `hub.modelCatalog.database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
 | `hub.modelCatalog.database.external.sslMode` | string | "require" | one of `disable`, `require`, `verify-full` | disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image. |
-| `hub.modelCatalog.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects, and with them any data in them. |
+| `hub.modelCatalog.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data. |
 | `hub.modelRegistry` | object | — | — | The one Model Registry instance. |
 | `hub.modelRegistry.database` | object | — | — | The registry database. The Secret goes in the profile namespace. |
 | `hub.modelRegistry.database.external` | object | — | — | Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required. |
@@ -141,7 +141,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `hub.modelRegistry.database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
 | `hub.modelRegistry.database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
 | `hub.modelRegistry.database.external.sslMode` | string | "require" | one of `disable`, `require`, `verify-full` | disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image. |
-| `hub.modelRegistry.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects, and with them any data in them. |
+| `hub.modelRegistry.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data. |
 | `hub.modelRegistry.profile` | string | "" | max length 63; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise. |
 
 ## `keelson`

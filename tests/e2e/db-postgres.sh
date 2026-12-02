@@ -11,11 +11,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 NS=e2e-db
-read -r REG_DB CAT_DB <<<"$(py -c "
+names="$(py -c "
 import sys, yaml
 h = yaml.safe_load(open(sys.argv[1]))['hub']
 print(*(h[m]['database']['external']['database'] for m in ('modelRegistry', 'modelCatalog')))
 " "$E2E_ROOT/tests/golden/hub-external-db/values.yaml")" || fail "could not read the database names"
+read -r REG_DB CAT_DB <<<"$names"
+[[ -n $REG_DB && -n $CAT_DB ]] || fail "could not read the database names"
 
 # The superuser as upstream's Deployment sets it: POSTGRES_USER, and POSTGRES_PASSWORD's Secret key.
 pg_env() { kubectl -n "$NS" get deploy/postgres -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name==\"$1\")]$2}"; }
@@ -103,7 +105,7 @@ case "${1:-}" in
   check-after-smoke)
     no_bundled_pods
     # Registered models are stored in "Context" (Hub v0.3.18 source). For the catalog the same table
-    # is assumed, not read from source; the log lists every table's rows, so a failure shows the right one.
+    # is confirmed by the hub-external-db run on 5a8e868 (#169); the log lists every table's rows.
     for db in "$REG_DB" "$CAT_DB"; do
       log "$db: $(tables "$db")"
       n="$(psql_q "$db" "SELECT count(*) FROM \"Context\"")" || fail "no table \"Context\" in $db on postgres.$NS"

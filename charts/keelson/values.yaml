@@ -114,7 +114,9 @@ hub:
   modelRegistry:
     profile: ""
     # bundled: upstream's PostgreSQL pod and PVC (not for production). external: your PostgreSQL
-    # server (#169). Switching deletes the bundled database and its data.
+    # server (#169). Switching deletes the bundled pod, Service, Secret and ConfigMap. ArgoCD keeps
+    # PVC metadata-postgres (Prune=false, #166) and the Application stays OutOfSync until you delete
+    # it by hand after moving the data. See docs/modules/hub.md.
     database:
       mode: bundled
       # external: { host: pg.example.internal, port: 5432, database: model_registry,

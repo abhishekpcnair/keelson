@@ -36,7 +36,7 @@ image in any built Application has no tag.
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
-real Hugging Face key yet: ArgoCD reverts edits to upstream Secrets. See #288.
+real Hugging Face key yet: ArgoCD reverts edits to upstream Secrets. See #169.
 For production, see "Model Catalog: production database" below.
 
 ### Model Catalog: production database
@@ -141,8 +141,11 @@ For production, see "Model Registry: production database" below.
 
 ### Model Registry: production database
 
-**Switching an existing registry to `mode: external` deletes the bundled PostgreSQL and its PVC
-`metadata-postgres`, and all registry data with them. Back up the data first (below).**
+**Switching an existing registry to `mode: external` deletes the bundled PostgreSQL Deployment,
+Service, Secret and ConfigMap. ArgoCD keeps PVC `metadata-postgres` and its data
+(`Prune=false`, #166, see [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)). The
+`model-registry` Application stays OutOfSync until you delete that PVC by hand. Move the data first
+(below).**
 
 ```yaml
 hub:
@@ -174,8 +177,9 @@ kubectl -n ml-team create secret generic registry-db \
 
 The server's connection string holds no user name or password. The server reads them from
 `PGUSER` and `PGPASSWORD`, which come from your Secret (`usernameKey` and `passwordKey` change the
-key names). Keelson deletes the bundled PostgreSQL: its Deployment, Service, PVC, Secret and
-ConfigMap. Rendering fails if `host`, `database` or `secretRef.name` is missing. After you change
+key names). Keelson deletes the bundled PostgreSQL Deployment, Service, Secret and ConfigMap.
+ArgoCD keeps PVC `metadata-postgres` (`Prune=false`, #166), so the Application stays OutOfSync until
+you delete the PVC by hand. Rendering fails if `host`, `database` or `secretRef.name` is missing. After you change
 the password, restart the server: `kubectl -n ml-team rollout restart deploy/model-registry-deployment`.
 Database traffic skips the Istio sidecar, as upstream sets it up, so
 `outboundTrafficPolicy: REGISTRY_ONLY` doesn't apply to it and no ServiceEntry is needed.
@@ -187,6 +191,15 @@ the bundled database and load it into your server:
 kubectl -n ml-team exec deploy/model-registry-db -- \
   sh -c 'pg_dump --no-owner -U "$POSTGRES_USER" "$POSTGRES_DB"' > registry.sql
 psql "host=pg.example.internal dbname=model_registry user=registry sslmode=require" -f registry.sql
+```
+
+The dump comes from upstream's `postgres:16-alpine`. Load it into PostgreSQL 16 or newer, or use a
+`pg_dump` that matches your server's version.
+
+Once the registry works on your server, delete the old volume. The Application is then in sync:
+
+```sh
+kubectl -n ml-team delete pvc metadata-postgres
 ```
 
 This is not yet verified end to end.

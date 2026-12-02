@@ -10,7 +10,7 @@
       "additionalProperties": false,
       "description": "PostgreSQL database of one Hub module. bundled: upstream's PostgreSQL pod (not for production). external: your PostgreSQL server (#169).",
       "properties": {
-        "mode": { "type": "string", "enum": ["bundled", "external"], "default": "bundled", "description": "bundled or external. external deletes the bundled PostgreSQL objects, and with them any data in them." },
+        "mode": { "type": "string", "enum": ["bundled", "external"], "default": "bundled", "description": "bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data." },
         "external": {
           "type": "object",
           "additionalProperties": false,
