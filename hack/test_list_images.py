@@ -165,6 +165,21 @@ class ConfigFound(unittest.TestCase):
                                          "kserve: ClusterStorageContainer/default spec.container.image (#180)"})
         self.assertIn("art.image + art.version (#180)", doc["unpinned"]["kserve/art:latest"])
 
+    def test_pair_may_change_the_tag_but_not_the_repository(self):
+        """#223: a pinned pair is in `config` though the base build has the floating tag."""
+        pair = {"kserve": {"issue": 180, "fields": {"ConfigMap/cfg": [("art.image", "art.version")]}}}
+
+        def cm(image, version):
+            return [{"kind": "ConfigMap", "metadata": {"name": "cfg"},
+                     "data": {"art": json.dumps({"image": image, "version": version})}}]
+        for image, want in (("kserve/art", []), ("ghcr.io/fork/art", ["kserve: config image 'ghcr.io/fork/art:v2' "
+                                                                       "is not in the upstream build (rule 2: no forked images)"])):
+            config = {}
+            with mock.patch.dict(list_images.config_images.CONFIG_IMAGES, pair, clear=True):
+                found, errs = list_images.config_found("kserve", cm(image, "v2"), cm("kserve/art", "latest"), config, {})
+            self.assertEqual((found, errs), ({f"{image}:v2"}, want))
+            self.assertIn("art.image + art.version (#180)", config[f"{image}:v2"])
+
     def test_patched_config_image_fails_the_rule_2_backstop(self):
         _, errs, _ = self.run_with(self.docs("ghcr.io/fork/storage-initializer:v1"), self.docs())
         self.assertEqual(errs, ["kserve: config image 'ghcr.io/fork/storage-initializer:v1' is not in the "

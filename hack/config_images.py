@@ -6,7 +6,8 @@ the `fields` images to the release image list. extract() runs on each build of a
 and fails on a stale `fields` entry; on drift (an unclassified key named `*image(s)`, or an
 image-shaped string, in a non-CRD object outside container lists and WorkspaceKind image options);
 on a changed `off` field; and on a changed `floating` entry. A listed ConfigMap is read as JSON
-per data key (not `_example`). A floating image goes under `unpinned` and is not scanned.
+per data key (not `_example`). A `fields` pair (image location, version location) lists the joined
+image; its version must be a pinned tag (#223). A floating image goes under `unpinned`, not scanned.
 Not caught: an image with no slash (`busybox:1.36`) under another key, or one built into a binary.
 A new row or `floating` entry needs its own issue and an Advisor approval comment.
 """
@@ -20,11 +21,10 @@ CONFIG_IMAGES = {
             "ClusterStorageContainer/default": ["spec.container.image"],
             "ConfigMap/inferenceservice-config": [
                 "storageInitializer.image", "localModel.defaultJobImage",
-                "agent.image", "batcher.image", "logger.image", "router.image"],
+                "agent.image", "batcher.image", "logger.image", "router.image",
+                ("explainers.art.image", "explainers.art.defaultImageVersion")],  # pinned by #223's patch
         },
-        "floating": {  # (image location, version location, the floating tag upstream sets)
-            "ConfigMap/inferenceservice-config": [("explainers.art.image", "explainers.art.defaultImageVersion", "latest")],
-        },
+        "floating": {},  # (image location, version location, the floating tag upstream sets)
         "off": {"ConfigMap/inferenceservice-config": {"kernelcache": {"enabled": False}}},
     },
 }
@@ -55,6 +55,11 @@ def _hits(node, path="", out=None, key_hit=False):
     elif isinstance(node, str):
         out += [(path, node)] if key_hit else [(path, m.group(1)) for m in IMAGE.finditer(node)]
     return out
+
+
+def _bare(base) -> bool:
+    """An image name with no tag or digest, which KServe joins to a version with ':'."""
+    return isinstance(base, str) and bool(base) and "@" not in base and ":" not in base.rsplit("/", 1)[-1]
 
 
 def _get(tree, path):
@@ -96,7 +101,7 @@ def extract(module, docs, table=CONFIG_IMAGES):
             continue
         obj = f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
         tree, hits = _view(obj, d, listed, errors, fix)
-        known = set(row["fields"].get(obj, []))
+        known = {p for loc in row["fields"].get(obj, []) for p in ((loc,) if isinstance(loc, str) else loc)}
         if d.get("kind") == "WorkspaceKind":
             known |= {p for p, _ in hits if WSK_OPTION.fullmatch(p)}
         if obj in seen:  # listed objects are keyed Kind/name, so one name in two namespaces is ambiguous
@@ -104,7 +109,12 @@ def extract(module, docs, table=CONFIG_IMAGES):
             continue
         seen |= {obj} & listed
         for loc in row["fields"].get(obj, []):
-            v = _get(tree, loc)
+            if not isinstance(loc, str):  # a pair: KServe joins image + ":" + version
+                base, ver = _get(tree, loc[0]), _get(tree, loc[1])
+                v = f"{base}:{ver}" if _bare(base) and isinstance(ver, str) and PINNED.fullmatch(ver) else (base, ver)
+                loc = " + ".join(loc)
+            else:
+                v = _get(tree, loc)
             if is_image(v):
                 images.setdefault(v, []).append(f"{obj} {loc}")
             else:
@@ -112,12 +122,11 @@ def extract(module, docs, table=CONFIG_IMAGES):
         for loc, ver_loc, tag in floats.get(obj, []):
             known |= {loc, ver_loc}
             base, ver = _get(tree, loc), _get(tree, ver_loc)
-            bare = isinstance(base, str) and base and "@" not in base and ":" not in base.rsplit("/", 1)[-1]
+            bare = _bare(base)
             if bare and ver == tag:
                 floating.setdefault(f"{base}:{ver}", []).append(f"{obj} {loc} + {ver_loc}")
             elif bare and isinstance(ver, str) and PINNED.fullmatch(ver):
-                errors.append(f"{obj} {ver_loc} is {ver!r}: pinned now; list the joined image in `fields` "
-                              f"(needs a pair entry in extract(), own issue) {fix}")
+                errors.append(f"{obj} {ver_loc} is {ver!r}: pinned now; list the pair in `fields` {fix}")
             else:
                 errors.append(f"{obj} {loc} is {base!r} and {ver_loc} is {ver!r}, not {tag!r}: the floating entry changed {fix}")
         for key, want in offs.get(obj, {}).items():
@@ -129,6 +138,17 @@ def extract(module, docs, table=CONFIG_IMAGES):
         errors += [f"{obj} {p}: new image key or value {v!r} outside a container list {fix}" for p, v in hits if p not in known]
     errors += [f"{obj} is not in the {module} build; the entry is stale {fix}" for obj in sorted(listed - seen)]
     return images, floating, errors
+
+
+def pair_repos(module, docs, table=CONFIG_IMAGES):
+    """{pair location: the image name at its image location} in docs, for the list_images rule 2 backstop."""
+    out = {}
+    for d in docs:
+        obj = f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}" if isinstance(d, dict) else None
+        for loc in (table.get(module) or {}).get("fields", {}).get(obj, []):
+            if not isinstance(loc, str):
+                out[f"{obj} {' + '.join(loc)}"] = _get(_view(obj, d, {obj}, [], "")[0], loc[0])
+    return out
 
 
 def describe(module, locations, table=CONFIG_IMAGES):

@@ -6,7 +6,7 @@
 
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
 Scope per release is a candidate list. An issue still needs `plan-approved` before anyone builds it.
-Dates are targets, not promises. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
+Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issues/273): dates are fixed and scope moves. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
 
 ## Upstream facts this plan rests on
 
@@ -125,12 +125,12 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Still non-goals | ARM64, installs without ArgoCD, Airflow, Keycloak or Authentik |
 
 **Security posture**
-- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart.
+- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart, or a signed reference for an SBOM over 16 MiB.
 - No inline secrets; the schema rejects them. The AppProject allowlists sources and namespaces.
 - Pod Security baseline on profile namespaces. No forked images, so image CVEs are reported upstream and fixed by a bump.
 - A published threat model. `SECURITY.md` names a private route and a response target.
 
-**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page says "not yet verified end to end" for a GA feature.
+**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page marks a GA feature as unverified end to end.
 
 **GA and experimental at v1.0**
 

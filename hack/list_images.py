@@ -130,8 +130,12 @@ def config_found(name, docs, base_docs, config, unpinned):
     images, floating, errs = config_images.extract(name, docs)
     up_images, up_floating, _ = config_images.extract(name, base_docs)
     errs = [f"config image guard: {name}: {e}" for e in errs]
+    # A pair's tag may differ from the base (#223 pins it; kustomize-check ties it to the controller tag),
+    # but its repository may not.
+    repos = config_images.pair_repos(name, base_docs)
     errs += [f"{name}: config image '{i}' is not in the upstream build (rule 2: no forked images)"
-             for i in sorted((set(images) | set(floating)) - set(up_images) - set(up_floating))]
+             for i in sorted((set(images) | set(floating)) - set(up_images) - set(up_floating))
+             if not all(repos.get(loc) == i.rsplit(":", 1)[0] for loc in images.get(i, [None]))]
     for found, out in ((images, config), (floating, unpinned)):
         for i, locs in found.items():
             out[i] = " | ".join(filter(None, [out.get(i), config_images.describe(name, locs)]))
