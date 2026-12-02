@@ -408,6 +408,7 @@ class PinnedConfigTest(unittest.TestCase):
         "latest": {"patch": art_patch(version="latest")},
         "rc tag": {"patch": art_patch(version="v0.21.0-rc1")},
         "digest": {"patch": art_patch(version="v0.21.0@sha256:" + "a" * 64)},
+        "trailing newline": {"patch": art_patch(version="v0.21.0\\n")},
         "other repository": {"patch": art_patch(image="ghcr.io/x/art-explainer")},
         "second image key": {"patch": art_patch(extra=', "sidecar": {"image": "kserve/art-explainer"}')},
         "capitalised Image key (Go's decoder matches it)": {"patch": art_patch(extra=', "Image": "evil.io/x"')},

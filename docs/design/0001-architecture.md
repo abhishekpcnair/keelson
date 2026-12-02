@@ -232,7 +232,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 | Schema | `values.schema.json` validated against every scenario's values | CI |
 | Golden render | `helm template` per scenario in `tests/golden/<scenario>/` compared with the committed `expected.yaml` | CI (blocking) |
 | Manifest validity | `kubeconform` on rendered output (with ArgoCD CRD schemas) | CI |
-| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch, no image in a patch (R5; two narrow exceptions: ADR 0007 amendment 2 and the #223 `R5_PINNED_CONFIG` row) | CI (blocking) |
+| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch, no image in a patch (R5; one narrow exception today, the #223 `R5_PINNED_CONFIG` row; ADR 0007 amendment 2 adds a second one with #38) | CI (blocking) |
 | E2E | Kind plus ArgoCD; sync to Healthy; smoke tests: log in through Dex, create a profile, start a workspace, run a sample pipeline | CI on `main` + nightly (opt-in, #147) + bump PRs |
 | AKS | Manual checklist before each minor release | release |
 

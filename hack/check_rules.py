@@ -76,7 +76,7 @@ R5_PINNED_CONFIG = {
     ("applications/kserve/kserve", "ConfigMap", "inferenceservice-config", "/data/explainers"):
         ({"art": {"image": "kserve/art-explainer"}}, ("art", "defaultImageVersion")),
 }
-PINNED_TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")  # no -rc, no digest, never latest
+PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
 
@@ -152,7 +152,7 @@ def pinned_config_exempt(source, entry) -> bool:
     except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError):
         return False
     return set(op) == {"op", "path", "value"} and op["op"] == "replace" and value == row[0] \
-        and isinstance(tag, str) and bool(PINNED_TAG.match(tag))
+        and isinstance(tag, str) and bool(PINNED_TAG.fullmatch(tag))
 
 
 def check_app(f, app, allowed, errors):

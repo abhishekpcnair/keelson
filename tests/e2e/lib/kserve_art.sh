@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # KServe ART explainer default tag check (#223), tested by tests/e2e/test_kserve_art.sh.
 # Keelson pins explainers.art.defaultImageVersion in ConfigMap kserve/inferenceservice-config to the
 # kserve-controller tag. A server-side dry run of an InferenceService with an ART explainer and no
@@ -20,7 +21,7 @@ kserve_art_default_check() {
   got="$(kubectl create --dry-run=server -o jsonpath='{.spec.explainer.art.runtimeVersion}' -f - <<YAML
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
-metadata: {name: art-dry-run, namespace: $ns}
+metadata: {generateName: art-dry-run-, namespace: $ns}
 spec:
   predictor: {model: {modelFormat: {name: sklearn}, storageUri: "gs://kfserving-examples/models/sklearn/1.0/model"}}
   explainer: {art: {type: SquareAttack}}
