@@ -284,6 +284,32 @@ Free the port: press Ctrl-C on your port-forward, or run `make demo-stop`.
 Then start from a new cluster: `make kind-down`, then `make kind-up`.
 Otherwise `make e2e` fails with "port-forward exited", or its Helm install fails.
 
+Add `KEEP=1` to keep the gateway port-forward open after the checks pass:
+
+```sh
+KEEP=1 make e2e MODULES=core
+```
+
+The script prints the URL to open. With `domain` set, as in `MODULES=tls`, the Gateway serves only that domain.
+Add the printed line to your hosts file, then open `https://kubeflow.test:8080/`. Or use the printed `curl` line,
+which needs no hosts change:
+
+```sh
+curl -k --connect-to ::127.0.0.1:8080 https://kubeflow.test:8080/
+```
+
+This is not yet verified end to end.
+
+If a check fails, the script writes logs to `.cache/e2e/diagnostics/`.
+
+## Clean up
+
+```sh
+make kind-down
+```
+
+This deletes the Kind cluster.
+
 ## What is not here yet
 
 | Part | Status |
