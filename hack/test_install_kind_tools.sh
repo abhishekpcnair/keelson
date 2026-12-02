@@ -25,7 +25,7 @@ grep -qx "KIND_SHA256=$kind_sha" "$tmp/install.sh" && grep -qx "KUBECTL_SHA256=$
 
 # stub curl: records each call's arguments (one line per call) and writes the -o file.
 # KIND_MODE: good (default), empty-first (empty body on the first kind call), empty (always
-# empty) or fail (exit 22, writes nothing). kubectl is always good.
+# empty) or fail (exit 22, writes nothing). KUBECTL_MODE: good (default) or empty.
 cat > "$tmp/bin/curl" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >> "$tmp/calls"
@@ -42,7 +42,7 @@ case "\$url" in
   */kubectl) bin=kubectl ;;
   *) echo "unexpected url: \$url" >&2; exit 2 ;;
 esac
-mode=good
+mode="\${KUBECTL_MODE:-good}"
 if [ "\$bin" = kind ]; then
   mode="\${KIND_MODE:-good}"
   n=\$(cat "$tmp/kind.count" 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > "$tmp/kind.count"
@@ -119,6 +119,13 @@ check "fail: 3 kind calls" [ "$(calls kind-linux-amd64)" -eq 3 ]
 check "fail: logs the curl exit" grep -q "attempt 3/3: download failed for kind (curl exit 22)" <<<"$out"
 check "fail: no kubectl download after kind gave up" [ "$(calls /kubectl)" -eq 0 ]
 check "fail: nothing installed" nothing_installed
+
+# All or nothing: kind verifies, kubectl never does; kind must not be installed either.
+run kubectl-empty KUBECTL_MODE=empty
+check "kubectl-empty: exit 1" [ "$rc" -eq 1 ]
+check "kubectl-empty: kind verified first" grep -q "kind: checksum OK" <<<"$out"
+check "kubectl-empty: logs attempt 3/3" grep -q "attempt 3/3: sha256 mismatch for kubectl" <<<"$out"
+check "kubectl-empty: nothing installed" nothing_installed
 
 # 5. Flags: every call carries the #208 retry flags and the #259 time bounds.
 run flags KIND_MODE=empty-first
