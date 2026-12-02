@@ -77,7 +77,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
-- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. A per-module `appSpecOverride` is the escape hatch.
+- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. It also adds `Prune=false` to the CRDs and PVCs that a module's registry `keep` list names (ADR 0011). A per-module `appSpecOverride` is the escape hatch.
 - An `AppProject` restricts source repos to an allowlist (upstream `kubeflow/manifests`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
@@ -153,7 +153,7 @@ advanced:
 | — | notebooks-v1 | not offered (Q5) | ✗ |
 | 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
-| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`) | v0.2, opt-in (ADR 0008) |
+| 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`); a headed patch pins the ART explainer default tag (#223) | v0.2, opt-in (ADR 0008) |
 | 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
 | 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
 | 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
@@ -187,6 +187,7 @@ stability: experimental           # experimental | ga (roadmap graduation rule);
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
+# keep: [crds, pvcs]             # optional, kustomize only: kinds ArgoCD never prunes (ADR 0011)
 upstreamHelmChart: applications/pipeline/helm  # tracked; switch when not Draft
 ```
 
@@ -232,14 +233,17 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 | Schema | `values.schema.json` validated against every scenario's values | CI |
 | Golden render | `helm template` per scenario in `tests/golden/<scenario>/` compared with the committed `expected.yaml` | CI (blocking) |
 | Manifest validity | `kubeconform` on rendered output (with ArgoCD CRD schemas) | CI |
-| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch | CI (blocking) |
+| Design rules | `hack/check_rules.py`: pinned revisions, source allowlist, sync wave on every Application, a reason header on every patch, no image in a patch (R5; one narrow exception today, the #223 `R5_PINNED_CONFIG` row; ADR 0007 amendment 2 adds a second one with #38), a verification ledger row for every docs page with an e2e debt note | CI (blocking) |
 | E2E | Kind plus ArgoCD; sync to Healthy; smoke tests: log in through Dex, create a profile, start a workspace, run a sample pipeline | CI on `main` + nightly (opt-in, #147) + bump PRs |
 | AKS | Manual checklist before each minor release | release |
 
 ## 13. Release and supply chain
 - SemVer for the chart. `appVersion` = upstream Kubeflow release (e.g. `26.10.0`).
 - Published as an OCI artifact to `ghcr.io/<org>/charts/keelson`, signed with cosign (keyless, GitHub OIDC).
-- Build provenance (#203): `actions/attest-build-provenance` attests the chart `.tgz` and the chart digest. We state SLSA v1 provenance, Build L2, not L3; L3 from the isolated `slsa-github-generator` workflow is #243. Verify with `gh attestation verify`.
+- Build provenance, SLSA v1:
+  - `0.4.x` is Build L2 (#203): `actions/attest-build-provenance` in the `publish` job attests the chart `.tgz` and the chart digest. Verify with `gh attestation verify`.
+  - From `0.5.0`, Build L3 (#243), not yet verified on a tagged release. Two isolated jobs call `slsa-github-generator`: the generic generator for the `.tgz` (its provenance file is attached to the GitHub release) and the container generator for the chart digest on ghcr.io. The `publish` job's steps can't reach their signing identity. Verify with `slsa-verifier`. The L2 attestations are kept in `0.5.0`; dropping them is a later issue.
+  - The generators are the only `uses:` pinned by tag, not by SHA: their README says they MUST be called by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks it. W1 exempts only those two files at an exact tag. `publish` first checks with `git ls-remote` that the tag still points at the expected commit (`SLSA_GENERATOR_SHA`). GitHub resolves the tag when the run starts, so this check detects a moved tag; it cannot prevent it. It runs before anything is pushed, signed or released.
 - Images referenced by the release:
   - Prereleases attach an image list (`images.txt`, `images.json`), attested with cosign to the chart digest.
   - `0.1.0` and later: the `sbom` job makes a CycloneDX SBOM for each upstream image that any module can reference on `platform: generic` (`hack/release-values.yaml`), attests each to the chart digest and attaches `sbom.tar.gz` (#61). It scans each image by its `linux/amd64` digest, resolved at release time; `images.json` records the tag-to-digest map (#141). An image that upstream references but no registry serves is listed under `unpublished` and not scanned, only while its workload cannot schedule (`hack/unpublished_images.py`, #179).

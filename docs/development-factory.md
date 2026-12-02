@@ -40,7 +40,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - The change must include: code, a schema update, a golden scenario or an update to one, docs, and a `changes/<issue>.md` fragment.
 
 ### 4. Verify: `/verify`
-- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`), `health-check` and `error-codes` (`hack/check_error_codes.py`).
+- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`), `health-check`, `schema-compat`, `golden-compat` and `error-codes` (`hack/check_error_codes.py`).
 - Optionally runs `make e2e`: Kind plus ArgoCD sync plus smoke tests. This is required for module, auth or upstream-bump changes.
 - **Gate:** every check is green locally before the branch is merged into the integration branch.
 
@@ -53,13 +53,20 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - An issue branch merges into its integration branch with `--no-ff` (see "Parallel work" below). The milestone PR then merges the integration branch into `main`.
 
 ### 7. Release: `/release <version>`
-- Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
+- Collects the `changes/*.md` fragments into `CHANGELOG.md` and bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed). The maintainer tags `v<version>` after the merge.
 - `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign, attests SLSA build provenance and creates the GitHub release.
+- **Gate (human):** the maintainer merges the release PR and creates a signed tag, with their own DCO sign-off on the merge (`docs/release-checklist.md`, "Human sign-off"; why: [How Keelson is built](how-keelson-is-built.md)).
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn
 - When a reviewer finding or a CI failure happens twice, add a rule to `CLAUDE.md` → "Lessons", or a check to `hack/check_rules.py`.
-- Decisions that bend a design principle become ADRs in `docs/adr/`.
+- Decisions that bend a design principle become ADRs in `docs/adr/`. Add each new ADR, and each dated record in `docs/decisions/`, to `nav` in `mkdocs.yml`, or the strict docs build fails.
+
+## Workflow rules
+- Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.
+- The one exception is `slsa-github-generator` (#243): its two generator workflows are pinned by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks that tag. A bump of that tag (by Dependabot or by hand) must also update `SLSA_GENERATOR_SHA` in `release.yaml`, or the release dry run fails at the tag check. On a Dependabot or fork pull request, GitHub may instead refuse the workflow when the run starts, because the generators' jobs ask for `id-token: write`; this is not yet verified end to end.
+- Grant no write scope at workflow level. Grant it on the job that needs it. A dry run (a pull request or a manual run) gets a read-only token.
+- `scorecard.yaml` runs OpenSSF Scorecard weekly, on push to `main` and on branch-protection changes, and publishes the results.
 
 ## The upstream-bump loop (the reason this project exists)
 
@@ -71,6 +78,8 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
    - Runs `make e2e`.
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.
+
+The first rehearsal of this loop, with the time per step and what broke, is in [the bump drill](upstream-bump-drill.md).
 
 ## Parallel work, WIP limits and cadence
 Several issues can be built at the same time. These rules keep that safe. They cover the maintainer's own milestone work. Pull requests from outside contributors are still squash-merged (see `CONTRIBUTING.md`).

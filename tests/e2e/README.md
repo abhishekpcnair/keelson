@@ -25,10 +25,12 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | Variable | Default | Meaning |
 |---|---|---|
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
-| `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:8080` open after a passing run, so you can look around. Press Ctrl-C to stop it. |
+| `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
+| `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
+| `KIND_UP_WORKSPACE_IMAGES` | `1`, or `0` when `CI=true` | Read by `make kind-up`. `1` pre-pulls the notebook image of upstream's test Workspace into each worker node, and logs `pulled <image> on <node> in <N>s` (#276). `0` skips it. Unset, a problem only warns. The `kind` job sets `1`. The release matrix leaves it unset, so kind-up skips it there; its upgrade scope still pre-pulls (see the upgrade test's limits). Not yet verified end to end. |
 
 ## Reaching the gateway
 
@@ -41,6 +43,8 @@ Smoke tests reach the Istio gateway through `port_forward_gateway` (from `lib.sh
 | `domain` set, `tls.issuer` is `selfsigned`, `letsencrypt` or `existing` | port 443 | `https://<domain>:$GATEWAY_PORT` | `-k --connect-to ::127.0.0.1:$GATEWAY_PORT` |
 
 With `domain` set, the Gateway serves only `<domain>`, so `http://localhost` gets no route. The request must carry the domain as its Host, and `--connect-to` sends it to the port-forward. The domain is also added to `NO_PROXY` and `no_proxy`, so a proxy in your shell does not take the request.
+
+`KEEP=1` forwards the same port. With `domain` set, it prints three things: the URL, such as `https://kubeflow.test:8080/`; a line for your hosts file, such as `127.0.0.1 kubeflow.test`; and a `curl` line that needs no hosts change. The script never edits the hosts file. On WSL with a Windows browser, add the line to `C:\Windows\System32\drivers\etc\hosts`. In a second terminal behind a proxy, add `--noproxy kubeflow.test` to the printed `curl` line. With `auth.dex.connectors`, the login goes to `<domain>` on port 443 or 80, so a browser login through the kept forward does not work. This is not yet verified end to end.
 
 Call the gateway the same way in a new smoke test, for example `curl -s ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"`. `GATEWAY_CURL` is an array, so it is not exported. `GATEWAY_BASE`, `GATEWAY_TLS` and `GATEWAY_LOCALHOST` (`1` or `0`) are. `dashboard.py` reads them too. With `E2E_INSTALL=root-app`, the tests fail when the root Application can't be read; they don't fall back to `localhost`.
 
@@ -70,13 +74,13 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
-| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Only the release matrix runs this scope in CI (see below). |
+| `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Before that re-run, and before a second race fails the row, it prints a `kserve 2b race diagnostics (#265)` group: the gateway's access-log lines for the 404 on the host route, a fresh request's status, `server` header and body (labelled `now`), and the `isvc-sklearn` route objects. Upstream's poll throws away the original 404 body, so the access log is the record of who answered; this output is not yet verified end to end ([#265](https://github.com/abhishekpcnair/keelson/issues/265)). Only the release matrix runs this scope in CI (see below). |
 | `hub` | `tests/golden/hub/values.yaml`: `core` plus the opt-in `model-catalog` and `model-registry` modules (#162), with the registry in profile `ml-team`. Like `profiles`, it serves the chart under test from the in-cluster registry. `profiles.py` and `model-registry.sh` use `ml-team`. Run it alone on a fresh cluster: the registry UI requests 2Gi of memory. A re-run also needs a fresh cluster: upstream's test 2 creates the model `test-model`, and a second run may fail on that name. CI does not run this scope; run it locally. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ### Katib (`MODULES=katib`)
 
-Not yet verified end to end. Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
+Run these on a machine with Docker. We estimate it needs about 16 GB of RAM; this is not measured yet.
 
 ```sh
 make kind-up
@@ -94,7 +98,7 @@ Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull
 
 ### Trainer (`MODULES=trainer`)
 
-Not yet verified end to end. Run these on a machine with Docker and about 20 GB of RAM:
+Run these on a machine with Docker and about 20 GB of RAM:
 
 ```sh
 make upstream-cache
@@ -169,11 +173,11 @@ Two ways to start it:
 
 Every list ends with `upgrade:root-app`.
 
-The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand. Not yet verified end to end.
+The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand.
 
 ### Knative (`knative.sh`, #156)
 
-`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails. Not yet verified end to end.
+`run.sh` runs `knative.sh` for `MODULES=knative`. If the `kubeflow-user-example-com` namespace is missing, it applies upstream's example Profile first. It deletes its ksvc and AuthorizationPolicy on exit, even when the test fails.
 
 ## ArgoCD image cache (#250)
 
@@ -257,8 +261,9 @@ Limits:
 - ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default) or `core`.
+- On a Kind cluster, it pre-pulls the old release's test Workspace image into the worker nodes before the old install, because that release's `workspaces.sh` allows only 180s of `Error` (#276). It does this in CI too, whatever `KIND_UP_WORKSPACE_IMAGES` says: the release matrix's upgrade scopes pull about 2.4 GiB there, one copy more than the test alone pulls. A failed pull only warns.
 
-On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. Not yet verified end to end, including the wait in step 4.
+On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
 
 ## When it fails
 
