@@ -79,10 +79,17 @@ first, and load them before you turn on `katib.enabled`. The dump drops and recr
 so a later load wipes newer metrics. Load as the server's admin user: the `katib` user can't drop
 or lock tables. This subsection is not yet verified end to end.
 
+Stop db-manager before the dump. Experiments that run between the dump and the switch lose their
+metrics. Load into the database you set in `katib.database` (default `katib`).
+
 ```sh
+kubectl -n kubeflow scale deploy/katib-db-manager --replicas=0
 kubectl -n kubeflow exec deploy/katib-mysql -- sh -c 'mysqldump -h127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" katib' > katib.sql
-mysql -h mysql.example.internal -u root -p katib < katib.sql
+mysql -h mysql.example.internal -u root -p <database> < katib.sql
 ```
+
+After the sync, check that db-manager runs again. If it is still at 0 replicas, run
+`kubectl -n kubeflow scale deploy/katib-db-manager --replicas=1`.
 
 Turning `katib.enabled` off again brings back bundled Katib MySQL with a new, empty PVC. Katib
 then no longer sees the history on the external server.

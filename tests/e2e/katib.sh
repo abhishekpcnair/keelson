@@ -93,8 +93,10 @@ wait_for 180 "ServiceAccount default-editor in $KF_PROFILE" \
   kubectl -n "$KF_PROFILE" get serviceaccount default-editor
 wait_for 180 "label katib.kubeflow.org/metrics-collector-injection=enabled on $KF_PROFILE" has_metrics_label
 deploys=(katib-controller katib-db-manager katib-ui)
-# With database.external.katib on (#167) the chart deletes bundled katib-mysql.
-if kubectl -n kubeflow get deployment katib-mysql >/dev/null 2>&1; then deploys+=(katib-mysql); fi
+# With database.external.katib on (#167) the chart deletes bundled katib-mysql and sets
+# KATIB_MYSQL_DB_HOST on db-manager. Decide from that setting, so a missing katib-mysql still fails.
+kubectl -n kubeflow get deployment katib-db-manager -o jsonpath='{.spec.template.spec.containers[*].env[*].name}' \
+  | grep -qw KATIB_MYSQL_DB_HOST || deploys+=(katib-mysql)
 for d in "${deploys[@]}"; do
   kubectl -n kubeflow wait --for=condition=Available "deployment/$d" --timeout=300s >/dev/null \
     || fail "Deployment $d in kubeflow is not Available after 300s"

@@ -85,8 +85,17 @@ if [[ "$MODE" == check-katib ]]; then
   kubectl -n kubeflow wait deployment/katib-db-manager --for=condition=Available --timeout=300s >/dev/null \
     || fail "katib-db-manager is not Available"
   wait_mysqld
-  tables="$(sql 'SHOW TABLES FROM katib')" || fail "could not list the tables of database katib on mysql.$NS"
-  grep -qx observation_logs <<<"$tables" || fail "table observation_logs is missing in database katib on mysql.$NS (found: $(tr '\n' ' ' <<<"$tables"))"
+  # db-manager has no readinessProbe, so Available comes before it has made its table: poll for it.
+  # 90s is a little more than db-manager's 60s connect limit.
+  deadline=$((SECONDS + 90)) tables=""
+  until grep -qx observation_logs <<<"$tables"; do
+    if (( SECONDS >= deadline )); then
+      kubectl -n kubeflow logs deploy/katib-db-manager --tail=50 >&2 || true
+      fail "table observation_logs is missing in database katib on mysql.$NS after 90s (found: $(tr '\n' ' ' <<<"$tables"))"
+    fi
+    tables="$(sql 'SHOW TABLES FROM katib' 2>/dev/null)" || tables=""
+    grep -qx observation_logs <<<"$tables" || sleep 5
+  done
   log "external Katib database: bundled Katib MySQL is gone; db-manager uses $host and made katib.observation_logs"
   exit 0
 fi

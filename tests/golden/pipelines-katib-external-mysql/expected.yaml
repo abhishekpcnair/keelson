@@ -546,7 +546,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/database-config: "4971a359a1eea15532d2974665c32069c8ebc4cb18808c00e999a97fe9f44422"
+                  keelson.io/database-config: "b030c75444a1994689f1a0bdcd90debef050e5711bd137cf74497b034378041f"
               spec:
                 containers:
                   - name: ml-pipeline-api-server
@@ -588,7 +588,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/database-config: "4971a359a1eea15532d2974665c32069c8ebc4cb18808c00e999a97fe9f44422"
+                  keelson.io/database-config: "b030c75444a1994689f1a0bdcd90debef050e5711bd137cf74497b034378041f"
               spec:
                 containers:
                   - name: server
@@ -620,7 +620,7 @@ spec:
             template:
               metadata:
                 annotations:
-                  keelson.io/database-config: "4971a359a1eea15532d2974665c32069c8ebc4cb18808c00e999a97fe9f44422"
+                  keelson.io/database-config: "b030c75444a1994689f1a0bdcd90debef050e5711bd137cf74497b034378041f"
               spec:
                 containers:
                   - name: container

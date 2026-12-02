@@ -649,7 +649,10 @@ def main():
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
                 if where.split(":")[-1] == "katib" and katib_external_db(patches):
-                    check_katib_external_db(where, base, out, (tree / KATIB_EXTERNAL_DB_PATCH).read_text(), errors)
+                    if (tree / KATIB_EXTERNAL_DB_PATCH).is_file():
+                        check_katib_external_db(where, base, out, (tree / KATIB_EXTERNAL_DB_PATCH).read_text(), errors)
+                    else:
+                        errors.append(f"{where}: upstream {KATIB_EXTERNAL_DB_PATCH} not found; re-check the Katib DB env list (#167)")
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
             if rc == 0:

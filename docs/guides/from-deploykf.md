@@ -136,8 +136,9 @@ That is one more reason to use a copy.
 If you did not set `mysqlDatabases` in deployKF, the converter can't know the names deployKF used.
 It adds a todo. Look up the real names on your MySQL server.
 
-Katib's MySQL (`kubeflow_tools.katib.mysql`) is reported. Keelson's Katib module uses upstream's
-bundled database ([#167](https://github.com/abhishekpcnair/keelson/issues/167)).
+Katib's MySQL (`kubeflow_tools.katib.mysql`) is reported as a todo. Keelson's Katib module can use
+the external server: set `database.external.katib.enabled` (see
+[Katib on external MySQL](../modules/katib.md#external-mysql)). The converter does not set it for you.
 
 **Embedded database and store.** If deployKF used its embedded MySQL or MinIO, the converter
 can't move that data. Keelson starts with an empty bundled database and an empty SeaweedFS.
