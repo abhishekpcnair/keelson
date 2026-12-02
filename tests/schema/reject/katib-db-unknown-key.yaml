@@ -1,0 +1,4 @@
+# expect: /database/external/katib
+# No per-Katib host: Katib uses database.external.host (#167).
+modules: {katib: {enabled: true}}
+database: {mode: external, external: {host: db.example, secretRef: {name: kfp-db}, katib: {enabled: true, host: other.example}}}

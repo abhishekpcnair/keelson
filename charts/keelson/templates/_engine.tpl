@@ -116,6 +116,11 @@ is off fails the render.
 {{- end -}}
 {{- $on := dict -}}
 {{- range $out -}}{{- if .enabled -}}{{- $_ := set $on .name true -}}{{- end -}}{{- end -}}
+{{- /* Checked here, not in the translation: a disabled module runs no translation (#167). Like the
+       instances.enabledBy check above, an opt-in that needs a module. If more appear, make it a registry field. */ -}}
+{{- if and (dig "external" "katib" "enabled" false ($.Values.database | default dict)) (not (hasKey $on "katib")) -}}
+{{- fail "database.external.katib.enabled is true, but modules.katib.enabled is false. Turn the module on, or remove the opt-in (#167)" -}}
+{{- end -}}
 {{- /* Registry rule (all modules, enabled or not): a wave must be strictly above its dependencies' waves. */ -}}
 {{- range $m := $out -}}
 {{- range $d := $m.dependsOn -}}

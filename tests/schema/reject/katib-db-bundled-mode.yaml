@@ -1,0 +1,4 @@
+# expect: /database/mode
+# Katib follows the global mode: no external Katib while mode is bundled (#167).
+modules: {katib: {enabled: true}}
+database: {mode: bundled, external: {katib: {enabled: true}}}

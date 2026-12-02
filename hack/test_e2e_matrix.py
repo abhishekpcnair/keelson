@@ -38,7 +38,7 @@ class RunShModules(unittest.TestCase):
     def test_this_repo_has_the_main_defaults(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
-        for s in m.DEFAULTS["main"]:
+        for s in m.DEFAULTS["main"] + m.DEFAULTS["integration/v0.5"]:
             self.assertIn(s.split(":")[0].replace("upgrade", "profiles"), mods)
 
 
@@ -53,7 +53,7 @@ class Defaults(unittest.TestCase):
                          ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app", "upgrade:root-app"])
         self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
         self.assertEqual(m.DEFAULTS["integration/v0.5"],
-                         m.DEFAULTS["integration/v0.4"][:-1] + ["hub-external-db:helm", "upgrade:root-app"])
+                         m.DEFAULTS["integration/v0.4"][:-1] + ["katib-external-db:helm", "hub-external-db:helm", "upgrade:root-app"])
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():

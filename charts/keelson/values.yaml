@@ -99,8 +99,9 @@ component: ""
 # labels (including the Pod Security baseline) always stay. "" removes a label.
 # See docs/configuration/profile-namespaces.md.
 profileNamespaceLabels: {}
-# Pipelines database. bundled: upstream's single MySQL pod with public credentials
-# (evaluation only). external: your MySQL server. See docs/modules/pipelines.md.
+# Pipelines (and, opt-in, Katib) database. bundled: upstream's single MySQL pods with public
+# credentials (evaluation only). external: your MySQL server. See docs/modules/pipelines.md
+# and docs/modules/katib.md.
 database:
   mode: bundled
   # external:
@@ -108,6 +109,8 @@ database:
   #   port: 3306
   #   secretRef: { name: kfp-db }   # in namespace kubeflow; keys username, password
   #   databases: {}                 # optional: pipeline, cache, metadata
+  #   # optional (#167): katib.enabled: true moves Katib here and deletes bundled Katib MySQL
+  #   katib: { enabled: false, database: katib, secretRef: { name: katib-db } }
 # Hub (#162). One Model Registry, in this profile namespace (a profiles[].name). Required
 # when modules.model-registry.enabled is true. See docs/modules/hub.md.
 hub:
