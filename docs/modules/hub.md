@@ -3,7 +3,7 @@
 Kubeflow Hub has two parts: a Model Catalog and a Model Registry. Keelson wraps each one as a module, from `applications/hub` at the
 pinned `kubeflow/manifests` tag. Both modules are **off by default**. Wave 40.
 
-This page is not yet verified end to end.
+The smoke tests of both modules pass on Kind in both install modes ([verification ledger](../verification.md)).
 
 ## Model Catalog (`model-catalog`)
 
@@ -125,8 +125,10 @@ no policy yet (#173). This is not yet verified end to end.
 
 ### Changing or removing the profile
 
-- Changing `profile` deletes the registry in the old namespace, **including its PVC and the data in it**.
-  Back it up first.
+- Changing `profile` deletes the registry in the old namespace. From v0.5, its PVC `metadata-postgres`
+  should stay in the old namespace (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes), #170).
+  The move also changes the destination namespace and the AppProject, so this is not yet verified end to
+  end. Back it up first, and delete the old PVC by hand when you no longer need it.
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
 
 ### Registry: bundled database (not for production)

@@ -3,7 +3,7 @@
 Two modules install Knative Serving and the Istio gateway it uses for in-cluster traffic. KServe will build on them.
 Both are **off by default** (opt-in, [ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
-Status: not yet verified end to end.
+Status: the smoke test passes on Kind in both install modes ([verification ledger](../verification.md)).
 
 | Module | Wave | Upstream path (`26.10.0`) | Namespaces | What it installs |
 |---|---|---|---|---|

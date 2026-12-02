@@ -13,7 +13,9 @@ dependsOn: [knative-serving, cluster-local-gateway, cert-manager-kubeflow]
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
 stability: experimental
-translations: []
+# kserve: pins the ART explainer default image tag; upstream ships `latest` (#223).
+translations: [kserve]
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/kserve.sh
 upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002
 # First sync: the 15 ClusterServingRuntimes can hit the clusterservingruntime.serving.kserve.io webhook

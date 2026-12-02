@@ -1,0 +1,54 @@
+name: demo
+# make demo (#196) on a fresh runner: it must end with its banner, a Running Workspace and a
+# Succeeded pipeline run. It takes a full Kind install, so it runs only on pull requests that change
+# the demo or what it sources, and by hand after merge (gh workflow run demo.yaml --ref <branch>;
+# GitHub dispatches only workflows that are on the default branch).
+on:
+  pull_request:
+    paths:
+      - hack/demo.sh
+      - hack/test_demo.sh
+      - .github/workflows/demo.yaml
+      - tests/e2e/lib.sh
+      - tests/e2e/lib/root-app.sh
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest   # same runner as the e2e kind job
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with: { version: v4.3.2 }
+      # kind binary only; make demo runs make kind-up. Keep in step with e2e.yaml.
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
+      - name: make demo
+        run: |
+          start=$(date +%s)
+          make demo
+          echo "make demo took $(( $(date +%s) - start ))s" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The pipeline run: hack/demo.sh exits non-zero unless upstream's pipeline_v2_test.py saw SUCCEEDED.
+      - name: The Workspace is Running and the port-forward answers
+        run: |
+          state="$(kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.state}')"
+          echo "Workspace test: $state"; [ "$state" = Running ]
+          # Before login the gateway's ext_authz (oauth2-proxy) answers 403 with its "Sign In" page
+          # (seen on the laptop and in CI, #295); a 302 to Dex or a 200 also means the gateway answers.
+          code=$(curl -s -o page.html -w '%{http_code}' http://localhost:8080/); echo "HTTP $code"
+          case $code in
+            200|302) ;;
+            403) grep -q '/oauth2/' page.html || { echo "403 without the oauth2-proxy sign-in page"; head -c 400 page.html; exit 1; } ;;
+            *) exit 1 ;;
+          esac
+      - name: A rerun is safe
+        run: make demo
+      - run: make demo-stop
+      - if: failure()
+        run: |
+          kubectl -n argocd get applications.argoproj.io -o wide || true
+          kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded || true
+          cat .cache/demo/port-forward.log || true
