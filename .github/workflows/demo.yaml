@@ -36,9 +36,14 @@ jobs:
         run: |
           state="$(kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.state}')"
           echo "Workspace test: $state"; [ "$state" = Running ]
-          # oauth2-proxy answers 302 before login.
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/); echo "HTTP $code"
-          case $code in 200|302) ;; *) exit 1;; esac
+          # Before login the gateway's ext_authz (oauth2-proxy) answers 403 with its "Sign In" page
+          # (seen on the laptop and in CI, #295); a 302 to Dex or a 200 also means the gateway answers.
+          code=$(curl -s -o page.html -w '%{http_code}' http://localhost:8080/); echo "HTTP $code"
+          case $code in
+            200|302) ;;
+            403) grep -q '/oauth2/' page.html || { echo "403 without the oauth2-proxy sign-in page"; head -c 400 page.html; exit 1; } ;;
+            *) exit 1 ;;
+          esac
       - name: A rerun is safe
         run: make demo
       - run: make demo-stop
