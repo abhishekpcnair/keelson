@@ -55,6 +55,9 @@
 #   hosts.toml of a registry that is no longer active. Marks each node it touches with
 #   KIND_CACHE_USED_FILE, which stays after kind_cache_clear. Sets KIND_CACHE_NODES to the number
 #   of nodes where at least one hosts.toml was written.
+# kind_cache_summary
+#   Prints kind-up's last image cache line from KIND_CACHE_NODES and KIND_CACHE_ACTIVE. With 0 nodes
+#   configured it is a warning that the cache is not in use (Advisor condition 3 on #251).
 # kind_cache_clear <cluster>
 #   Removes the hosts.toml files that this file wrote (first line KIND_CACHE_MARKER) from each node.
 #   Prints the node and path of each one removed.
@@ -212,6 +215,15 @@ kind_cache_configure() {
       KIND_CACHE_NODES=$((KIND_CACHE_NODES + 1))
     fi
   done
+}
+
+kind_cache_summary() {
+  if (( KIND_CACHE_NODES > 0 )); then
+    printf "image cache: on for %s node(s); registries: %s. Upstream is the fallback. 'make kind-cache-down' deletes the cache.\n" \
+      "$KIND_CACHE_NODES" "${KIND_CACHE_ACTIVE:-none}"
+  else
+    printf "warning: image cache: KIND_CACHE=1, but not in use: 0 nodes configured (see the warnings above). Every image is pulled from upstream.\n"
+  fi
 }
 
 kind_cache_clear() {

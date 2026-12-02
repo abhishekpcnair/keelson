@@ -203,7 +203,7 @@ fi
 # 3b. Image cache (#251). With the cache off, remove what an earlier KIND_CACHE=1 run left behind.
 if (( cache_on )); then
   kind_cache_configure "$CLUSTER_NAME"
-  log "image cache: on for ${KIND_CACHE_NODES} node(s); registries: ${KIND_CACHE_ACTIVE:-none}. Upstream is the fallback. 'make kind-cache-down' deletes the cache."
+  log "$(kind_cache_summary)"
 elif (( cluster_existed )); then
   cleared="$(kind_cache_clear "$CLUSTER_NAME")"
   if [[ -n "$cleared" ]]; then
@@ -304,6 +304,8 @@ Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-se
   e2e smoke tests:  make e2e MODULES=core   (installs your local folder with plain Helm)
   delete cluster:   make kind-down
 EOF
-if (( cache_on )); then
+if (( cache_on && KIND_CACHE_NODES > 0 )); then
   echo "  image cache:      on (KIND_CACHE=1). Not a proof run. Delete it with 'make kind-cache-down'."
+elif (( cache_on )); then
+  echo "  warning: image cache: not in use (0 nodes configured); every image came from upstream. 'make kind-cache-down' deletes the proxies."
 fi

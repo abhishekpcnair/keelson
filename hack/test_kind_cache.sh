@@ -201,6 +201,21 @@ out="$(kind_cache_configure k; echo "nodes=$KIND_CACHE_NODES")"
 [[ -f "$tmp/nodes/k-control-plane/used" && ! -e "$tmp/nodes/k-worker/used" ]] || fail "used marker"
 rm -rf "$tmp/nodes"
 
+# 5a. Summary (Advisor condition 3): with 0 nodes configured, the last line is a warning, never "on for 0 node(s)".
+out="$(KIND_CACHE_NODES=2 KIND_CACHE_ACTIVE="quay.io docker.io"; kind_cache_summary)"
+[[ "$out" == "image cache: on for 2 node(s); registries: quay.io docker.io."* ]] || fail "summary on: $out"
+for active in "" "quay.io"; do
+  out="$(KIND_CACHE_NODES=0 KIND_CACHE_ACTIVE="$active"; kind_cache_summary)"
+  [[ "$out" == "warning: image cache: "*"not in use: 0 nodes configured"* ]] || fail "summary with 0 nodes (active='$active'): $out"
+  [[ "$out" == *"on for 0 node"* ]] && fail "summary says on for 0 nodes: $out"
+done
+echo k-control-plane > "$tmp/noconfig"; echo k-worker >> "$tmp/noconfig"; rm -rf "$tmp/nodes"
+out="$(kind_cache_configure k; kind_cache_summary)"
+[[ "$(tail -n1 <<<"$out")" == "warning: image cache: "*"not in use"* ]] || fail "no node with config_path: last line: $out"
+rm "$tmp/noconfig"; rm -rf "$tmp/nodes"
+grep -q 'log "$(kind_cache_summary)"' hack/kind-up.sh || fail "kind-up does not log kind_cache_summary"
+grep -q 'cache_on && KIND_CACHE_NODES > 0' hack/kind-up.sh || fail "kind-up footer says on with 0 nodes"
+
 # 5b. Status: on, used (after clear) or off; hack/kind-cache-status.sh --proof fails unless all are off.
 kind_cache_configure k >/dev/null
 [[ "$(kind_cache_status k | tr '\n' ' ')" == "k-control-plane on k-worker on " ]] || fail "status on: $(kind_cache_status k)"

@@ -219,7 +219,7 @@ How it works:
 - In each node, it writes `/etc/containerd/certs.d/<registry>/hosts.toml`. It lists the proxy first and the upstream registry as the fallback. If a proxy is stopped or fails, containerd pulls from upstream.
 - No image reference changes. Manifests keep the upstream registry, repository, tag and digest, and containerd checks every blob by digest.
 - The registries are in `hack/kind_cache_registries.txt`, made from `hack/list_images.py`. After an upstream bump, `make kind-cache-registries-check` fails if the file is stale, and `make kind-cache-registries` rewrites it (both run `make chart-cache` first). A registry not in the file is pulled from upstream.
-- A cache problem never fails `make kind-up`. It prints a warning, and that registry or node pulls from upstream.
+- A cache problem never fails `make kind-up`. It prints a warning, and that registry or node pulls from upstream. If no node gets the cache, the last cache line is a warning that the cache is not in use.
 - The cluster config is the same with the cache on or off. The cache needs the node image to set containerd's registry `config_path` to `/etc/containerd/certs.d`. We expect this of the node images that upstream 26.10.0 pins (kind v0.33.0), but it is not yet verified end to end. `make kind-up` checks it in each node and skips the cache on a node without it. Check it by hand with `docker exec keelson-control-plane containerd config dump | grep config_path`.
 
 To go back to a cold cluster, run `make kind-down && make kind-up` without `KIND_CACHE`. If you rerun `make kind-up` without it on a cluster made with the cache, it removes the cache files from the nodes and warns you. The images already in the nodes came through the cache, so that cluster still is not a proof.
