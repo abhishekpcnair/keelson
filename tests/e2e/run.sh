@@ -5,15 +5,17 @@
 #
 # Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|katib-external-db|tls|hub|knative|kserve|katib|trainer|all> [extra helm args...]
 #
-# docs/quickstart-kind.md documents the helm install below (the plain Helm alternative in its step 3)
-# and step 4 (wait) with the same commands. If you change them here, change the page too.
+# docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
+# or waits, check that page too.
 # Environment:
 #   E2E_TIMEOUT  how long to wait for Synced + Healthy (default 30m; s/m/h suffix)
 #   E2E_INSTALL  helm (default): helm upgrade --install. root-app (#22): install through a root
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
-#   KEEP=1       after success, keep a gateway port-forward on localhost:8080 open
-#                (Ctrl-C to stop) so you can look around by hand
+#   E2E_PROOF=1  this is a proof run: fail unless every Kind node is cold (hack/kind-cache-status.sh, #251)
+#   KEEP=1       after success, keep a gateway port-forward on localhost:$GATEWAY_PORT open
+#                (Ctrl-C to stop) so you can look around by hand. It forwards the port the
+#                gateway serves (443 or 80) and prints the URL to use (#244)
 # Hooks for tests/e2e/upgrade.sh (#191); unset, run.sh behaves as before:
 #   E2E_SCENARIO          values file to install instead of the MODULES scenario
 #   E2E_BEFORE_WAIT       command run after the install, before the Synced + Healthy wait
@@ -85,6 +87,18 @@ for bin in kubectl helm python3 curl; do
   command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"
 done
 kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the current kube context; run 'make kind-up' (#3)"
+# Record in the log whether the Kind nodes use the local image cache (#251). A proof run (the run
+# that lifts "Not yet verified end to end", or a release proof) sets E2E_PROOF=1 and fails here
+# unless every node is cold.
+case "${E2E_PROOF:-}" in ""|0) proof_flag=() ;; 1) proof_flag=(--proof) ;; *) fail "E2E_PROOF must be 1, 0 or empty, got '$E2E_PROOF'" ;; esac
+ctx="$(kubectl config current-context 2>/dev/null || true)"
+if [[ "$ctx" == kind-* ]]; then
+  # ${a[@]+"${a[@]}"}: an empty array is safe under set -u on bash older than 4.4.
+  "$E2E_ROOT/hack/kind-cache-status.sh" ${proof_flag[@]+"${proof_flag[@]}"} "${ctx#kind-}" \
+    || fail "E2E_PROOF=1: the Kind image cache check failed (see the line above); for a warm cluster run 'make kind-down && make kind-up'"
+elif (( ${#proof_flag[@]} )); then
+  log "E2E_PROOF=1 on a non-Kind context ($ctx): the Kind image cache check does not apply"
+fi
 
 mkdir -p "$E2E_CACHE"
 if [[ ! -x "$E2E_VENV/bin/python" ]]; then
@@ -287,7 +301,5 @@ log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 
 if [[ "${KEEP:-0}" == 1 ]]; then
   trap - EXIT
-  log "KEEP=1: forwarding the gateway to http://localhost:$GATEWAY_PORT (Ctrl-C to stop)"
-  svc="$(kubectl get svc -n istio-system -l app=istio-ingressgateway -o jsonpath='{.items[0].metadata.name}')"
-  exec kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:80"
+  keep_gateway_forward
 fi

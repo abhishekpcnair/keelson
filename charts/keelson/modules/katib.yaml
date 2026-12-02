@@ -11,6 +11,7 @@ dependsOn: [dashboard, cert-manager-kubeflow]
 defaultEnabled: false   # add-on modules are opt-in (Advisor decision #73 item 9)
 stability: experimental
 translations: [database]   # database.external.katib (#167): katib-db-manager on the external MySQL server
+keep: [crds, pvcs]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/katib.sh
 upstreamHelmChart: applications/katib/helm   # Draft; ADR 0002
 # No entry for the katib.kubeflow.org webhooks: upstream omits caBundle (cainjector fills it), and ArgoCD

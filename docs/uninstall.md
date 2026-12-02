@@ -23,7 +23,9 @@ Application deletes **only the Application**. Everything it deployed keeps runni
 | Namespaces that ArgoCD created (`CreateNamespace=true`) | always | you delete them (Steps, step 6) |
 
 `Prune=false` only stops a prune during a sync. Keelson does not set `Delete=false`, the ArgoCD option that
-keeps a resource when its Application is deleted.
+keeps a resource when its Application is deleted. From v0.5, `Prune=false` also covers the CRDs and PVCs of
+kustomize modules ([What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)); `Delete=false` is still
+not set, so the steps below still delete module PVCs.
 
 ArgoCD skips CRDs on purpose: deleting a CRD also deletes every custom resource of that kind, in every
 namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` returns false for a CRD.

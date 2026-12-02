@@ -15,6 +15,7 @@ dependsOn: [istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-loca
 defaultEnabled: false
 stability: experimental
 translations: []
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 # The Knative webhook computes admission rules at runtime. Upstream's draft chart leaves out these two
 # fields for the same reason (common/knative/knative-serving/helm/README.md). No webhook ships a caBundle,
 # and the aggregated ClusterRoles ship no `rules` key, so they need no entry. Listed by name, so drift
