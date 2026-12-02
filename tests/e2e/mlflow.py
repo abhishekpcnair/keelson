@@ -25,10 +25,15 @@ mlflow.sh runs this file in a venv with the kfp pin of tests/e2e/pipelines.sh. T
 hello_world_pipeline from upstream's tests/pipeline_v2_test.py (imported, not copied), run with
 caching off, so every task really runs its driver and launcher.
   7. ml-pipeline-api-server mounts /config/config.json (subPath), and after the runs its log has
-     no plugins.mlflow parse error.
+     no plugins.mlflow parse error. Sidecar kubeflow/keelson-ml-pipeline-mlflow lists OWN's MLflow
+     host and not OTHER's (#220 amendment 23).
   8. Linked (OWN): the run and every task succeed, although the launcher's MLflow calls are
-     denied (step pods have no sidecar), and plugins_output.mlflow.state is PLUGIN_SUCCEEDED.
-     OWN's MLflow has experiment KFP-Default with a run tagged kfp.pipeline_run_id = that run.
+     denied (step pods have no sidecar). Task states are polled for up to TASK_SETTLE_SECONDS after
+     the run is SUCCEEDED; a task not SUCCEEDED then fails (#220 amendment 28).
+     plugins_output.mlflow has entries.root_run_id and state PLUGIN_SUCCEEDED. OWN's MLflow has
+     experiment KFP-Default with a run tagged kfp.pipeline_run_id = that run, in a terminal state.
+     The API server log since the first run has no 'OnBeforeRunCreation failed for run "<that run>"',
+     and no more 'sync skipped|failed' lines (they carry no run ID) than unlinked runs (one).
      No MLflow line in the run's driver and launcher pod logs (label pipeline/runid) shows a
      timeout, so the denied calls fail fast (#220 amendment 20). The unlinked run goes first, so
      the linked run does not pay for a cold scheduler; more than LINK_MARGIN_SECONDS slower than
@@ -46,6 +51,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -66,8 +72,11 @@ ARGOCD_NS = os.environ.get("KEELSON_ARGOCD_NAMESPACE", "argocd")
 WAIT_SECONDS = int(os.environ.get("KEELSON_MLFLOW_TIMEOUT_SECONDS", "900"))   # the -full image is large
 LINKED = os.environ.get("KEELSON_MLFLOW_LINKED_PROFILE", OWN)      # mlflow.trackPipelines: true
 UNLINKED = OTHER                                                     # mlflow.enabled only
+UNLINKED_RUNS = 1   # runs step 7 makes in UNLINKED; each may log one "sync skipped|failed" line
 LINK_MARGIN_SECONDS = int(os.environ.get("KEELSON_MLFLOW_LINK_MARGIN_SECONDS", "90"))
 RUN_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_MLFLOW_RUN_TIMEOUT_SECONDS", "900"))
+TASK_SETTLE_SECONDS = 60   # #220 amendment 28: task states may lag the run state
+MLFLOW_TERMINAL = ("FINISHED", "FAILED", "KILLED")
 PROBE_IMAGE = "busybox:1.36"   # the #220 proof gate image; no image the mlflow row pulls is known to have wget
 
 
@@ -96,6 +105,9 @@ def dump():
             print(f"--- kubectl -n {ns} {' '.join(args)}", file=sys.stderr)
             r = subprocess.run(["kubectl", "-n", ns, *args], capture_output=True, text=True)
             print(r.stdout + r.stderr, file=sys.stderr)
+    r = subprocess.run(["kubectl", "-n", "kubeflow", "get", "sidecars.networking.istio.io", "-o", "yaml"],
+                       capture_output=True, text=True)
+    print("--- kubectl -n kubeflow get sidecars -o yaml\n" + r.stdout + r.stderr, file=sys.stderr)
     # #220 amendment 17: a 403 from MLflow shows up here.
     r = subprocess.run(["kubectl", "-n", "kubeflow", "logs", "deploy/ml-pipeline", "-c", "ml-pipeline-api-server",
                         "--tail=2000"], capture_output=True, text=True)
@@ -191,16 +203,29 @@ def _run_pipeline(ns):
                                                experiment_name="keelson-e2e-mlflow", enable_caching=False)
     client.wait_for_run_completion(run.run_id, timeout=RUN_TIMEOUT_SECONDS)
     took = time.time() - start
-    r = requests.get(f"{ENDPOINT}/pipeline/apis/v2beta1/runs/{run.run_id}",
-                     headers={"Authorization": f"Bearer {token}"}, timeout=30)
-    check(r.status_code == 200, f"{ns}: GET run {run.run_id}: {r.status_code}")
-    return run.run_id, took, r.json(), int(start * 1000)
+
+    def get():
+        r = requests.get(f"{ENDPOINT}/pipeline/apis/v2beta1/runs/{run.run_id}",
+                         headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        check(r.status_code == 200, f"{ns}: GET run {run.run_id}: {r.status_code}")
+        return r.json()
+    # #220 amendment 28: poll, not a fixed sleep. check_run still fails on a task not SUCCEEDED at the end.
+    deadline, detail = time.time() + TASK_SETTLE_SECONDS, get()
+    while detail.get("state") == "SUCCEEDED" and time.time() < deadline \
+            and not all(st == "SUCCEEDED" for _, st in tasks_of(detail)):
+        time.sleep(5)
+        detail = get()
+    return run.run_id, took, detail, int(start * 1000)
+
+
+def tasks_of(detail):
+    # A list, not a dict: driver and executor rows can share a display name.
+    return [(t.get("display_name", t.get("task_id")), t.get("state"))
+            for t in (detail.get("run_details") or {}).get("task_details") or []]
 
 
 def check_run(ns, run_id, took, detail):
-    # A list, not a dict: driver and executor rows can share a display name.
-    tasks = [(t.get("display_name", t.get("task_id")), t.get("state"))
-             for t in (detail.get("run_details") or {}).get("task_details") or []]
+    tasks = tasks_of(detail)
     plugin = (detail.get("plugins_output") or {}).get("mlflow") or {}
     print(f"info {ns}: run {run_id} took {took:.0f}s; tasks {tasks}; MLflow plugin output "
           f"{plugin.get('state', 'none')} {plugin.get('state_message', '')[:200]}")
@@ -244,11 +269,15 @@ def pipelines_link():
     r = subprocess.run(["kubectl", "-n", "kubeflow", "rollout", "status", "deployment/ml-pipeline", "--timeout=600s"],
                        capture_output=True, text=True)
     check(r.returncode == 0, f"7. Deployment ml-pipeline is rolled out: {r.stderr.strip()[:200]}")
+    hosts = kubectl("-n", "kubeflow", "get", "sidecars.networking.istio.io", "keelson-ml-pipeline-mlflow",
+                    "-o", "jsonpath={.spec.egress[*].hosts}", check=False)
+    check(f"{LINKED}/mlflow.{LINKED}.svc.cluster.local" in hosts and f"/mlflow.{UNLINKED}." not in hosts,
+          f"7. Sidecar kubeflow/keelson-ml-pipeline-mlflow has {LINKED}'s MLflow host only: {hosts}")
 
     # Unlinked first: the cold scheduler and image pulls then slow it, not the linked run.
-    unlinked_id, unlinked_s, unlinked, _ = run_pipeline(UNLINKED)
+    unlinked_id, unlinked_s, unlinked, first = run_pipeline(UNLINKED)
     unlinked_plugin = check_run(UNLINKED, unlinked_id, unlinked_s, unlinked)
-    linked_id, linked_s, linked, since = run_pipeline(LINKED)
+    linked_id, linked_s, linked, linked_start = run_pipeline(LINKED)
     linked_plugin = check_run(LINKED, linked_id, linked_s, linked)
 
     logs = kubectl("-n", "kubeflow", "logs", "deploy/ml-pipeline", "-c", "ml-pipeline-api-server", "--tail=-1")
@@ -259,9 +288,20 @@ def pipelines_link():
            and "endpoint must be set" not in line]
     check(not bad, f"7. no plugins.mlflow config error in the API server log ({bad[:2]})")
 
+    # #220 amendment 28: the per-run proof is from the API (root_run_id, state); the log lines cross-check it.
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(first / 1000 - 5))
+    logs = kubectl("-n", "kubeflow", "logs", "deploy/ml-pipeline", "-c", "ml-pipeline-api-server", f"--since-time={since}")
+    before = [line for line in logs.splitlines() if f'OnBeforeRunCreation failed for run "{linked_id}"' in line]
+    check(not before, f"8. {LINKED}: no OnBeforeRunCreation failure for run {linked_id} ({before[:1]})")
+    check("root_run_id" in (linked_plugin.get("entries") or {}),
+          f"8. {LINKED}: plugins_output.mlflow.entries has root_run_id ({sorted(linked_plugin.get('entries') or {})})")
     check(linked_plugin.get("state") == "PLUGIN_SUCCEEDED",
           f"8. {LINKED}: plugins_output.mlflow.state is PLUGIN_SUCCEEDED ({linked_plugin.get('state')} "
           f"{linked_plugin.get('state_message', '')[:200]})")
+    syncs = [line for line in logs.splitlines() if re.search(r"sync (skipped|failed)", line)]
+    print(f"info API server 'sync skipped|failed' lines since {since}: {syncs}")
+    check(len(syncs) <= UNLINKED_RUNS,
+          f"8. at most {UNLINKED_RUNS} 'sync skipped|failed' line(s), one per unlinked run ({len(syncs)})")
     slow = mlflow_timeouts(LINKED, linked_id)
     check(not slow, f"8. {LINKED}: no MLflow call in the run's pods timed out; denied calls fail fast "
           f"(amendment 20; a timeout means stop and report on #220): {slow[:3]}")
@@ -273,9 +313,11 @@ def pipelines_link():
 
     def parent_runs():
         st, body = mlflow_call(LINKED, "POST", "runs/search", search)
-        return [r for r in body.get("runs", []) if r["info"]["start_time"] >= since - 60000] if st == 200 else []
-    runs = wait_until(120, f"an MLflow run tagged kfp.pipeline_run_id={linked_id} in {LINKED}", parent_runs)
-    check(len(runs) >= 1, f"8. {LINKED}: MLflow run {runs[0]['info']['run_id']} is tagged kfp.pipeline_run_id={linked_id}")
+        return [r for r in body.get("runs", []) if r["info"]["start_time"] >= linked_start - 60000
+                and r["info"].get("status") in MLFLOW_TERMINAL] if st == 200 else []
+    runs = wait_until(120, f"a terminal MLflow run tagged kfp.pipeline_run_id={linked_id} in {LINKED}", parent_runs)
+    check(len(runs) >= 1, f"8. {LINKED}: MLflow run {runs[0]['info']['run_id']} is tagged kfp.pipeline_run_id={linked_id} "
+          f"and is {runs[0]['info']['status']}")
     print(f"info duration: linked {linked_s:.0f}s, unlinked {unlinked_s:.0f}s")
     check(linked_s <= unlinked_s + LINK_MARGIN_SECONDS,
           f"8. coarse guard: the linked run is at most {LINK_MARGIN_SECONDS}s slower than the unlinked run "

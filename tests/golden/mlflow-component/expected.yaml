@@ -29,6 +29,33 @@ spec:
 
 ---
 # Source: keelson/templates/components/mlflow.yaml
+# purpose: give ml-pipeline an Envoy cluster for each linked profile's MLflow Service, so its call goes out with its mTLS identity (#220)
+# upstream: none
+# remove-when: upstream's egress list for ml-pipeline covers the profile's MLflow Service
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: keelson-ml-pipeline-mlflow
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  workloadSelector:
+    labels:
+      app: ml-pipeline
+  egress:
+    - hosts:
+        - "./*"
+        - "kubeflow/*"
+        - "kubeflow-system/*"
+        - "knative-serving/*"
+        - "knative-eventing/*"
+        - "istio-system/*"
+        - "kubeflow-user-example-com/mlflow.kubeflow-user-example-com.svc.cluster.local"
+
+---
+# Source: keelson/templates/components/mlflow.yaml
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
 metadata:
