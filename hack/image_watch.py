@@ -172,14 +172,17 @@ def report(rel: dict, rel_failed: dict, kind: dict, kind_failed: dict, notes,
            rel_inc=None, kind_inc=None) -> str:
     rel_inc, kind_inc = rel_inc or {}, kind_inc or {}
     not_checked = len(rel_inc) + len(kind_inc)
+    # #269: the counts and the pinned total cover only the images that were checked.
+    rel_asked, kind_asked = set(rel) - set(rel_inc), set(kind) - set(kind_inc)
+    checked = " checked" if not_checked else ""
     intro = (f"The weekly image check asked each registry for every pinned image (#211). "
-             f"{len(rel_failed)} of {len(rel)} release image(s) and "
-             f"{len(kind_failed)} of {len(kind)} Kind-only image(s) do not resolve now. ")
+             f"{len(rel_failed)} of {len(rel_asked)}{checked} release image(s) and "
+             f"{len(kind_failed)} of {len(kind_asked)}{checked} Kind-only image(s) do not resolve now. ")
     if not_checked:
         intro += (f"{not_checked} image(s) could not be checked (rate limited, #269); they are listed "
                   f"under \"Not checked\" and are not counted as failures. ")
-    intro += (f"{pinned_count(rel) + pinned_count(kind)} of them are pinned by digest and were "
-              f"checked by digest.")
+    intro += (f"{pinned_count(rel_asked) + pinned_count(kind_asked)} of the checked images are pinned "
+              f"by digest and were checked by digest.")
     out = [intro, ""]
     out += ["### Release images (`hack/release-values.yaml`)", ""]
     out += section(rel_failed, rel_inc, rel)
@@ -229,7 +232,7 @@ def main(argv=None, get=image_digests.http_get):
             print(f"NOT CHECKED {i} ({', '.join(modules[i])}): {inc[i]}")
     for n in notes + kind_notes:
         print(f"NOTE {n}")
-    limited = f" (rate limited: {hosts})" if hosts else " (rate limited)"
+    limited = f" (rate limited: {hosts})" if hosts else ""
     print(f"image_watch: {len(rel)} release and {len(kind)} Kind-only image(s), "
           f"{len(rel_failed) + len(kind_failed)} not resolving, {not_checked} not checked{limited}, "
           f"broken={str(broken).lower()}")

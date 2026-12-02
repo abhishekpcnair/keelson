@@ -214,11 +214,13 @@ class Main(unittest.TestCase):
             return broken, (root / "body.md").read_text(), (root / "out").read_text(), out.getvalue()
 
     def test_nothing_broken(self):
-        broken, body, gh, _ = self.run_main({"kserve/kserve-kernelcachenode-agent": 404})
+        broken, body, gh, out = self.run_main({"kserve/kserve-kernelcachenode-agent": 404})
         self.assertFalse(broken)
         self.assertEqual(gh, "broken=false\nattention=false\ninconclusive=false\nnot_checked=0\nthrottled_hosts=\n")
         self.assertEqual(body.count("All resolve."), 2)
-        self.assertIn("1 of them are pinned by digest", body)
+        self.assertIn("0 of 4 release image(s) and 0 of 1 Kind-only image(s) do not resolve now. "
+                      "1 of the checked images are pinned by digest", body)
+        self.assertIn("0 not resolving, 0 not checked, broken=false", out)
 
     def test_published_now_needs_attention_but_is_not_broken(self):
         broken, body, gh, _ = self.run_main({})
@@ -255,7 +257,7 @@ class Main(unittest.TestCase):
         self.assertEqual(gh, "broken=false\nattention=false\ninconclusive=true\nnot_checked=1\n"
                              "throttled_hosts=registry-1.docker.io\n")
         self.assertIn("### Not checked (HTTP 429 after retries)", body)
-        self.assertIn("0 of 4 release image(s) and 0 of 1 Kind-only image(s) do not resolve now. "
+        self.assertIn("0 of 4 checked release image(s) and 0 of 0 checked Kind-only image(s) do not resolve now. "
                       "1 image(s) could not be checked", body)
         self.assertIn("It is not a failure. The next weekly run asks again.", body)
         self.assertIn("NOT CHECKED docker.io/up/kubectl:1.2 (oauth2-proxy): ", out)
