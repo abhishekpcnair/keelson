@@ -64,7 +64,7 @@ A Kubeflow module moves to an upstream chart only when **all** of C1 to C7 hold 
   - A chart that renders no Namespace where the Kustomize path does.
 
   A renamed or dropped object is drift. It is never "explained" without a C7 upgrade run that shows nothing was pruned or recreated.
-- **C7 Proof.** The module's e2e row is green on the switch PR. The upgrade check passes from the last release, on the Kustomize source, to the Helm source, with no resource recreated. Until then a switch is "not yet verified end to end".
+- **C7 Proof.** The module's e2e row is green on the switch PR. The upgrade check passes from the last release, on the Kustomize source, to the Helm source, with no resource recreated. Until then the switch is not proven end to end, and it has a `pending-owner-run` row in the [verification ledger](../verification.md).
 
 One module per PR. The Kustomize source stays available for one release after the switch (design §17, risk "Upstream Helm charts change shape").
 
@@ -161,7 +161,7 @@ References (paths at the tag):
 
 ## Consequences (including the effect on upstream bumps)
 - No module changes source in v0.5, v0.6 or v1.0.0. The rendered output does not change with this ADR.
-- `/upstream-bump` gets step 5g: re-check C1, C2 and C5, update the status table in the bump PR, and open an issue when a module newly meets C1 to C5. The bump PR never switches a module, and the step never blocks the bump.
+- `/upstream-bump` gets step 5h: re-check C1, C2 and C5, update the status table in the bump PR, and open an issue when a module newly meets C1 to C5. The bump PR never switches a module, and the step never blocks the bump.
 - The first switch needs the engine change in point 5, behind its own issue. That issue is opened only when a module first meets C1 to C6.
-- Each switch PR runs the module's e2e row and the upgrade check (C7). Until both are green, the switch is not yet verified end to end.
+- Each switch PR runs the module's e2e row and the upgrade check (C7). Until both are green, its row in the verification ledger stays `pending-owner-run`.
 - If upstream makes a chart the only install path, this ADR is revisited. Hard rule 1 still allows the chart, at the pinned tag.
