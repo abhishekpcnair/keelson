@@ -313,7 +313,7 @@ Limits:
   So, with `domain` set, Serverless InferenceServices and external Knative Services are likely not Ready
   (likely, from source; not yet verified on a cluster). Follow-up: the gateway bug tracked from [#164](https://github.com/abhishekpcnair/keelson/issues/164).
 - Knative Service URLs keep `http://` on a TLS install.
-- A host name has at most 63 characters per label and 253 in total. Long `<name>.<namespace>.<domain>` names fail, and Knative reports it on the Route.
+- A host name has at most 63 characters per label and 253 in total. Long `<name>.<namespace>.<domain>` names fail (Knative likely reports it on the Route; not yet verified).
 
 Without `domain`, both modules keep upstream's `example.com`.
 

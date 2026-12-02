@@ -10,8 +10,9 @@
 #   4. a `note` line with the Route's Ready condition. Diagnostic only, never a failure: with `domain`,
 #      kubeflow-gateway does not serve Knative hosts yet, so IngressNotConfigured is expected.
 # Every wait has a timeout; the whole script takes at most about 10 minutes.
-# On exit it deletes the test Knative Service, upgrades the release back to the values it had before,
-# and waits until kubeflow-istio-resources, knative-serving and kserve are Synced again. A failed
+# On exit it deletes the test Knative Service and its AuthorizationPolicy, upgrades the release back to the values it had before,
+# waits until config-domain and the kubeflow-gateway host are back, and then until
+# kubeflow-istio-resources, knative-serving and kserve are Synced again. A failed
 # restore prints a warning. On failure it writes diagnostics to .cache/e2e/diagnostics/kserve-domain/.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -52,6 +53,9 @@ synced_healthy() { [[ "$(app_state "$1")" == "Synced/Healthy" ]]; }
 synced() { [[ "$(app_state "$1")" == Synced/* ]]; }
 domain_keys() { kubectl -n knative-serving get configmap config-domain -o json | py -c 'import json,sys; print(" ".join(sorted(json.load(sys.stdin).get("data") or {})))'; }
 domain_ok() { local k; k=" $(domain_keys) "; [[ "$k" == *" $DOMAIN "* && "$k" != *" example.com "* ]]; }
+# reverted: a successful read shows example.com back and no $DOMAIN. A failed read is not a revert.
+reverted() { local k; k=" $(domain_keys) " || return 1; [[ "$k" == *" example.com "* && "$k" != *" $DOMAIN "* ]]; }
+gateway_host() { kubectl -n kubeflow get gateways.networking.istio.io kubeflow-gateway -o jsonpath='{.spec.servers[0].hosts[0]}'; }
 ingress_domain() {
   kubectl -n kserve get configmap inferenceservice-config -o json \
     | py -c 'import json,sys; print(json.loads(json.load(sys.stdin)["data"]["ingress"]).get("ingressDomain", ""))'
@@ -77,13 +81,18 @@ restore() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
   if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   kubectl -n "$PROFILE" delete services.serving.knative.dev "$KSVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$PROFILE" delete authorizationpolicies.security.istio.io "$KSVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   if ! helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1; then
     printf '::warning::kserve-domain: could not upgrade release %s back to its installed values\n' "$RELEASE" >&2
     return 0
   fi
   DEADLINE=$((SECONDS + 120))
   # First wait for the change itself: right after the upgrade, Synced can still be the old spec's status.
-  until_ok 90 eval '! domain_ok' || printf '::warning::kserve-domain: config-domain still has %s after the restore\n' "$DOMAIN" >&2
+  until_ok 90 reverted || printf '::warning::kserve-domain: config-domain is not back to example.com after the restore\n' >&2
+  if [[ -n "$installed_host" ]]; then
+    until_ok 60 eval '[[ "$(gateway_host)" == "$installed_host" ]]' \
+      || printf '::warning::kserve-domain: kubeflow-gateway host is not back to %s after the restore\n' "$installed_host" >&2
+  fi
   local app
   for app in "${APPS[@]}"; do
     until_ok 120 synced "$app" \
@@ -95,6 +104,8 @@ restore() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
 installed="$E2E_CACHE/kserve-domain-installed-values.yaml"
 mkdir -p "$E2E_CACHE"
 helm get values "$RELEASE" -n "$ARGOCD_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
+# The installed kubeflow-gateway host, so restore() can wait for the revert, not read a stale status.
+installed_host="$(gateway_host 2>/dev/null || true)"
 on_exit restore
 
 log "0/4 Upgrading Keelson with domain: $DOMAIN"
