@@ -120,7 +120,7 @@ What you get:
 
 - One MLflow run per pipeline run, in the experiment `KFP-Default`. It has the tag `kfp.pipeline_run_id`.
 - To use another experiment for one run, set upstream's `plugins_input` field on the run: `{"mlflow": {"experiment_name": "my-experiment"}}`.
-- With `domain` set, the MLflow run links back to the run in the Pipelines UI, and the Pipelines run links to MLflow. The links use the scheme the gateway serves: `https`, or `http` when `tls.issuer` is `none`. Without `domain`, Keelson sets no UI links.
+- With `domain` set, the MLflow run links back to the run in the Pipelines UI, and the Pipelines run links to MLflow. The links use the scheme the gateway serves: `https`, or `http` when `tls.issuer` is `none`. Without `domain`, the MLflow link in the Pipelines UI points at the in-cluster Service (`http://mlflow.<profile>.svc.cluster.local:5000/...`), so it does not open in a browser. MLflow has no link back to the run.
 
 What you do not get:
 
@@ -140,6 +140,7 @@ How it works:
 
 - Application `mlflow-<profile>` (wave 50): MLflow's chart, served under `/mlflow/<profile>` (`--static-prefix`). The Deployment, Service (port 5000), PVC and ServiceAccount are all named `mlflow`.
 - Application `keelson-mlflow` (wave 55): one Istio `VirtualService` named `mlflow` per opted-in profile, on `kubeflow/kubeflow-gateway`. `/mlflow/<profile>` redirects to `/mlflow/<profile>/`.
+- The same Application holds the AuthorizationPolicy `mlflow-kfp-api-server` in each profile with `mlflow.trackPipelines: true` (see [Link Pipelines runs](#link-pipelines-runs-experimental)).
 - No `CreateNamespace`: the profile controller makes the namespace. The first sync retries until it exists.
 - There is no menu link in the dashboard yet.
 
@@ -149,14 +150,17 @@ Remove `mlflow.enabled` (or set it to `false`), and ArgoCD deletes the Applicati
 
 The route depends on the other profiles:
 
-- If another profile still has MLflow on, `keelson-mlflow` stays and deletes this profile's VirtualService `mlflow`. The old server is no longer reachable from outside.
-- If this was the **last** profile with MLflow, the Application `keelson-mlflow` is deleted too. Its VirtualService `mlflow` stays, so the old server is **still reachable** at `/mlflow/<profile>/`.
+- If another profile still has MLflow on, `keelson-mlflow` stays and deletes this profile's VirtualService `mlflow` and its AuthorizationPolicy `mlflow-kfp-api-server`. The old server is no longer reachable from outside.
+- If this was the **last** profile with MLflow, the Application `keelson-mlflow` is deleted too. Its VirtualService `mlflow` stays, so the old server is **still reachable** at `/mlflow/<profile>/`. The AuthorizationPolicy `mlflow-kfp-api-server` stays too, if the profile had `trackPipelines` on.
+
+Setting only `trackPipelines` to `false` deletes the profile's AuthorizationPolicy `mlflow-kfp-api-server`. The MLflow server and its route stay.
 
 To remove everything:
 
 ```bash
 kubectl -n team-a delete deployment,service,serviceaccount,pvc -l app.kubernetes.io/name=mlflow
 kubectl -n team-a delete virtualservice mlflow
+kubectl -n team-a delete authorizationpolicy mlflow-kfp-api-server --ignore-not-found
 ```
 
 If you keep the PVC and turn MLflow on again, the new server uses the same PVC name, so it should find the old data. This is **not yet verified end to end**.

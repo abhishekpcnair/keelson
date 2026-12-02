@@ -46,6 +46,7 @@ keelson.translate.mlflow: chart values for one MLflow instance. Call with
 {{- fail (printf "profiles[%s].mlflow: environment production needs backendStore.secretRef.name and artifacts.destination; the SQLite and PVC defaults are not for production" $p.name) -}}
 {{- end -}}
 {{- /* #220: not in component mode, which cannot see the module switches (this helper never runs there). */ -}}
+{{- /* Same enable rule as the engine (_engine.tpl, keelson.modules: defaultEnabled, then modules.<name>.enabled); keep the two in step. */ -}}
 {{- if eq (dig "trackPipelines" false $m) true -}}
 {{- $kfp := .root.Files.Get "modules/pipelines.yaml" | fromYaml -}}
 {{- if not (dig "pipelines" "enabled" $kfp.defaultEnabled (.root.Values.modules | default dict)) -}}
