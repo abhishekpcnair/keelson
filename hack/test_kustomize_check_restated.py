@@ -58,9 +58,11 @@ KFP_OURS = 'DBConfig: {DBName: mlpipeline, ExtraParams: {}}\nObjectStoreConfig: 
 
 
 def kfp_built(app_version="2.18.0", api_env=("OBJECTSTORECONFIG_ACCESSKEY", "OBJECTSTORECONFIG_SECRETACCESSKEY"),
-              cache_ref=("pipeline-install-config", "cacheImage"), api_extra=None):
-    api = {"name": "ml-pipeline-api-server", "env": [{"name": n, "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}}
-                                                      for n in api_env], **(api_extra or {})}
+              cache_ref=("pipeline-install-config", "cacheImage"), api_extra=None, api_literal=()):
+    api = {"name": "ml-pipeline-api-server",
+           "env": [{"name": n, "value": "minio"} if n in api_literal else
+                   {"name": n, "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}} for n in api_env],
+           **(api_extra or {})}
     cache_env = [{"name": "CACHE_IMAGE", "valueFrom": {"configMapKeyRef": {"name": cache_ref[0], "key": cache_ref[1]}}}]
     data = {"appVersion": app_version} if app_version else {}
     docs = [{"kind": "ConfigMap", "metadata": {"name": "pipeline-install-config"}, "data": data},
@@ -124,8 +126,17 @@ class CheckRestatedKfp(unittest.TestCase):
         self.assertIn("missing or empty", self.check(app_version="2.19.0")[0])
 
     def test_object_store_env_missing_fails(self):
-        self.assertIn("no OBJECTSTORECONFIG_SECRETACCESSKEY",
+        self.assertIn("no OBJECTSTORECONFIG_SECRETACCESSKEY from a Secret",
                       self.check(api_env=("OBJECTSTORECONFIG_ACCESSKEY",))[0])
+
+    def test_object_store_env_as_literal_value_fails(self):
+        self.assertIn("no OBJECTSTORECONFIG_ACCESSKEY from a Secret",
+                      self.check(api_literal=("OBJECTSTORECONFIG_ACCESSKEY",))[0])
+
+    def test_reference_for_other_app_version_names_both(self):
+        msg = self.check(app_version="2.19.0")[0]
+        self.assertIn("2.19.0", msg)
+        self.assertIn(".kfp has: 2.18.0", msg)
 
     def test_cache_image_not_from_configmap_fails(self):
         self.assertIn("does not set it from pipeline-install-config/cacheImage",
