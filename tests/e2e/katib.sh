@@ -9,7 +9,7 @@
 # Checks:
 #   0. The profile namespace kubeflow-user-example-com (upstream's common/user-namespace/base) has a
 #      default-editor ServiceAccount and the metrics-collector label, and the Katib Deployments
-#      are Available. katib-mysql is skipped when it does not exist (MODULES=katib-external-db, #167).
+#      are Available. katib-mysql is checked only when db-manager has no KATIB_MYSQL_DB_HOST (#167).
 #   1. Upstream's tests/katib_test.sh passes.
 #   2. The profile's default-editor ServiceAccount may list Experiments (kubectl auth can-i).
 #   3. A ServiceAccount from a namespace that is not a profile is refused with Forbidden.
@@ -95,8 +95,9 @@ wait_for 180 "label katib.kubeflow.org/metrics-collector-injection=enabled on $K
 deploys=(katib-controller katib-db-manager katib-ui)
 # With database.external.katib on (#167) the chart deletes bundled katib-mysql and sets
 # KATIB_MYSQL_DB_HOST on db-manager. Decide from that setting, so a missing katib-mysql still fails.
-kubectl -n kubeflow get deployment katib-db-manager -o jsonpath='{.spec.template.spec.containers[*].env[*].name}' \
-  | grep -qw KATIB_MYSQL_DB_HOST || deploys+=(katib-mysql)
+env=$(kubectl -n kubeflow get deployment katib-db-manager -o jsonpath='{.spec.template.spec.containers[*].env[*].name}') \
+  || fail "can't read the katib-db-manager env"
+grep -qw KATIB_MYSQL_DB_HOST <<<"$env" || deploys+=(katib-mysql)
 for d in "${deploys[@]}"; do
   kubectl -n kubeflow wait --for=condition=Available "deployment/$d" --timeout=300s >/dev/null \
     || fail "Deployment $d in kubeflow is not Available after 300s"

@@ -80,22 +80,19 @@ before you turn on `katib.enabled`. The dump drops and recreates the tables,
 so a later load wipes newer metrics. Load as the server's admin user: the `katib` user can't drop
 or lock tables. This subsection is not yet verified end to end.
 
-Stop db-manager before the dump. Experiments that run between the dump and the switch lose their
-metrics. Load into the database you set in `katib.database` (default `katib`).
+Don't start Experiments between the dump and the switch: their metrics would be lost. Load into
+the database you set in `katib.database` (default `katib`).
 
 ```sh
-kubectl -n kubeflow scale deploy/katib-db-manager --replicas=0
 kubectl -n kubeflow exec deploy/katib-mysql -- sh -c 'mysqldump -h127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" katib' > katib.sql
 mysql -h mysql.example.internal -u root -p <database> < katib.sql
 ```
 
-After the sync, check that db-manager runs again. If it is still at 0 replicas, run
-`kubectl -n kubeflow scale deploy/katib-db-manager --replicas=1`.
-
 ArgoCD prunes the bundled Deployment, Service and Secret, but not the `katib-mysql` PVC: it carries
 `Prune=false` ([What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes), #166). The `katib`
 Application stays OutOfSync until you delete the PVC. After an upgrade from v0.4, let `katib` sync
-once before you switch, so the annotation is live. Once the data is on the new server, delete the PVC:
+once before you switch, so the annotation is live. If you set `argocd.pruneProtection.pvcs` to
+`false`, ArgoCD prunes the PVC: dump first. Once the data is on the new server, delete the PVC:
 
 ```sh
 kubectl -n kubeflow delete pvc katib-mysql
@@ -107,9 +104,9 @@ if you kept it, or a new, empty one. Katib then no longer sees the history on th
 ### Limits
 
 - No TLS. Katib's connection string is `%s:%s@tcp(%s:%s)/%s?timeout=5s`
-  (`pkg/db/v1beta1/mysql/mysql.go` line 36, Katib `v0.19.0`). A server with
+  (`pkg/db/v1beta1/mysql/mysql.go`, Katib `v0.19.0`; from the Katib source, not re-checked). A server with
   `require_secure_transport=ON` (the Azure Database for MySQL default) refuses it, as for Pipelines (#146).
-- The password goes into that string unescaped (`mysql.go` line 56, `v0.19.0`). Avoid `@`, `/`, `:`
+- The password goes into that string unescaped (`mysql.go`, `v0.19.0`; from the Katib source, not re-checked). Avoid `@`, `/`, `:`
   and `?` in it.
 - Katib uses Pipelines' host and port. It can't be external while Pipelines stays bundled.
   `database.external.secretRef` is still required. With Pipelines off it can name the same Secret as
