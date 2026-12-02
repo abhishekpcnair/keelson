@@ -1,0 +1,10 @@
+# profiles[].mlflow.trackPipelines with the pipelines module off fails the render (#220 amendment 11).
+# expect: profiles[team-a].mlflow.trackPipelines needs the pipelines module, but modules.pipelines.enabled is false
+modules:
+  pipelines: {enabled: false}
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      trackPipelines: true

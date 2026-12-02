@@ -82,6 +82,7 @@ argocd:
 #       - { name: ml-vision, role: edit }   # role: edit (default) | view
 #     mlflow:                           # an MLflow server at /mlflow/team-vision/ (docs/modules/mlflow.md)
 #       enabled: true                   # default false; SQLite and a PVC (not for production)
+#       trackPipelines: true            # experimental: each Pipelines run here becomes an MLflow run (#220)
 #       backendStore: { secretRef: { name: mlflow-db } }        # Secret key `uri`: postgresql://...
 #       artifacts: { destination: s3://bucket/team-vision }     # S3 keys: artifacts.s3.secretRef
 profiles: []

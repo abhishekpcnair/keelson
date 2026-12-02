@@ -1,5 +1,34 @@
 ---
 # Source: keelson/templates/components/mlflow.yaml
+# purpose: let the KFP API server create the parent MLflow run of each pipeline run in this profile (#220)
+# upstream: none
+# remove-when: upstream ships a per-profile MLflow policy for the KFP MLflow plugin
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: mlflow-kfp-api-server
+  namespace: kubeflow-user-example-com
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  # Only the MLflow pod of this profile: the labels of its Service selector in MLflow's chart 3.18.0.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+      app.kubernetes.io/instance: mlflow-kubeflow-user-example-com
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/kubeflow/sa/ml-pipeline
+      to:
+        - operation:
+            paths:
+              - /mlflow/kubeflow-user-example-com/api/2.0/mlflow/*
+
+---
+# Source: keelson/templates/components/mlflow.yaml
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
 metadata:

@@ -213,6 +213,7 @@ See [Stability](../modules/README.md#stability).
 | `profiles[].mlflow.storage` | object | — | — | The PVC for SQLite and local artifacts. Not made when both the backend store and the artifacts are external. |
 | `profiles[].mlflow.storage.size` | string | "10Gi" | pattern `^[0-9]+(\.[0-9]+)?(Ki\|Mi\|Gi\|Ti\|Pi\|Ei\|k\|M\|G\|T\|P\|E)?$` | PVC size, a Kubernetes quantity such as 10Gi. |
 | `profiles[].mlflow.storage.storageClassName` | string | "" | — | PVC storage class. Empty: the cluster default. |
+| `profiles[].mlflow.trackPipelines` | boolean | false | — | Experimental: record each Kubeflow Pipelines run in this profile as one run in this profile's MLflow server (KFP MLflow plugin, #220). Needs enabled: true and the pipelines module. Task-level runs are not supported. |
 | `profiles[].name` | string, required | — | max length 63; pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Profile and namespace name (DNS-1123 label). |
 | `profiles[].owner` | string, required | — | pattern `^[^@\s]+@[^@\s]+\.[^@\s]+$` | Owner email: the kubeflow-userid header value. |
 | `profiles[].viewers` | array | — | — | Emails with view access (ClusterRole kubeflow-view). |

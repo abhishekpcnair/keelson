@@ -79,6 +79,12 @@ ships MySQL TLS for `applications/pipeline` (#146).
 Upstream lists Pipelines at about 970m CPU, 3.5 GiB of RAM and 35 GB of storage.
 These come on top of core and the dashboard. Use a Docker or VM size that fits all of them.
 
+## MLflow link
+
+A profile with its own MLflow server can record each pipeline run there, with `profiles[].mlflow.trackPipelines: true` (experimental, #220). See [MLflow: Link Pipelines runs](mlflow.md#link-pipelines-runs-experimental). This is **not yet verified end to end**.
+
+When any profile opts in, runs in every other profile show a failed MLflow plugin output. The runs still run.
+
 ## Needs
 `dashboard`, `cert-manager-kubeflow`, `istio`, `kubeflow-istio-resources`, `kubeflow-namespace` and `kubeflow-roles`. Rendering fails if one of them is off.
 

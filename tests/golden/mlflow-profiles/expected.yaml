@@ -571,6 +571,7 @@ spec:
           - bob@example.com
           mlflow:
             enabled: true
+            trackPipelines: true
           name: kubeflow-user-example-com
           owner: user@example.com
         - mlflow:
@@ -626,6 +627,94 @@ spec:
   source:
     kustomize:
       patches:
+      - patch: |-
+          # purpose: the KFP API server config.json with plugins.mlflow for the linked profiles (profiles[].mlflow.trackPipelines)
+          # upstream: none
+          # remove-when: KFP reads plugins.mlflow without a full config.json
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pipeline-install-config
+          data:
+            keelson-apiserver-config.json: |
+              {
+                "ARCHIVE_CONFIG_LOG_FILE_NAME": "main.log",
+                "ARCHIVE_CONFIG_LOG_PATH_PREFIX": "/artifacts",
+                "CACHE_NODE_RESTRICTIONS": "false",
+                "CRON_SCHEDULE_TIMEZONE": "UTC",
+                "CacheEnabled": "true",
+                "DBConfig": {
+                  "ConMaxLifeTime": "120s",
+                  "MySQLConfig": {
+                    "DBName": "mlpipeline",
+                    "DataSourceName": "",
+                    "GroupConcatMaxLen": "4194304"
+                  },
+                  "PostgreSQLConfig": {
+                    "DBName": "mlpipeline",
+                    "ExtraParams": {}
+                  }
+                },
+                "DBDriverName": "mysql",
+                "DEFAULTPIPELINERUNNERSERVICEACCOUNT": "pipeline-runner",
+                "InitConnectionTimeout": "6m",
+                "ObjectStoreConfig": {
+                  "BucketName": "mlpipeline",
+                  "PipelinePath": "pipelines"
+                },
+                "plugins": {
+                  "mlflow": {
+                    "namespaces": {
+                      "kubeflow-user-example-com": {
+                        "endpoint": "http://mlflow.kubeflow-user-example-com.svc.cluster.local:5000/mlflow/kubeflow-user-example-com"
+                      }
+                    },
+                    "settings": {
+                      "authType": "none",
+                      "injectUserEnvVars": false,
+                      "workspacesEnabled": false
+                    },
+                    "timeout": "30s"
+                  }
+                }
+              }
+        target:
+          kind: ConfigMap
+          name: pipeline-install-config
+          version: v1
+      - patch: |-
+          # purpose: mount the config.json with plugins.mlflow over the API server's /config/config.json
+          # upstream: none
+          # remove-when: KFP reads plugins.mlflow without a full config.json
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: ml-pipeline
+          spec:
+            template:
+              metadata:
+                annotations:
+                  keelson.io/mlflow-config: "ed0d1cb4c07a32d623d88ec5a4f9376aeb7c1ca26a16f72d1eea37c5df5e0c43"
+              spec:
+                volumes:
+                  - name: keelson-apiserver-config
+                    configMap:
+                      name: pipeline-install-config
+                      items:
+                        - key: keelson-apiserver-config.json
+                          path: config.json
+                containers:
+                  - name: ml-pipeline-api-server
+                    volumeMounts:
+                      - name: keelson-apiserver-config
+                        mountPath: /config/config.json
+                        subPath: config.json
+                        readOnly: true
+        target:
+          group: apps
+          kind: Deployment
+          name: ml-pipeline
+          version: v1
       - patch: |-
           # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
           # upstream: none
@@ -993,6 +1082,7 @@ spec:
           - bob@example.com
           mlflow:
             enabled: true
+            trackPipelines: true
           name: kubeflow-user-example-com
           owner: user@example.com
         - mlflow:
