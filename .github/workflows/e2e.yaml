@@ -267,8 +267,8 @@ jobs:
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
-      # with helm also auth_oidc.sh and groups.sh; tls:helm runs tls_selfsigned.sh. The helm-only
-      # scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
+      # with helm also auth_oidc.sh and groups.sh; lite runs pss.sh; tls:helm runs tls_selfsigned.sh.
+      # The helm-only scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
       - name: Follow-on checks
         if: matrix.checks != ''
         env:

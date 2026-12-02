@@ -13,6 +13,9 @@ To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](.
 
 All images are upstream images. Keelson sets none.
 
+To turn Pipelines off, set `modules.pipelines.enabled: false`. On a small Kind machine, see
+[the lite profile](../quickstart-kind.md#smaller-machines-the-lite-profile).
+
 ## Bundled storage is not for production
 - SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.

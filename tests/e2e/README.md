@@ -68,6 +68,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 |---|---|
 | `core` | `tests/golden/kind-core/values.yaml` |
 | `profiles` | `tests/golden/profiles/values.yaml`: `core` plus a `keelson-profiles` component Application (ADR 0004) |
+| `lite` | `tests/golden/kind-lite/values.yaml`: `profiles` with `modules.pipelines.enabled: false`, for smaller machines (#205). Uses the in-cluster registry like `profiles`. After the smoke tests it logs `kubectl top nodes` and the `kubectl top pods -A --sum` total; that step never fails. Memory not yet measured. Only the release matrix runs this scope in CI, on `integration/v0.5`. |
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Right after all Applications are Healthy, and before the smoke tests, `db-mysql.sh check` prints the MySQL pod's restart count, waits up to 120 s for `mysqladmin ping`, and checks the KFP databases. If the check fails, it prints the pods, `describe`, the previous container log and the Warning events (#234). Offline test: `tests/e2e/test_db_mysql_check.sh`. Only the release matrix runs this scope in CI. |
 | `mlflow` | `tests/golden/mlflow-profiles/values.yaml`: `profiles` plus an MLflow server in two profiles (#161). Uses the in-cluster registry like `profiles`. ArgoCD pulls the MLflow chart from ghcr.io, and the nodes pull `ghcr.io/mlflow/mlflow:v3.18.0-full`, a large image: set `E2E_TIMEOUT=45m`. Only the release matrix runs this scope in CI. |
 | `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
@@ -170,6 +171,7 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `profiles:helm` | `pss.sh`, `auth_oidc.sh`, `groups.sh` |
 | `profiles:root-app` | `pss.sh` |
 | `tls:helm` | `tls_selfsigned.sh` |
+| `lite:<install>` | `pss.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
@@ -187,7 +189,7 @@ Two ways to start it:
 | `main` | `profiles:helm`, `profiles:root-app`, `external-mysql:helm`, `tls:helm` |
 | `integration/v0.2` | the `main` list, plus `knative`, `kserve`, `katib` and `trainer`, each in `helm` and `root-app` |
 | `integration/v0.3`, `integration/v0.4` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
-| `integration/v0.5` | the `integration/v0.4` list, plus `katib-external-db:helm` |
+| `integration/v0.5` | the `integration/v0.4` list, plus `katib-external-db:helm` (#167), `lite:helm` and `lite:root-app` (#205) |
 
 Every list ends with `upgrade:root-app`.
 
