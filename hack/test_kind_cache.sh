@@ -252,6 +252,6 @@ pull="$(grep -n '^prepull_images ' hack/kind-up.sh | cut -d: -f1)"
 [[ -n "$cfg" && -n "$pull" && "$cfg" -lt "$pull" ]] || fail "kind-up must configure the cache before prepull_images"
 grep -q 'KIND_CACHE=$(KIND_CACHE) hack/kind-up.sh' Makefile || fail "Makefile does not pass KIND_CACHE"
 grep -q '^kind-cache-down:' Makefile || fail "no kind-cache-down target"
-grep -q 'hack/kind-cache-status.sh" "${proof_flag\[@\]}"' tests/e2e/run.sh || fail "tests/e2e/run.sh does not report the cache status"
+grep -qF 'hack/kind-cache-status.sh" ${proof_flag[@]+"${proof_flag[@]}"}' tests/e2e/run.sh || fail "tests/e2e/run.sh does not report the cache status"
 [[ "$root" == "$PWD" ]]
 echo "test_kind_cache: OK"

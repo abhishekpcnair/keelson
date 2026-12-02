@@ -44,9 +44,15 @@ def registry_of(image: str) -> str:
     return "docker.io"
 
 
+def cacheable(registry: str) -> bool:
+    """A registry a cache can serve: not localhost and no port (the container name and hosts.toml
+    directory are built from the bare host name)."""
+    return not registry.startswith("localhost") and ":" not in registry
+
+
 def registries(images) -> list:
     found = {registry_of(i.strip()) for i in images if i.strip() and not i.lstrip().startswith("#")}
-    return sorted(found | KIND_UP_REGISTRIES)
+    return sorted(r for r in found | KIND_UP_REGISTRIES if cacheable(r))
 
 
 def render(regs) -> str:

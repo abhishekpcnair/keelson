@@ -36,6 +36,11 @@ class Registries(unittest.TestCase):
         got = kind_cache.registries(["mysql:8.0", "", "# comment", "gcr.io/a/b:1", "gcr.io/c/d:2"])
         self.assertEqual(got, sorted({"docker.io", "gcr.io"} | kind_cache.KIND_UP_REGISTRIES))
 
+    def test_skips_localhost_and_host_port(self):
+        got = kind_cache.registries(["localhost/a:1", "localhost:5000/a:1", "reg.example:5000/a:1", "gcr.io/a/b:1"])
+        self.assertIn("gcr.io", got)
+        self.assertFalse([r for r in got if r.startswith("localhost") or ":" in r])
+
     def test_kind_up_registries_cover_argocd_and_metrics_server(self):
         self.assertEqual(kind_cache.KIND_UP_REGISTRIES, {"quay.io", "ghcr.io", "public.ecr.aws", "registry.k8s.io"})
 

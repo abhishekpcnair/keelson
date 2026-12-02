@@ -88,11 +88,12 @@ kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the curren
 # Record in the log whether the Kind nodes use the local image cache (#251). A proof run (the run
 # that lifts "Not yet verified end to end", or a release proof) sets E2E_PROOF=1 and fails here
 # unless every node is cold.
-case "${E2E_PROOF:-}" in ""|0) proof_flag=() ;; 1) proof_flag=(--proof) ;; *) fail "E2E_PROOF must be 1 or empty, got '$E2E_PROOF'" ;; esac
+case "${E2E_PROOF:-}" in ""|0) proof_flag=() ;; 1) proof_flag=(--proof) ;; *) fail "E2E_PROOF must be 1, 0 or empty, got '$E2E_PROOF'" ;; esac
 ctx="$(kubectl config current-context 2>/dev/null || true)"
 if [[ "$ctx" == kind-* ]]; then
-  "$E2E_ROOT/hack/kind-cache-status.sh" "${proof_flag[@]}" "${ctx#kind-}" \
-    || fail "E2E_PROOF=1, but Kind cluster ${ctx#kind-} is not cold; run 'make kind-down && make kind-up'"
+  # ${a[@]+"${a[@]}"}: an empty array is safe under set -u on bash older than 4.4.
+  "$E2E_ROOT/hack/kind-cache-status.sh" ${proof_flag[@]+"${proof_flag[@]}"} "${ctx#kind-}" \
+    || fail "E2E_PROOF=1: the Kind image cache check failed (see the line above); for a warm cluster run 'make kind-down && make kind-up'"
 elif (( ${#proof_flag[@]} )); then
   log "E2E_PROOF=1 on a non-Kind context ($ctx): the Kind image cache check does not apply"
 fi

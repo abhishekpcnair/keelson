@@ -222,6 +222,15 @@ How it works:
 - A cache problem never fails `make kind-up`. It prints a warning, and that registry or node pulls from upstream. If no node gets the cache, the last cache line is a warning that the cache is not in use.
 - The cluster config is the same with the cache on or off. The cache needs the node image to set containerd's registry `config_path` to `/etc/containerd/certs.d`. We expect this of the node images that upstream 26.10.0 pins (kind v0.33.0), but it is not yet verified end to end. `make kind-up` checks it in each node and skips the cache on a node without it. Check it by hand with `docker exec keelson-control-plane containerd config dump | grep config_path`.
 
+To check that a cluster really pulls through the cache, look at a proxy's log. For example, after a second `make kind-up KIND_CACHE=1`, the `quay.io` proxy must show ArgoCD's pulls:
+
+```bash
+t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; make kind-down && make kind-up KIND_CACHE=1
+docker logs --since "$t" keelson-cache-quay-io 2>&1 | grep -c 'GET /v2/argoproj/argocd/'   # must be more than 0
+```
+
+The `config_path` line alone does not prove this. It shows the CRI registry setting, not the path a pull took.
+
 To go back to a cold cluster, run `make kind-down && make kind-up` without `KIND_CACHE`. If you rerun `make kind-up` without it on a cluster made with the cache, it removes the cache files from the nodes and warns you. The images already in the nodes came through the cache, so that cluster still is not a proof.
 
 Each `make e2e` log says whether the nodes use the cache (`hack/kind-cache-status.sh`): `image cache: off`, `image cache: ON ...` or `... pulled through it earlier`. Each node keeps a mark of a KIND_CACHE=1 run until `make kind-down`. For a proof run, set `E2E_PROOF=1`. Then `make e2e` fails unless every node is cold:

@@ -6,7 +6,7 @@ The [verification ledger](verification.md) has one row per feature or check, and
 
 A stable tag (for example `v0.4.0`) needs all of this:
 
-- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine.
+- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine. A run on the owner's machine counts only with `E2E_PROOF=1 make e2e ...`, or when its transcript shows the `image cache: off` line (see [How to update a row](verification.md#how-to-update-a-row)).
 - **`verified` rows for what the matrix covers.** Each ledger row whose check is a matrix scope is `verified`, with that run or a newer one.
 - **No hidden gaps.** Every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing` is listed in the release notes, with a link to the ledger. Its docs say "not yet verified end to end" (`make verify`, rule V1), and no page calls the feature tested.
 - **Known defects are named.** A `failing` row links an open issue, and the release notes list it under known issues. A row may be `failing` at a stable tag in two cases only. Its test asserts the defect, so the matrix is still green: today, Workspaces access for groups (#260). Or it is about an artifact of an earlier release: today, the missing `v0.2.0` and `v0.3.0` SBOM archives (#275).

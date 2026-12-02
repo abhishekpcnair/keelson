@@ -12,7 +12,7 @@ KUBECONFORM_SCHEMAS := -schema-location default \
 .PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch clean
 
 help: ## Show targets
-	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
 
 verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes ## All local gates (required before a PR)
 
@@ -160,7 +160,6 @@ e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODUL
 e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag, upgrade to this commit (MODULES=profiles|core, E2E_UPGRADE_FROM=<tag>)
 	E2E_UPGRADE_FROM="$(E2E_UPGRADE_FROM)" tests/e2e/upgrade.sh $(if $(filter all,$(MODULES)),profiles,$(MODULES))
 
-# KIND_CACHE=1: a local pull-through image cache for a laptop (#251, tests/e2e/README.md). Never for a proof run.
 doctor: ## Check the prerequisites for kind-up and e2e (tools, Docker memory, disk, port 8080, inotify, WSL)
 	UPSTREAM_TAG=$(TAG) hack/doctor.sh
 
