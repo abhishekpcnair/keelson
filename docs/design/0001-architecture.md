@@ -278,7 +278,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **Q1** Final project name (check GitHub org, domain, ArtifactHub and trademarks).
 - ~~**Q2** ArgoCD: should v0.1 ship a bootstrap script that installs ArgoCD, or only document "bring your own ArgoCD"?~~ **Resolved:** a bootstrap script installs ArgoCD for Kind, dev and CI only; everywhere else is bring-your-own ArgoCD. See [ADR 0003](../adr/0003-kind-bootstrap-installs-argocd.md).
 - ~~**Q3** Kyverno vs `ValidatingAdmissionPolicy` for the Pod Security baseline.~~ **Resolved for v0.1:** neither. Pod Security Admission, through upstream's labels (#11).
-- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob); delivered in v0.2.
+- **Q4** Production object store on Azure. Resolved by ADR 0007 (remote sync to Azure Blob). Not built yet: planned (#38).
 - **Q5** *(resolved, #14)* Do not offer notebooks-v1 in v0.1, not even opt-in. Upstream removes it in Kubeflow 27.03 (`example/kustomization.yaml` at 26.10.0). Workspaces is the default.
 
 ## 19. Attribution
