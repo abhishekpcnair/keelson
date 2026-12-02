@@ -11,6 +11,7 @@ stability: experimental
 # The VirtualService binds to kubeflow-gateway, so `domain`/TLS (#5) apply with no patch here.
 # database.mode external (#39). Object storage: #38.
 translations: [database]
+keep: [crds, pvcs]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/pipelines.sh
 upstreamHelmChart: applications/pipeline/helm   # Draft; ADR 0002
 # Aggregated ClusterRoles: the RBAC controller fills in .rules at runtime (the same as kubeflow-roles).

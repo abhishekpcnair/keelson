@@ -1,0 +1,5 @@
+# argocd.pruneProtection takes only crds and pvcs (#166).
+# expect: additional properties 'namespaces' not allowed
+argocd:
+  pruneProtection:
+    namespaces: true

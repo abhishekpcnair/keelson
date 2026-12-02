@@ -1,0 +1,5 @@
+# argocd.pruneProtection.crds is a boolean (#166).
+# expect: /argocd/pruneProtection/crds
+argocd:
+  pruneProtection:
+    crds: "yes"

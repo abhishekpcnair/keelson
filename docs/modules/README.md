@@ -34,6 +34,7 @@ The default is `generic`.
   and third-party chart modules (`mlflow`) their pinned chart; see below.
 - A sync wave from the module file.
 - Automated sync with prune and self-heal, `ServerSideApply`, `CreateNamespace`, and retries with backoff.
+  Prune skips the CRDs and PVCs of kustomize modules (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)).
   `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
 - The AppProject `argocd.project`. It allows only `upstream.manifestsRepo` plus `argocd.extraSourceRepos`,
   and only the namespaces that enabled modules write to.
@@ -212,7 +213,7 @@ Each module file has a `smokeTest` field. It is either a script path or `none` w
 smokeTest: tests/e2e/auth-redirect.sh
 ```
 
-`make e2e` runs the smoke tests of the enabled modules after every Application is Healthy. Scripts can use the helpers in `tests/e2e/lib.sh`. See [tests/e2e/README.md](../../tests/e2e/README.md).
+`make e2e` runs the smoke tests of the enabled modules after every Application is Healthy. Scripts can use the helpers in `tests/e2e/lib.sh`. See [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md).
 
 ## Add a module
 
@@ -220,7 +221,7 @@ smokeTest: tests/e2e/auth-redirect.sh
 2. Add `charts/keelson/modules/<name>.yaml` with every field from the contract (design §7).
    List every namespace the path writes to in `namespaces`. Use `make namespaces` to check.
    Set `stability: experimental`. A new module always starts as experimental.
-3. Add or update a golden scenario, a smoke test, and a docs page.
+3. Add or update a golden scenario, a smoke test, and a docs page (add it to `nav` in `mkdocs.yml`).
 4. Run `make values-ref` to update the stability tables.
 
 Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). Knative Serving is described in [knative.md](knative.md). KServe is described in [kserve.md](kserve.md). Katib is described in [katib.md](katib.md). Trainer is described in [trainer.md](trainer.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md). MLflow is described in [mlflow.md](mlflow.md).

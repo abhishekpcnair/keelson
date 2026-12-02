@@ -1,5 +1,33 @@
 # Release checklist
 
+## Rows that are not verified
+
+The [verification ledger](verification.md) has one row per feature or check, and says whether an e2e run has proven it.
+
+A stable tag (for example `v0.4.0`) needs all of this:
+
+- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine.
+- **`verified` rows for what the matrix covers.** Each ledger row whose check is a matrix scope is `verified`, with that run or a newer one.
+- **No hidden gaps.** Every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing` is listed in the release notes, with a link to the ledger. Its docs say "not yet verified end to end" (`make verify`, rule V1), and no page calls the feature tested.
+- **Known defects are named.** A `failing` row links an open issue, and the release notes list it under known issues. A row may be `failing` at a stable tag in two cases only. Its test asserts the defect, so the matrix is still green: today, Workspaces access for groups (#260). Or it is about an artifact of an earlier release: today, the missing `v0.2.0` and `v0.3.0` SBOM archives (#275).
+- **A current ledger.** Every e2e run since the last tag has updated its row.
+
+A release ships as a `-beta.N` tag, for example `v0.5.0-beta.1`, when a module or install path it adds has no scope in the release matrix, or that scope has not passed on the release tree. The release notes of the beta tag list the missing scopes.
+
+The AKS, Scheduled workflows and After a tag tables are exempt: they run after a release (Advisor decision on #185).
+
+History: the first text of this rule asked for every row of the Kind tables and the Release workflow table to be `verified`. `v0.1.0`, `v0.2.0` and `v0.3.0` (2026-12-01) shipped as stable tags with rows still `pending-owner-run`, so they did not meet that text. Each had green CI e2e and laptop runs on its release tree (#249), and `v0.2.0` and `v0.3.0` had a green release matrix. The tags stay as they are. The rule above replaces the first text from `v0.4.0` on (Advisor decision on #194, 2026-12-01). Only the owner can make an exception.
+
+## Human sign-off (every release)
+
+Agents draft the release PR, but only a human maintainer releases (see [How Keelson is built](how-keelson-is-built.md)). An agent's `Signed-off-by` line does not count here.
+
+- [ ] Squash-merge the release PR yourself. In GitHub's merge dialog, add your own `Signed-off-by:` line to the commit message (the same identity as `git commit -s` on your machine)
+- [ ] Check the merge commit: `git log -1 --format=%B <merge-commit>` shows your `Signed-off-by` line
+- [ ] For v0.1.0 only: the release PR (#175) merged before this rule, with an agent's sign-off. Skip the two boxes above. Your signed tag is your sign-off for this release
+
+Create the tag last, after every "Before the tag" box below (see "Tag (last step)").
+
 ## Prereleases (alpha, beta)
 
 Before the tag:
@@ -8,6 +36,8 @@ Before the tag:
 - [ ] The `release` workflow dry run is green on the latest commit that touched it (it runs on pull requests, and with `gh workflow run release.yaml --ref main`)
 - [ ] Support matrix is current (`docs/support-matrix.md`)
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated
+- [ ] The release notes list every ledger row that is not `verified` ([Rows that are not verified](#rows-that-are-not-verified))
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 
 After the first push of a new package (one time only):
 - [ ] On GitHub, set the `keelson` package on ghcr.io to **public** (the repository's Packages settings). A first push creates a private package, and anonymous `helm install` and the component Applications (ADR 0004) fail with 401 or 403 until it's public.
@@ -22,18 +52,23 @@ After every release:
 
 Before the tag:
 - [ ] The e2e release matrix is green on the release PR's merge result, or by hand on the tagged commit if the base moved (see Prereleases)
+- [ ] Every ledger row that a release matrix scope covers is `verified` with that run ([verification ledger](verification.md)). If a new module has no green scope, tag a `-beta.N` prerelease instead ([Rows that are not verified](#rows-that-are-not-verified))
+- [ ] The release notes list every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing`, and each `failing` row links an open issue
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
+- [ ] Copy the `REFERENCE:` lines of that dry run (the step summary) into the release's changelog section, under known limits. Each one is an SBOM over 16 MiB that gets a signed reference, not a full attestation (#278). A new name on that list needs a look: is the image new, or did an SBOM grow?
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated
 
 After the release:
-- [ ] The `sbom` job is green and `sbom.tar.gz` is attached to the release. If the `sbom` job fails on a tag, re-run the failed job (`gh run rerun <run-id> --failed`). The upload uses `--clobber`, so a re-run replaces the archive. Before a re-run, read the job log under each `FAIL sbom:` line: syft's exit code (137 means it was killed, often out of memory), its stderr tail and `df` of the temp disk
-- [ ] `cosign verify-attestation --type cyclonedx` on the chart passes (see the README). The count of attestations is the number of unique images in `images.json` (`modules`), or more after a re-run of the job. A re-run attests every SBOM again, so expect duplicate attestations of the same SBOMs
+- [ ] The `sbom` job is green and `sbom.tar.gz` is attached to the release. The job attaches the archive before it attests, so the archive can be attached while the job is red. The job is green only when every SBOM is attested in full or referenced. An SBOM over 16 MiB gets a signed reference (its sha256 and download URL), and the job uploads that file to the release before it attests (#278). If the `sbom` job fails on a tag, re-run the failed job (`gh run rerun <run-id> --failed`). The upload uses `--clobber`, so a re-run replaces the archive. Before a re-run, read the job log under each `FAIL sbom:` line: syft's exit code (137 means it was killed, often out of memory), its stderr tail and `df` of the temp disk
+- [ ] cosign errors from Rekor or Fulcio (a 5xx or a timeout) are retried: 5 tries for each call, 10 to 80 s apart (#278). After 3 SBOMs fail in a row, the job stops attesting. Before a re-run, read the `cosign: giving up` lines, and each `FAIL attest:` line in the step summary: the file, its size in bytes and the last error. A 4xx error, such as 413, is not retried, and a re-run does not fix it. Not yet verified end to end: the retry against the real Rekor, the format of Fulcio errors, and the reference attestation against the real Rekor (the first real check is the next tag)
+- [ ] SLSA Build L3 provenance (#243), from `0.5.0`: the jobs `provenance-chart-archive`, `provenance-chart-archive-upload` and `provenance-chart-oci` are green. Run both `slsa-verifier` commands from the README (`slsa-verifier` `v2.7.1`) and the L2 `gh attestation verify` and `cosign verify` commands. Check that the release notes, the prerelease flag and the earlier assets did not change: the only new asset is `keelson-<version>.tgz.intoto.jsonl`. Record the result on #185 and #243. If a generator job fails, re-run the failed jobs once (`gh run rerun <run-id> --failed`). If it still fails, do not re-tag and do not attest by hand: the release is L2, a docs PR sets its README row to L2, and a new issue covers the fallback (a reusable release workflow in this repository with `actions/attest-build-provenance` pinned by SHA)
+- [ ] `cosign verify-attestation --type cyclonedx` and `--type https://in-toto.io/attestation/reference/v0.1` on the chart pass (see the README). The count of attestations, cyclonedx plus reference, is the number of unique images in `images.json` (`modules`). A re-run skips the SBOMs that are already attested, so the count normally stays the same, except for references. syft writes a random serial number and a timestamp into each SBOM, so each re-run adds one reference and one `sbom-ref-*` asset for each SBOM over 16 MiB. The count can then exceed the unique image count. A release made before this fix (#278) may have duplicates from a re-run
 - [ ] AKS manual test with the `aks-entra-external` scenario. It is a post-release check, not a gate for the tag; open an issue for a failure:
   - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` of the released chart
   - [ ] Groups (#66): add a profile with `groups` and `auth.serviceAccountIssuers` from the AKS OIDC issuer (`docs/guides/aks.md` section 8). Log in with Entra ID as a member of that group and open Workspaces in the namespace
   - [ ] Create a workspace; run the sample pipeline; artifacts land in the external object store
-  - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps. On Kind, the `upgrade:root-app` scope of the release matrix tests this before the tag ([Upgrade test](../tests/e2e/README.md#upgrade-test-191))
+  - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps. On Kind, the `upgrade:root-app` scope of the release matrix tests this before the tag ([Upgrade test](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md#upgrade-test-191))
   - [ ] Let's Encrypt staging issuance (#23): `tls.issuer: letsencrypt`, `acme.server: staging`, Azure DNS. The `Certificate` `keelson-tls` gets Ready, and `curl -k https://<domain>/` shows a certificate from the staging CA. CI can't test this: it has no public DNS
   - [ ] Let's Encrypt with Workload Identity (#150): `tls.acme.dns01.azureDNS.workloadIdentity` on a cluster with `--enable-workload-identity`. The controller pod has `AZURE_FEDERATED_TOKEN_FILE`, and the `Certificate` `keelson-tls` gets Ready. Not yet verified end to end
   - [ ] ArgoCD SSO (#215): follow `docs/guides/argocd-sso.md` with Entra ID; `argocd login <host> --sso`; a `platform-admins` member syncs the root Application; a `kubeflow-ops` member can sync `keelson/dex` but not delete it. When it passes, remove the "Not yet verified end to end" note from the guide
@@ -41,4 +76,18 @@ After the release:
 Other checks:
 - [ ] `main` CI green: verify, the e2e run on `main` (the nightly run is opt-in: repository variable `NIGHTLY_E2E`), upstream-watch shows no pending bump older than four weeks
 - [ ] Support matrix updated (`docs/support-matrix.md`)
+- [ ] Update `docs/comparison.md`: the Maintenance and Supply chain rows, and the "As of" date
 - [ ] Release notes: upstream version, breaking changes, migration notes
+
+## Tag (last step, after every "Before the tag" box)
+
+Pushing the tag publishes the release. Create it yourself as a signed tag (GPG or SSH signing, set up once with `git config user.signingkey`), and check it before you push it:
+
+```sh
+git fetch origin
+git tag -s v<version> <merge-commit> -m "Release v<version>"
+git tag -v v<version>   # shows a good signature from your key
+git push origin v<version>
+```
+
+Neither the sign-off check nor the tag check is automated.

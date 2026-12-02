@@ -63,7 +63,11 @@ Accepted on 2026-11-29 by the Advisor, under the owner's delegation, with option
      Deployment by patch (rule-4 header). It runs `remote.configure` and then the sync, over localhost.
   2. **A narrow R5 exception.** A patch may carry an `image:` only when the string is byte-identical to
      an image in the unpatched build of the same module. `check_rules.py` and `make kustomize-check`
-     enforce it. No other patch gets this. Hard rule 2 is unchanged: no new image.
+     enforce it. One other narrow exception exists, for #223: the `R5_PINNED_CONFIG` table in
+     `hack/check_rules.py` lets one patch restate an upstream image repository and pin its tag
+     ([Advisor decision](https://github.com/abhishekpcnair/keelson/issues/223#issuecomment-7322654857)),
+     and any further row needs its own issue and an Advisor approval. Hard rule 2 is unchanged: no
+     new image.
   3. **An honest name.** The local SeaweedFS volume stays the primary copy, so this is not an external
      store. The values key is `storage.remoteSync`. `storage.objectStore` keeps one value, `bundled`.
 - **Delivery:** the implementation is in v0.2 (#38), behind a proof gate that runs the pinned `weed`
