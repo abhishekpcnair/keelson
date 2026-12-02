@@ -375,13 +375,14 @@ KSERVE_UP = {"ingressGateway": "kubeflow/kubeflow-gateway", "ingressDomain": "ex
 class KServeIngress(unittest.TestCase):
     """#164: a patched KServe ingress keeps upstream's keys and values, except ingressDomain and urlScheme."""
 
-    def check(self, ingress):
+    def check(self, ingress, patched=None):
         errors = []
-        kc.check_kserve_ingress("m.yaml:kserve", isvc_cm(KSERVE_UP), isvc_cm(ingress), errors)
+        self.ran = kc.check_kserve_ingress("m.yaml:kserve", isvc_cm(KSERVE_UP), patched or isvc_cm(ingress), errors)
         return errors
 
     def test_only_managed_keys_changed_passes(self):
         self.assertEqual(self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", urlScheme="https")), [])
+        self.assertTrue(self.ran)
 
     def test_extra_key_fails(self):
         errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", newKey=True))
@@ -394,6 +395,11 @@ class KServeIngress(unittest.TestCase):
         errors = self.check(cfg)
         self.assertEqual(len(errors), 1)
         self.assertIn("missing ['pathTemplate']", errors[0])
+
+    def test_removed_ingress_key_fails(self):
+        errors = self.check(None, isvc_cm(KSERVE_UP).replace("ingress:", "other:"))
+        self.assertEqual((len(errors), self.ran), (1, False))
+        self.assertIn("KServe ingress key removed", errors[0])
 
     def test_changed_unmanaged_key_fails(self):
         errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", ingressGateway="kubeflow/other"))

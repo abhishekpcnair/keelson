@@ -310,24 +310,28 @@ def kserve_ingress(manifests: str):
 
 
 def check_kserve_ingress(where, base: str, patched: str, errors):
-    """A patched KServe `ingress` keeps upstream's keys and all values except KSERVE_INGRESS_MANAGED."""
+    """A patched KServe `ingress` keeps upstream's keys and all values except KSERVE_INGRESS_MANAGED.
+    True when the patches changed the value, so the guard ran (main fails if no scenario gets here)."""
     raw_up, raw_ours = kserve_ingress(base), kserve_ingress(patched)
+    if raw_up is not None and raw_ours is None:
+        errors.append(f"{where}: KServe ingress key removed by the patches (update keelson.kserve.upstreamIngress)")
     if raw_up is None or raw_ours is None or raw_up == raw_ours:
-        return
+        return False
     try:
         up, ours = json.loads(raw_up), json.loads(raw_ours)
     except ValueError as e:
         errors.append(f"{where}: KServe ingress value is not valid JSON ({e}) (update keelson.kserve.upstreamIngress)")
-        return
+        return True
     if not isinstance(up, dict) or not isinstance(ours, dict):
         errors.append(f"{where}: KServe ingress value is not a JSON object (update keelson.kserve.upstreamIngress)")
-        return
+        return True
     if set(ours) != set(up):
         errors.append(f"{where}: KServe ingress keys differ from upstream: extra {sorted(set(ours) - set(up))}, "
                       f"missing {sorted(set(up) - set(ours))} (update keelson.kserve.upstreamIngress)")
     for k in sorted((set(up) & set(ours)) - KSERVE_INGRESS_MANAGED):
         if ours[k] != up[k]:
             errors.append(f"{where}: KServe ingress key '{k}' differs from upstream (update keelson.kserve.upstreamIngress)")
+    return True
 
 
 def oauth2_proxy_issuers(built: str):
@@ -696,7 +700,7 @@ def main():
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
     errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
-    art_checked = False
+    art_checked = ingress_checked = False
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
@@ -774,7 +778,7 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
-                check_kserve_ingress(where, base, out, errors)
+                ingress_checked |= check_kserve_ingress(where, base, out, errors)
                 file = where.split(":")[0]
                 if (cfg := dex_config(out)) and cfg.get("issuer") != (dex_config(base) or {}).get("issuer"):
                     issuers.setdefault(file, {})["dex"] = cfg["issuer"]
@@ -804,6 +808,8 @@ def main():
     if not art_checked:
         errors.append(f"KServe ART guard (#223): no scenario built module kserve with its patches, "
                       "so its guard did not run")
+    if not ingress_checked:
+        errors.append("KServe ingress guard (#164): no scenario changed the KServe ingress, so its guard did not run")
     for module in sorted(UNPUBLISHED_MODULES - guarded):
         errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
     for file, i in sorted(issuers.items()):

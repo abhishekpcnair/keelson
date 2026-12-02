@@ -6,7 +6,7 @@
 #   1. ConfigMap knative-serving/config-domain has the key kubeflow.test and no example.com key;
 #   2. the `ingress` JSON of ConfigMap kserve/inferenceservice-config has ingressDomain kubeflow.test;
 #   3. a test Knative Service gets a Ready Revision, and its Route's .status.url is
-#      http://<name>.<profile>.kubeflow.test (Knative sets the URL before it probes the Ingress);
+#      http://<name>.<profile>.kubeflow.test (Knative sets the URL before it probes the Ingress; not yet verified at the pinned Knative tag);
 #   4. a `note` line with the Route's Ready condition. Diagnostic only, never a failure: with `domain`,
 #      kubeflow-gateway does not serve Knative hosts yet, so IngressNotConfigured is expected.
 # Every wait has a timeout; the whole script takes at most about 10 minutes.
