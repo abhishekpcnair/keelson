@@ -132,6 +132,7 @@ How it works:
 - The KFP API server reads its MLflow settings only from its `config.json`. Keelson writes upstream's file plus a `plugins` block into a new key of the ConfigMap `pipeline-install-config`, and mounts it over `/config/config.json`. `make verify` fails when upstream's file changes.
 - Each linked profile gets one endpoint, `http://mlflow.<profile>.svc.cluster.local:5000/mlflow/<profile>`. There is no shared endpoint.
 - Keelson adds one AuthorizationPolicy, `mlflow-kfp-api-server`, in each linked profile. It lets the KFP API server (`cluster.local/ns/kubeflow/sa/ml-pipeline`) call `/mlflow/<profile>/api/2.0/mlflow/*` on the MLflow pod, and nothing else.
+- Keelson adds one Istio `Sidecar`, `keelson-ml-pipeline-mlflow`, in `kubeflow`, for the pods with `app: ml-pipeline`. Upstream's root `Sidecar` (`istio-system/default`) limits where every sidecar may send traffic, and profile namespaces are not on its list. Without a route to the MLflow Service, the API server's call leaves without mTLS, so it has no identity and the policy above denies it. The Keelson `Sidecar` has upstream's six hosts plus `<profile>/mlflow.<profile>.svc.cluster.local` for each linked profile, and nothing more. `make verify` fails when upstream's root `Sidecar` changes ([#220 ruling](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7351259163)).
 - The API server restarts when the list of linked profiles changes.
 
 **Other profiles see a warning.** When any profile opts in, runs in every other profile show a failed MLflow plugin output ("endpoint must be set"). The runs themselves are not affected.
@@ -140,7 +141,7 @@ How it works:
 
 - Application `mlflow-<profile>` (wave 50): MLflow's chart, served under `/mlflow/<profile>` (`--static-prefix`). The Deployment, Service (port 5000), PVC and ServiceAccount are all named `mlflow`.
 - Application `keelson-mlflow` (wave 55): one Istio `VirtualService` named `mlflow` per opted-in profile, on `kubeflow/kubeflow-gateway`. `/mlflow/<profile>` redirects to `/mlflow/<profile>/`.
-- The same Application holds the AuthorizationPolicy `mlflow-kfp-api-server` in each profile with `mlflow.trackPipelines: true` (see [Link Pipelines runs](#link-pipelines-runs-experimental)).
+- The same Application holds the AuthorizationPolicy `mlflow-kfp-api-server` in each profile with `mlflow.trackPipelines: true`, and, while at least one profile has it, the `Sidecar` `keelson-ml-pipeline-mlflow` in `kubeflow` (see [Link Pipelines runs](#link-pipelines-runs-experimental)).
 - No `CreateNamespace`: the profile controller makes the namespace. The first sync retries until it exists.
 - There is no menu link in the dashboard yet.
 
@@ -155,12 +156,19 @@ The route depends on the other profiles:
 
 Setting only `trackPipelines` to `false` deletes the profile's AuthorizationPolicy `mlflow-kfp-api-server`. The MLflow server and its route stay.
 
+The `Sidecar` `keelson-ml-pipeline-mlflow` in `kubeflow` follows the linked profiles:
+
+- One of several linked profiles turns `trackPipelines` off: the `Sidecar` stays and loses that profile's host.
+- The last linked profile turns `trackPipelines` off and MLflow stays on: ArgoCD deletes the `Sidecar`. `ml-pipeline` is back on upstream's default.
+- The last profile with MLflow turns it off: `keelson-mlflow` is deleted and the `Sidecar` **stays**, as the VirtualService does. This matters: the left-over `Sidecar` keeps an old copy of upstream's host list for `ml-pipeline`. After an upstream bump that changes the list, `ml-pipeline` does not get the change. Delete it with the commands below.
+
 To remove everything:
 
 ```bash
 kubectl -n team-a delete deployment,service,serviceaccount,pvc -l app.kubernetes.io/name=mlflow
 kubectl -n team-a delete virtualservice mlflow
 kubectl -n team-a delete authorizationpolicy mlflow-kfp-api-server --ignore-not-found
+kubectl -n kubeflow delete sidecar keelson-ml-pipeline-mlflow --ignore-not-found
 ```
 
 If you keep the PVC and turn MLflow on again, the new server uses the same PVC name, so it should find the old data. This is **not yet verified end to end**.
