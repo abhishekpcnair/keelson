@@ -134,15 +134,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ steps.i.outcome }}
           ATTENTION: ${{ steps.i.outputs.attention }}
+          INCONCLUSIVE: ${{ steps.i.outputs.inconclusive }}
+          NOT_CHECKED: ${{ steps.i.outputs.not_checked }}
+          THROTTLED_HOSTS: ${{ steps.i.outputs.throttled_hosts }}
         run: |
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           title=$(python3 -c 'import sys; sys.path.insert(0, "hack"); import image_watch; print(image_watch.TITLE)')
           n=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&labels=type/upstream&per_page=100" \
                 --jq ".[] | select(.title == \"$title\") | .number" | sed -n 1p)
+          if [ "$INCONCLUSIVE" = true ]; then
+            # #269: every run that left an image not checked shows in the run list, whatever happens below.
+            echo "::warning::$NOT_CHECKED image(s) not checked (rate limited: $THROTTLED_HOSTS). The next weekly run asks again."
+          fi
           if [ "$OUTCOME" != success ]; then
             printf 'The weekly image check could not run. See %s.\n' "$run_url" > note.md
           elif [ "$ATTENTION" = true ]; then
             { cat image-watch.md; printf '\nRun: %s\n' "$run_url"; } > note.md
+          elif [ "$INCONCLUSIVE" = true ]; then
+            # #269: no image failed, but a rate limit (HTTP 429) left some not checked. That proves
+            # nothing either way: keep an open issue open with its body (the last real failure), open none.
+            msg="No image failed, but $NOT_CHECKED could not be checked (rate limited: $THROTTLED_HOSTS)."
+            if [ -n "$n" ]; then
+              printf '%s This issue stays open until a run checks every image. Run: %s\n' "$msg" "$run_url" > note.md
+              gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
+            else
+              echo "$msg No issue open; none is opened."
+            fi
+            exit 0
           elif [ -n "$n" ]; then
             printf 'All images resolve again. Run: %s\n' "$run_url" > note.md
             gh api "repos/${GITHUB_REPOSITORY}/issues/$n/comments" -F body=@note.md --jq .html_url
