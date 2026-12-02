@@ -4,6 +4,7 @@ import pathlib
 import shutil
 import sys
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -126,15 +127,58 @@ class UpstreamSource(unittest.TestCase):
 class ImagesDocument(unittest.TestCase):
     def test_modules_and_digests_are_sorted(self):
         doc = list_images.images_document({"b": ["x:1"], "a": ["y:2"]}, {"y:2": "sha256:" + "2" * 64, "x:1": "sha256:" + "1" * 64})
-        self.assertEqual(list(doc), ["modules", "digests", "unpublished"])
+        self.assertEqual(list(doc), ["modules", "digests", "unpublished", "config"])
         self.assertEqual(list(doc["modules"]), ["a", "b"])
         self.assertEqual(list(doc["digests"]), ["x:1", "y:2"])
-        self.assertEqual(doc["unpublished"], {})
+        self.assertEqual((doc["unpublished"], doc["config"]), ({}, {}))
 
     def test_unpublished_images_carry_their_reason(self):
         image = "kserve/kserve-kernelcachenode-agent:v0.21.0"
         doc = list_images.images_document({}, {}, [image])
         self.assertIn("#179", doc["unpublished"][image])
+
+
+class ConfigFound(unittest.TestCase):
+    """#180: images named only in config join the module and `config`."""
+
+    ROW = {"kserve": {"issue": 180, "fields": {"ClusterStorageContainer/default": ["spec.container.image"]}}}
+
+    def docs(self, image="kserve/storage-initializer:v1"):
+        return [{"kind": "ClusterStorageContainer", "metadata": {"name": "default"}, "spec": {"container": {"image": image}}}]
+
+    def run_with(self, docs, base):
+        config = {}
+        with mock.patch.dict(list_images.config_images.CONFIG_IMAGES, self.ROW, clear=True):
+            found, errs = list_images.config_found("kserve", docs, base, config)
+        return found, errs, list_images.images_document({"kserve": sorted(found)}, {}, (), config)
+
+    def test_config_images_join_the_module(self):
+        found, errs, doc = self.run_with(self.docs(), self.docs())
+        self.assertEqual((found, errs), ({"kserve/storage-initializer:v1"}, []))
+        self.assertEqual(doc["modules"], {"kserve": ["kserve/storage-initializer:v1"]})
+        self.assertEqual(doc["config"], {"kserve/storage-initializer:v1":
+                                         "kserve: ClusterStorageContainer/default spec.container.image (#180)"})
+
+    def test_pair_may_change_the_tag_but_not_the_repository(self):
+        """#223: a pinned pair is in `config` though the base build has `latest`."""
+        pair = {"kserve": {"issue": 180, "fields": {"ConfigMap/cfg": [("art.image", "art.version")]}}}
+
+        def cm(image, version):
+            return [{"kind": "ConfigMap", "metadata": {"name": "cfg"},
+                     "data": {"art": json.dumps({"image": image, "version": version})}}]
+        for image, want in (("kserve/art", []), ("ghcr.io/fork/art", ["kserve: config image 'ghcr.io/fork/art:v2.0.0' "
+                                                                       "is not in the upstream build (rule 2: no forked images)"])):
+            config = {}
+            with mock.patch.dict(list_images.config_images.CONFIG_IMAGES, pair, clear=True):
+                found, errs = list_images.config_found("kserve", cm(image, "v2.0.0"), cm("kserve/art", "latest"), config)
+            self.assertEqual((found, errs), ({f"{image}:v2.0.0"}, want))
+            self.assertIn("art.image + art.version (#180)", config[f"{image}:v2.0.0"])
+
+    def test_patched_config_image_fails_the_rule_2_backstop(self):
+        """Only a pair may change its tag; a single field may change neither tag nor repository."""
+        for image in ("ghcr.io/fork/storage-initializer:v1", "kserve/storage-initializer:v2"):
+            _, errs, _ = self.run_with(self.docs(image), self.docs())
+            self.assertEqual(errs, [f"kserve: config image '{image}' is not in the upstream build (rule 2: no forked images)"])
 
 
 AMD64 = "sha256:" + "a" * 64

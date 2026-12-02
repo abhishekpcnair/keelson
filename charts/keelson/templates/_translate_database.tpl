@@ -1,5 +1,6 @@
 {{/*
-Translation: `database` → patches on the upstream `pipelines` module (#39, design 0001 §5.2).
+Translation: `database` → patches on the upstream `pipelines` module (#39, design 0001 §5.2), and on
+`katib` when database.external.katib.enabled is true (#167, keelson.translate.database.katib).
 `database.mode: external` points KFP at the user's MySQL server, reads the credentials from
 the user's Secret in namespace kubeflow (`secretRef`, hard rule 6), and deletes bundled MySQL.
 `bundled` (the default) returns no patches.
@@ -18,8 +19,9 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 {{- if not $ext.host -}}{{- fail "database.external.host is required when database.mode is external" -}}{{- end -}}
 {{- if not (dig "secretRef" "name" "" $ext) -}}{{- fail "database.external.secretRef.name is required when database.mode is external" -}}{{- end -}}
 {{- $ctx := dict "ext" $ext "user" (dig "secretRef" "usernameKey" "username" $ext) "password" (dig "secretRef" "passwordKey" "password" $ext) -}}
-{{- /* pipeline-install-config has no hash suffix, so a change to it alone restarts nothing: the hash rolls the consumers. */ -}}
-{{- $_ := set $ctx "hash" (toYaml $ext | sha256sum) -}}
+{{- /* pipeline-install-config has no hash suffix, so a change to it alone restarts nothing: the hash rolls the consumers.
+       `katib` is left out, so a Katib-only change does not restart the Pipelines Deployments (#167). */ -}}
+{{- $_ := set $ctx "hash" (toYaml (omit $ext "katib") | sha256sum) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.database.config" $ctx) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "pipeline-install-config")) -}}
 {{- range $d := list (list "ml-pipeline" "ml-pipeline-api-server" (list "DBCONFIG_USER" "DBCONFIG_PASSWORD" "DBCONFIG_MYSQLCONFIG_USER" "DBCONFIG_MYSQLCONFIG_PASSWORD"))
                      (list "cache-server" "server" (list "DBCONFIG_USER" "DBCONFIG_PASSWORD"))
@@ -29,7 +31,70 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 {{- end -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.database.deleteBundled" .) "target" (dict "labelSelector" "application-crd-id=kubeflow-pipelines" "name" "^(mysql|mysql-pv-claim|mysql-secret|ml-pipeline-mysql)$")) -}}
 {{- end -}}
+{{- if and (eq .module.name "katib") (eq ($db.mode | default "bundled") "external") (dig "external" "katib" "enabled" false $db) -}}
+{{- $patches = concat $patches (include "keelson.translate.database.katib" $db.external | fromYaml).patches -}}
+{{- end -}}
 {{- dict "patches" $patches | toYaml -}}
+{{- end -}}
+
+{{/*
+keelson.translate.database.katib: the Katib branch (#167). katibEnv sets the env names of upstream's
+installs/katib-external-db patch; `make kustomize-check` compares them at each bump.
+Call with database.external. Returns YAML `{patches: [...]}`.
+*/}}
+{{- define "keelson.translate.database.katib" -}}
+{{- if not .host -}}{{- fail "database.external.host is required when database.mode is external" -}}{{- end -}}
+{{- $k := .katib -}}
+{{- $ref := $k.secretRef | default .secretRef | default dict -}}
+{{- if not $ref.name -}}{{- fail "database.external.secretRef.name is required when database.mode is external" -}}{{- end -}}
+{{- if eq $ref.name "katib-mysql-secrets" -}}{{- fail "database.external.katib: Secret katib-mysql-secrets is upstream's Secret with a literal password, and external mode deletes it. Name your own Secret in database.external.katib.secretRef" -}}{{- end -}}
+{{- $env := include "keelson.translate.database.katibEnv" (dict "ext" . "ref" $ref "database" ($k.database | default "katib")) -}}
+{{- dict "patches" (list (dict "patch" $env "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "katib-db-manager"))
+      (dict "patch" (include "keelson.translate.database.katibDelete" .) "target" (dict "name" "^katib-mysql(-secrets)?$"))) | toYaml -}}
+{{- end -}}
+
+{{- define "keelson.translate.database.katibEnv" -}}
+# purpose: katib-db-manager connects to the user's MySQL server with credentials from the user's Secret, not bundled katib-mysql (database.external.katib)
+# upstream: none
+# remove-when: upstream's katib-with-kubeflow takes the database from a ConfigMap or Secret the user makes
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: katib-db-manager
+spec:
+  template:
+    spec:
+      containers:
+        - name: katib-db-manager
+          env:
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .ref.name | quote }}
+                  key: {{ .ref.usernameKey | default "username" | quote }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .ref.name | quote }}
+                  key: {{ .ref.passwordKey | default "password" | quote }}
+            - name: KATIB_MYSQL_DB_HOST
+              value: {{ .ext.host | quote }}
+            - name: KATIB_MYSQL_DB_PORT
+              value: {{ .ext.port | default 3306 | toString | quote }}
+            - name: KATIB_MYSQL_DB_DATABASE
+              value: {{ .database | quote }}
+{{- end -}}
+
+{{- /* Bundled Katib MySQL. Its PVC and Secret have no labels, so the target matches by name only. */ -}}
+{{- define "keelson.translate.database.katibDelete" -}}
+# purpose: remove bundled Katib MySQL (Deployment, Service and PersistentVolumeClaim katib-mysql, Secret katib-mysql-secrets) when database.external.katib is enabled
+# upstream: none
+# remove-when: upstream's katib-with-kubeflow takes the database from a ConfigMap or Secret the user makes
+$patch: delete
+apiVersion: v1
+kind: Unused
+metadata:
+  name: unused
 {{- end -}}
 
 {{- define "keelson.translate.database.config" -}}

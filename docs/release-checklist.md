@@ -6,7 +6,7 @@ The [verification ledger](verification.md) has one row per feature or check, and
 
 A stable tag (for example `v0.4.0`) needs all of this:
 
-- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine.
+- **A green release matrix.** Every scope of the e2e release matrix passed in CI on the tree the tag points at. A green matrix row counts the same as a run on the owner's machine. A run on the owner's machine counts only with `E2E_PROOF=1 make e2e ...`, or when its transcript shows the `image cache: off` line (see [How to update a row](verification.md#how-to-update-a-row)).
 - **`verified` rows for what the matrix covers.** Each ledger row whose check is a matrix scope is `verified`, with that run or a newer one.
 - **No hidden gaps.** Every other row of the Kind tables and the Release workflow table that is `pending-owner-run` or `failing` is listed in the release notes, with a link to the ledger. Its docs say "not yet verified end to end" (`make verify`, rule V1), and no page calls the feature tested.
 - **Known defects are named.** A `failing` row links an open issue, and the release notes list it under known issues. A row may be `failing` at a stable tag in two cases only. Its test asserts the defect, so the matrix is still green: today, Workspaces access for groups (#260). Or it is about an artifact of an earlier release: today, the missing `v0.2.0` and `v0.3.0` SBOM archives (#275).
@@ -57,6 +57,7 @@ Before the tag:
 - [ ] The `sbom` dry run is green: `gh workflow run release.yaml --ref main -f sbom=true`. Record its time (the step summary) in the release PR. The job limit is 120 minutes
 - [ ] Copy the `REFERENCE:` lines of that dry run (the step summary) into the release's changelog section, under known limits. Each one is an SBOM over 16 MiB that gets a signed reference, not a full attestation (#278). A new name on that list needs a look: is the image new, or did an SBOM grow?
 - [ ] `images.json` `unpublished` lists only images that have an entry in `hack/unpublished_images.py` with its own issue and an Advisor approval (today: #179). Read the `NOTE` lines in the `publish` job log: a `published now` note means its entry in `hack/unpublished_images.py` can go
+- [ ] `images.json` `config` lists the KServe `storage-initializer`, `agent` and `router` images, and `art-explainer` at the KServe controller tag (#180, #223)
 - [ ] `MAINTENANCE.md` status line reviewed and its date updated
 
 After the release:
@@ -67,7 +68,7 @@ After the release:
 - [ ] AKS manual test with the `aks-entra-external` scenario. It is a post-release check, not a gate for the tag; open an issue for a failure:
   - [ ] Fresh AKS cluster, existing ArgoCD, `helm install` of the released chart
   - [ ] Groups (#66): add a profile with `groups` and `auth.serviceAccountIssuers` from the AKS OIDC issuer (`docs/guides/aks.md` section 8). Log in with Entra ID as a member of that group and open Workspaces in the namespace
-  - [ ] Create a workspace; run the sample pipeline; artifacts land in the external object store
+  - [ ] Create a workspace; run the sample pipeline; artifacts land in the bundled SeaweedFS (bucket `mlpipeline`). The copy to Azure Blob waits for #38.
   - [ ] Upgrade from the previous minor release: Applications return to Healthy without manual steps. On Kind, the `upgrade:root-app` scope of the release matrix tests this before the tag ([Upgrade test](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md#upgrade-test-191))
   - [ ] Let's Encrypt staging issuance (#23): `tls.issuer: letsencrypt`, `acme.server: staging`, Azure DNS. The `Certificate` `keelson-tls` gets Ready, and `curl -k https://<domain>/` shows a certificate from the staging CA. CI can't test this: it has no public DNS
   - [ ] Let's Encrypt with Workload Identity (#150): `tls.acme.dns01.azureDNS.workloadIdentity` on a cluster with `--enable-workload-identity`. The controller pod has `AZURE_FEDERATED_TOKEN_FILE`, and the `Certificate` `keelson-tls` gets Ready. Not yet verified end to end

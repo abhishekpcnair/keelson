@@ -9,10 +9,10 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch clean
 
 help: ## Show targets
-	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
 
 verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes ## All local gates (required before a PR)
 
@@ -64,6 +64,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_image_digests.py
 	python3 -m unittest hack/test_unpublished_images.py
+	python3 -m unittest hack/test_config_images.py
 	python3 -m unittest hack/test_image_watch.py
 	python3 -m unittest hack/test_release_notes.py
 	python3 -m unittest hack/test_deploykf_convert.py
@@ -78,6 +79,8 @@ rules: ## Check design rules on rendered output and patches
 	tests/e2e/test_db_mysql_check.sh
 	hack/test_kind_up_prepull.sh
 	hack/test_image_cache.sh
+	python3 -m unittest hack/test_kind_cache.py
+	hack/test_kind_cache.sh
 	hack/test_doctor.sh
 	hack/test_demo.sh
 	hack/test_print_tag.sh
@@ -170,15 +173,38 @@ demo-stop: ## Stop the port-forward that make demo started (the cluster stays; m
 print-tag: ## Print the pinned upstream Kubeflow tag (upstream.manifestsRef in values.yaml)
 	@echo $(PINNED_TAG)
 
-kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
+# KIND_CACHE=1: a local pull-through image cache for a laptop (#251, tests/e2e/README.md). Never for a proof run.
+kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD (KIND_CACHE=1: local image cache, dev only)
 	DOCTOR_FOR=kind-up UPSTREAM_TAG=$(TAG) hack/doctor.sh
-	UPSTREAM_TAG=$(TAG) hack/kind-up.sh
+	UPSTREAM_TAG=$(TAG) KIND_CACHE=$(KIND_CACHE) hack/kind-up.sh
 
-kind-down: ## Delete Kind cluster 'keelson'
+kind-down: ## Delete Kind cluster 'keelson' (keeps the KIND_CACHE=1 image cache)
 	hack/kind-down.sh
 
-upstream-cache: ## Shallow-clone kubeflow/manifests at TAG into .cache/upstream/TAG
+kind-cache-down: ## Delete the KIND_CACHE=1 image cache (proxy containers and their volumes)
+	hack/kind-cache-down.sh
+
+kind-cache-registries: upstream-cache chart-cache ## Regenerate hack/kind_cache_registries.txt from hack/list_images.py (after an upstream bump)
+	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
+	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --write
+
+kind-cache-registries-check: upstream-cache chart-cache ## Fail when hack/kind_cache_registries.txt is stale (upstream-bump step 5h, #251)
+	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
+	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --check
+
+# Also fetches one reference file for kustomize-check (#220): kubeflow/pipelines config.json at the tag
+# that appVersion names in pipeline-install-config, as a one-file sparse clone in .kfp/<appVersion>.
+# Pinned to that tag. No template reads it. A failed fetch leaves .kfp/<appVersion>: delete it and rerun.
+KFP_INSTALL_CONFIG := applications/pipeline/upstream/base/installs/generic/pipeline-install-config.yaml
+KFP_CONFIG_JSON    := backend/src/apiserver/config/config.json
+upstream-cache: ## Shallow-clone kubeflow/manifests at TAG into .cache/upstream/TAG (plus the KFP config.json reference copy)
 	@test -d .cache/upstream/$(TAG) || git clone -q --depth 1 --branch $(TAG) https://github.com/kubeflow/manifests.git .cache/upstream/$(TAG)
+	@v=$$(sed -n 's/^ *appVersion: *"\{0,1\}\([^" ]*\)"\{0,1\} *$$/\1/p' .cache/upstream/$(TAG)/$(KFP_INSTALL_CONFIG) | head -n1); \
+	  if [ -z "$$v" ]; then echo "upstream-cache: no appVersion in $(KFP_INSTALL_CONFIG) at $(TAG)"; exit 1; fi; \
+	  d=.cache/upstream/$(TAG)/.kfp/$$v; test -s $$d/$(KFP_CONFIG_JSON) && exit 0; \
+	  git clone -q --depth 1 --branch $$v --filter=blob:none --no-checkout https://github.com/kubeflow/pipelines.git $$d \
+	    && git -C $$d sparse-checkout set --no-cone /$(KFP_CONFIG_JSON) && git -C $$d checkout -q \
+	    && test -s $$d/$(KFP_CONFIG_JSON) || { echo "upstream-cache: KFP $$v config.json fetch failed; delete $$d and rerun"; exit 1; }
 	@echo ".cache/upstream/$(TAG)"
 
 upstream-watch: ## Is there a newer upstream release?
