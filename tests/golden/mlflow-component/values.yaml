@@ -1,7 +1,7 @@
 # mlflow-component: the chart in component mode, as the keelson-mlflow Application renders it
 # (ADR 0004, #161). Two profiles opt in to MLflow, one does not. Output: exactly two
-# VirtualServices, one AuthorizationPolicy (#220), no image and no
-# Applications.
+# VirtualServices, one AuthorizationPolicy and one Sidecar in kubeflow with one profile host
+# (#220), no image and no Applications.
 component: mlflow
 profiles:
   - name: kubeflow-user-example-com

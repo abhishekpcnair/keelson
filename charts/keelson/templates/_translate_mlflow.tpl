@@ -114,6 +114,12 @@ For each profile with mlflow.trackPipelines (#220), also one ALLOW
 AuthorizationPolicy `mlflow-kfp-api-server`: the KFP API server's identity, to
 the MLflow REST API paths only, on the MLflow pod only (selector). Not /health,
 not ajax-api (#220 amendments 5, 16, 19).
+With any such profile, one Sidecar `keelson-ml-pipeline-mlflow` in kubeflow for
+app: ml-pipeline: upstream's root Sidecar hosts (restated/, drift-guarded by
+make kustomize-check) plus `<p>/mlflow.<p>.svc.cluster.local` per linked
+profile, so the call has an Envoy cluster and goes out over mTLS with the
+ml-pipeline identity (#220 amendments 23, 24). Never all namespaces, never a
+whole profile namespace.
 */}}
 {{- define "keelson.mlflow.routes" -}}
 {{- range include "keelson.mlflow.enabledProfiles" . | fromYamlArray }}
@@ -174,6 +180,36 @@ spec:
         - operation:
             paths:
               - /mlflow/{{ . }}/api/2.0/mlflow/*
+{{- end }}
+{{- with include "keelson.mlflow.trackedProfiles" . | fromYamlArray }}
+{{- $up := $.Files.Get "restated/istio-default-sidecar-egress.yaml" | fromYaml }}
+{{- if or (not $up) (hasKey $up "Error") (not $up.hosts) }}
+{{- fail "restated/istio-default-sidecar-egress.yaml is missing, empty or not valid YAML" }}
+{{- end }}
+---
+# purpose: give ml-pipeline an Envoy cluster for each linked profile's MLflow Service, so its call goes out with its mTLS identity (#220)
+# upstream: none
+# remove-when: upstream's egress list for ml-pipeline covers the profile's MLflow Service
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: keelson-ml-pipeline-mlflow
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  workloadSelector:
+    labels:
+      app: ml-pipeline
+  egress:
+    - hosts:
+        {{- range $up.hosts }}
+        - {{ . | quote }}
+        {{- end }}
+        {{- range . }}
+        - {{ printf "%s/mlflow.%s.svc.cluster.local" . . | quote }}
+        {{- end }}
 {{- end }}
 {{- end -}}
 
