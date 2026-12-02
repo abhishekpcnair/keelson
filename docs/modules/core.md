@@ -22,7 +22,7 @@ Notes:
   with backoff cover the ordering.
 - Dex currently uses the upstream static test user. Connectors come from values in issue #6.
 - `tests/e2e/auth-redirect.sh` is the smoke test for `istio`, `oauth2-proxy` and `dex`. For the
-  other 7 modules, Healthy is the check. See [tests/e2e/README.md](../../tests/e2e/README.md).
+  other 7 modules, Healthy is the check. See [tests/e2e/README.md](https://github.com/abhishekpcnair/keelson/blob/main/tests/e2e/README.md).
 - Core alone has no workload at `/`. Without the dashboard module, the gateway answers
   `403 RBAC: access denied` there. This is expected: Envoy skips `ext_authz` for a request that
   matches no route. The e2e test checks the sign-in chain on a test-only route instead (#106).

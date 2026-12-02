@@ -33,11 +33,12 @@ import re
 import sys
 
 CATALOGUE = "docs/troubleshooting/codes.md"
-# Scripts that may print a code: the user-facing paths of Advisor decision S12. Add doctor, demo and
-# status here when they exist. A code printed from a non-script entry point (a Makefile recipe, a
+# Scripts that may print a code: the user-facing paths of Advisor decision S12. Add doctor and demo
+# here when they exist. A code printed from a non-script entry point (a Makefile recipe, a
 # workflow step) must be found too: the Makefile is scanned; add other such files to SCAN_FILES.
 USER_FACING = frozenset({
     "hack/kind-up.sh",
+    "hack/status.sh",
     "tests/e2e/run.sh",
 })
 # Where to look for uses. tests/golden holds rendered YAML only.

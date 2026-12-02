@@ -2,7 +2,7 @@
 
 Each profile can have its own MLflow tracking server. Keelson installs it from the MLflow project's own Helm chart, `oci://ghcr.io/mlflow/charts/mlflow` version `3.18.0`, with its default image `ghcr.io/mlflow/mlflow:v3.18.0-full` (ADR 0005). Each server is one ArgoCD Application, `mlflow-<profile>`, in the profile's namespace (ADR 0009).
 
-**Not yet verified end to end.** The e2e test (`make e2e MODULES=mlflow`) has not run yet. The chart was checked against a package built from MLflow's `v3.18.0` source tag. The published chart archive was not compared, because this build environment could not download it (`make chart-cache helm-check` does that).
+The e2e test (`make e2e MODULES=mlflow`) passes on Kind in both install modes ([verification ledger](../verification.md)). The chart was checked against a package built from MLflow's `v3.18.0` source tag. `make chart-cache helm-check` checks the published chart archive; it passed on the owner's machine ([#249 comment](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7314357406)).
 
 ## Turn it on for a profile
 

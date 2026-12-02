@@ -197,4 +197,51 @@ printf '        imagePullPolicy: "Always"\n' > "$tmp/quoted.yaml"
 rc=0; err=$( (prefer_local_images "$tmp/quoted.yaml") 2>&1) || rc=$?
 (( rc != 0 )) && echo "$err" | grep -q 'still sets imagePullPolicy: Always' || fail "quoted Always not caught: $err"
 
+# Without PREPULL_LABEL (the ArgoCD pre-pull) the output has no "pulled ... in" line and keeps its
+# summary line. With it, each pull logs its time and the label names the images (#276).
+w="$tmp/ws.yaml"; printf 'image: example.org/notebook:v1\n' > "$w"
+out=$(prepull_images "$w" test)
+! grep -q '^==> pulled ' <<<"$out" || fail "no pull time without PREPULL_LABEL: $out"
+grep -qx '==> image cache: off (cold run); 3 pulled from the upstream registries' <<<"$out" || fail "summary changed: $out"
+rm -f "$tmp/calls"
+out=$(GITHUB_STEP_SUMMARY="$tmp/summary" PREPULL_WORKERS_ONLY=1 PREPULL_LABEL="Workspace test images" prepull_images "$w" test)
+! grep -q 'test-control-plane' "$tmp/calls" || fail "workers only must skip test-control-plane: $(cat "$tmp/calls")"
+[ "$(grep -c ' crictl pull example.org/notebook:v1$' "$tmp/calls")" = 2 ] || fail "want pulls on 2 workers: $(cat "$tmp/calls")"
+grep -Eq '^==> pulled example.org/notebook:v1 on test-worker2 in [0-9]+s$' <<<"$out" || fail "pull time not logged: $out"
+s='Workspace test images, image cache: off (cold run); 2 pulled from the upstream registries'
+grep -qx "==> $s" <<<"$out" && grep -qx -- "- $s" "$tmp/summary" || fail "label not in the summaries: $out"
+out=$(KIND_NODES="solo-control-plane" PREPULL_WORKERS_ONLY=1 prepull_images "$w" solo)   # no worker: every node
+grep -q 'no worker node' <<<"$out" && grep -q 'solo-control-plane crictl pull' "$tmp/calls" || fail "no worker: $out"
+
+# prepull_workspace_images (#276): a fake tree and upstream cache, and a stub kubectl kustomize.
+mkdir -p "$tmp/tree/charts/keelson/modules" "$tmp/up/samples" "$tmp/up/tests"
+printf 'source:\n  path: samples\n' > "$tmp/tree/charts/keelson/modules/workspace-kinds.yaml"
+echo 'kind: Workspace
+metadata: {name: test}
+spec: {kind: jupyterlab, podTemplate: {options: {imageConfig: "scipy:v1"}}}' > "$tmp/up/tests/workspace.test.kubeflow-user-example-com.yaml"
+kinds() { printf 'kind: WorkspaceKind\nmetadata: {name: jupyterlab}\nspec: {podTemplate: {options: {imageConfig: {values: [{id: "scipy:v1", spec: {image: %s}}]}}}}\n' "$1" > "$tmp/kinds.yaml"; }
+printf '#!/usr/bin/env bash\ncat "%s"\n' "$tmp/kinds.yaml" > "$tmp/bin/kubectl-stub"; chmod +x "$tmp/bin/kubectl-stub"
+export KUBECTL="$tmp/bin/kubectl-stub"
+kinds example.org/scipy:v1; rm -f "$tmp/calls"
+rc=0; out=$(prepull_workspace_images "$tmp/tree" "$tmp/up" test 2>&1) || rc=$?
+(( rc == 0 )) || fail "prepull_workspace_images: rc $rc: $out"
+[ "$(grep ' crictl pull ' "$tmp/calls" | awk '{print $3" "$6}' | tr '\n' ';')" = "test-worker example.org/scipy:v1;test-worker2 example.org/scipy:v1;" ] \
+  || fail "want the selected image on the 2 workers: $(cat "$tmp/calls")"
+grep -q 'pulled example.org/scipy:v1 on test-worker in' <<<"$out" || fail "pull time missing: $out"
+# No cache: 2. A failed pull, or a die in prepull_images (no nodes): 1, and the caller's shell goes on.
+rc=0; out=$(prepull_workspace_images "$tmp/tree" "$tmp/none" test 2>&1) || rc=$?
+(( rc == 2 )) && grep -q 'not found' <<<"$out" || fail "missing cache: rc $rc: $out"
+kinds example.org/broken:v1
+rc=0; out=$(prepull_workspace_images "$tmp/tree" "$tmp/up" test 2>&1) || rc=$?
+(( rc == 1 )) && grep -q 'warning: could not pull example.org/broken:v1 on node test-worker after 2 tries' <<<"$out" \
+  || fail "failed pull: rc $rc: $out"
+rc=0; KIND_NODES="" prepull_workspace_images "$tmp/tree" "$tmp/up" test >/dev/null 2>&1 || rc=$?
+(( rc == 1 )) || fail "a die in prepull_images must end only the subshell: rc $rc"; unset KUBECTL
+grep -q 'prepull_workspace_images "$ROOT"' hack/kind-up.sh || fail "kind-up.sh should call prepull_workspace_images"
+# upgrade.sh step 2b, run under set -e: a die at source time (PREPULL_TRIES=x) must only warn.
+sed -n '/^ctx="$(kubectl config current-context/,/^fi$/p' tests/e2e/upgrade.sh > "$tmp/step2b.sh"
+out=$(set -e; kubectl() { echo kind-test; }; E2E_ROOT=$PWD E2E_VENV=$tmp/none WT=$tmp/tree ref=x FROM=v0.0.0
+  PREPULL_TRIES=x; source "$tmp/step2b.sh" 2>&1; echo "went on") || true
+grep -q '^==> WARN: the Workspace test image of v0.0.0 is not pre-pulled' <<<"$out" && [ "$(tail -n1 <<<"$out")" = "went on" ] || fail "step 2b: $out"
+
 echo "test_kind_up_prepull: ok"

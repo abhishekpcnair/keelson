@@ -8,12 +8,37 @@ error: KSN-001: inotify limits are too low (instances=128, watches=524288): ... 
 
 Find the code on this page. Each code has a cause, a way to check it, and a fix.
 
-Today these scripts print codes: `make kind-up` and the wait in `make e2e` (`tests/e2e/run.sh`).
+Today these scripts print codes: `make kind-up`, the wait in `make e2e` (`tests/e2e/run.sh`) and `make status`.
 Smoke tests do not print codes. Their messages name the check that failed.
 
 A code never changes its meaning. Codes are never reused or renumbered. A code that is no longer printed stays on this page, marked retired.
 
-The codes in `make kind-up` and `make e2e` are not yet verified end to end: no real failure has printed one yet.
+The codes in `make kind-up`, `make e2e` and `make status` are not yet verified end to end: no real failure has printed one yet.
+
+## Check an install: make status
+
+`make status` lists the Keelson Applications on your current kube context, by sync wave.
+It shows sync status, health and the phase of the last sync. For each known problem it prints a code.
+It only reads from the cluster, so it is safe on any cluster with ArgoCD, not only Kind.
+
+```text
+$ make status
+Keelson Applications in namespace argocd (context kind-keelson)
+WAVE  NAME              SYNC       HEALTH       OPERATION  NOTE
+-100  cert-manager      Synced     Healthy      Succeeded  ok
+ -80  istio             Synced     Progressing  Running    in progress
+  20  workspaces        Synced     Degraded     Succeeded  problem, see below
+
+Problems:
+  KSN-008: workspaces: Degraded: Deployment/workspaces-controller (kubeflow-workspaces): Deployment "workspaces-controller" exceeded its progress deadline (docs: docs/troubleshooting/codes.md#ksn-008)
+
+3 Applications: 1 Synced and Healthy, 1 in progress, 1 with a problem.
+```
+
+If ArgoCD runs in another namespace, set it: `ARGOCD_NS=gitops make status`.
+For scripts, run `hack/status.sh` directly. It exits `0` when all are `Synced` and `Healthy`, `1` on a problem, and `2` when some are still in progress.
+On exit `1` or `2`, make adds its own line, such as `make: *** [Makefile:<line>: status] Error 2`. That line is not a crash.
+`make status` reports what it sees at that moment. During an install, a short `Degraded` or `OutOfSync` is normal, so exit `1` can be transient; run it again after a few minutes.
 
 `make verify` fails when a script prints a code that is not on this page, or when this page lists a code that no script prints.
 To add a code, see [Add a code](#add-a-code).
@@ -40,7 +65,7 @@ sudo sysctl fs.inotify.max_user_instances=2280
 sudo sysctl fs.inotify.max_user_watches=1255360
 ```
 
-To keep them after a restart, put the same two settings in `/etc/sysctl.d/99-kind.conf`.
+To keep them after a restart, put the same two settings in `/etc/sysctl.d/99-keelson.conf`.
 On WSL, run the commands inside the WSL distribution.
 `KIND_UP_ALLOW_LOW_INOTIFY=1 make kind-up` creates the cluster anyway, but expect the install to time out (KSN-004).
 
@@ -97,9 +122,113 @@ kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeed
 ```
 
 For an Application that is not ready, the ArgoCD UI, or `kubectl -n argocd describe applications.argoproj.io <name>`, shows which resource is not Healthy.
+`make status` shows the same list, with a code for each Application that has a known problem.
 
 **Fix.** Fix the cause the diagnostics show, then rerun `make e2e`. It reinstalls in place.
 If the install was only slow (pods still pulling images), rerun with a longer wait, for example `E2E_TIMEOUT=45m make e2e MODULES=core`.
+
+## KSN-005: no Keelson Applications found
+
+Printed by `make status`. Not yet seen in a report.
+
+**Cause.** No Application labelled `app.kubernetes.io/part-of=keelson` is in the ArgoCD namespace on the current kube context.
+Usual reasons: the kube context points at another cluster, ArgoCD runs in a namespace other than `argocd`, or Keelson is not installed yet.
+With a root Application, the children appear a few seconds after the root syncs.
+
+**Check.**
+
+```sh
+kubectl config current-context
+kubectl get applications.argoproj.io -A -l app.kubernetes.io/part-of=keelson
+```
+
+**Fix.** Switch to the right context with `kubectl config use-context <name>`.
+If the second command lists Applications in another namespace, run `ARGOCD_NS=<namespace> make status`.
+If it lists none, install Keelson ([quickstart](../quickstart-kind.md) or [ArgoCD setup](../argocd.md)).
+
+## KSN-006: ArgoCD reports an error for an Application
+
+Printed by `make status`. Not yet seen in a report.
+
+**Cause.** The Application has an error condition, such as `ComparisonError` or `InvalidSpecError`.
+ArgoCD could not fetch or render the source, or the Application spec is invalid.
+A `SyncError` that follows a failed sync is reported as [KSN-007](#ksn-007-the-last-sync-of-an-application-failed), not here.
+Usual reasons: the repo server cannot reach `github.com` or the chart registry (a proxy or a short outage), a pinned path or chart version does not exist, or the Application's project does not allow its destination.
+
+**Check.** The message after the code is the condition. To see all of them:
+
+```sh
+kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}'
+```
+
+**Fix.** For a network error, check that ArgoCD's repo server can reach the host in the message, then wait for the next refresh (about 3 minutes) or press Refresh in the ArgoCD UI.
+For a path or version that does not exist, check the values you changed against [the values reference](../reference/values.md).
+For a project error, check that the `keelson` AppProject exists and was not changed by hand.
+
+## KSN-007: the last sync of an Application failed
+
+Printed by `make status`. Not yet seen in a report.
+
+**Cause.** The last sync operation ended `Failed` or `Error`, and the Application is not `Synced` and `Healthy`. ArgoCD applied the manifests, and the cluster refused at least one object.
+The phase reads `Failed` only after the automatic retries ran out: Keelson sets 10 retries, about 30 minutes in all. While ArgoCD retries, the phase reads `Running` and `make status` shows the Application as in progress.
+Usual reasons: an admission webhook that is not ready yet (Istio, cert-manager, the profile controller), a missing CRD, or an object changed by hand that ArgoCD cannot update.
+
+**Check.** The message after the code is the sync result. The full result names each object:
+
+```sh
+kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{.status.operationState.message}'
+kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{range .status.operationState.syncResult.resources[?(@.status!="Synced")]}{.kind}/{.name}: {.message}{"\n"}{end}'
+```
+
+**Fix.** Fix the cause first: wait until the earlier wave is `Healthy` for a webhook or CRD, or fix the object the message names.
+Then start a sync yourself. ArgoCD does not sync the same revision again on its own after a failed sync; it adds a `SyncError` condition "Failed last sync attempt to ..." instead (ArgoCD v3.6.2).
+Press Sync in the ArgoCD UI, or run:
+
+```sh
+argocd app sync <name>
+```
+
+A new revision, such as an upgrade, starts a new automatic sync. Not yet verified end to end.
+
+## KSN-008: an Application is Degraded
+
+Printed by `make status`. Seen in [#182](https://github.com/abhishekpcnair/keelson/issues/182): `pipelines` and `workspaces` stayed Degraded on WSL with low inotify limits.
+
+**Cause.** At least one resource of the Application is `Degraded`: usually a Deployment that did not become ready, or a Pod that crash-loops.
+The message after the code names up to three Degraded resources.
+
+**Check.** Look at the pods in the namespace the message names:
+
+```sh
+kubectl -n <namespace> get pods
+kubectl -n <namespace> describe deployment <name>
+kubectl get events -A --field-selector type=Warning --sort-by=.lastTimestamp | tail -20
+```
+
+Look for `ImagePullBackOff`, `CrashLoopBackOff`, `OOMKilled` or `FailedScheduling`.
+
+**Fix.** Fix the cause the events show. On Kind, check the inotify limits first (KSN-001) and give Docker more memory.
+`istio` can be `Degraded` for a short time while it starts; run `make status` again after a few minutes.
+
+## KSN-009: an Application is not in sync
+
+Printed by `make status`. Seen in the [dashboard](../modules/dashboard.md) and [workspaces](../modules/workspaces.md) modules before they ignored the aggregated ClusterRoles, and in [the upgrade guide](../upgrade.md) after a profile is removed.
+
+**Cause.** The Application is `OutOfSync` (or its sync status is `Unknown`, or its health is `Missing`), and no sync is running.
+Something in the cluster differs from what Keelson renders: a field that a controller fills at runtime, an object changed by hand, or an object that ArgoCD may not prune.
+The message after the code names up to three resources that are out of sync.
+
+**Check.** Show the difference:
+
+```sh
+kubectl -n argocd get applications.argoproj.io <name> -o jsonpath='{range .status.resources[?(@.status=="OutOfSync")]}{.kind}/{.name}{"\n"}{end}'
+```
+
+The ArgoCD UI shows the diff for each resource (App Diff).
+
+**Fix.** If someone changed the object by hand, sync the Application from the ArgoCD UI to restore it.
+`keelson-profiles` stays `OutOfSync` after you remove a profile from your values. This is expected: see [Remove a profile](../configuration/profiles.md#remove-a-profile).
+If a controller keeps changing a field, open an issue with the diff: the module may need to ignore that field.
 
 ## Add a code
 

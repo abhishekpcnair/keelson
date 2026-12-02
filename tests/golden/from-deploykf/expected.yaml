@@ -671,7 +671,7 @@ spec:
           name: team-2
           owner: user@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.0
+    targetRevision: 0.4.1
   syncPolicy:
     automated:
       prune: true
