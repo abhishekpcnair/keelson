@@ -47,17 +47,22 @@ On WSL, run the commands inside the WSL distribution.
 ## KSN-002: a workload did not become ready during kind-up
 
 Printed by `make kind-up` in two places: when an ArgoCD image pull runs out of tries before the install, and when a rollout times out.
-Seen in [#145](https://github.com/abhishekpcnair/keelson/issues/145): `argocd-redis` did not start in CI. [#228](https://github.com/abhishekpcnair/keelson/issues/228) found the cause: a registry rate limit.
+Seen in [#145](https://github.com/abhishekpcnair/keelson/issues/145): `argocd-redis` did not start in CI. Its diagnostics found the cause, a registry rate limit. [#228](https://github.com/abhishekpcnair/keelson/issues/228) and [#250](https://github.com/abhishekpcnair/keelson/issues/250) fixed it.
 
-**Cause.** kind-up could not pull an ArgoCD image after its retries.
-GitHub runners get `429 Too Many Requests` or `Data limit exceeded` from `public.ecr.aws`.
-That registry serves `argocd-redis`'s image, the pinned upstream redis image. Keelson does not change it.
-Or an ArgoCD or metrics-server workload did not finish its rollout in time.
-Usual reasons: a slow or failed image pull, or too little memory or CPU for Docker.
+**Cause.** Two causes:
 
-**Check.** `make kind-up` prints `describe` for the workload and its pods, and the recent events, just above the code.
-It also saves them in `.cache/e2e/diagnostics/kind-up/`. Look for `ErrImagePull`, `ImagePullBackOff`, `FailedScheduling` or `OOMKilled`.
-For a rate limit, search the kind-up output and the saved events for `429`, for example `grep -ri 429 .cache/e2e/diagnostics/kind-up/`.
+- kind-up could not pull an ArgoCD image after its retries.
+  GitHub runners get `429 Too Many Requests` or `Data limit exceeded` from `public.ecr.aws`.
+  That registry serves `argocd-redis`'s image, the pinned upstream redis image. Keelson does not change it.
+- An ArgoCD or metrics-server workload did not finish its rollout in time.
+  Usual reasons: a slow or failed image pull, or too little memory or CPU for Docker.
+
+**Check.** First see which message follows the code.
+
+- After a pull failure (`could not pull`), read the `crictl pull` error printed just above it.
+  Look for `429` or `Data limit exceeded`. In CI, search the kind-up step log. Nothing is saved for this case.
+- After a rollout timeout, `make kind-up` prints `describe` for the workload and its pods, and the recent events, just above the code.
+  It also saves them in `.cache/e2e/diagnostics/kind-up/`. Look for `ErrImagePull`, `ImagePullBackOff`, `FailedScheduling` or `OOMKilled`.
 
 ```sh
 kubectl --context kind-keelson -n argocd get pods
@@ -68,6 +73,7 @@ If you set `CLUSTER_NAME`, use `kind-$CLUSTER_NAME` in place of `kind-keelson`.
 
 **Fix.** Rerun `make kind-up`. It is safe to rerun, and a slow image pull often passes the second time.
 For a rate limit, wait a few minutes, then rerun. To retry more times, with longer waits in between, run `PREPULL_TRIES=7 make kind-up`.
+If the error is `Data limit exceeded`, more tries do not help. Wait longer, or run from another network.
 If the events show too little memory or CPU, give Docker more (about 16 GB of RAM for a full install).
 If a pull keeps failing, check that Docker can reach the image registry named in the events.
 
