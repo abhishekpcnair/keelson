@@ -34,10 +34,27 @@ grep -q 'selfSource' "$installed" || fail "the release has no keelson.selfSource
 [[ "$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['hub']['modelRegistry']['profile'])" "$installed")" == "$OLD" ]] \
   || fail "the release does not have hub.modelRegistry.profile $OLD; run 'make e2e MODULES=hub' first"
 
+# Helm replaces whole lists, so the move values are the installed profiles plus the scenario's.
+moved="$E2E_CACHE/hub-profile-move-values.yaml"
+py -c '
+import sys, yaml
+inst, scen = (yaml.safe_load(open(f)) or {} for f in sys.argv[1:3])
+scen["profiles"] = (inst.get("profiles") or []) + scen["profiles"]
+yaml.safe_dump(scen, open(sys.argv[3], "w"))' "$installed" "$SCENARIO" "$moved"
+
 app_json() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o json; }
 app_field() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o jsonpath="$1"; }
 pvc_uid() { kubectl -n "$1" get pvc "$PVC" -o jsonpath='{.metadata.uid}'; }
-history_count() { app_json | py -c 'import json,sys;print(len(json.load(sys.stdin).get("status",{}).get("history") or []))'; }
+# status.history is capped at revisionHistoryLimit (default 10), so also log the highest history id, which
+# keeps growing, and the start time of the last operation.
+sync_marks() {
+  app_json | py -c '
+import json, sys
+s = json.load(sys.stdin).get("status", {})
+h = s.get("history") or []
+print("history %d entries, max id %s, last operation started %s" % (len(h), max([x.get("id", 0) for x in h], default=0),
+      (s.get("operationState") or {}).get("startedAt", "none")))'
+}
 
 wait_for() {  # wait_for <seconds> <description> <command...>
   local secs="$1" what="$2"; shift 2
@@ -110,7 +127,8 @@ cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
     local end=$(( SECONDS + 120 ))
     while ! app_gone && (( SECONDS < end )); do sleep 5; done
   fi
-  helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
+  helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 \
+    || log "WARNING: could not restore release $RELEASE to $installed; run: helm upgrade $RELEASE $CHART -n $ARGOCD_NS -f $installed"
   # Test-only objects in ml-team-2. The PVC in ml-team is never deleted here.
   kubectl -n "$NEW" delete pvc "$PVC" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl delete profile "$NEW" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -137,8 +155,8 @@ else
 fi
 
 # 3. Move the registry.
-log "3/7 Upgrading with $SCENARIO (profile $NEW)"
-helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$SCENARIO" >/dev/null
+log "3/7 Upgrading with $moved (the installed profiles, plus $SCENARIO: profile $NEW)"
+helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$moved" >/dev/null
 wait_for 600 "namespace $NEW" kubectl get namespace "$NEW"
 rollout "$NEW"
 check_annotation "$NEW"
@@ -157,11 +175,14 @@ sys.exit(not any(x.get("kind") == "PersistentVolumeClaim" and x.get("namespace")
 }
 wait_for 300 "Application $APP lists PVC $OLD/$PVC with requiresPruning" requires_pruning
 log "  $APP is $(app_field '{.status.sync.status}'), with $OLD/$PVC requiresPruning (expected)"
-before="$(history_count)"
-log "  self-heal: waiting ${SELF_HEAL_WAIT}s; status.history has $before entries"
-sleep "$SELF_HEAL_WAIT"
-after="$(history_count)"
-log "  self-heal: status.history has $after entries after ${SELF_HEAL_WAIT}s (sync status $(app_field '{.status.sync.status}'))"
+log "  self-heal: waiting ${SELF_HEAL_WAIT}s; before: $(sync_marks)"
+samples=0 running=0 end=$(( SECONDS + SELF_HEAL_WAIT ))
+while (( SECONDS < end )); do  # sample the operation phase every 5s
+  samples=$(( samples + 1 ))
+  if [[ "$(app_field '{.status.operationState.phase}' 2>/dev/null)" == Running ]]; then running=$(( running + 1 )); fi
+  sleep 5
+done
+log "  self-heal: after: $(sync_marks); operation Running in $running of $samples samples (sync status $(app_field '{.status.sync.status}'))"
 op_ok() { [[ "$(app_field '{.status.operationState.phase}')" == Succeeded ]]; }
 wait_for 60 "last operation of $APP Succeeded (not stuck Syncing)" op_ok
 [[ "$(app_field '{.status.health.status}')" == Healthy ]] || fail "$APP is not Healthy after the move"

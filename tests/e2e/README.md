@@ -143,12 +143,14 @@ The `kind` job does not run `groups.sh`: it starts Keycloak and logs in twice, w
 ### Hub profile move (`hub-profile-move.sh`, #170)
 
 `hub-profile-move.sh` runs after `make e2e MODULES=hub` (helm install mode), on the same cluster.
-1. PVC `metadata-postgres` in `ml-team` has `Prune=false,Delete=false`. It creates the registered model `keelson-e2e-170` over a port-forward.
-2. It upgrades with `tests/e2e/scenarios/hub-move/values.yaml`, which moves the registry to `ml-team-2`.
-3. In `ml-team`, the Deployments are gone. The PVC stays, with the same UID, and the Application lists it with `requiresPruning`. After 90 seconds (`SELF_HEAL_WAIT`) the last operation is `Succeeded` and the Application is `Healthy`. It logs the `status.history` count before and after.
-4. It adds `resources-finalizer.argocd.argoproj.io` and deletes the Application. Both PVCs stay; the Deployments in `ml-team-2` are gone.
-5. It upgrades back. The registry runs in `ml-team` on the same PVC and lists `keelson-e2e-170` again.
-6. It deletes the test-only PVC and Profile in `ml-team-2`. The Application ends `Synced/Healthy`.
+The numbers match the `1/7` to `7/7` lines in the log.
+1. PVC `metadata-postgres` in `ml-team` has `Prune=false,Delete=false`.
+2. It creates the registered model `keelson-e2e-170` over a port-forward.
+3. It upgrades with the installed profiles plus `tests/e2e/scenarios/hub-move/values.yaml`, which moves the registry to `ml-team-2`.
+4. In `ml-team`, the Deployments are gone. The PVC stays, with the same UID, and the Application lists it with `requiresPruning`. After 90 seconds (`SELF_HEAL_WAIT`) the last operation is `Succeeded` and the Application is `Healthy`. It logs the `status.history` count, its highest id and the last operation start, before and after, and in how many 5-second samples an operation was `Running`.
+5. It adds `resources-finalizer.argocd.argoproj.io` and deletes the Application. Both PVCs stay; the Deployments in `ml-team-2` are gone.
+6. It upgrades back. The registry runs in `ml-team` on the same PVC and lists `keelson-e2e-170` again.
+7. It deletes the test-only PVC and Profile in `ml-team-2`. The Application ends `Synced/Healthy`.
 
 Diagnostics go to `.cache/e2e/diagnostics/hub-profile-move/`. On any exit it upgrades the release back and never deletes the PVC in `ml-team`. You can run it twice in a row. The release matrix runs it after `hub:helm`.
 

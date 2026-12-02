@@ -102,7 +102,8 @@ annotation `argocd.argoproj.io/sync-options: Prune=false,Delete=false` to that P
   back it up and restore it yourself.
 - ArgoCD then shows `model-registry` as `OutOfSync`, because the old PVC "requires pruning". This is
   on purpose: it reminds you that old data is still there.
-- Moving the profile back re-uses the old PVC and its data.
+- Moving the profile back re-uses the old PVC and its data. The PVC in the namespace you leave is
+  kept in the same way; delete it as shown below once you no longer need it.
 - Deleting the Application with cascade (`argocd app delete model-registry`) also keeps the PVC.
 - Deleting the old profile's namespace (for example, by deleting its `Profile` by hand) deletes the
   PVC with it.
@@ -126,7 +127,9 @@ in the same commit:
 
 The Application has `selfHeal: true` and stays `OutOfSync` after a move. The e2e check waits
 90 seconds after the move and logs how often ArgoCD synced again in that time. That result is not
-recorded yet.
+recorded yet. The check runs in helm install mode only. With a root Application, a repeated sync
+may show `model-registry`, and so the root, as `Progressing` for a moment. That effect is not
+measured.
 
 Status: the kept PVC, the move back and the cascade delete are not yet verified end to end.
 `tests/e2e/hub-profile-move.sh` checks them in the `hub:helm` release-matrix row. The upgrade-first
