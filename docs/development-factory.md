@@ -71,7 +71,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.
 
-The first rehearsal of this loop, with the time per step and what broke, is in [the bump drill](operations/upstream-bump-drill.md).
+The first rehearsal of this loop, with the time per step and what broke, is in [the bump drill](upstream-bump-drill.md).
 
 ## Parallel work, WIP limits and cadence
 Several issues can be built at the same time. These rules keep that safe. They cover the maintainer's own milestone work. Pull requests from outside contributors are still squash-merged (see `CONTRIBUTING.md`).
