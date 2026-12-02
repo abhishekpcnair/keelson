@@ -15,7 +15,9 @@ defaultEnabled: false
 stability: experimental
 # domain (#164): the patch restates upstream's whole `ingress` JSON in inferenceservice-config;
 # make kustomize-check guards the restated keys against the pinned tag.
-translations: [domain]
+# kserve: pins the ART explainer default image tag; upstream ships `latest` (#223).
+translations: [domain, kserve]
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/kserve.sh
 upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002
 # First sync: the 15 ClusterServingRuntimes can hit the clusterservingruntime.serving.kserve.io webhook

@@ -3,7 +3,7 @@
 Two modules install KServe for model serving and its models web app. They build on the [Knative modules](knative.md).
 Both are **off by default** (opt-in, [ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
-Status: not yet verified end to end.
+Status: the Serverless smoke test passes on Kind in both install modes ([verification ledger](../verification.md)). It does not test cluster-local auth.
 
 | Module | Wave | Upstream path (`26.10.0`) | Namespace | What it installs |
 |---|---|---|---|---|
@@ -81,6 +81,22 @@ On the first sync, the 15 ClusterServingRuntimes can fail the KServe validating 
 
 Three KServe CRDs are close to 1 MB. They need server-side apply, which Keelson always uses.
 
+## ART explainer tag
+
+Upstream's default ART explainer image is `kserve/art-explainer:latest`. `latest` moves, so Keelson pins the default tag to `v0.21.0`, the KServe version in this release (#223). One headed patch on `ConfigMap/inferenceservice-config` does this.
+
+An InferenceService can still choose its own tag:
+
+```yaml
+spec:
+  explainer:
+    art:
+      type: SquareAttack
+      runtimeVersion: v0.21.0
+```
+
+KServe writes the default into each InferenceService when you create it. So an InferenceService made before the upgrade keeps `latest`. Set `runtimeVersion` on it to move it. Not yet verified end to end.
+
 ## Drift
 
 The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`. It is an aggregated role, and the RBAC controller fills in its rules. No KServe webhook or CRD conversion ships a `caBundle` (cert-manager fills them in), so nothing else is ignored.
@@ -98,7 +114,7 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 `tests/e2e/kserve.sh` (`make e2e MODULES=kserve`) covers both modules:
 1. Waits for the KServe Deployments, the models web app, the Knative Deployments and `cluster-local-gateway`.
 2. Checks that all 15 ClusterServingRuntimes exist. This shows that the sync retry applied them.
-3. Makes sure the test profile `kubeflow-user-example-com` has a `default-editor` ServiceAccount.
+3. Makes sure the test profile `kubeflow-user-example-com` has a `default-editor` ServiceAccount. Then a server-side dry run of an InferenceService with an ART explainer checks that KServe's default tag is the controller's tag (#223). It creates no pod and pulls no image, so it does not run the ART explainer.
 4. Runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages. It needs `localhost:8080`, a free `localhost:8081`, and egress to Google Cloud Storage, Docker Hub, `gcr.io` and `ghcr.io`.
 
 Upstream tests 1 to 4 must pass: a prediction through the KServe SDK, host-based routing with and without a token, the models web app API, and the Knative token check at `kubeflow-gateway`. Test 2a (path-based) with a token accepts 404, and Keelson gets 404 there, so path-based routing is not shown to work (#263). The `ok` line prints the 2a code.
