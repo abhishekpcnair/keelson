@@ -254,6 +254,7 @@ if [[ "$MODULES" == external-mysql ]]; then
 fi
 if [[ "$MODULES" == hub-external-db ]]; then
   bash "$E2E_ROOT/tests/e2e/db-postgres.sh" check || fail "external PostgreSQL check failed"
+  export KEELSON_HUB_DB=external   # model-registry.sh expects no bundled model-registry-db
 fi
 if [[ -n "${E2E_BEFORE_SMOKE:-}" ]]; then run_hook E2E_BEFORE_SMOKE "$E2E_BEFORE_SMOKE"; fi
 
