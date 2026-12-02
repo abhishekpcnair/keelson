@@ -17,7 +17,8 @@ set -euo pipefail
 
 # Follow KIND_VERSION and the kindest/node image tag (kubectl is derived from it) in upstream's
 # tests/install_KinD_create_KinD_cluster_install_kustomize.sh at the pinned tag.
-# hack/test_install_kind_tools.sh fails when they drift. The sha256 values come from the release
+# hack/test_install_kind_tools.sh fails when they drift, if .cache/upstream is present (locally and
+# in /upstream-bump; CI skips it). The sha256 values come from the release
 # files kind-linux-amd64.sha256sum and kubectl.sha256, checked against the downloaded binaries.
 KIND_VERSION=v0.33.0
 KIND_SHA256=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
@@ -60,7 +61,8 @@ fetch() {
         log "$bin: checksum OK"
         return 0
       fi
-      got="$(sha256sum "$work/$bin" | cut -d' ' -f1)"
+      # A missing -o file (curl exit 0 with no output) is one failed attempt, not a script exit.
+      got="$(sha256sum "$work/$bin" 2>/dev/null | cut -d' ' -f1)" || got=missing
       log "attempt $n/$ATTEMPTS: sha256 mismatch for $bin (got $got)"
     else
       printf 'install_kind_tools: attempt %d/%d: download failed for %s (curl exit %d)\n' \

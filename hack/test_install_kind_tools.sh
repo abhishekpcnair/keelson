@@ -20,12 +20,14 @@ kubectl_sha=$(sha256sum "$tmp/kubectl.good" | cut -d' ' -f1)
 sed -e "s/^KIND_SHA256=.*/KIND_SHA256=$kind_sha/" \
     -e "s/^KUBECTL_SHA256=.*/KUBECTL_SHA256=$kubectl_sha/" "$SCRIPT" > "$tmp/install.sh"
 chmod +x "$tmp/install.sh"
-grep -qx "KIND_SHA256=$kind_sha" "$tmp/install.sh" && grep -qx "KUBECTL_SHA256=$kubectl_sha" "$tmp/install.sh" \
-  || { echo "FAIL could not replace the sha256 pins in a copy of the script"; exit 1; }
+if ! { grep -qx "KIND_SHA256=$kind_sha" "$tmp/install.sh" && grep -qx "KUBECTL_SHA256=$kubectl_sha" "$tmp/install.sh"; }; then
+  echo "FAIL could not replace the sha256 pins in a copy of the script"; exit 1
+fi
 
 # stub curl: records each call's arguments (one line per call) and writes the -o file.
 # KIND_MODE: good (default), empty-first (empty body on the first kind call), empty (always
-# empty) or fail (exit 22, writes nothing). KUBECTL_MODE: good (default) or empty.
+# empty), nofile (exit 0, writes nothing) or fail (exit 22, writes nothing). KUBECTL_MODE: good
+# (default) or empty.
 cat > "$tmp/bin/curl" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >> "$tmp/calls"
@@ -53,6 +55,7 @@ fi
 case "\$mode" in
   good) cp "$tmp/\$bin.good" "\$out" ;;
   empty) : > "\$out" ;;
+  nofile) : ;;
   fail) echo "curl: (22) The requested URL returned error: 503" >&2; exit 22 ;;
 esac
 STUB
@@ -105,12 +108,18 @@ check "empty-first: 2 kind calls" [ "$(calls kind-linux-amd64)" -eq 2 ]
 check "empty-first: kind installed with the served bytes" cmp -s "$dest/kind" "$tmp/kind.good"
 check "empty-first: pauses with the test's 0" grep -qx "sleep 0" "$tmp/sleeps"
 
-# 3. Always empty: 3 attempts, exit 1, nothing installed.
+# 3. Always empty, or no file: 3 attempts, exit 1, nothing installed.
 run empty KIND_MODE=empty
 check "empty: exit 1" [ "$rc" -eq 1 ]
 check "empty: 3 kind calls" [ "$(calls kind-linux-amd64)" -eq 3 ]
 check "empty: logs attempt 3/3" grep -q "attempt 3/3: sha256 mismatch for kind" <<<"$out"
 check "empty: nothing installed" nothing_installed
+# Same with curl exit 0 and no -o file: each is a failed attempt, not a script exit.
+run nofile KIND_MODE=nofile
+check "nofile: exit 1" [ "$rc" -eq 1 ]
+check "nofile: 3 kind calls" [ "$(calls kind-linux-amd64)" -eq 3 ]
+check "nofile: logs attempt 3/3" grep -q "attempt 3/3: sha256 mismatch for kind (got missing)" <<<"$out"
+check "nofile: nothing installed" nothing_installed
 
 # 4. curl fails (exit 22): each failure is one attempt; 3 attempts, exit 1, nothing installed.
 run fail KIND_MODE=fail
@@ -120,46 +129,52 @@ check "fail: logs the curl exit" grep -q "attempt 3/3: download failed for kind 
 check "fail: no kubectl download after kind gave up" [ "$(calls /kubectl)" -eq 0 ]
 check "fail: nothing installed" nothing_installed
 
-# All or nothing: kind verifies, kubectl never does; kind must not be installed either.
+# 5. All or nothing: kind verifies, kubectl never does; kind must not be installed either.
 run kubectl-empty KUBECTL_MODE=empty
 check "kubectl-empty: exit 1" [ "$rc" -eq 1 ]
 check "kubectl-empty: kind verified first" grep -q "kind: checksum OK" <<<"$out"
 check "kubectl-empty: logs attempt 3/3" grep -q "attempt 3/3: sha256 mismatch for kubectl" <<<"$out"
 check "kubectl-empty: nothing installed" nothing_installed
 
-# 5. Flags: every call carries the #208 retry flags and the #259 time bounds.
+# 6. Flags: every call carries the #208 retry flags and the #259 time bounds.
 run flags KIND_MODE=empty-first
 for f in -fsSL "--retry 5" --retry-all-errors "--retry-delay 5" "--retry-max-time 300" \
          "--connect-timeout 20" "--max-time 120"; do
   check "flags: every call has $f" [ "$(grep -cE -- "(^| )$f( |\$)" "$tmp/calls")" -eq "$(wc -l < "$tmp/calls")" ]
 done
 
-# 8. Not Linux x86_64: exit 1 before any download, naming the machine type.
+# 7. Not Linux x86_64: exit 1 before any download, naming the machine type.
 run arm UNAME_M=aarch64
 check "arm: exit 1" [ "$rc" -eq 1 ]
 check "arm: names the machine type" grep -q "this machine is Linux aarch64" <<<"$out"
 check "arm: no download" [ ! -e "$tmp/calls" ]
 check "arm: nothing installed" nothing_installed
 
-# Usage: no dest dir is an error.
+# 8. Usage: no dest dir is an error.
 rc=0; out=$("$tmp/install.sh" 2>&1) || rc=$?
 check "usage: exit 2 without a dest dir" [ "$rc" -eq 2 ]
 check "usage: prints usage" grep -q "usage:" <<<"$out"
 
-# 6a. The real script holds the four pins and builds https URLs from the version variables.
+# 9. The real script holds the four pins and builds https URLs from the version variables.
 check "pins: KIND_VERSION" grep -Eqx 'KIND_VERSION=v[0-9]+\.[0-9]+\.[0-9]+' "$SCRIPT"
 check "pins: KIND_SHA256" grep -Eqx 'KIND_SHA256=[0-9a-f]{64}' "$SCRIPT"
 check "pins: KUBECTL_VERSION" grep -Eqx 'KUBECTL_VERSION=v[0-9]+\.[0-9]+\.[0-9]+' "$SCRIPT"
 check "pins: KUBECTL_SHA256" grep -Eqx 'KUBECTL_SHA256=[0-9a-f]{64}' "$SCRIPT"
+# shellcheck disable=SC2016 # the literal ${...} text is the point
 check "pins: kind URL uses KIND_VERSION" grep -Fqx \
   'KIND_URL="https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64"' "$SCRIPT"
+# shellcheck disable=SC2016 # the literal ${...} text is the point
 check "pins: kubectl URL uses KUBECTL_VERSION" grep -Fqx \
   'KUBECTL_URL="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"' "$SCRIPT"
 check "pins: no latest or stable.txt" bash -c "! grep -v '^#' '$SCRIPT' | grep -Eq 'latest|stable\.txt'"
 
-# 6b. Drift guard: the pins follow upstream's test script, found the way hack/kind-up.sh finds it.
+# 10. Drift guard: the pins follow upstream's test script, found the way hack/kind-up.sh finds it
+# (UPSTREAM_SCRIPT_REL in hack/lib/prereqs.sh, which kind-up.sh sources).
+# It needs .cache/upstream, so it runs locally and in /upstream-bump; in CI it prints skip.
 tag="${UPSTREAM_TAG:-$(awk '/^upstream:/{u=1; next} /^[^[:space:]#]/{u=0} u && $1=="manifestsRef:"{gsub(/"/,"",$2); print $2; exit}' "$ROOT/charts/keelson/values.yaml")}"
-rel="$(sed -nE 's/^UPSTREAM_SCRIPT_REL="([^"]+)"$/\1/p' "$ROOT/hack/kind-up.sh")"
+rel="$(sed -nE 's/^UPSTREAM_SCRIPT_REL="([^"]+)"$/\1/p' "$ROOT/hack/lib/prereqs.sh")"
+# A moved UPSTREAM_SCRIPT_REL must fail here, not turn the drift guard into a silent skip.
+check "drift: UPSTREAM_SCRIPT_REL found in hack/lib/prereqs.sh" [ -n "$rel" ]
 upstream_script="$ROOT/.cache/upstream/$tag/$rel"
 if [[ -n "$tag" && -n "$rel" && -f "$upstream_script" ]]; then
   want_kind="$(sed -nE 's/^KIND_VERSION="(v[0-9.]+)".*/\1/p' "$upstream_script" | head -n1)"
