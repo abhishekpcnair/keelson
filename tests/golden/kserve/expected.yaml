@@ -954,6 +954,23 @@ spec:
     kustomize:
       patches:
       - patch: |-
+          # purpose: pin the ART explainer's default image tag; upstream's default is `latest` (hard rule 3)
+          # upstream: none
+          # remove-when: applications/kserve/kserve sets explainers.art.defaultImageVersion to a release tag
+          - op: replace
+            path: /data/explainers
+            value: |-
+              {
+                  "art": {
+                      "image" : "kserve/art-explainer",
+                      "defaultImageVersion": "v0.21.0"
+                  }
+              }
+        target:
+          kind: ConfigMap
+          name: inferenceservice-config
+          version: v1
+      - patch: |-
           # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
           # upstream: none
           # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds

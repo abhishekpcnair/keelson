@@ -26,6 +26,7 @@ Each issue goes through the factory: `/triage` → `/plan` → approve → `/imp
 | [#141](https://github.com/abhishekpcnair/keelson/issues/141) Kind-only image outside the SBOM set | Upstream pins `docker.io/bitnamisecure/kubectl` in `common/oauth2-proxy/components/cluster-jwks-proxy` (today `newTag: latest`). Then add a `platform: kind` render to the release image list. Check this at each upstream bump. |
 | [#146](https://github.com/abhishekpcnair/keelson/issues/146) Pipelines external MySQL over TLS | ML Metadata ships a MySQL client that checks the host name, or upstream ships MySQL TLS for `applications/pipeline`. Check this at each upstream bump. |
 | [#179](https://github.com/abhishekpcnair/keelson/issues/179) Unpublished KServe kernel-cache agent image | Upstream publishes `kserve/kserve-kernelcachenode-agent` at the pinned KServe tag, or drops the DaemonSet. Then remove its entry in `hack/unpublished_images.py`. `make kustomize-check` fails if the image or its node affinity changes. Check this at each upstream bump. |
+| [#223](https://github.com/abhishekpcnair/keelson/issues/223) ART explainer default tag | Upstream sets `explainers.art.defaultImageVersion` in `applications/kserve/kserve` to a release tag. Then remove the patch in `keelson.translate.kserve` and its `R5_PINNED_CONFIG` row. `make kustomize-check` fails if upstream changes `explainers` or the KServe version moves. Check this at each upstream bump. |
 
 ## Watch
 
