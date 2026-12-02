@@ -7,10 +7,14 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import contextlib  # noqa: E402
 import io  # noqa: E402
 import os  # noqa: E402
+import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
-from check_rules import CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_modules, check_resource, check_symlinks, check_templates, patch_sets_image  # noqa: E402
+from check_rules import (  # noqa: E402
+    CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_ledger, check_modules, check_resource, check_symlinks,
+    check_templates, check_workflows, patch_sets_image, tracked_markdown,
+)
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
@@ -100,6 +104,86 @@ class CheckSymlinks(unittest.TestCase):
             check_symlinks(pathlib.Path("."), errors)
         self.assertEqual(errors, [])
         self.assertIn("NOTE R6 skipped", out.getvalue())
+
+
+SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+
+class CheckWorkflows(unittest.TestCase):
+    def run_w1(self, text, name="ci.yaml"):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / name).write_text(text)
+            n = check_workflows(pathlib.Path(d), errors)
+        return errors, n
+
+    def test_sha_with_comment_passes(self):
+        errors, n = self.run_w1(f"steps:\n  - uses: actions/checkout@{SHA} # v7.0.1\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(n, 1)
+
+    def test_major_tag_fails(self):
+        errors, _ = self.run_w1("steps:\n  - uses: actions/checkout@v7\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("W1", errors[0])
+        self.assertIn("ci.yaml:2", errors[0])
+
+    def test_branch_and_short_sha_fail(self):
+        text = ("steps:\n  - uses: helm/kind-action@main\n"
+                "  - uses: actions/checkout@3d3c42e\n"
+                "  - uses: actions/checkout\n")
+        self.assertEqual(len(self.run_w1(text)[0]), 3)
+
+    def test_quoted_and_subpath_sha_pass(self):
+        text = (f'steps:\n  - uses: "github/codeql-action/upload-sarif@{SHA}" # v4.39.5\n'
+                f"  - name: x\n    uses: 'actions/setup-python@{SHA}'  # v7.1.0\n")
+        self.assertEqual(self.run_w1(text), ([], 2))
+
+    def test_sha_without_tag_comment_fails(self):
+        errors, n = self.run_w1(f"steps:\n  - uses: actions/checkout@{SHA}\n  - uses: a/b@{SHA} # pinned\n")
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 2)
+        self.assertIn("tag comment", errors[0])
+
+    def test_flow_mapping_checked(self):
+        text = (f"steps:\n  - {{ uses: actions/checkout@v7 }}\n"
+                f"  - {{ name: x, uses: 'a/b@{SHA}' }} # v1.0.0\n"
+                f"  # - {{ uses: c/d@main }}\n")
+        errors, n = self.run_w1(text)
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ci.yaml:2", errors[0])
+
+    def test_remote_reusable_workflow_needs_sha(self):
+        text = "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"
+        self.assertEqual(len(self.run_w1(text)[0]), 1)
+
+    def test_local_action_and_reusable_workflow_pass(self):
+        text = "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n  b:\n    steps:\n      - uses: ./.github/actions/y\n"
+        self.assertEqual(self.run_w1(text), ([], 2))
+
+    def test_docker_needs_digest(self):
+        text = "steps:\n  - uses: docker://alpine:3.20\n  - uses: docker://alpine@sha256:" + "a" * 64 + "\n"
+        errors, n = self.run_w1(text)
+        self.assertEqual(n, 2)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("alpine:3.20", errors[0])
+
+    def test_yml_extension_checked(self):
+        self.assertEqual(len(self.run_w1("steps:\n  - uses: a/b@v1\n", name="x.yml")[0]), 1)
+
+    def test_missing_folder_fails(self):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            check_workflows(pathlib.Path(d) / "nope", errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("not a directory", errors[0])
+
+    def test_repo_workflows_are_pinned(self):
+        errors = []
+        root = pathlib.Path(__file__).resolve().parent.parent
+        self.assertGreater(check_workflows(root / ".github" / "workflows", errors), 0)
+        self.assertEqual(errors, [])
 
 
 class CheckTemplates(unittest.TestCase):
@@ -381,6 +465,105 @@ class CheckModules(unittest.TestCase):
         ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
         self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
+LEDGER_HEAD = ("| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |\n"
+               "|---|---|---|---|---|---|---|---|\n")
+
+
+class CheckLedger(unittest.TestCase):
+    """V1 and V2: the verification ledger, docs/verification.md (#194)."""
+
+    def run_v(self, pages, rows, ledger="docs/verification.md"):
+        """pages: {path: text}. rows: ledger table rows. Returns the errors."""
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            files = dict(pages)
+            if rows is not None:
+                files[ledger] = "# Verification ledger\n\nNot yet verified notes need a row.\n\n" + LEDGER_HEAD + "".join(rows)
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            check_ledger(root, ledger, sorted(files), errors)
+        return errors
+
+    @staticmethod
+    def row(docs="", status="`pending-owner-run`", run=""):
+        return f"| Thing (#1) | {docs} | `make e2e` | helm | | {run} | | {status} |\n"
+
+    def test_note_without_row_fails(self):
+        errors = self.run_v({"docs/a.md": "This is not yet verified end to end.\n"}, [self.row()])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith("V1 docs/a.md"), errors)
+
+    def test_note_with_row_passes(self):
+        pages = {"docs/a.md": "Not yet verified end to end.\n", "tests/e2e/README.md": "Not yet\nverified.\n"}
+        rows = [self.row("`docs/a.md`"), self.row("`docs/b.md`, `tests/e2e/README.md` *(integration)*")]
+        self.assertEqual(self.run_v(pages, rows), [])
+
+    def test_note_wrapped_over_two_lines_fails(self):
+        errors = self.run_v({"docs/a.md": "This is not yet\n  verified end to end.\n"}, [self.row()])
+        self.assertEqual(len(errors), 1, errors)
+
+    def test_path_outside_docs_column_does_not_count(self):
+        pages = {"docs/a.md": "Not yet verified.\n"}
+        rows = ["| Thing | | Read `docs/a.md` | helm | | | | `pending-owner-run` |\n"]
+        self.assertEqual(len(self.run_v(pages, rows)), 1)
+
+    def test_skipped_paths_pass(self):
+        pages = {"docs/decisions/x.md": "Its docs say not yet verified.\n", "CHANGELOG.md": "not yet verified\n",
+                 "changes/1.md": "docs: not yet verified (#1)\n"}
+        self.assertEqual(self.run_v(pages, [self.row()]), [])
+
+    def test_missing_ledger_fails(self):
+        errors = self.run_v({"docs/a.md": "fine\n"}, None)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("ledger not found", errors[0])
+
+    def test_ledger_without_table_fails(self):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "l.md").write_text("# Ledger\n\nNo table.\n")
+            check_ledger(pathlib.Path(d), "l.md", ["l.md"], errors)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("no ledger rows", errors[0])
+
+    def test_unknown_status_fails_v2(self):
+        errors = self.run_v({}, [self.row(status="`done`")])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith("V2 "), errors)
+
+    def test_verified_needs_a_run_v2(self):
+        self.assertEqual(len(self.run_v({}, [self.row(status="`verified`")])), 1)
+        self.assertEqual(self.run_v({}, [self.row(status="`verified`", run="[1](https://x/runs/1) on `abc`")]), [])
+
+    def test_failing_needs_an_issue_v2(self):
+        self.assertEqual(len(self.run_v({}, [self.row(status="`failing`")])), 1)
+        self.assertEqual(self.run_v({}, [self.row(status="`failing`", run="#226")]), [])
+
+    def test_escaped_pipe_stays_in_its_cell(self):
+        rows = ["| Thing | `docs/a.md` | `kubectl get pods \\| grep x` | helm | | | | `pending-owner-run` |\n"]
+        self.assertEqual(self.run_v({"docs/a.md": "Not yet verified.\n"}, rows), [])
+
+    def test_unescaped_pipe_shifts_cells_v2(self):
+        rows = ["| Thing | | `kubectl get pods | grep x` | helm | | | | `pending-owner-run` |\n"]
+        errors = self.run_v({}, rows)
+        self.assertTrue(any("9 cells, header has 8" in e for e in errors), errors)
+
+    def test_tracked_markdown_includes_new_files_not_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            with mock.patch.dict(os.environ, env, clear=True):
+                subprocess.run(["git", "init", "-q", d], check=True)
+                root = pathlib.Path(d)
+                (root / ".gitignore").write_text(".cache/\n")
+                for rel in ("docs/new.md", ".cache/upstream/x.md", "a.txt"):
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text("not yet verified\n")
+                errors = []
+                self.assertEqual(tracked_markdown(root, errors), ["docs/new.md"])
+                self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

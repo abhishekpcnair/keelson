@@ -5,11 +5,13 @@ version, the chart's `appVersion`.
 
 The release matrix runs an automated upgrade test on Kind (`make e2e-upgrade`, #191): it installs the
 previous release tag, upgrades to the new chart with the same values, and reruns the smoke tests.
-An upgrade on AKS is **not yet verified end to end**; it is on the release checklist.
+An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
+([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
+**not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
 
 ## How to upgrade
 
-1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
+1. Read the release notes in [`CHANGELOG.md`](https://github.com/abhishekpcnair/keelson/blob/main/CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
 2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
    Take it from the new release tag, not from an old checkout:
