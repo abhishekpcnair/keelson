@@ -84,6 +84,16 @@ These features are on the `integration/v0.4` branch.
 | Backup and restore (#189) | `docs/operations/backup-restore.md` *(integration)* | Follow each procedure in `docs/operations/backup-restore.md` on a test cluster, then restore into a new one | helm | | | | `pending-owner-run` |
 | `KSN` error codes printed by `make kind-up` and `make e2e` (#212) | `docs/troubleshooting/codes.md` *(integration)* | Make a `make kind-up` or `make e2e` step fail; the message names its `KSN-` code and the code's page section | n/a | | | | `pending-owner-run` |
 
+### Kind (v0.5 scope)
+
+These features are on the `integration/v0.5` branch.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| ArgoCD never prunes CRDs and PVCs; how often self-heal retries a kept orphan; the PVC kept when the Model Registry profile moves (#166) | `docs/adr/0011-argocd-never-prunes-crds-and-pvcs.md` *(integration)*, `docs/argocd.md` *(integration)*, `docs/modules/pipelines.md` *(integration)*, `docs/modules/hub.md` *(integration)* | `tests/e2e/prune_protection.sh` after `make e2e MODULES=core` (on `feat/166-prune-protection-e2e`, the second #166 branch), and the hub profile move in the #166 owner commands | helm, root-app | | | | `pending-owner-run` |
+| KServe ART explainer default tag is the `kserve-controller` tag (#223) | `docs/modules/kserve.md` *(integration)* | `make e2e MODULES=kserve` runs `kserve_art_default_check` (CI: the `kserve` scopes) | helm, root-app | | | | `pending-owner-run` |
+| Upstream bump drill: step 7 (`make e2e`) and its time (#209) | `docs/upstream-bump-drill.md` *(integration)* | On a bump branch: `make kind-up && time make e2e MODULES=core` | helm | | | | `pending-owner-run` |
+
 ### Release workflow
 
 The `sbom` job runs after the tag is pushed, so a failure on a tag is found after that release. It is fixed by a re-run of the job, and it blocks the next stable tag only if the dry run fails too.
