@@ -323,7 +323,7 @@ For the manual path, add `modules.pipelines.enabled: false` to the values in [In
             enabled: false
 ```
 
-Then follow the steps up to [Start a workspace](#start-a-workspace). The wait shows 13 Applications, not 14.
+Then follow the steps through [Start a workspace](#start-a-workspace). The wait shows 13 Applications, not 14.
 [Make a profile namespace](#make-a-profile-namespace) still makes the profile by hand.
 
 To run the checks in one command instead:
@@ -339,7 +339,7 @@ Run it on a new cluster, not after the manual path. If you already installed Kee
 `make e2e MODULES=lite` does not install the values above. It installs
 [`tests/golden/kind-lite/values.yaml`](https://github.com/abhishekpcnair/keelson/blob/main/tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
 the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
-The CI release matrix on `integration/v0.5` runs that file too. After its checks pass, it prints the memory the cluster uses.
+The CI release matrix on `integration/v0.5` runs that file too. After the smoke tests pass, it logs `kubectl top nodes` and the summed pod memory (`kubectl top pods -A --sum`).
 
 ### Memory
 
