@@ -118,5 +118,65 @@ expect "authz 403 for the editor" "$(authz STUB_OK=403 STUB_DENY=403)" \
 expect "authz 200 for default" "$(authz STUB_OK=200 STUB_DENY=200)" \
   "e2e: FAIL: x API: GET https://kubeflow.test:8080/api/x with the default token of namespace default -> 200, want 403"
 
+# gateway_keep_hint and keep_gateway_forward: what KEEP=1 prints and forwards (#244).
+# Stub kubectl: `get svc` prints $STUB_SVC, `port-forward` prints its arguments (the real one runs in the
+# foreground), and the root Application can't be read. The stub helm above gives the values.
+mkdir "$tmp/keep"
+cat > "$tmp/keep/kubectl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "get svc -n istio-system -l app=istio-ingressgateway -o jsonpath={.items[0].metadata.name}") printf '%s' "${STUB_SVC:-}" ;;
+  "port-forward "*) echo "kubectl $*" ;;
+  *" get applications.argoproj.io keelson-root -o json") echo 'Error from server (NotFound)' >&2; exit 1 ;;
+  *) echo "stub kubectl: unexpected args: $*" >&2; exit 2 ;;
+esac
+STUB
+chmod +x "$tmp/keep/kubectl"
+# keep [VAR=value ...]: keep_gateway_forward in a subshell (it ends in exec); stdout and stderr.
+keep() { PATH="$tmp/keep:$PATH" env STUB_SVC=istio-ingressgateway "$@" bash -c 'source tests/e2e/lib.sh; keep_gateway_forward' 2>&1; }
+# hint [VAR=value ...]: gateway_values, then gateway_keep_hint only.
+hint() { PATH="$tmp/keep:$PATH" env "$@" bash -c 'source tests/e2e/lib.sh; gateway_values >/dev/null; gateway_keep_hint'; }
+nl=$'\n'
+selfsigned=$'domain: kubeflow.test\ntls:\n  issuer: selfsigned'
+hosts_line='==> For a browser, add this line to /etc/hosts (on WSL with a Windows browser, to C:\Windows\System32\drivers\etc\hosts):'
+want_tls="==> KEEP=1: forwarding the gateway port 443 to localhost:8080 (Ctrl-C to stop)
+==> Open https://kubeflow.test:8080/ . The Gateway serves only kubeflow.test, so http://localhost:8080 gets no route.
+$hosts_line
+==>   127.0.0.1 kubeflow.test
+==> If the certificate is not from a public CA (tls.issuer selfsigned), the browser warns once.
+==> Without a hosts entry: curl -k --connect-to ::127.0.0.1:8080 https://kubeflow.test:8080/"
+want_local="==> KEEP=1: forwarding the gateway port 80 to http://localhost:8080 (Ctrl-C to stop)"
+expect "hint, no domain" "$(hint STUB_VALUES='platform: kind')" "$want_local"
+expect "hint, domain + selfsigned" "$(hint STUB_VALUES="$selfsigned")" "$want_tls"
+expect "hint, domain + none" "$(hint STUB_VALUES=$'domain: kubeflow.test\ntls:\n  issuer: none')" \
+"==> KEEP=1: forwarding the gateway port 80 to localhost:8080 (Ctrl-C to stop)
+==> Open http://kubeflow.test:8080/ . The Gateway serves only kubeflow.test, so http://localhost:8080 gets no route.
+$hosts_line
+==>   127.0.0.1 kubeflow.test
+==> Without a hosts entry: curl --connect-to ::127.0.0.1:8080 http://kubeflow.test:8080/"
+expect "hint, GATEWAY_PORT=9443" "$(hint STUB_VALUES="$selfsigned" GATEWAY_PORT=9443)" "${want_tls//8080/9443}"
+# The printed curl line runs as printed: a shell splits it back into the same arguments.
+# shellcheck disable=SC2016  # expanded by the inner shell
+got="$(STUB_VALUES="$selfsigned" PATH="$tmp/keep:$PATH" bash -c '
+  source tests/e2e/lib.sh; gateway_values >/dev/null
+  line="$(gateway_keep_hint | sed -n "s/^==> Without a hosts entry: //p")"
+  curl() { printf "<%s>" "$@"; }; eval "$line"')"
+expect "hint, curl line splits back" "$got" "<-k><--connect-to><::127.0.0.1:8080><https://kubeflow.test:8080/>"
+
+expect "keep, domain + selfsigned" "$(keep STUB_VALUES="$selfsigned")" \
+  "$want_tls${nl}kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:443"
+expect "keep, no domain" "$(keep STUB_VALUES='platform: kind')" \
+  "$want_local${nl}kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80"
+# Values not readable, E2E_INSTALL unset: gateway_values logs the fallback, the hint is one line, port 80.
+expect "keep, values not readable" "$(keep STUB_VALUES=FAIL)" \
+  "==> could not read the values of release keelson or of the root Application keelson-root; reaching the gateway at http://localhost:8080
+$want_local${nl}kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80"
+# No gateway Service: non-zero exit, no hint lines, no forward.
+if out="$(keep STUB_VALUES="$selfsigned" STUB_SVC=)"; then
+  expect "keep, no gateway Service" "exit 0: $out" "a failure"
+else
+  expect "keep, no gateway Service" "$out" "e2e: FAIL: no istio-ingressgateway Service in istio-system"
+fi
+
 (( fails == 0 )) || { echo "$fails check(s) failed"; exit 1; }
 echo "test_gateway_values: OK"

@@ -3,7 +3,7 @@
 
 Usage:
   hack/check_rules.py --rendered <file-or-dir> [--patches <dir>] [--repo <dir>] [--templates <dir>]
-                      [--modules <dir>] [--allow-repo URL ...]
+                      [--modules <dir>] [--ledger docs/verification.md] [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
   R1  Every ArgoCD Application source points to an allowed repo. A third-party
@@ -28,9 +28,19 @@ Checks:
       `image` key at all. A third-party valuesObject may also hold none of
       THIRD_PARTY_FORBIDDEN (extra containers, pull secrets, pod annotations
       and labels that could drop the Istio sidecar, RBAC, ingress, volumes).
+      One narrow exception (#223): a patch matching a R5_PINNED_CONFIG row exactly
+      (kubeflow/manifests source, row path and target, one JSON6902 `replace` whose JSON
+      value is the row's, with an exact vX.Y.Z tag). R4 still runs on it. A new row needs
+      its own issue and an Advisor approval (ADR 0007 amendment 2).
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
+  K1  The opt-in Kind image cache (#251, KIND_CACHE=1) stays dev only. Its
+      names (KIND_CACHE_TOKENS) may appear only in KIND_CACHE_ALLOWED files of
+      the git index given by --repo (its own hack/ files, listed one by one
+      because CI runs other hack/ scripts; the Makefile, its dev docs and the
+      changelog), never in --rendered output. So the chart, modules, golden
+      tests and CI workflows can't turn it on, and a CI proof run never uses it.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
   M1  Every --modules *.yaml file has `stability` set to the string
@@ -38,9 +48,34 @@ Checks:
       (`GA`, `beta`, `true`, empty, a list) and a folder with no *.yaml file.
       The engine never reads the field. hack/gen_values_ref.py calls the same
       check before it writes the module stability table.
+  V1  With --ledger (needs --repo): every Markdown file in git (tracked, or new and not ignored) that says
+      "not yet verified" is named, as a `path`, in the Docs column of a row of
+      the verification ledger (docs/verification.md, #194). The ledger itself,
+      docs/decisions/, CHANGELOG.md and changes/ are not checked: they record
+      the rule, not a feature. V1 only checks that some row names the page, not
+      which note belongs to which row: each row must name every page that holds
+      a note for it.
+  V2  Every ledger row has as many cells as its header and a known Status. A
+      `verified` row links its run; a `failing` row links its issue (`#NNN` or
+      a link) in the Last green run cell.
+  W1  Every `uses:` in --workflows *.yaml/*.yml pins a full 40-character commit
+      SHA (hard rule 3, #197), with the tag as a `# vX.Y.Z` comment on the same
+      line for Dependabot. Block and flow (`{ uses: ... }`) mappings are both
+      checked. Local `./` actions and local reusable workflows are exempt; a
+      `docker://` image needs an `@sha256:` digest. One named exemption (#243):
+      the two SLSA provenance generators,
+      slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml
+      and generator_container_slsa3.yml, pass at an exact `@vX.Y.Z` tag and
+      nothing else. The upstream README says they "MUST be referenced by tag",
+      because slsa-verifier checks that tag in the builder ID; a SHA or a short
+      tag fails verification. Nothing else from that repo, and nothing from any
+      other repo, passes by tag. A tag can move, so release.yaml checks that the
+      tag still points at the expected commit before it pushes anything. That
+      check detects a moved tag; it cannot prevent GitHub from running it.
 Exit code 1 if any rule fails.
 """
 import argparse
+import json
 import pathlib
 import re
 import subprocess
@@ -65,6 +100,24 @@ EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# K1 (#251): the names of the dev-only Kind image cache, and the only tracked files that may hold them.
+KIND_CACHE_TOKENS = ("KIND_CACHE", "keelson-cache-", "keelson-kind-cache", "io.keelson.kind-cache")
+# Explicit hack/ files, not the directory: CI runs other hack/ scripts, which must never turn it on.
+# hack/kind-up.sh is the one CI-called script here; it only acts on KIND_CACHE=1, which CI never sets.
+KIND_CACHE_ALLOWED_DIRS = ("changes/",)
+KIND_CACHE_ALLOWED_FILES = (
+    "Makefile", "tests/e2e/README.md", "CHANGELOG.md",
+    "hack/lib/kind_cache.sh", "hack/kind-up.sh", "hack/kind-cache-down.sh", "hack/kind-cache-status.sh",
+    "hack/kind_cache.py", "hack/kind_cache_registries.txt", "hack/test_kind_cache.sh", "hack/test_kind_cache.py",
+    "hack/check_rules.py", "hack/test_check_rules.py",
+)
+# R5 exception (#223): (source path, target kind, target name, JSON6902 path) -> the JSON value
+# without its tag key, and the path of that key. The tag must match PINNED_TAG; nothing else may differ.
+R5_PINNED_CONFIG = {
+    ("applications/kserve/kserve", "ConfigMap", "inferenceservice-config", "/data/explainers"):
+        ({"art": {"image": "kserve/art-explainer"}}, ("art", "defaultImageVersion")),
+}
+PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
 
@@ -115,6 +168,34 @@ def patch_sets_image(text: str) -> bool:
     return False
 
 
+def _unique_pairs(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def pinned_config_exempt(source, entry) -> bool:
+    """True if a {patch, target} entry matches a R5_PINNED_CONFIG row exactly (#223). Fails closed."""
+    target, text = (entry or {}).get("target"), (entry or {}).get("patch")
+    if set(entry or {}) != {"patch", "target"} or not isinstance(target, dict) or not isinstance(text, str) \
+            or (source.get("repoURL") or "").rstrip("/") != DEFAULT_ALLOWED[0] \
+            or set(target) - {"group", "version", "kind", "name"} or target.get("group", "") \
+            or target.get("version", "v1") != "v1" or len(IMAGE_RE.findall(text)) != 1:
+        return False
+    try:
+        (op,) = yaml.safe_load(text)
+        row = R5_PINNED_CONFIG.get((source.get("path"), target.get("kind"), target.get("name"), op["path"]))
+        value = json.loads(op["value"], object_pairs_hook=_unique_pairs)
+        node = value
+        for k in row[1][:-1]:
+            node = node[k]
+        tag = node.pop(row[1][-1])
+    except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return set(op) == {"op", "path", "value"} and op["op"] == "replace" and value == row[0] \
+        and isinstance(tag, str) and bool(PINNED_TAG.fullmatch(tag))
+
+
 def check_app(f, app, allowed, errors):
     name = app.get("metadata", {}).get("name", "<unnamed>")
     where = f"{f}:{name}"
@@ -141,9 +222,13 @@ def check_app(f, app, allowed, errors):
             errors.append(f"R5 {where}: helm.valuesObject sets an image")
         if s.get("chart") and (s["chart"] != SELF_CHART or repo in CHART_REPOS):
             check_third_party_chart(where, repo, s["chart"], rev, values, errors)
-        for i, p in enumerate((s.get("kustomize") or {}).get("patches") or []):
+        kz = s.get("kustomize") or {}
+        for i, p in enumerate(kz.get("patches") or []):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
-        for k, v in walk(s.get("kustomize", {})):
+        # R5 skips only the patches that match a R5_PINNED_CONFIG row (#223). R4 ran on them above.
+        if isinstance(kz.get("patches"), list):
+            kz = {**kz, "patches": [p for p in kz["patches"] if not pinned_config_exempt(s, p)]}
+        for k, v in walk(kz):
             if k == "patch" and isinstance(v, str) and patch_sets_image(v):
                 errors.append(f"R5 {where}: inline patch sets an image")
             if k == "images":
@@ -201,6 +286,50 @@ def check_symlinks(repo: pathlib.Path, errors):
         meta, _, path = entry.partition("\t")
         if meta.split()[0] == "120000":
             errors.append(f"R6 {path}: tracked symlink")
+
+
+def kind_cache_token(text: str):
+    """The first K1 token in text, or None."""
+    return next((t for t in KIND_CACHE_TOKENS if t in text), None)
+
+
+def kind_cache_allowed(path: str) -> bool:
+    return path in KIND_CACHE_ALLOWED_FILES or path.startswith(KIND_CACHE_ALLOWED_DIRS)
+
+
+def check_kind_cache_repo(repo: pathlib.Path, errors):
+    """K1 on the tracked files of repo. Return the number of files read."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"],
+                             capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:
+        print("NOTE K1 skipped: git is not installed")
+        return 0
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"K1 {repo}: git ls-files failed: {e}")
+        return 0
+    n = 0
+    for path in filter(None, out.split("\0")):
+        f = repo / path
+        if kind_cache_allowed(path) or f.is_symlink() or not f.is_file():
+            continue
+        try:
+            text = f.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue  # binary files hold no settings
+        n += 1
+        tok = kind_cache_token(text)
+        if tok:
+            errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (KIND_CACHE_ALLOWED_FILES in hack/check_rules.py, #251)")
+    return n
+
+
+def check_kind_cache_rendered(path: pathlib.Path, errors):
+    """K1 on rendered output: no file may mention the Kind image cache."""
+    for f in (sorted(path.rglob("*.yaml")) if path.is_dir() else [path]):
+        tok = kind_cache_token(f.read_text())
+        if tok:
+            errors.append(f"K1 {f}: rendered output mentions '{tok}'; the Kind image cache is dev only (#251)")
 
 
 DOC_RE = re.compile(r"^\s*(keelson\.[A-Za-z0-9_.]+):")
@@ -273,6 +402,121 @@ def check_modules(mdir: pathlib.Path, errors, root: pathlib.Path = None):
     return out
 
 
+NOTE_RE = re.compile(r"not\s+yet\s+verified", re.I)
+LEDGER_SKIP = ("docs/decisions/", "changes/", "CHANGELOG.md")
+STATUSES = {"verified", "pending-owner-run", "failing"}
+PATH_RE = re.compile(r"`([^`\s]+\.md)`")
+ISSUE_RE = re.compile(r"#\d+|\]\(")
+BAD_CELLS = "\0cells"
+
+
+def cells(line: str):
+    """Cells of a Markdown table row. An escaped pipe (\\|) does not split."""
+    line = line.strip()
+    line = line[1:] if line.startswith("|") else line
+    line = line[:-1] if line.endswith("|") and not line.endswith("\\|") else line
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line)]
+
+
+def ledger_rows(text: str):
+    """Rows of every Markdown table whose header has Docs and Status columns, as {header: cell}."""
+    rows, header = [], None
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+        c = cells(line)
+        if header is None:
+            header = c if {"Docs", "Status"} <= set(c) else []
+        elif header and not all(re.fullmatch(r":?-+:?", x) for x in c):
+            row = dict(zip(header, c))
+            if len(c) != len(header):
+                row[BAD_CELLS] = f"{len(c)} cells, header has {len(header)}"
+            rows.append(row)
+    return rows
+
+
+def tracked_markdown(repo: pathlib.Path, errors):
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"V1 {repo}: git ls-files failed: {e}")
+        return []
+    return sorted(filter(None, out.split("\0")))
+
+
+def check_ledger(repo: pathlib.Path, ledger: str, md_files, errors):
+    """Check V1 and V2. md_files are paths relative to repo. Return (notes found, ledger rows)."""
+    path = repo / ledger
+    if not path.is_file():
+        errors.append(f"V1 {ledger}: ledger not found")
+        return 0, 0
+    rows = ledger_rows(path.read_text())
+    if not rows:
+        errors.append(f"V1 {ledger}: no ledger rows (a table with Docs and Status columns)")
+    named = {p for r in rows for p in PATH_RE.findall(r.get("Docs", ""))}
+    for r in rows:
+        status = r.get("Status", "").strip("`* ")
+        what = r.get("Feature") or "<row>"
+        if BAD_CELLS in r:
+            errors.append(f"V2 {ledger}: '{what}': {r[BAD_CELLS]} (escape a | inside a cell as \\|)")
+        if status not in STATUSES:
+            errors.append(f"V2 {ledger}: '{what}': status '{status}' is not one of {sorted(STATUSES)}")
+        elif status == "verified" and "](" not in r.get("Last green run", ""):
+            errors.append(f"V2 {ledger}: '{what}': a verified row needs a link to its run")
+        elif status == "failing" and not ISSUE_RE.search(r.get("Last green run", "")):
+            errors.append(f"V2 {ledger}: '{what}': a failing row needs its issue (#NNN or a link) in Last green run")
+    notes = 0
+    for rel in md_files:
+        if rel == ledger or rel.startswith(LEDGER_SKIP):
+            continue
+        f = repo / rel
+        if not f.is_file() or not NOTE_RE.search(f.read_text(errors="replace")):
+            continue
+        notes += 1
+        if rel not in named:
+            errors.append(f"V1 {rel}: says 'not yet verified' but no row of {ledger} names it in the Docs column")
+    return notes, len(rows)
+
+
+# Block style (`uses: x` or `- uses: x`) and flow style (`{ uses: x }`, `{ a: b, uses: x }`).
+USES_RE = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)uses:\s*["']?([^"'\s#,}]*)""")
+PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
+PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+TAG_COMMENT = re.compile(r"#\s*v?\d")
+# The W1 exemption for the SLSA generators (#243): the whole uses: value, an exact vX.Y.Z tag.
+# Only in release.yaml, because its tag check reads only that file.
+SLSA_GENERATOR = re.compile(
+    r"slsa-framework/slsa-github-generator/\.github/workflows/"
+    r"generator_(?:generic|container)_slsa3\.yml@v[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def check_workflows(wdir: pathlib.Path, errors):
+    """Check W1 in wdir/*.yaml and *.yml. Return the number of uses: keys checked."""
+    if not wdir.is_dir():
+        errors.append(f"W1 {wdir}: not a directory")
+        return 0
+    checked = 0
+    for f in sorted([*wdir.glob("*.yaml"), *wdir.glob("*.yml")]):
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for m in USES_RE.finditer(line):
+                checked += 1
+                ref = m.group(1)
+                slsa = f.name == "release.yaml" and SLSA_GENERATOR.fullmatch(ref)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref) or slsa:
+                    continue
+                if not PINNED_ACTION.match(ref):
+                    errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
+                elif not TAG_COMMENT.search(line, m.end()):
+                    errors.append(f"W1 {f}:{n}: '{ref}' has no `# vX.Y.Z` tag comment for Dependabot")
+    return checked
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
@@ -280,11 +524,14 @@ def main():
     ap.add_argument("--repo", type=pathlib.Path)
     ap.add_argument("--templates", type=pathlib.Path)
     ap.add_argument("--modules", type=pathlib.Path)
+    ap.add_argument("--ledger", help="verification ledger, relative to --repo (V1, V2)")
+    ap.add_argument("--workflows", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
     errors, apps = [], 0
     if a.rendered and a.rendered.exists():
+        check_kind_cache_rendered(a.rendered, errors)
         for f, doc in load_docs(a.rendered):
             if doc.get("kind") == "Application" and str(doc.get("apiVersion", "")).startswith("argoproj.io/"):
                 apps += 1
@@ -295,6 +542,7 @@ def main():
         check_patches(a.patches, errors)
     if a.repo:
         check_symlinks(a.repo, errors)
+        print(f"check_rules: K1 checked {check_kind_cache_repo(a.repo, errors)} tracked file(s)")
     if a.templates:
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why
@@ -303,6 +551,13 @@ def main():
         mods = check_modules(a.modules, errors)
         if mods:
             print(f"check_rules: M1 checked {len(mods)} module file(s)")
+    if a.ledger:
+        if not a.repo:
+            ap.error("--ledger needs --repo")
+        n, m = check_ledger(a.repo, a.ledger, tracked_markdown(a.repo, errors), errors)
+        print(f"check_rules: V1 found {n} page(s) with a 'not yet verified' note; {m} ledger row(s)")
+    if a.workflows:
+        print(f"check_rules: W1 checked {check_workflows(a.workflows, errors)} uses: line(s)")
     for e in errors:
         print(f"FAIL {e}")
     print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")

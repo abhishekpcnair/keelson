@@ -6,7 +6,7 @@
 
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
 Scope per release is a candidate list. An issue still needs `plan-approved` before anyone builds it.
-Dates are targets, not promises. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
+Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issues/273): dates are fixed and scope moves. Anything outside the wedge waits in [Candidates, on demand](#candidates-on-demand).
 
 ## Upstream facts this plan rests on
 
@@ -15,7 +15,7 @@ Dates are targets, not promises. Anything outside the wedge waits in [Candidates
 | Kubeflow ships two base releases a year (`YY.03`, `YY.10`), before KubeCon Europe and North America, with optional patch releases | `README.md` at `26.10.0` | The next base release is `27.03`. No date is announced yet. `26.10.1` may come first |
 | Component versions are set by the distribution tag (at `26.10.0`: Pipelines 2.18.0, KServe v0.21.0, Katib v0.19.0, Trainer v2.4.0) | same | Keelson never bumps one component alone. Component plans reach us only through a tag |
 | Notebooks v1 is removed in `27.03` | `example/kustomization.yaml` at `26.10.0` | No work. Keelson never offered it (Q5) |
-| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. A switch needs an ADR |
+| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. Switch criteria: [ADR 0010](adr/0010-upstream-kubeflow-helm-charts.md) |
 | Kubernetes maintains its three newest minors | Kubernetes version skew policy | Test the version upstream CI uses, plus the AKS default |
 | ArgoCD patches its three newest minors | ArgoCD release process | Test the pinned minor now, and the two newest minors from v0.5 |
 
@@ -47,7 +47,7 @@ The `stability` field (#190) goes first: it may ship in v0.2, else it is the fir
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
 | Protect CRDs and PVCs from prune | #166, #170 |
 | Knative domain translation | #164 |
-| Remote sync and the AKS production guide, if they miss v0.2 | #38, #42 |
+| Remote sync: deferred after its proof gate failed; a second gate runs on the SeaweedFS version of upstream `27.03` (ADR 0007) | #38 |
 | Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |
 | Upgrade guide and uninstall guide | #187 |
 
@@ -125,12 +125,12 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Still non-goals | ARM64, installs without ArgoCD, Airflow, Keycloak or Authentik |
 
 **Security posture**
-- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart.
+- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart, or a signed reference for an SBOM over 16 MiB.
 - No inline secrets; the schema rejects them. The AppProject allowlists sources and namespaces.
 - Pod Security baseline on profile namespaces. No forked images, so image CVEs are reported upstream and fixed by a bump.
 - A published threat model. `SECURITY.md` names a private route and a response target.
 
-**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page says "not yet verified end to end" for a GA feature.
+**Docs completeness**: Kind quickstart, AKS guide, one page per module, generated values reference, upgrade guide with notes per release, uninstall, backup and restore, troubleshooting, deployKF migration, threat model, support matrix. No page marks a GA feature as unverified end to end.
 
 **GA and experimental at v1.0**
 

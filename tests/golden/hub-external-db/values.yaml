@@ -1,0 +1,26 @@
+# hub-external-db: the hub scenario with the Hub databases on an external PostgreSQL server (#169).
+# model-registry: one JSON6902 patch (no credentials in the DSN) and a delete patch for 5 bundled
+# objects. model-catalog: one PG* env patch and a delete patch for 3. sslMode disable: the e2e
+# server (tests/e2e/db-postgres.sh) has no TLS.
+platform: kind
+profiles:
+  - name: ml-team
+    owner: user@example.com
+    contributors: [bob@example.com]   # tests/e2e/profiles.py checks a contributor
+hub:
+  modelRegistry:
+    profile: ml-team
+    database:
+      mode: external
+      external: { host: postgres-service.e2e-db.svc.cluster.local, database: model_registry, sslMode: disable,
+                  secretRef: { name: registry-db } }
+  modelCatalog:
+    database:
+      mode: external
+      external: { host: postgres-service.e2e-db.svc.cluster.local, database: model_catalog, sslMode: disable,
+                  secretRef: { name: catalog-db } }
+modules:
+  model-catalog:
+    enabled: true
+  model-registry:
+    enabled: true

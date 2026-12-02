@@ -15,6 +15,8 @@
 #   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
 #   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
 #                    hack/lib/image_cache.sh, #250)
+#   KIND_CACHE       1: use a local pull-through image cache, for a developer's laptop (default
+#                    empty: off). Never for a proof run. hack/lib/kind_cache.sh, #251
 #   KIND_UP_WORKSPACE_IMAGES  1 pre-pulls the test Workspace image into the workers, 0 skips it (#276).
 #                    Unset: on (off when CI=true), and a missing cache or PyYAML only warns.
 set -euo pipefail
@@ -30,7 +32,8 @@ METRICS_SERVER_SHA256="3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd
 CLUSTER_NAME="${CLUSTER_NAME:-keelson}"
 CONTEXT="kind-${CLUSTER_NAME}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-UPSTREAM_SCRIPT_REL="tests/install_KinD_create_KinD_cluster_install_kustomize.sh"
+# shellcheck source=hack/lib/prereqs.sh
+source "$ROOT/hack/lib/prereqs.sh"   # UPSTREAM_SCRIPT_REL, version and inotify checks (shared with hack/doctor.sh)
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -59,19 +62,19 @@ else
 fi
 
 if [[ "$(uname -s)" == "Linux" ]]; then
-  # Values from the upstream README prerequisites.
-  inst="$(sysctl -n fs.inotify.max_user_instances 2>/dev/null || echo 0)"
-  watches="$(sysctl -n fs.inotify.max_user_watches 2>/dev/null || echo 0)"
+  # Values from the upstream README prerequisites (hack/lib/prereqs.sh).
+  read_inotify
+  inst="$inotify_instances" watches="$inotify_watches"
   # Below these limits istio-cni-node crash-loops on Kind ("too many open files"), and the mesh
   # workloads never get Healthy. CI raises them (.github/workflows/e2e.yaml) before kind-up.
-  if (( inst < 2280 || watches < 1255360 )); then
+  if inotify_low; then
     if [[ "${KIND_UP_ALLOW_LOW_INOTIFY:-}" == "1" ]]; then
       log "warning: inotify limits are low (instances=$inst, watches=$watches); continuing (KIND_UP_ALLOW_LOW_INOTIFY=1)"
     else
       die "$(ksn KSN-001 "inotify limits are too low (instances=$inst, watches=$watches): istio-cni-node crash-loops and the install never gets Healthy. Raise them (upstream's values):
-  sudo sysctl fs.inotify.max_user_instances=2280
-  sudo sysctl fs.inotify.max_user_watches=1255360
-To keep them after a restart, put the same two settings in /etc/sysctl.d/99-kind.conf.
+  sudo sysctl fs.inotify.max_user_instances=$INOTIFY_MIN_INSTANCES
+  sudo sysctl fs.inotify.max_user_watches=$INOTIFY_MIN_WATCHES
+To keep them after a restart, put the same two settings in /etc/sysctl.d/99-keelson.conf.
 Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway.")"
     fi
   fi
@@ -86,11 +89,11 @@ esac
 
 # Pins from the upstream test script at the pinned tag.
 # The tag comes from upstream.manifestsRef in values.yaml (the same key the Makefile reads).
-tag="${UPSTREAM_TAG:-$(awk '/^upstream:/{u=1; next} /^[^[:space:]#]/{u=0} u && $1=="manifestsRef:"{gsub(/"/,"",$2); print $2; exit}' "$ROOT/charts/keelson/values.yaml")}"
+tag="${UPSTREAM_TAG:-$(upstream_tag "$ROOT")}"
 upstream_script="$ROOT/.cache/upstream/$tag/$UPSTREAM_SCRIPT_REL"
 want_kind=""
 if [[ -n "$tag" && -f "$upstream_script" ]]; then
-  want_kind="$(sed -nE 's/^KIND_VERSION="(v[0-9.]+)".*/\1/p' "$upstream_script" | head -n1)"
+  want_kind="$(upstream_kind_version "$upstream_script")"
   if [[ -z "${KIND_NODE_IMAGE:-}" ]]; then
     KIND_NODE_IMAGE="$(sed -nE 's/^KIND_NODE_IMAGE="\$\{KIND_NODE_IMAGE:-([^}]+)\}".*/\1/p' "$upstream_script" | head -n1)"
   fi
@@ -100,9 +103,9 @@ fi
 # If the upstream cache is missing (for example, with a KIND_NODE_IMAGE override), there is no
 # upstream KIND_VERSION to compare against, so this check is skipped.
 if [[ -n "$want_kind" ]]; then
-  have_kind="$(kind version | sed -nE 's/^kind (v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p')"
+  have_kind="$(installed_kind_version)"
   [[ -n "$have_kind" ]] || die "could not parse 'kind version' output; kind $want_kind or newer is required"
-  if [[ "$(printf '%s\n' "$want_kind" "$have_kind" | sort -V | head -n1)" != "$want_kind" ]]; then
+  if ! version_at_least "$want_kind" "$have_kind"; then
     die "kind $have_kind is older than upstream's $want_kind; upgrade kind and rerun"
   fi
 fi
@@ -119,10 +122,23 @@ source "$ROOT/hack/lib/rollout_diagnostics.sh"
 PREPULL_PROVIDER="$provider"
 # shellcheck source=hack/lib/prepull.sh
 source "$ROOT/hack/lib/prepull.sh"
+# Opt-in local pull-through image cache (#251). Off unless KIND_CACHE=1.
+KIND_CACHE_PROVIDER="$provider"
+# shellcheck source=hack/lib/kind_cache.sh
+source "$ROOT/hack/lib/kind_cache.sh"
+cache_on=0
+if kind_cache_enabled; then cache_on=1; fi
 rm -rf "$KIND_UP_DIAG" 2>/dev/null || true   # no stale files from an earlier run
 
+if (( cache_on )); then
+  log "image cache: on (KIND_CACHE=1, dev only; not for a proof run). Starting the proxies"
+  kind_cache_start
+fi
+
 # 2. Cluster.
+cluster_existed=0
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
+  cluster_existed=1
   log "Kind cluster '$CLUSTER_NAME' already exists; skipping create"
   kq get --raw /readyz >/dev/null 2>&1 \
     || die "cluster '$CLUSTER_NAME' exists but its API server is unreachable (containers stopped?). Start it, or run 'make kind-down && make kind-up'."
@@ -184,6 +200,19 @@ nodes:
 EOF
 fi
 
+# 3b. Image cache (#251). With the cache off, remove what an earlier KIND_CACHE=1 run left behind.
+if (( cache_on )); then
+  kind_cache_configure "$CLUSTER_NAME"
+  log "$(kind_cache_summary)"
+elif (( cluster_existed )); then
+  cleared="$(kind_cache_clear "$CLUSTER_NAME")"
+  if [[ -n "$cleared" ]]; then
+    log "warning: image cache: removed the cache config of an earlier KIND_CACHE=1 run:"
+    sed 's/^/    /' <<<"$cleared"
+    log "warning: images already in the nodes came through the cache. For a proof run, use 'make kind-down && make kind-up'."
+  fi
+fi
+
 # 4. ArgoCD, pinned. Server-side apply because the CRDs exceed the client-side annotation limit.
 log "Installing ArgoCD $ARGOCD_VERSION"
 k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -198,7 +227,7 @@ got="$(sha256 "$argocd_tmp")"
   || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
 # public.ecr.aws rate-limits anonymous pulls (429), so pull with retries in each node first (#228).
 prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
-  || die "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (registry rate limit or network?). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun."
+  || die "$(ksn KSN-002 "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (often a registry rate limit, such as HTTP 429 from public.ecr.aws; the pull error is above). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun.")"
 prefer_local_images "$argocd_tmp"
 k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
 for r in $(k -n argocd get deployment,statefulset -o name); do
@@ -266,15 +295,17 @@ else
   log "No hack/argocd/argocd-cm-health.yaml found; skipping health customisations"
 fi
 
-# 6. Next steps. Keep the install command in step with tests/e2e/run.sh and the plain Helm alternative
-# in docs/quickstart-kind.md step 3.
+# 6. Next steps. Keep these hints in step with docs/quickstart-kind.md ("What make demo does" > "Install Keelson").
 cat <<EOF
 
 Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-server $METRICS_SERVER_VERSION.
   kubectl context:  $CONTEXT
-  install Keelson:  docs/quickstart-kind.md step 3 (root Application)
-  plain Helm (no wave order, see step 3):
-                    helm upgrade --install keelson charts/keelson -n argocd --kube-context $CONTEXT -f tests/golden/kind-core/values.yaml
-  e2e smoke tests:  make e2e MODULES=core
+  install Keelson:  make demo, or docs/quickstart-kind.md "What make demo does" > "Install Keelson"
+  e2e smoke tests:  make e2e MODULES=core   (installs your local folder with plain Helm)
   delete cluster:   make kind-down
 EOF
+if (( cache_on && KIND_CACHE_NODES > 0 )); then
+  echo "  image cache:      on (KIND_CACHE=1). Not a proof run. Delete it with 'make kind-cache-down'."
+elif (( cache_on )); then
+  echo "  warning: image cache: not in use (0 nodes configured); every image came from upstream. 'make kind-cache-down' deletes the proxies."
+fi

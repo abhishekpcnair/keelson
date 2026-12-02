@@ -1,0 +1,16 @@
+# kind-lite (#205): the profiles scenario with Pipelines off, for smaller machines. Memory not yet
+# measured. It is the profiles scenario, not kind-core, so the profiles smoke test still runs
+# (it needs profiles[] and the keelson-profiles Application). It leaves out exactly one thing: the
+# pipelines Application. The dashboard menu still shows the Pipelines links (#216).
+# make e2e MODULES=lite installs this file and serves the chart from the in-cluster registry.
+platform: kind
+# As in profiles: CI runs tests/e2e/pss.sh after this scenario too, and it checks this label.
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    contributors: [bob@example.com]
+modules:
+  pipelines:
+    enabled: false

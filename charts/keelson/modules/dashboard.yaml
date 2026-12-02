@@ -10,6 +10,7 @@ dependsOn: [cert-manager-kubeflow, istio, kubeflow-namespace, kubeflow-roles, ku
 defaultEnabled: true
 stability: experimental
 translations: [profileNamespaceLabels]
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 # cert-manager's cainjector fills the webhook caBundle (cert-manager.io/inject-ca-from);
 # upstream ships "". Without this, selfHeal would reset it and block every pod in profile namespaces.
 ignoreDifferences:

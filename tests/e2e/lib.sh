@@ -168,3 +168,44 @@ port_forward_gateway() {
   done
   fail "gateway did not answer at $GATEWAY_BASE (localhost:$GATEWAY_PORT) after 60s"
 }
+
+# gateway_keep_hint: print the URL that reaches the kept forward of KEEP=1 (#244), from the GATEWAY_*
+# values that gateway_values set. With no `domain`, one line with http://localhost:$GATEWAY_PORT.
+# With `domain`, the Gateway serves only that domain, so it also prints a hosts-file line for a
+# browser and a curl line that needs no hosts change. It never edits a hosts file.
+gateway_keep_hint() {
+  local domain curl_line arg
+  if [[ "$GATEWAY_LOCALHOST" == 1 ]]; then
+    log "KEEP=1: forwarding the gateway port $GATEWAY_TARGET_PORT to $GATEWAY_BASE (Ctrl-C to stop)"
+    return 0
+  fi
+  domain="${GATEWAY_BASE#*://}"
+  domain="${domain%:*}"
+  # Quoted with %q, so a copy and paste runs as printed.
+  curl_line=curl
+  for arg in ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"; do
+    curl_line+=" $(printf '%q' "$arg")"
+  done
+  log "KEEP=1: forwarding the gateway port $GATEWAY_TARGET_PORT to localhost:$GATEWAY_PORT (Ctrl-C to stop)"
+  log "Open $GATEWAY_BASE/ . The Gateway serves only $domain, so http://localhost:$GATEWAY_PORT gets no route."
+  log 'For a browser, add this line to /etc/hosts (on WSL with a Windows browser, to C:\Windows\System32\drivers\etc\hosts):'
+  log "  127.0.0.1 $domain"
+  if [[ "$GATEWAY_TLS" == 1 ]]; then
+    log "If the certificate is not from a public CA (tls.issuer selfsigned), the browser warns once."
+  fi
+  log "Without a hosts entry: $curl_line"
+}
+
+# keep_gateway_forward: for KEEP=1 (#244). Forward the gateway port the install serves (443 or 80,
+# as gateway_values decides) to localhost:$GATEWAY_PORT in the foreground, after printing the URL
+# to open. It fails before the hint when there is no gateway Service. It ends in exec, so it never
+# returns; the caller clears its EXIT cleanups first, so they don't stop the kept forward.
+keep_gateway_forward() {
+  local svc
+  gateway_values
+  svc="$(kubectl get svc -n istio-system -l app=istio-ingressgateway -o jsonpath='{.items[0].metadata.name}')" \
+    || fail "no istio-ingressgateway Service in istio-system"
+  [[ -n "$svc" ]] || fail "no istio-ingressgateway Service in istio-system"
+  gateway_keep_hint
+  exec kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:$GATEWAY_TARGET_PORT"
+}

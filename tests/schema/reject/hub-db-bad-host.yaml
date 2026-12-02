@@ -1,0 +1,5 @@
+# expect: /hub/modelRegistry/database/external/host
+# A host name or IPv4 address only. Credentials in host would end up in the DSN argument (#169).
+hub:
+  modelRegistry:
+    database: { mode: external, external: { host: "user:pw@pg.example.internal", database: model_registry, secretRef: { name: registry-db } } }

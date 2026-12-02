@@ -13,10 +13,13 @@ To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](.
 
 All images are upstream images. Keelson sets none.
 
+To turn Pipelines off, set `modules.pipelines.enabled: false`. On a small Kind machine, see
+[the lite profile](../quickstart-kind.md#smaller-machines-the-lite-profile).
+
 ## Bundled storage is not for production
 - SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.
-- Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) and external object storage (#38) replace it. PostgreSQL is not in v0.1 (#40).
+- Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) replaces bundled MySQL. Object storage is bundled only. A copy to a remote store is planned (#38, [ADR 0007](../adr/0007-external-object-store.md)). PostgreSQL is not in v0.1 (#40).
 
 ## External MySQL
 Set `database.mode: external` to use your own MySQL server. Keelson then deletes bundled MySQL
@@ -49,10 +52,13 @@ kubectl -n kubeflow create secret generic kfp-db --from-literal=username=kfp --f
   If your mesh uses `REGISTRY_ONLY`, or the server listens on a port other than 3306, add a
   `ServiceEntry` for its host and port with `protocol: TCP`.
 - A change to `database.external` restarts the three consumers (the patches carry a hash of it).
-- **Switching an existing install from bundled to external deletes the bundled data.** ArgoCD
-  prunes the bundled MySQL, including its PVC `mysql-pv-claim`, so all pipeline runs and metadata in
-  it are gone. Nothing is moved. Dump the three databases first (for example with `mysqldump` from
-  the `mysql` pod) and load them into your server, then switch.
+- **Switching an existing install from bundled to external stops the bundled MySQL.** ArgoCD
+  prunes the bundled MySQL objects (Deployment, Service, Secret, AuthorizationPolicy). Nothing is moved. Dump the three databases
+  first (for example with `mysqldump` from the `mysql` pod) and load them into your server, then switch.
+- **Behaviour change from v0.4: the PVC `mysql-pv-claim` is kept.** In v0.4, the switch deleted it with
+  its data. From v0.5, ArgoCD keeps it (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)),
+  and the `pipelines` Application shows it as requiring a prune. After you load the dump, delete it:
+  `kubectl -n kubeflow delete pvc mysql-pv-claim`. Not yet verified end to end.
 
 ### TLS limit
 Keelson does not offer TLS between Pipelines and MySQL. A server that requires TLS (for example
