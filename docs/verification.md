@@ -73,7 +73,7 @@ These modules shipped in `v0.2.0` and `v0.3.0`. Each needs a run in both install
 | Hub external database TLS: `sslMode: require` and `verify-full` (#169). `verify-full` was checked by reading the pgx source only | `docs/modules/hub.md` *(integration)* | Point `hub.modelRegistry.database` and `hub.modelCatalog.database` at a PostgreSQL server with TLS, once with `require` and once with `verify-full` (a certificate from a public CA); the registry and catalog smoke tests pass | helm | | | | `pending-owner-run` |
 | Module page notes that no smoke test covers: the KServe example AuthorizationPolicy and which first-sync case happens (#157); the Trainer controller restart after a `helm` install (#159); MLflow in-cluster access and PVC reuse (#161); the Model Registry API without an access policy (#173) | `docs/modules/kserve.md`, `docs/modules/trainer.md`, `docs/modules/mlflow.md`, `docs/modules/hub.md` | Try each note on a Kind cluster with the module on | helm | | | | `pending-owner-run` |
 | Move from deployKF: database, connector Secrets, converted profiles (#160, #171) | `docs/guides/from-deploykf.md` *(integration)* | Convert a real deployKF install with the converter and install the result | helm | | | | `pending-owner-run` |
-| External object store: `weed` proof gate (#38) | | Plan section 0 on #38 | n/a | | | | `pending-owner-run` |
+| External object store: `weed` proof gate (#38) | `docs/adr/0007-external-object-store.md` | Plan section 0 on #38 | n/a | | Gate failed: [#38 ruling](https://github.com/abhishekpcnair/keelson/issues/38#issuecomment-7345808584); gate 2 waits for the SeaweedFS version of `27.03` | 2026-12-02 | `failing` |
 
 ### Kind (v0.4 scope)
 
