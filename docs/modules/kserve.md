@@ -68,8 +68,8 @@ What this allows depends on the gateway:
   - Without `domain`, that is upstream's `example.com`, so the request needs `Host: example.com`. A request with the gateway's address as Host gets 404 from the dashboard.
   - With `domain`, `ingressDomain` is your domain (#164), for example `https://kubeflow.example.com/serving/<namespace>/<name>/v1/models/<name>:predict`. `urlScheme` is `https` when `tls.issuer` is not `none`.
   - Not yet verified end to end; the smoke test does not exercise it ([#263](https://github.com/abhishekpcnair/keelson/issues/263)).
-- Host-based, Serverless mode: `<name>.<namespace>.<domain>` (Knative's `config-domain`). Standard mode uses `<name>-<namespace>.<domain>`. Without `domain`, both use upstream's `example.com`.
-- With `domain` set, `kubeflow-gateway` serves only `domain`, not the host-based names. So Serverless InferenceServices are likely not Ready until the gateway problem in the [follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147) is fixed (likely, from source; not yet verified on a cluster).
+- Host-based, Serverless mode: `<name>.<namespace>.<domain>` (Knative's `config-domain`). Standard mode uses `<name>-<namespace>.<domain>` (from source; not yet verified end to end). Without `domain`, both use upstream's `example.com`.
+- With `domain` set, `kubeflow-gateway` serves only `domain`. It does not serve the host-based names of either mode, Serverless or Standard. So Serverless InferenceServices are likely not Ready until the gateway problem in the [follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147) is fixed (likely, from source; not yet verified on a cluster).
 
 ## Deployment modes
 

@@ -172,6 +172,7 @@ first key in sort order, so upstream's example.com must go (#164).
 keelson.kserve.upstreamIngress: the `ingress` value of ConfigMap
 inferenceservice-config, as upstream's applications/kserve/kserve/kustomization.yaml
 patch sets it at 26.10.0 (13 keys). Keep identical: make kustomize-check fails on drift.
+Not under restated/: it is one JSON value inside a ConfigMap key, not a whole file.
 */}}
 {{- define "keelson.kserve.upstreamIngress" -}}
 disableHTTPRouteTimeout: false

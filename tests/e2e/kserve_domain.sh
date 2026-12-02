@@ -64,6 +64,11 @@ ingress_ok() { [[ "$(ingress_domain)" == "$DOMAIN" ]]; }
 route_url() { kubectl -n "$PROFILE" get routes.serving.knative.dev "$KSVC" -o jsonpath='{.status.url}' 2>/dev/null || true; }
 want_url="http://$KSVC.$PROFILE.$DOMAIN"
 url_ok() { [[ "$(route_url)" == "$want_url" ]]; }
+# The Route's Ready condition as "<status> <reason>", for messages.
+route_ready() {
+  kubectl -n "$PROFILE" get routes.serving.knative.dev "$KSVC" \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true
+}
 
 diagnostics() {
   local d="$E2E_CACHE/diagnostics/kserve-domain"
@@ -77,6 +82,7 @@ diagnostics() {
   done
   kubectl -n "$PROFILE" get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
 }
+gateway_reverted() { [[ "$(gateway_host)" == "$installed_host" ]]; }
 restore() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
@@ -90,7 +96,7 @@ restore() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
   # First wait for the change itself: right after the upgrade, Synced can still be the old spec's status.
   until_ok 90 reverted || printf '::warning::kserve-domain: config-domain is not back to example.com after the restore\n' >&2
   if [[ -n "$installed_host" ]]; then
-    until_ok 60 eval '[[ "$(gateway_host)" == "$installed_host" ]]' \
+    until_ok 60 gateway_reverted \
       || printf '::warning::kserve-domain: kubeflow-gateway host is not back to %s after the restore\n' "$installed_host" >&2
   fi
   local app
@@ -132,15 +138,14 @@ rev_ready() {
   [[ -n "$rev" && "$(kubectl -n "$PROFILE" get revisions.serving.knative.dev "$rev" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" == True ]]
 }
 until_ok 240 rev_ready || fail "the Revision of Knative Service $KSVC is not Ready"
-until_ok 60 url_ok || fail "Route $KSVC .status.url is '$(route_url)', want $want_url"
+until_ok 60 url_ok || fail "Route $KSVC .status.url is '$(route_url)', want $want_url (Route Ready: '$(route_ready)')"
 log "  Route URL $(route_url)"
 ksvc_url="$(kubectl -n "$PROFILE" get services.serving.knative.dev "$KSVC" -o jsonpath='{.status.url}' 2>/dev/null || true)"
 [[ -z "$ksvc_url" || "$ksvc_url" == "$want_url" ]] || fail "Knative Service $KSVC .status.url is '$ksvc_url', want $want_url"
 
 # 4. Diagnostic only (never fails): is the Route Ready? Expected: no, IngressNotConfigured, because
 # kubeflow-gateway serves only $DOMAIN, not $KSVC.$PROFILE.$DOMAIN.
-ready="$(kubectl -n "$PROFILE" get routes.serving.knative.dev "$KSVC" \
-  -o jsonpath='{.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].reason}' 2>/dev/null || true)"
+ready="$(route_ready)"
 log "4/4 note: Route $KSVC Ready condition: ${ready:-unknown} (diagnostic only; not a check)"
 
 log "kserve-domain: OK"

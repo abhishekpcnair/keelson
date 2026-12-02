@@ -1,4 +1,4 @@
-# kserve-domain: the kserve scenario with `domain` (#164). Knative's config-domain and
+# kserve-domain: the knative + kserve modules with `domain` (#164). Knative's config-domain and
 # KServe's ingressDomain use the domain; urlScheme is http (tls.issuer none).
 platform: kind
 domain: kubeflow.example.com

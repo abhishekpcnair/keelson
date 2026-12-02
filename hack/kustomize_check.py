@@ -61,6 +61,7 @@ The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -279,7 +280,6 @@ def kserve_ingress(manifests: str):
 
 def check_kserve_ingress(where, base: str, patched: str, errors):
     """A patched KServe `ingress` keeps upstream's keys and all values except KSERVE_INGRESS_MANAGED."""
-    import json
     raw_up, raw_ours = kserve_ingress(base), kserve_ingress(patched)
     if raw_up is None or raw_ours is None or raw_up == raw_ours:
         return
