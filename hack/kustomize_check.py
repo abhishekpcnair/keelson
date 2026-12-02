@@ -183,7 +183,11 @@ def check_restated_kfp(chart: pathlib.Path, upstream: pathlib.Path, built: str):
         return [f"{KFP_PATH}: ConfigMap pipeline-install-config has no appVersion at {upstream.name}"]
     ref = upstream / ".kfp" / str(ver) / KFP_CONFIG_JSON
     if not ref.is_file() or not ref.read_text().strip():
-        return [f"{ref}: KFP reference config.json is missing or empty; run 'make upstream-cache'"]
+        # make upstream-cache reads appVersion from the base install config, this check from the built overlay.
+        have = sorted(d.name for d in (upstream / ".kfp").glob("*") if d.is_dir())
+        return [f"{ref}: KFP reference config.json is missing or empty; run 'make upstream-cache' "
+                f"(the built overlay says appVersion {ver}; .kfp has: {', '.join(have) or 'nothing'}; if they differ "
+                f"after a rerun, an overlay patches appVersion and the Makefile must read it from the build)"]
     ours, theirs = _flat(yaml.safe_load((chart / RESTATED_KFP).read_text())), _flat(json.loads(ref.read_text()))
     errors, where = [], chart / RESTATED_KFP
     for key in [*KFP_LEFT_OUT_ENV, KFP_LEFT_OUT_CACHE[0]]:
@@ -204,10 +208,11 @@ def check_restated_kfp(chart: pathlib.Path, upstream: pathlib.Path, built: str):
     for m in api.get("volumeMounts") or []:
         if m.get("mountPath", "").rstrip("/") == "/config" or m.get("mountPath", "").startswith("/config/"):
             errors.append(f"{KFP_PATH}: {KFP_API_CONTAINER} already mounts {m['mountPath']}")
-    env = {e.get("name") for e in api.get("env") or []}
+    # From a Secret only: a literal value would put the credential back in plain text.
+    env = {e.get("name") for e in api.get("env") or [] if "secretKeyRef" in (e.get("valueFrom") or {})}
     for key, var in KFP_LEFT_OUT_ENV.items():
         if var not in env:
-            errors.append(f"{where}: {key} is left out, but {KFP_API_CONTAINER} has no {var}")
+            errors.append(f"{where}: {key} is left out, but {KFP_API_CONTAINER} has no {var} from a Secret")
     key, dep, cm, cm_key = KFP_LEFT_OUT_CACHE
     want = {"configMapKeyRef": {"name": cm, "key": cm_key}}
     if not any(e.get("name") == key and e.get("valueFrom") == want
