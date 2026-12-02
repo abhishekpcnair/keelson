@@ -30,6 +30,13 @@ jwtRules of RequestAuthentication m2m-token-issuer in upstream's m2m-dex-and-kin
 Also checks every restated upstream file (charts/keelson/restated/, see
 RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 
+KFP config guard (#220): restated/kfp-apiserver-config.yaml must equal kubeflow/pipelines
+config.json at the appVersion in pipeline-install-config (reference copy from `make upstream-cache`
+in .cache/upstream/<tag>/.kfp/<appVersion>/; missing or empty fails), minus the left-out
+keys. Each left-out key needs its replacement in the built overlay: OBJECTSTORECONFIG_* on
+ml-pipeline-api-server, and CACHE_IMAGE on cache-server from pipeline-install-config/cacheImage.
+ml-pipeline-api-server must have no command, no args and no mount at /config.
+
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
 
@@ -171,6 +178,78 @@ def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
         if a != b:
             diff = sorted(set((a or {}).items()) ^ set((b or {}).items()))
             errors.append(f"{chart / ours}: drift from upstream {theirs} at {upstream.name}: {diff}")
+    return errors
+
+
+# The KFP API server config.json (#220). Its upstream is kubeflow/pipelines, not kubeflow/manifests:
+# `make upstream-cache` puts a reference copy at .cache/upstream/<tag>/.kfp/<appVersion>/<KFP_CONFIG_JSON>.
+# The copy is for this check only; no template reads it.
+RESTATED_KFP = "restated/kfp-apiserver-config.yaml"
+KFP_CONFIG_JSON = "backend/src/apiserver/config/config.json"   # also in the Makefile
+KFP_PATH = "applications/pipeline/overlays"   # source.path in modules/pipelines.yaml
+KFP_API_DEPLOYMENT, KFP_API_CONTAINER = "ml-pipeline", "ml-pipeline-api-server"
+# Left-out key -> the environment variable that must be on ml-pipeline-api-server instead.
+KFP_LEFT_OUT_ENV = {"ObjectStoreConfig.AccessKey": "OBJECTSTORECONFIG_ACCESSKEY",
+                    "ObjectStoreConfig.SecretAccessKey": "OBJECTSTORECONFIG_SECRETACCESSKEY"}
+# Left-out key that the API server does not read: cache-server must set it from this ConfigMap key.
+KFP_LEFT_OUT_CACHE = ("CACHE_IMAGE", "cache-server", "pipeline-install-config", "cacheImage")
+
+
+def _flat(d, prefix=""):
+    out = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict) and v:
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = v
+    return out
+
+
+def check_restated_kfp(chart: pathlib.Path, upstream: pathlib.Path, built: str):
+    """Errors for the re-stated KFP config.json against the reference copy and the built pipelines overlay."""
+    import json
+    docs = [d for d in yaml.safe_load_all(built) if isinstance(d, dict)]
+    obj = {(d.get("kind"), (d.get("metadata") or {}).get("name")): d for d in docs}
+    ver = ((obj.get(("ConfigMap", "pipeline-install-config")) or {}).get("data") or {}).get("appVersion")
+    if not ver:
+        return [f"{KFP_PATH}: ConfigMap pipeline-install-config has no appVersion at {upstream.name}"]
+    ref = upstream / ".kfp" / str(ver) / KFP_CONFIG_JSON
+    if not ref.is_file() or not ref.read_text().strip():
+        # make upstream-cache reads appVersion from the base install config, this check from the built overlay.
+        have = sorted(d.name for d in (upstream / ".kfp").glob("*") if d.is_dir())
+        return [f"{ref}: KFP reference config.json is missing or empty; run 'make upstream-cache' "
+                f"(the built overlay says appVersion {ver}; .kfp has: {', '.join(have) or 'nothing'}; if they differ "
+                f"after a rerun, an overlay patches appVersion and the Makefile must read it from the build)"]
+    ours, theirs = _flat(yaml.safe_load((chart / RESTATED_KFP).read_text())), _flat(json.loads(ref.read_text()))
+    errors, where = [], chart / RESTATED_KFP
+    for key in [*KFP_LEFT_OUT_ENV, KFP_LEFT_OUT_CACHE[0]]:
+        if key in ours:
+            errors.append(f"{where}: {key} must be left out")
+        if key not in theirs:
+            errors.append(f"{where}: left-out key {key} is no longer in upstream config.json {ver}; update the header")
+        theirs.pop(key, None)
+    if ours != theirs:
+        diff = sorted(k for k in ours.keys() | theirs.keys() if ours.get(k, ...) != theirs.get(k, ...))
+        errors.append(f"{where}: drift from kubeflow/pipelines config.json at {ver}: {diff}")
+    containers = {(n, c.get("name")): c for (k, n), d in obj.items() if k == "Deployment" for c in _containers(d)}
+    api = containers.get((KFP_API_DEPLOYMENT, KFP_API_CONTAINER))
+    if api is None:
+        return errors + [f"{KFP_PATH}: no container {KFP_API_CONTAINER} in Deployment {KFP_API_DEPLOYMENT}"]
+    if api.get("command") or api.get("args"):
+        errors.append(f"{KFP_PATH}: {KFP_API_CONTAINER} has command or args; a /config/config.json mount may be ignored")
+    for m in api.get("volumeMounts") or []:
+        if m.get("mountPath", "").rstrip("/") == "/config" or m.get("mountPath", "").startswith("/config/"):
+            errors.append(f"{KFP_PATH}: {KFP_API_CONTAINER} already mounts {m['mountPath']}")
+    # From a Secret only: a literal value would put the credential back in plain text.
+    env = {e.get("name") for e in api.get("env") or [] if "secretKeyRef" in (e.get("valueFrom") or {})}
+    for key, var in KFP_LEFT_OUT_ENV.items():
+        if var not in env:
+            errors.append(f"{where}: {key} is left out, but {KFP_API_CONTAINER} has no {var} from a Secret")
+    key, dep, cm, cm_key = KFP_LEFT_OUT_CACHE
+    want = {"configMapKeyRef": {"name": cm, "key": cm_key}}
+    if not any(e.get("name") == key and e.get("valueFrom") == want
+               for (n, _), c in containers.items() if n == dep for e in c.get("env") or []):
+        errors.append(f"{where}: {key} is left out, but Deployment {dep} does not set it from {cm}/{cm_key}")
     return errors
 
 
@@ -465,6 +544,52 @@ def check_external_db(where, base: str, patched: str, errors):
         errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
 
 
+BUNDLED_KATIB_DB = {"Deployment/katib-mysql", "Service/katib-mysql", "PersistentVolumeClaim/katib-mysql",
+                    "Secret/katib-mysql-secrets"}
+KATIB_DB_ENV = {"DB_USER", "DB_PASSWORD", "KATIB_MYSQL_DB_HOST", "KATIB_MYSQL_DB_PORT", "KATIB_MYSQL_DB_DATABASE"}
+# Upstream's own external-database patch: its env names are the variables db-manager reads (#167).
+KATIB_EXTERNAL_DB_PATCH = "applications/katib/upstream/installs/katib-external-db/patches/db-manager.yaml"
+
+
+def katib_external_db(patches):
+    """True when the patches include the database.external.katib delete patch (#167)."""
+    return any("katib-mysql" in str((p.get("target") or {}).get("name", "")) and "$patch: delete" in p.get("patch", "")
+               for p in patches)
+
+
+def _db_manager_env(text: str):
+    """The env names of container katib-db-manager in Deployment katib-db-manager, or None."""
+    for d in _docs(text):
+        if _id(d) == "Deployment/katib-db-manager":
+            for c in _containers(d):
+                if c.get("name") == "katib-db-manager":
+                    return {e.get("name") for e in c.get("env") or []}
+    return None
+
+
+def check_katib_external_db(where, base: str, patched: str, upstream_patch: str, errors):
+    """database.external.katib guard (#167): exactly bundled Katib MySQL is gone, nothing reads it,
+    and db-manager sets the variables of upstream's installs/katib-external-db patch.
+
+    A new upstream DB variable, consumer or bundled object at a bump fails here."""
+    removed = _ids(base) - _ids(patched)
+    if removed != BUNDLED_KATIB_DB:
+        errors.append(f"{where}: database.external.katib must remove exactly {sorted(BUNDLED_KATIB_DB)}; "
+                      f"missing {sorted(BUNDLED_KATIB_DB - removed)}, unexpected {sorted(removed - BUNDLED_KATIB_DB)}")
+    for d in _docs(patched):
+        if "katib-mysql-secrets" in yaml.safe_dump(d):
+            errors.append(f"{where}: {_id(d)} still names katib-mysql-secrets")
+        for e in (e for c in _pod_containers(d) for e in c.get("env") or []):
+            if e.get("value") == "katib-mysql":
+                errors.append(f"{where}: {_id(d)} env {e.get('name')} still points at katib-mysql")
+    names, want = _db_manager_env(patched) or set(), _db_manager_env(upstream_patch)
+    if not KATIB_DB_ENV <= names:
+        errors.append(f"{where}: katib-db-manager lacks {sorted(KATIB_DB_ENV - names)}")
+    if want != names:
+        errors.append(f"{where}: upstream's {KATIB_EXTERNAL_DB_PATCH} sets {sorted(want or [])}, but "
+                      f"katib-db-manager has {sorted(names)} after the database.external.katib patches")
+
+
 def _containers(doc, key="containers"):
     spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or doc.get("spec") or {})
     return spec.get(key) or []
@@ -718,6 +843,9 @@ def main():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
     errors += check_restated(a.chart, a.cache / tag)
     errors += check_upstream_refs(a.cache / tag)
+    kfp_path = yaml.safe_load((a.chart / "modules/pipelines.yaml").read_text())["source"]["path"]
+    if kfp_path != KFP_PATH:
+        errors.append(f"modules/pipelines.yaml: source.path is {kfp_path}, KFP_PATH is {KFP_PATH}; update hack/kustomize_check.py")
     try:
         check_version(a.cache / tag)
     except VersionError as e:
@@ -727,6 +855,11 @@ def main():
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
+    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KFP_PATH)], capture_output=True, text=True)
+    if r.returncode:
+        errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")
+    else:
+        errors += check_restated_kfp(a.chart, a.cache / tag, r.stdout)
     plain, plain_built = plain_sources(a.rendered), 0
     modules = app_modules(a.rendered)
 
@@ -798,6 +931,11 @@ def main():
                     issuers.setdefault(file, {})["proxy"] = proxy
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+                if where.split(":")[-1] == "katib" and katib_external_db(patches):
+                    if (tree / KATIB_EXTERNAL_DB_PATCH).is_file():
+                        check_katib_external_db(where, base, out, (tree / KATIB_EXTERNAL_DB_PATCH).read_text(), errors)
+                    else:
+                        errors.append(f"{where}: upstream {KATIB_EXTERNAL_DB_PATCH} not found; re-check the Katib DB env list (#167)")
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
                 if where.split(":")[-1] == "kserve":

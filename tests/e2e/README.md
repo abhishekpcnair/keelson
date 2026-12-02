@@ -71,6 +71,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `external-mysql` | `tests/golden/pipelines-external-mysql/values.yaml`: `database.mode: external` (#39). `tests/e2e/db-mysql.sh` first runs upstream's MySQL base in `e2e-db` and makes the Secret `kfp-db`. Right after all Applications are Healthy, and before the smoke tests, `db-mysql.sh check` prints the MySQL pod's restart count, waits up to 120 s for `mysqladmin ping`, and checks the KFP databases. If the check fails, it prints the pods, `describe`, the previous container log and the Warning events (#234). Offline test: `tests/e2e/test_db_mysql_check.sh`. Only the release matrix runs this scope in CI. |
 | `mlflow` | `tests/golden/mlflow-profiles/values.yaml`: `profiles` plus an MLflow server in two profiles (#161). Uses the in-cluster registry like `profiles`. ArgoCD pulls the MLflow chart from ghcr.io, and the nodes pull `ghcr.io/mlflow/mlflow:v3.18.0-full`, a large image: set `E2E_TIMEOUT=45m`. Only the release matrix runs this scope in CI. |
 | `katib` | `tests/golden/katib/values.yaml`: `core` plus the opt-in `katib` module (#158). `pipelines`, `workspaces` and `workspace-kinds` are off: one add-on per Kind run. `tests/e2e/katib.sh` runs upstream's `tests/katib_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
+| `katib-external-db` | `tests/golden/katib-external-mysql/values.yaml`: `katib` with `database.external.katib.enabled` (#167). `db-mysql.sh katib` first runs upstream's MySQL base in `e2e-db`, makes the database `katib` and the Secret `katib-db`. After Healthy, `db-mysql.sh check-katib` checks that bundled Katib MySQL is gone, that `katib-db-manager` points at the scenario's host, and that it made the table `observation_logs`. Then `katib.sh` runs as for `katib`, but skips the wait on bundled `katib-mysql`, which is gone. The `integration/v0.5` release matrix runs its `helm` install. |
 | `trainer` | `tests/golden/trainer/values.yaml`: `core` plus the opt-in `trainer` module (#159). `tests/e2e/trainer.sh` runs upstream's `tests/trainer_test.sh` unchanged. Only the release matrix runs this scope in CI (see below). |
 | `tls` | `tests/golden/kind-core/values.yaml` plus `tests/e2e/scenarios/tls-selfsigned/values.yaml`, merged into `.cache/e2e/tls-fresh-values.yaml`: a fresh install with `tls.issuer: selfsigned` and the `keelson-tls` component Application from the start (#23). Run `tests/e2e/tls_selfsigned.sh` after it for the HTTPS checks. |
 | `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
@@ -95,6 +96,22 @@ make kind-down
 CI's `e2e` job runs only `core` and `profiles`, so a green CI check does not test Katib. For a PR that changes Katib, this local run is the e2e gate: hold the merge until it passes.
 
 Allow about 10 minutes for the two trials and the `pytorch-mnist-cpu` image pull. Upstream's script waits only 60 seconds for the Experiment to run and for the trials to be created. If that wait fails, report it on #158; don't change the script.
+
+### Katib on external MySQL (`MODULES=katib-external-db`)
+
+Not yet verified end to end. Run these on a machine with Docker, as for `katib`:
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=katib-external-db
+tests/e2e/pss.sh
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=katib-external-db
+make kind-down
+```
+
+Allow about 12 minutes: MySQL in `e2e-db`, then the two trials. The trials succeed only if db-manager writes and reads their metrics, so they exercise the external database. One green `helm` run (here or in the release matrix) gates the merge of #167. If it fails, report it on #167; don't guess a patch.
 
 ### Trainer (`MODULES=trainer`)
 
@@ -171,6 +188,7 @@ Two ways to start it:
 | `main` | `profiles:helm`, `profiles:root-app`, `external-mysql:helm`, `tls:helm` |
 | `integration/v0.2` | the `main` list, plus `knative`, `kserve`, `katib` and `trainer`, each in `helm` and `root-app` |
 | `integration/v0.3`, `integration/v0.4` | the `integration/v0.2` list, plus `mlflow` and `hub`, each in `helm` and `root-app` |
+| `integration/v0.5` | the `integration/v0.4` list, plus `katib-external-db:helm` |
 
 Every list ends with `upgrade:root-app`.
 
@@ -277,7 +295,7 @@ On failure or timeout, the release matrix uploads `before.json`, `after.json` an
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` and `katib-external-db` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 

@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|tls|hub|knative|kserve|katib|trainer|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|katib-external-db|tls|hub|knative|kserve|katib|trainer|all> [extra helm args...]
 #
 # docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
 # or waits, check that page too.
@@ -50,6 +50,8 @@ case "$MODULES" in
   # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.0-full (large): set E2E_TIMEOUT=45m.
   mlflow) SCENARIO="$E2E_ROOT/tests/golden/mlflow-profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
+  # katib-external-db (#167): the katib scenario with katib-db-manager on the external MySQL server.
+  katib-external-db) SCENARIO="$E2E_ROOT/tests/golden/katib-external-mysql/values.yaml" ;;
   # hub: the opt-in Hub modules (#162). Run it alone: the registry UI requests 2Gi of memory.
   # profiles.py and model-registry.sh use its hub.modelRegistry.profile (read below, in the venv).
   hub) SCENARIO="$E2E_ROOT/tests/golden/hub/values.yaml" ;;
@@ -65,7 +67,7 @@ case "$MODULES" in
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, mlflow, external-mysql, tls, hub, knative, kserve, katib, trainer or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, mlflow, external-mysql, katib-external-db, tls, hub, knative, kserve, katib, trainer or all)" ;;
 esac
 
 to_seconds() {
@@ -148,7 +150,7 @@ collect_diagnostics() {
   kd -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --all-containers --tail=500 >"$DIAG/oauth2-proxy.log" 2>&1 || true
   kd -n "$ARGOCD_NS" logs statefulset/argocd-application-controller --tail=500 >"$DIAG/argocd-application-controller.log" 2>&1 || true
   # The external MySQL of MODULES=external-mysql (#234), and pods killed or evicted on the runner.
-  if [[ "$MODULES" == external-mysql ]]; then
+  if [[ "$MODULES" == external-mysql || "$MODULES" == katib-external-db ]]; then
     kd -n e2e-db get pods -o yaml >"$DIAG/e2e-db-pods.yaml" 2>&1 || true
     kd -n e2e-db get events --sort-by=.lastTimestamp >"$DIAG/e2e-db-events.txt" 2>&1 || true
     kd -n e2e-db logs deploy/mysql --tail=500 >"$DIAG/e2e-db-mysql.log" 2>&1 || true
@@ -187,9 +189,13 @@ run_hook() {   # run_hook <variable name> <command>
 }
 
 # 3. Install.
-# The external-mysql scenario needs its database server and Secret before the install (#39).
+# The external-mysql and katib-external-db scenarios need their database server and Secret before
+# the install (#39, #167).
 if [[ "$MODULES" == external-mysql ]]; then
   bash "$E2E_ROOT/tests/e2e/db-mysql.sh" || fail "tests/e2e/db-mysql.sh failed"
+fi
+if [[ "$MODULES" == katib-external-db ]]; then
+  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" katib || fail "tests/e2e/db-mysql.sh katib failed"
 fi
 if [[ "$E2E_INSTALL" == root-app ]]; then
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) through a root Application (#22)"
@@ -249,6 +255,9 @@ fi
 # The database check runs right after Healthy, before the smoke tests load the cluster (#234).
 if [[ "$MODULES" == external-mysql ]]; then
   bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check || fail "external MySQL check failed"
+fi
+if [[ "$MODULES" == katib-external-db ]]; then
+  bash "$E2E_ROOT/tests/e2e/db-mysql.sh" check-katib || fail "external Katib database check failed"
 fi
 if [[ -n "${E2E_BEFORE_SMOKE:-}" ]]; then run_hook E2E_BEFORE_SMOKE "$E2E_BEFORE_SMOKE"; fi
 

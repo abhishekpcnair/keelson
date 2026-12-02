@@ -1,0 +1,33 @@
+# purpose: the KFP API server config.json, re-stated so Keelson can add plugins.mlflow (#220)
+# upstream: none (the API server reads plugins.mlflow as a map from config.json only; an environment variable cannot set it)
+# remove-when: the KFP API server reads plugins.mlflow from a ConfigMap or environment variable
+# source: github.com/kubeflow/pipelines backend/src/apiserver/config/config.json at the tag named by
+#   appVersion in pipeline-install-config at upstream.manifestsRef (26.10.0: appVersion 2.18.0)
+# Left out on purpose (make verify, kustomize-check, fails unless each reason still holds):
+#   ObjectStoreConfig.AccessKey, ObjectStoreConfig.SecretAccessKey: upstream's default credentials.
+#     The built ml-pipeline-api-server sets OBJECTSTORECONFIG_ACCESSKEY and OBJECTSTORECONFIG_SECRETACCESSKEY
+#     from a Secret, which override them. No credential literal enters this repo (rule 6).
+#   CACHE_IMAGE: not read by the API server at this appVersion; only the cache server reads it, from its
+#     own environment (cache-server sets it from pipeline-install-config key cacheImage). No image enters
+#     this repo (rules 2 and 3).
+# Everything else must equal upstream's file at that tag. make verify (kustomize-check) fails on drift.
+DBConfig:
+  MySQLConfig:
+    DataSourceName: ""
+    DBName: mlpipeline
+    GroupConcatMaxLen: "4194304"
+  PostgreSQLConfig:
+    DBName: mlpipeline
+    ExtraParams: {}
+  ConMaxLifeTime: 120s
+ObjectStoreConfig:
+  BucketName: mlpipeline
+  PipelinePath: pipelines
+DBDriverName: mysql
+ARCHIVE_CONFIG_LOG_FILE_NAME: main.log
+ARCHIVE_CONFIG_LOG_PATH_PREFIX: /artifacts
+InitConnectionTimeout: 6m
+DEFAULTPIPELINERUNNERSERVICEACCOUNT: pipeline-runner
+CacheEnabled: "true"
+CRON_SCHEDULE_TIMEZONE: UTC
+CACHE_NODE_RESTRICTIONS: "false"
