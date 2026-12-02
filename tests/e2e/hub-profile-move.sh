@@ -71,12 +71,12 @@ check_annotation() {  # check_annotation <namespace>
 # registry_forward <namespace>: port-forward svc/model-registry-service to a free local port.
 REG_PF_PID=""
 registry_forward() {
-  local i
+  local _
   if [[ -n "$REG_PF_PID" ]]; then kill "$REG_PF_PID" 2>/dev/null || true; fi
   REG_PORT="$(py -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
   kubectl -n "$1" port-forward svc/model-registry-service "$REG_PORT:8080" >"$E2E_CACHE/hub-profile-move-pf.log" 2>&1 &
   REG_PF_PID=$!
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if curl -s -o /dev/null "http://127.0.0.1:$REG_PORT$API"; then return 0; fi
     kill -0 "$REG_PF_PID" 2>/dev/null || fail "port-forward exited: $(cat "$E2E_CACHE/hub-profile-move-pf.log")"
     sleep 2
