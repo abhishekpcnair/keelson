@@ -280,7 +280,7 @@ Run it instead of steps 3 to 7, not after them. If you already did step 3, run `
 `make e2e MODULES=lite` does not install the values above. It installs
 [`tests/golden/kind-lite/values.yaml`](../tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
 the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
-The CI release matrix runs that file too. After its checks pass, it prints the memory the cluster uses.
+The CI release matrix on `integration/v0.5` runs that file too. After its checks pass, it prints the memory the cluster uses.
 
 ### Memory
 

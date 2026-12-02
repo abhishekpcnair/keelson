@@ -279,6 +279,7 @@ fi
 # lite (#205): log what the cluster uses, for the docs' memory figure. Logs and never fails.
 if [[ "$MODULES" == lite ]]; then
   log "Memory use (kubectl top, metrics-server from kind-up):"
+  # not kd: 5s, so the log never delays PASS (amendment 5)
   { kubectl --request-timeout=5s top nodes 2>&1 | sed 's/^/  /' >&2; } || true
   { kubectl --request-timeout=5s top pods -A --sum 2>&1 | tail -n 2 | sed 's/^/  /' >&2; } || true
 fi

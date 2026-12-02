@@ -106,6 +106,7 @@ class Build(unittest.TestCase):
         self.assertEqual(got[4]["checks"], "")
 
     def test_lite(self):
+        # Entry shape of the lite scopes from fixture modules; the real run.sh is in Main.test_v05_list_builds_with_lite.
         got = m.build(["lite:helm", "lite:root-app"], self.mods)["include"]
         self.assertEqual(got[0], {"scope": "lite:helm", "module": "lite", "install": "helm",
                                   "checks": "tests/e2e/pss.sh", "free_disk": False, "timeout": "30m",
@@ -179,7 +180,7 @@ class Main(unittest.TestCase):
         self.assertIn("::error::module 'knative'", err)
 
     def test_v05_list_builds_with_lite(self):
-        # The v0.5 list builds against the real run.sh and has both lite scopes (#205).
+        # The v0.5 list builds against the real run.sh and has both lite scopes (#205); entry shape is in Build.test_lite.
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
         scopes = [e["scope"] for e in m.build(m.DEFAULTS["integration/v0.5"], mods)["include"]]
