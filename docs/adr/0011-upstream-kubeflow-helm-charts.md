@@ -1,4 +1,4 @@
-# ADR 0010: Upstream Kubeflow Helm charts: what Keelson adds, and when a module switches source
+# ADR 0011: Upstream Kubeflow Helm charts: what Keelson adds, and when a module switches source
 
 - Status: accepted
 - Date: 2026-12-01

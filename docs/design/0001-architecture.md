@@ -21,7 +21,7 @@ The main promise is **staying current**. Each new Kubeflow release produces an a
 - **deployKF** (Apache-2.0) set the bar for user experience: one values file, ArgoCD-native delivery, bring-your-own dependencies, OIDC with any provider, and profiles defined as code. Its last release was v0.1.5 in May 2024, and it never got past Kubeflow 1.8. It re-templated every upstream component into gomplate (682 generator files) and kept forked images. That made each upgrade a manual port, and that is most likely why it stalled.
 - **treebeardtech/kubeflow-bootstrap** (Apache-2.0, stalled since April 2024) showed the "Helm chart that emits ArgoCD Applications" pattern, with phased sync waves and Terraform/AKS examples.
 - **TheCodingSheikh/helm-charts `kubeflow`** (Apache-2.0, maintained, on Kubeflow 1.11) has a minimal engine: it loops over a map of upstream paths and renders one Application per entry. It has no opinionated configuration layer.
-- **Upstream 26.10** now includes Helm charts for most components, generated from Kustomize (`applications/*/helm`, `common/*/helm`). Kustomize is still the source of truth. At 26.10.0 upstream's README calls them experimental, and some chart READMEs say draft. [ADR 0010](../adr/0010-upstream-kubeflow-helm-charts.md) sets when a module switches.
+- **Upstream 26.10** now includes Helm charts for most components, generated from Kustomize (`applications/*/helm`, `common/*/helm`). Kustomize is still the source of truth. At 26.10.0 upstream's README calls them experimental, and some chart READMEs say draft. [ADR 0011](../adr/0011-upstream-kubeflow-helm-charts.md) sets when a module switches.
 
 Keelson combines the engine from the third project, the phasing from the second and the user experience from the first. It is designed to move onto upstream Helm charts as they mature.
 
@@ -187,7 +187,7 @@ stability: experimental           # experimental | ga (roadmap graduation rule);
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
-upstreamHelmChart: applications/pipeline/helm  # tracked; a switch follows ADR 0010
+upstreamHelmChart: applications/pipeline/helm  # tracked; a switch follows ADR 0011
 ```
 
 A translation helper may also return `namespace` (#162). The engine then moves the whole module there: destination, AppProject destinations, `source.kustomize.namespace`, and `CreateNamespace=false`. Only a `kustomize` module whose `namespaces` is exactly `[<namespace>]` may use it. Hub's `model-registry` is the only user.
@@ -222,7 +222,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - `.github/workflows/upstream-watch.yaml` runs weekly. When `kubeflow/manifests` has a new release tag, it opens an `upstream-bump` issue containing the changed `example/kustomization.yaml` entries and the component version table.
 - The same workflow asks each registry for every pinned image, each week (#211). It lists the release images (`hack/release-values.yaml`) and, in a separate section, the images only the Kind overlays use. Images pinned by digest are checked by their digest. When an image does not resolve, it opens one issue that names the image and its module, and comments on it each week. It closes the issue when every image resolves again. Not yet verified in a scheduled run.
 - The `/upstream-bump` factory command then bumps the ref, re-renders the golden scenarios, verifies every module path still exists, refreshes or removes patches, and runs e2e.
-- **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. A module switches only when it meets criteria C1 to C7 of [ADR 0010](../adr/0010-upstream-kubeflow-helm-charts.md), one module per PR, and not before v1.0.0. Each `/upstream-bump` re-checks them.
+- **Moving to upstream Helm charts:** for each module, track `upstreamHelmChart`. A module switches only when it meets criteria C1 to C7 of [ADR 0011](../adr/0011-upstream-kubeflow-helm-charts.md), one module per PR, and not before v1.0.0. Each `/upstream-bump` re-checks them.
 
 ## 12. Testing strategy
 
