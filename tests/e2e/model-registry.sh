@@ -37,7 +37,17 @@ for b in model-registry-create-sars-binding model-registry-retrieve-clusterroleb
   [[ "$ns" == "$PROFILE" ]] || fail "ClusterRoleBinding $b subjects are in '$ns', not $PROFILE"
 done
 log "hosts and ClusterRoleBinding subjects name $PROFILE"
-for d in model-registry-db model-registry-deployment model-registry-ui; do
+# With an external database (#169, KEELSON_HUB_DB=external from run.sh), Keelson deletes the bundled
+# model-registry-db, so it must be absent; with the bundled one it must roll out.
+deps=(model-registry-deployment model-registry-ui)
+if [[ "${KEELSON_HUB_DB:-bundled}" == external ]]; then
+  ! kubectl -n "$PROFILE" get deployment/model-registry-db >/dev/null 2>&1 \
+    || fail "model-registry-db still exists in $PROFILE, but the registry uses an external database"
+  log "model-registry-db is absent (external database)"
+else
+  deps=(model-registry-db "${deps[@]}")
+fi
+for d in "${deps[@]}"; do
   kubectl -n "$PROFILE" rollout status "deployment/$d" --timeout=300s >/dev/null || fail "$d did not roll out in $PROFILE"
 done
 

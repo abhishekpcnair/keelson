@@ -78,6 +78,7 @@ Each `MODULES` value installs a golden scenario's `values.yaml`, so e2e installs
 | `knative` | `tests/golden/knative/values.yaml`: `core` plus the opt-in `knative-serving` and `cluster-local-gateway` modules (#156, ADR 0008). `knative.sh` runs upstream's `knative_serving_helm_smoke_test.sh` unchanged, and accepts only its 403 check getting 200, because the `base` local gateway does not check JWTs. CI does not run this scope yet; run it locally. |
 | `kserve` | `tests/golden/kserve/values.yaml`: `knative` plus the opt-in `kserve` and `kserve-ui` modules (#157, ADR 0008). After `knative.sh`, `kserve.sh` runs upstream's `tests/kserve_test.sh` unchanged, with pinned Python packages in `.cache/e2e/kserve-venv`. It needs `localhost:8080`, a free `localhost:8081`, and egress to `storage.googleapis.com`, Docker Hub, `gcr.io` and `ghcr.io`. It accepts only test 5 getting 404 with and without a token: on `base` that test reaches a Gateway port with no routes, so it checks nothing about auth. Upstream tests 6 (namespace isolation) and 7 (Standard mode) then do not run, so cluster-local auth is not tested, and the wrapper prints a `note` line ([#172](https://github.com/abhishekpcnair/keelson/issues/172), [#262](https://github.com/abhishekpcnair/keelson/issues/262)). If test 2b races upstream's policy poll, it runs upstream's script once more with a `::warning`. Before that re-run, and before a second race fails the row, it prints a `kserve 2b race diagnostics (#265)` group: the gateway's access-log lines for the 404 on the host route, a fresh request's status, `server` header and body (labelled `now`), and the `isvc-sklearn` route objects. Upstream's poll throws away the original 404 body, so the access log is the record of who answered; this output is not yet verified end to end ([#265](https://github.com/abhishekpcnair/keelson/issues/265)). Only the release matrix runs this scope in CI (see below). |
 | `hub` | `tests/golden/hub/values.yaml`: `core` plus the opt-in `model-catalog` and `model-registry` modules (#162), with the registry in profile `ml-team`. Like `profiles`, it serves the chart under test from the in-cluster registry. `profiles.py` and `model-registry.sh` use `ml-team`. Run it alone on a fresh cluster: the registry UI requests 2Gi of memory. A re-run also needs a fresh cluster: upstream's test 2 creates the model `test-model`, and a second run may fail on that name. CI does not run this scope; run it locally. |
+| `hub-external-db` | `tests/golden/hub-external-db/values.yaml`: `hub` with both Hub databases on an external PostgreSQL server (#169). See below. The release matrix runs `hub-external-db:helm` from `integration/v0.5`. |
 | `all` | Not yet. Fails with a message until a broader scenario exists. |
 
 ### Katib (`MODULES=katib`)
@@ -130,6 +131,23 @@ make kind-down
 In the helm-install run the Trainer pod may start before `istiod` is ready; `trainer.sh` then restarts only the Trainer controller once (step 0b), and under `root-app` a missing label is a failure.
 
 `trainer.sh` first pulls the `torch-distributed` runtime image (several GB) on every worker node. It waits up to `TRAINER_PULL_TIMEOUT` seconds (default `1200`), and stops at once if a pull Pod fails. Upstream's script then waits only 300 seconds for the TrainJob. If that wait fails, report it on #159; don't change the script.
+
+### Hub on an external database (`MODULES=hub-external-db`)
+
+Not yet verified end to end. `tests/e2e/db-postgres.sh` runs upstream's PostgreSQL base in `e2e-db`
+and makes the Secrets from upstream's own Secret. After Healthy, `check` makes sure the bundled
+databases are gone and both databases have tables; after the smoke tests, that both have rows.
+
+```sh
+make kind-up
+make upstream-cache TAG=26.10.0
+make e2e MODULES=hub-external-db
+make kind-down && make kind-up
+E2E_INSTALL=root-app make e2e MODULES=hub-external-db
+make kind-down
+```
+
+Hold the #169 merge until it passes. If it fails, post `.cache/e2e/diagnostics/` on #169.
 
 ## Extra checks
 
@@ -296,7 +314,7 @@ On failure or timeout, the release matrix uploads `before.json`, `after.json` an
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` and `katib-external-db` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` and `katib-external-db` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). For `hub-external-db` it writes `e2e-db-pods.yaml`, `e2e-db-postgres.log`, `model-registry.log` and `model-catalog.log`. Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Not yet verified end to end. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 

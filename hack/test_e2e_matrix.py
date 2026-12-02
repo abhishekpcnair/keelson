@@ -62,10 +62,12 @@ class Defaults(unittest.TestCase):
         self.assertEqual(m.DEFAULTS["integration/v0.3"][12:],
                          ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app", "upgrade:root-app"])
         self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
-        # integration/v0.5 keeps every v0.4 scope and adds katib-external-db (#167) and the two lite scopes (#205).
+        # integration/v0.5 keeps every v0.4 scope and adds katib-external-db (#167), the two lite scopes (#205) and hub-external-db (#169).
         v04, v05 = m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.5"]
-        self.assertEqual(v05[:-1], v04[:-1] + ["katib-external-db:helm", "lite:helm", "lite:root-app"])
+        self.assertEqual(v05[:-1], v04[:-1] + ["katib-external-db:helm", "lite:helm", "lite:root-app", "hub-external-db:helm"])
         self.assertEqual(v05[-1], "upgrade:root-app")
+        # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
+        self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
             self.assertEqual(scopes.count("upgrade:root-app"), 1)
 

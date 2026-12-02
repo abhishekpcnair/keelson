@@ -30,8 +30,9 @@ INSTALLS = ("helm", "root-app")
 _MAIN = ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"]
 _V02 = _MAIN + [f"{m}:{i}" for m in ("knative", "kserve", "katib", "trainer") for i in INSTALLS]
 _V03 = _V02 + ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"]
-# v0.5: Katib on the external MySQL server (#167), helm only, as external-mysql; the Kind lite profile (#205).
-_V05 = _V03 + ["katib-external-db:helm", "lite:helm", "lite:root-app"]
+# v0.5: Katib on the external MySQL server (#167), helm only, as external-mysql; the Kind lite profile (#205);
+# Hub on an external PostgreSQL server (#169).
+_V05 = _V03 + ["katib-external-db:helm", "lite:helm", "lite:root-app", "hub-external-db:helm"]
 # Each list ends with the upgrade test (#191), once.
 DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
@@ -48,7 +49,7 @@ CHECKS = {
     "lite:root-app": ["tests/e2e/pss.sh"],
 }
 # Modules whose images don't fit the runner's free disk next to Kubeflow.
-FREE_DISK = ("mlflow", "hub")
+FREE_DISK = ("mlflow", "hub", "hub-external-db")
 
 SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
