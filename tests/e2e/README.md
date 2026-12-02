@@ -120,7 +120,6 @@ databases are gone and both databases have tables; after the smoke tests, that b
 make kind-up
 make upstream-cache TAG=26.10.0
 make e2e MODULES=hub-external-db
-tests/e2e/pss.sh
 make kind-down && make kind-up
 E2E_INSTALL=root-app make e2e MODULES=hub-external-db
 make kind-down
