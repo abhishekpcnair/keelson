@@ -21,21 +21,22 @@ Keelson is an independent project. It is not affiliated with the Kubeflow projec
 
 ## Status
 
-Checked on 2026-12-01 against the tags, releases and CI runs of this repository.
+Checked on 2026-12-02 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|
 | `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the public registry, then failed at signing. That chart is not signed and has no GitHub release. |
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
 | `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
-| `v0.3.0` | Released, the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
+| `v0.3.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
 | `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. |
+| `v0.4.1` | Released 2026-12-02 (tag on `5f0b7df`), the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.1). Adds `make status`, the Workspace image pre-pull in `make kind-up`, and cosign retries in the release workflow. Its `sbom` job attached `sbom.tar.gz`, then failed in the attest step ([run 46775367687](https://github.com/abhishekpcnair/keelson/actions/runs/46775367687), #278). |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
 ## What you get
 
-What the chart on `main` (`0.4.0`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+What the chart on `main` (`0.4.1`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
 
 | Area | Item | State |
 |---|---|---|
@@ -92,22 +93,20 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 - Governance: [`GOVERNANCE.md`](GOVERNANCE.md) · Maintainers: [`MAINTAINERS.md`](MAINTAINERS.md)
 - Backlog: [`docs/backlog.md`](docs/backlog.md)
 - Decisions: [`docs/adr/`](docs/adr/)
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
+- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md) · Security: [`SECURITY.md`](SECURITY.md) · Maintenance status: [`MAINTENANCE.md`](MAINTENANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Adopters](ADOPTERS.md)
 
 ## Install
-
-> The commands below work once the maintainer has tagged and published `v0.4.0`. Until then, use the latest published release.
 
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.0
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.1
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.0 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
@@ -115,7 +114,7 @@ cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.0 \
 From `0.1.0`, each release also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest). Check the attestations:
 
 ```sh
-cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.0 \
+cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```

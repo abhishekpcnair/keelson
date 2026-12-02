@@ -29,6 +29,8 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
+| `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
+| `KIND_UP_WORKSPACE_IMAGES` | `1`, or `0` when `CI=true` | Read by `make kind-up`. `1` pre-pulls the notebook image of upstream's test Workspace into each worker node, and logs `pulled <image> on <node> in <N>s` (#276). `0` skips it. Unset, a problem only warns. The `kind` job sets `1`. The release matrix leaves it unset, so kind-up skips it there; its upgrade scope still pre-pulls (see the upgrade test's limits). Not yet verified end to end. |
 
 ## Reaching the gateway
 
@@ -224,6 +226,7 @@ Limits:
 - ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default) or `core`.
+- On a Kind cluster, it pre-pulls the old release's test Workspace image into the worker nodes before the old install, because that release's `workspaces.sh` allows only 180s of `Error` (#276). It does this in CI too, whatever `KIND_UP_WORKSPACE_IMAGES` says: the release matrix's upgrade scopes pull about 2.4 GiB there, one copy more than the test alone pulls. A failed pull only warns.
 
 On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
 

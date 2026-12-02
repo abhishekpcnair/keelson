@@ -6,6 +6,7 @@
 #
 #  1. The "from" tag: E2E_UPGRADE_FROM, or the newest final vX.Y.Z tag not above Chart.yaml's version.
 #  2. A worktree of that tag in .cache/e2e/upgrade/<tag>, with the upstream cache it pins (removed on exit).
+#     On a Kind cluster, pre-pull the image of the tag's test Workspace into the worker nodes (#276).
 #  3. The tag's own tests/e2e/run.sh installs it and runs its smoke tests.
 #  4. before.json: CRDs, PVCs, Profiles and the Keelson Applications.
 #  5. This commit's run.sh installs over it, with the tag's golden values file. Its hooks wait until
@@ -77,6 +78,20 @@ ARGOCD_NS="$(py -c 'import sys,yaml;print(((yaml.safe_load(open(sys.argv[1])) or
 log "Checked out $FROM in ${WT#"$E2E_ROOT"/} (upstream $ref)"
 
 kubectl cluster-info >/dev/null 2>&1 || fail "no reachable cluster in the current kube context; run 'make kind-up' (#3)"
+
+# 2b. The old release's workspaces.sh allows only 180s of Error, so pre-pull its test Workspace image
+# (#276) with this commit's prepull.sh. Kind only; in a subshell, so a problem only warns.
+ctx="$(kubectl config current-context 2>/dev/null || true)"
+if [[ "$ctx" == kind-* ]]; then
+  ( die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+    PREPULL_PROVIDER="${KIND_EXPERIMENTAL_PROVIDER:-docker}"; [[ ! -x "$E2E_VENV/bin/python" ]] || PREPULL_PYTHON="$E2E_VENV/bin/python"
+    # shellcheck source=hack/lib/prepull.sh
+    source "$E2E_ROOT/hack/lib/prepull.sh"
+    prepull_workspace_images "$WT" "$E2E_ROOT/.cache/upstream/$ref" "${ctx#kind-}"
+  ) || log "WARN: the Workspace test image of $FROM is not pre-pulled (message above); going on"
+else
+  log "Context '${ctx:-<none>}' is not a Kind cluster; not pre-pulling the Workspace test image"
+fi
 
 # 3. The old release, with its own harness and smoke tests.
 log "Installing $FROM with its own tests/e2e/run.sh"

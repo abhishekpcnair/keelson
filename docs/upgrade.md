@@ -18,7 +18,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.0/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.1/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -28,7 +28,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.4.0"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.4.1"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -37,7 +37,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.0 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.1 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -104,6 +104,12 @@ Check them against the new release.
   (`0.3.0` becomes `0.4.0`).
 - `make verify` now checks values compatibility with the last release (#186).
 
+### v0.4 to v0.4.1
+
+- No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
+  scenario of v0.4.0, the only change in v0.4.1 is the chart version that Keelson components pull
+  (`0.4.0` becomes `0.4.1`).
+
 ## After an upgrade
 
 1. Every Keelson Application is `Synced` and `Healthy`:
@@ -114,6 +120,9 @@ Check them against the new release.
 
    `keelson-profiles` may show `OutOfSync` when you removed a profile from your values. That is the
    `Prune=false` on `Profile`s ([Remove a profile](configuration/profiles.md#remove-a-profile)).
+
+   `make status` lists the same Applications with an [error code](troubleshooting/codes.md) for each known
+   problem. After you removed a profile, it exits `1` with `KSN-009` for `keelson-profiles`. That is expected.
 
 2. Keelson components use the new chart version:
 
