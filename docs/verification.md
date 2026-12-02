@@ -98,6 +98,7 @@ These features are on the `integration/v0.5` branch.
 | Upstream bump drill: step 7 (`make e2e`) and its time (#209) | `docs/upstream-bump-drill.md` *(integration)* | On a bump branch: `make kind-up && time make e2e MODULES=core` | helm | | | | `pending-owner-run` |
 | Katib on the external MySQL server (#167) | `docs/modules/katib.md` | `make e2e MODULES=katib-external-db` (CI: the `katib-external-db:helm` scope) | helm | v1.37.0 | [46852256664](https://github.com/abhishekpcnair/keelson/actions/runs/46852256664) on `2b15acb`, job `release katib-external-db:helm` | 2026-12-02 | `verified` |
 | The switch from bundled Katib MySQL: dump and load, and the kept `katib-mysql` PVC (#167) | `docs/modules/katib.md` | Follow `docs/modules/katib.md`, "Switching moves the trial metrics", on a cluster with bundled Katib MySQL | helm | | | | `pending-owner-run` |
+| Kind lite profile: profiles scenario with Pipelines off; memory figure (#205) | `docs/quickstart-kind.md` *(integration)* | `make e2e MODULES=lite && tests/e2e/pss.sh` (CI: the `lite:helm` and `lite:root-app` scopes), plus the owner's WSL `docker stats` run for the memory figure | helm, root-app | | | | `pending-owner-run` |
 
 ### Release workflow
 

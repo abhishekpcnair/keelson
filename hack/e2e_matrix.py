@@ -7,8 +7,9 @@ a fresh runner.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
-    A release PR from integration/v0.2 or integration/v0.3 into main uses the list of its head
-    branch, because the merge result has that branch's modules.
+    A release PR from an integration branch into main uses the list of its head branch, because
+    the merge result has that branch's modules. integration/v0.5 adds the lite scopes (#205):
+    lite:helm and lite:root-app, the profiles scenario with Pipelines off.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
 branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is
@@ -29,8 +30,9 @@ INSTALLS = ("helm", "root-app")
 _MAIN = ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"]
 _V02 = _MAIN + [f"{m}:{i}" for m in ("knative", "kserve", "katib", "trainer") for i in INSTALLS]
 _V03 = _V02 + ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"]
-# v0.5: Katib on the external MySQL server (#167), helm only, as external-mysql; Hub on an external PostgreSQL server (#169).
-_V05 = _V03 + ["katib-external-db:helm", "hub-external-db:helm"]
+# v0.5: Katib on the external MySQL server (#167), helm only, as external-mysql; the Kind lite profile (#205);
+# Hub on an external PostgreSQL server (#169).
+_V05 = _V03 + ["katib-external-db:helm", "lite:helm", "lite:root-app", "hub-external-db:helm"]
 # Each list ends with the upgrade test (#191), once.
 DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
@@ -43,6 +45,8 @@ CHECKS = {
     "profiles:root-app": ["tests/e2e/pss.sh"],
     "tls:helm": ["tests/e2e/tls_selfsigned.sh"],
     "katib-external-db:helm": ["tests/e2e/pss.sh"],
+    "lite:helm": ["tests/e2e/pss.sh"],
+    "lite:root-app": ["tests/e2e/pss.sh"],
 }
 # Modules whose images don't fit the runner's free disk next to Kubeflow.
 FREE_DISK = ("mlflow", "hub", "hub-external-db")

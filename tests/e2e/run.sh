@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|katib|trainer|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|katib|trainer|all> [extra helm args...]
 #
 # docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
 # or waits, check that page too.
@@ -46,6 +46,8 @@ CHART="$E2E_ROOT/charts/keelson"
 case "$MODULES" in
   core) SCENARIO="$E2E_ROOT/tests/golden/kind-core/values.yaml" ;;
   profiles) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
+  # lite (#205): profiles with Pipelines off, for smaller machines. Logs memory use after the smoke tests.
+  lite) SCENARIO="$E2E_ROOT/tests/golden/kind-lite/values.yaml" ;;
   # mlflow (#161): two profiles with an MLflow server each. ArgoCD pulls the MLflow chart from
   # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.0-full (large): set E2E_TIMEOUT=45m.
   mlflow) SCENARIO="$E2E_ROOT/tests/golden/mlflow-profiles/values.yaml" ;;
@@ -70,7 +72,7 @@ case "$MODULES" in
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, katib, trainer or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, katib, trainer or all)" ;;
 esac
 
 to_seconds() {
@@ -216,7 +218,7 @@ if [[ "$E2E_INSTALL" == root-app ]]; then
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$ARGOCD_NS'"
   self_source=()
-  if [[ "$MODULES" == profiles || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub || "$MODULES" == hub-external-db ]]; then
+  if [[ "$MODULES" == profiles || "$MODULES" == lite || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub || "$MODULES" == hub-external-db ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
     e2e_registry_push
     self_source=(--set "keelson.selfSource.repoURL=$E2E_REG_REPO" --set "keelson.selfSource.targetRevision=$E2E_CHART_VERSION")
@@ -319,6 +321,13 @@ if [[ "$MODULES" == external-mysql ]]; then
 fi
 if [[ "$MODULES" == hub-external-db ]]; then
   bash "$E2E_ROOT/tests/e2e/db-postgres.sh" check-after-smoke || fail "external PostgreSQL check after the smoke tests failed"
+fi
+# lite (#205): log what the cluster uses, for the docs' memory figure. Logs and never fails.
+if [[ "$MODULES" == lite ]]; then
+  log "Memory use (kubectl top, metrics-server from kind-up):"
+  # not kd: 5s, so the log never delays PASS (amendment 5)
+  { kubectl --request-timeout=5s top nodes 2>&1 | sed 's/^/  /' >&2; } || true
+  { kubectl --request-timeout=5s top pods -A --sum 2>&1 | tail -n 2 | sed 's/^/  /' >&2; } || true
 fi
 log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 
