@@ -54,7 +54,8 @@ class Defaults(unittest.TestCase):
         self.assertEqual(m.DEFAULTS["integration/v0.4"], m.DEFAULTS["integration/v0.3"])
         self.assertEqual(m.DEFAULTS["integration/v0.5"],
                          m.DEFAULTS["integration/v0.4"][:-1] + ["hub-external-db:helm", "upgrade:root-app"])
-        self.assertEqual(m.CHECKS["hub-external-db:helm"], ["tests/e2e/pss.sh"])
+        # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
+        self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
             self.assertEqual(scopes.count("upgrade:root-app"), 1)
 
