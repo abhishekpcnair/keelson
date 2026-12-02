@@ -19,7 +19,7 @@ To turn Pipelines off, set `modules.pipelines.enabled: false`. On a small Kind m
 ## Bundled storage is not for production
 - SeaweedFS and MySQL run as single pods with one PVC each. Nothing backs them up, and there is no high availability. See [Backup and restore](../operations/backup-restore.md).
 - Upstream ships fixed credentials in `Secret/mysql-secret` and `Secret/mlpipeline-minio-artifact`. Anyone who reads the upstream manifests knows them.
-- Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) and external object storage (#38) replace it. PostgreSQL is not in v0.1 (#40).
+- Use bundled storage for evaluation and CI only. An external MySQL database ([below](#external-mysql)) replaces bundled MySQL. Object storage is bundled only. A copy to a remote store is planned (#38, [ADR 0007](../adr/0007-external-object-store.md)). PostgreSQL is not in v0.1 (#40).
 
 ## External MySQL
 Set `database.mode: external` to use your own MySQL server. Keelson then deletes bundled MySQL

@@ -1,6 +1,6 @@
 # ADR 0007: External object store for Pipelines
 
-- Status: accepted (2026-11-29, accepted by the Advisor under the owner's delegation; amended)
+- Status: accepted (2026-11-29, accepted by the Advisor under the owner's delegation; amended; gate result 2026-12-02)
 - Date: 2026-11-29
 - Issues: #38 (external object store), #67 (Kyverno: object-store secret copy), #42 (AKS guide, part 3)
 
@@ -70,19 +70,53 @@ Accepted on 2026-11-29 by the Advisor, under the owner's delegation, with option
      new image.
   3. **An honest name.** The local SeaweedFS volume stays the primary copy, so this is not an external
      store. The values key is `storage.remoteSync`. `storage.objectStore` keeps one value, `bundled`.
-- **Delivery:** the implementation is in v0.2 (#38), behind a proof gate that runs the pinned `weed`
-  binary locally. The gate could not run in the session, so v0.1.0 ships bundled object storage only.
-  Whether `remote.mount` plus `filer.remote.sync` works on a bucket that already exists, survives a
-  restart, and how a local delete reaches the remote store are **unproven** until that gate passes.
+- **Delivery:** deferred, with no target release (#38). The proof gate ran on 2026-12-02 and failed.
+  See [Gate result](#gate-result-2026-12-02). Object storage stays bundled SeaweedFS only.
 - Reject **2**: it deletes an upstream controller and re-states its logic, the larger bend of
   "wrap, don't copy". It is not kept as a fallback.
 - Reject 3 (new image) and 4 (no real value over bundled).
 - Azure (design Q4): with option 5, Azure Blob works directly (SeaweedFS `-type=azure`), unproven until
-  the gate and the AKS manual checklist pass. The AKS guide (#42, part 3) documents it in v0.2.
+  the gate and the AKS manual checklist pass. The AKS guide (#42, part 3) documents it once #38 is built.
 
 ## Consequences
 - #38 has a new plan for option 5 (on the issue) and needs an Advisor confirmation after the gate.
 - #67 is closed as not planned. Kyverno is not installed through v0.3 (ADR 0006).
 - Upgrades: the sidecar uses the SeaweedFS image and `weed` commands at the pinned tag. A bump that
   changes the SeaweedFS image or its README's commands is caught by the e2e (`MODULES=remote-sync`).
-- Design §18 Q4 is resolved by this ADR; delivery is in v0.2.
+- Design §18 Q4 is resolved by this ADR; delivery is deferred (see the gate result).
+
+## Gate result (2026-12-02)
+The plan's section 0 gate ran on 2026-12-02 with the pinned `weed` 4.51 binary (checksums as in the
+plan), on a laptop, with no cluster. The plan's pass rule: (a) and (b) hold; (c) is recorded, whatever its result.
+
+| Route | (a) existing bucket synced | (b) resume after a restart | (c) local delete |
+|---|---|---|---|
+| `remote.mount` + `filer.remote.sync` | Pass | **Fail** | Recorded: propagates |
+| `filer.remote.gateway` | Pass | **Fail** | Recorded: propagates |
+
+Causes, in one line each:
+- Mount route (a): the existing bucket and its objects reached the remote.
+- Mount route (b): after a server restart, files written while the sync was stopped never reach the remote (3 of 3 runs).
+- Mount route (c): under a mount, the local filer deletes the remote copy itself, at delete time. With a loopback remote, 4.51 rejected that delete with HTTP 500 unless `-filer.allowUntrustedRemoteEndpoints` was set.
+- Gateway route (a): the gateway created the remote bucket and copied the objects.
+- Gateway route (b): on restart it replays "create bucket", gets 409 from its own bucket and retries forever, even without a server restart (3 of 3).
+- Gateway route (c): the delete propagates. The gateway also deletes the remote bucket when the local bucket is deleted.
+
+Outside the pass rule: `remote.copy.local -dir=/buckets/mlpipeline` closes the (b) gap for new files only.
+It does not carry a missed update of a file that is already on the remote.
+
+**Decision** (Advisor, 2026-12-02):
+- The gate failed. `storage.remoteSync` is not built. #38 leaves v0.5.0 and has no target release.
+  `storage.objectStore` keeps `bundled` only. The feature is deferred, not dropped.
+- The gateway route is rejected for good. It creates remote buckets and deletes the remote bucket when
+  the local one is deleted. That breaks "Keelson never creates the bucket" and "Keelson never deletes user data".
+- Option 5 stands with that change: a later build uses `remote.mount` + `filer.remote.sync`, with a
+  `remote.copy.local` catch-up at startup.
+- Delivery waits for gate 2. It runs on the `weed` version that upstream `27.03` pins, after the v0.6.0
+  bump, and needs an Advisor confirmation on #38. Gate 2 replaces section 0 for any later build.
+- Until then, the bundled volume is the only copy of the artifacts. See
+  [Backup and restore](../operations/backup-restore.md#pipelines-artifacts-seaweedfs).
+
+Evidence on #38: [gate part 1, mount route](https://github.com/abhishekpcnair/keelson/issues/38#issuecomment-7345441980),
+[gate part 2, gateway route and catch-up](https://github.com/abhishekpcnair/keelson/issues/38#issuecomment-7345746418),
+[Advisor ruling](https://github.com/abhishekpcnair/keelson/issues/38#issuecomment-7345808584).

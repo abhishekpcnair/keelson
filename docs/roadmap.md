@@ -47,7 +47,7 @@ The `stability` field (#190) goes first: it may ship in v0.2, else it is the fir
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
 | Protect CRDs and PVCs from prune | #166, #170 |
 | Knative domain translation | #164 |
-| Remote sync and the AKS production guide, if they miss v0.2 | #38, #42 |
+| Remote sync: deferred after its proof gate failed; a second gate runs on the SeaweedFS version of upstream `27.03` (ADR 0007) | #38 |
 | Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |
 | Upgrade guide and uninstall guide | #187 |
 
