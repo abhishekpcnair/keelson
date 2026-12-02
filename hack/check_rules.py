@@ -35,6 +35,12 @@ Checks:
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
+  K1  The opt-in Kind image cache (#251, KIND_CACHE=1) stays dev only. Its
+      names (KIND_CACHE_TOKENS) may appear only in KIND_CACHE_ALLOWED files of
+      the git index given by --repo (its own hack/ files, listed one by one
+      because CI runs other hack/ scripts; the Makefile, its dev docs and the
+      changelog), never in --rendered output. So the chart, modules, golden
+      tests and CI workflows can't turn it on, and a CI proof run never uses it.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
   M1  Every --modules *.yaml file has `stability` set to the string
@@ -94,6 +100,17 @@ EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# K1 (#251): the names of the dev-only Kind image cache, and the only tracked files that may hold them.
+KIND_CACHE_TOKENS = ("KIND_CACHE", "keelson-cache-", "keelson-kind-cache", "io.keelson.kind-cache")
+# Explicit hack/ files, not the directory: CI runs other hack/ scripts, which must never turn it on.
+# hack/kind-up.sh is the one CI-called script here; it only acts on KIND_CACHE=1, which CI never sets.
+KIND_CACHE_ALLOWED_DIRS = ("changes/",)
+KIND_CACHE_ALLOWED_FILES = (
+    "Makefile", "tests/e2e/README.md", "CHANGELOG.md",
+    "hack/lib/kind_cache.sh", "hack/kind-up.sh", "hack/kind-cache-down.sh", "hack/kind-cache-status.sh",
+    "hack/kind_cache.py", "hack/kind_cache_registries.txt", "hack/test_kind_cache.sh", "hack/test_kind_cache.py",
+    "hack/check_rules.py", "hack/test_check_rules.py",
+)
 # R5 exception (#223): (source path, target kind, target name, JSON6902 path) -> the JSON value
 # without its tag key, and the path of that key. The tag must match PINNED_TAG; nothing else may differ.
 R5_PINNED_CONFIG = {
@@ -269,6 +286,50 @@ def check_symlinks(repo: pathlib.Path, errors):
         meta, _, path = entry.partition("\t")
         if meta.split()[0] == "120000":
             errors.append(f"R6 {path}: tracked symlink")
+
+
+def kind_cache_token(text: str):
+    """The first K1 token in text, or None."""
+    return next((t for t in KIND_CACHE_TOKENS if t in text), None)
+
+
+def kind_cache_allowed(path: str) -> bool:
+    return path in KIND_CACHE_ALLOWED_FILES or path.startswith(KIND_CACHE_ALLOWED_DIRS)
+
+
+def check_kind_cache_repo(repo: pathlib.Path, errors):
+    """K1 on the tracked files of repo. Return the number of files read."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"],
+                             capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:
+        print("NOTE K1 skipped: git is not installed")
+        return 0
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"K1 {repo}: git ls-files failed: {e}")
+        return 0
+    n = 0
+    for path in filter(None, out.split("\0")):
+        f = repo / path
+        if kind_cache_allowed(path) or f.is_symlink() or not f.is_file():
+            continue
+        try:
+            text = f.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue  # binary files hold no settings
+        n += 1
+        tok = kind_cache_token(text)
+        if tok:
+            errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (KIND_CACHE_ALLOWED_FILES in hack/check_rules.py, #251)")
+    return n
+
+
+def check_kind_cache_rendered(path: pathlib.Path, errors):
+    """K1 on rendered output: no file may mention the Kind image cache."""
+    for f in (sorted(path.rglob("*.yaml")) if path.is_dir() else [path]):
+        tok = kind_cache_token(f.read_text())
+        if tok:
+            errors.append(f"K1 {f}: rendered output mentions '{tok}'; the Kind image cache is dev only (#251)")
 
 
 DOC_RE = re.compile(r"^\s*(keelson\.[A-Za-z0-9_.]+):")
@@ -470,6 +531,7 @@ def main():
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
     errors, apps = [], 0
     if a.rendered and a.rendered.exists():
+        check_kind_cache_rendered(a.rendered, errors)
         for f, doc in load_docs(a.rendered):
             if doc.get("kind") == "Application" and str(doc.get("apiVersion", "")).startswith("argoproj.io/"):
                 apps += 1
@@ -480,6 +542,7 @@ def main():
         check_patches(a.patches, errors)
     if a.repo:
         check_symlinks(a.repo, errors)
+        print(f"check_rules: K1 checked {check_kind_cache_repo(a.repo, errors)} tracked file(s)")
     if a.templates:
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why
