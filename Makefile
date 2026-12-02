@@ -80,6 +80,7 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_doctor.sh
 	hack/test_demo.sh
 	hack/test_print_tag.sh
+	hack/test_install_kind_tools.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
