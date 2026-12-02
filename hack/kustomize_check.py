@@ -47,6 +47,11 @@ Unpublished image guard (#179): each module named in hack/unpublished_images.py 
 its patches) and its entries are checked: the workload is present, is the only user of the image
 in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
 
+Keep guard (#166): on every built source, the module's registry `keep` names every kind (crds, pvcs)
+of CRD or PVC in the final build, and each kept kind is in the unpatched build (a translation may
+delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
+upstream sets no argocd.argoproj.io/sync-options on them.
+
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
@@ -56,6 +61,7 @@ The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -70,6 +76,16 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
+PARSED = {}  # text -> parsed documents; each build output is checked several times (#166)
+
+
+def load_all(text: str):
+    """yaml.safe_load_all with libyaml when present, cached by text. Callers must not change the result."""
+    if text not in PARSED:
+        PARSED[text] = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+    return PARSED[text]
+
+
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
@@ -85,7 +101,6 @@ TEMPLATE = SCHEMA.parent / "templates/_translate_workspaceKinds.tpl"
 
 
 def schema_kinds():
-    import json
     return set(json.loads(SCHEMA.read_text())["properties"]["workspaces"]["properties"]["kinds"]["items"]["enum"])
 
 
@@ -216,12 +231,22 @@ def check_unpublished(where, built: str, errors, guarded):
     module = where.split(":")[-1]
     if module in UNPUBLISHED_MODULES:
         guarded.add(module)
-        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(load_all(built))})]
+
+
+BUILDS = {}  # (tree, path, patches as JSON, namespace) -> (rc, output): many scenarios share Applications
 
 
 def build(tree: pathlib.Path, path: str, patches, namespace=None):
     """kustomize build of path with patches appended. `namespace` sets the kustomization's
-    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace."""
+    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace. Cached (#166)."""
+    key = (str(tree), path, json.dumps(patches, sort_keys=True), namespace)
+    if key not in BUILDS:
+        BUILDS[key] = _build(tree, path, patches, namespace)
+    return BUILDS[key]
+
+
+def _build(tree: pathlib.Path, path: str, patches, namespace=None):
     d = tree / path
     kfile = next((d / k for k in KFILES if (d / k).exists()), None)
     if kfile is None:
@@ -240,7 +265,7 @@ def build(tree: pathlib.Path, path: str, patches, namespace=None):
 
 
 def dex_config(manifests: str):
-    for doc in yaml.safe_load_all(manifests):
+    for doc in load_all(manifests):
         if isinstance(doc, dict) and doc.get("kind") == "ConfigMap" and doc["metadata"].get("name") == "dex":
             return yaml.safe_load(doc["data"]["config.yaml"])
     return None
@@ -269,7 +294,7 @@ def oauth2_proxy_issuers(built: str):
     else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
     """
     out, env = {}, None
-    for d in yaml.safe_load_all(built):
+    for d in load_all(built):
         if not isinstance(d, dict):
             continue
         name = (d.get("metadata") or {}).get("name", "")
@@ -315,7 +340,7 @@ def check_ignore_differences(where, built: str, entries, errors, path=None):
     returns silently. A `/rules` entry on a ClusterRole is for aggregated roles only,
     so each matched role must still have `aggregationRule`.
     """
-    docs = [d for d in yaml.safe_load_all(built) if isinstance(d, dict) and d.get("metadata")]
+    docs = [d for d in load_all(built) if isinstance(d, dict) and d.get("metadata")]
     where_in = f", which is not in {path}" if path else ", which is not in the built overlay"
     for i, e in enumerate(entries):
         group, kind, name, ns = e.get("group", ""), e.get("kind"), e.get("name"), e.get("namespace")
@@ -402,7 +427,7 @@ def _pod_containers(obj):
 def untagged_images(text: str):
     """Sorted 'Kind/name: image' for each container image with no tag and no digest."""
     out = set()
-    for d in yaml.safe_load_all(text):
+    for d in load_all(text):
         if not isinstance(d, dict):
             continue
         for c in _pod_containers(d.get("spec")):
@@ -455,7 +480,7 @@ REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 
 def _docs(text: str):
-    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+    return [d for d in load_all(text) if isinstance(d, dict)]
 
 
 def _id(d):
@@ -508,6 +533,66 @@ def check_final(where, src, built: str, errors):
         check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
 
 
+KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs"}
+SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
+
+
+def app_modules(rendered: pathlib.Path):
+    """'file:app' -> module name (label keelson.io/module, else the Application name)."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    return {f"{f.name}:{d['metadata']['name']}": (d["metadata"].get("labels") or {}).get("keelson.io/module")
+            or d["metadata"]["name"] for f in files for d in yaml.safe_load_all(f.read_text())
+            if isinstance(d, dict) and d.get("kind") == "Application"}
+
+
+def registry_keep(chart: pathlib.Path, module: str):
+    """The module's registry `keep` list as a set, or None when there is no modules/<module>.yaml."""
+    f = chart / "modules" / f"{module}.yaml"
+    return set((yaml.safe_load(f.read_text()) or {}).get("keep") or []) if f.is_file() else None
+
+
+def prune_disabled(d):
+    opts = ((d.get("metadata") or {}).get("annotations") or {}).get(SYNC_OPTIONS, "")
+    return "Prune=false" in [o.strip() for o in str(opts).split(",")]
+
+
+def keep_patched(patches):
+    """The keep kinds (crds, pvcs) that the patches protect: a patch whose target kind is a keep
+    kind and that sets Prune=false in argocd.argoproj.io/sync-options."""
+    return {KEEP_KINDS[k] for p in patches if (k := (p.get("target") or {}).get("kind")) in KEEP_KINDS
+            and SYNC_OPTIONS in str(p.get("patch", "")) and "Prune=false" in str(p.get("patch", ""))}
+
+
+def check_keep(where, module, keep, base: str, final: str, patches, errors):
+    """Keep guard (#166); see the module docstring. keep is None for a module with no registry file."""
+    if keep is None:
+        return
+    f = f"modules/{module}.yaml"
+    found = {}
+    for d in _docs(final):
+        if d.get("kind") in KEEP_KINDS:
+            found.setdefault(KEEP_KINDS[d["kind"]], []).append(d)
+    for k, docs in sorted(found.items()):
+        if k not in keep:
+            for d in docs:
+                errors.append(f"{where}: module {module} ships {_id(d)}; add {k} to keep in {f} (#166)")
+    # Rule 4 reads the unpatched build: a translation may delete a kept object (#169 drops the
+    # metadata PVC with an external database), and keep still applies to the default build.
+    base_kinds = {KEEP_KINDS[d["kind"]] for d in _docs(base) if d.get("kind") in KEEP_KINDS}
+    for k in sorted(keep - base_kinds):
+        errors.append(f"{where}: {f} keeps {k}, but the build has none; remove it from keep (#166)")
+    for k in sorted(keep_patched(patches)):
+        for d in found.get(k, []):
+            if not prune_disabled(d):
+                errors.append(f"{where}: {_id(d)} has no Prune=false in {SYNC_OPTIONS} after all patches; "
+                              f"a later patch drops the keep annotation (#166)")
+    if keep:
+        for d in _docs(base):
+            if d.get("kind") in KEEP_KINDS and SYNC_OPTIONS in ((d.get("metadata") or {}).get("annotations") or {}):
+                errors.append(f"{where}: upstream sets {SYNC_OPTIONS} on {_id(d)}; the keep patch would "
+                              f"overwrite it, so decide how to merge them in {f} (#166)")
+
+
 def check_version(upstream: pathlib.Path):
     m = re.search(r'KUSTOMIZE_VERSION="(v[0-9.]+)"', (upstream / "tests/kustomize_install.sh").read_text())
     if not m:
@@ -540,6 +625,12 @@ def main():
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
     plain, plain_built = plain_sources(a.rendered), 0
+    modules = app_modules(a.rendered)
+
+    def keep_of(where):
+        m = modules.get(where, where.split(":")[-1])
+        return m, registry_keep(a.chart, m)
+
     with tempfile.TemporaryDirectory() as tmp:
 
         def tree_for(tag):
@@ -574,6 +665,7 @@ def main():
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
                 check_final(where, src, base, errors)
+                check_keep(where, *keep_of(where), base, base, patches, errors)
                 if not ns:
                     plain.pop((src["path"], str(src["targetRevision"])), None)
                 check_unpublished(where, base, errors, guarded)
@@ -606,6 +698,7 @@ def main():
                     check_model_catalog(where, base, out, errors)
             if rc == 0:
                 check_final(where, src, out, errors)
+                check_keep(where, *keep_of(where), base, out, patches, errors)
                 check_unpublished(where, out, errors, guarded)
             checked += 1
         # Untagged image guard for sources that no check above built unpatched.
@@ -615,6 +708,7 @@ def main():
                 errors.append(f"{where}: build fails: {out.strip()}")
                 continue
             check_untagged_images(where, out, errors)
+            check_keep(where, *keep_of(where), out, out, [], errors)
             plain_built += 1
     for module in sorted(UNPUBLISHED_MODULES - guarded):
         errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")

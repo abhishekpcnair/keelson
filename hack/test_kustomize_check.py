@@ -431,5 +431,86 @@ spec:
         self.assertNotIn("keelson-profiles", out.getvalue())
 
 
+def obj(kind="CustomResourceDefinition", name="profiles.kubeflow.org", opts=None, api="apiextensions.k8s.io/v1"):
+    ann = f", annotations: {{argocd.argoproj.io/sync-options: '{opts}'}}" if opts else ""
+    return f"apiVersion: {api}\nkind: {kind}\nmetadata: {{name: {name}{ann}}}\n---\n"
+
+
+PVC = obj("PersistentVolumeClaim", "mysql-pv-claim", api="v1")
+KEEP_CRD = {"target": {"group": "apiextensions.k8s.io", "version": "v1", "kind": "CustomResourceDefinition"},
+            "patch": "# purpose: x\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false\n"}
+
+
+class Keep(unittest.TestCase):
+    """Keep guard (#166)."""
+
+    def run_check(self, keep, base, final=None, patches=()):
+        errors = []
+        kc.check_keep("s.yaml:m", "m", keep, base, base if final is None else final, list(patches), errors)
+        return errors
+
+    def test_kind_without_keep_fails(self):
+        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1") + obj()),
+                         ["s.yaml:m: module m ships CustomResourceDefinition/profiles.kubeflow.org; "
+                          "add crds to keep in modules/m.yaml (#166)"])
+        self.assertIn("add pvcs to keep", self.run_check({"crds"}, obj() + PVC)[0])
+
+    def test_no_crd_or_pvc_or_no_module_file_passes(self):
+        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1")) + self.run_check(None, obj()), [])
+
+    def test_kept_kind_missing_from_build_fails(self):
+        self.assertEqual(self.run_check({"crds", "pvcs"}, obj(), obj(opts="Prune=false"), [KEEP_CRD]),
+                         ["s.yaml:m: modules/m.yaml keeps pvcs, but the build has none; remove it from keep (#166)"])
+
+    def test_kept_kind_deleted_by_a_translation_passes(self):
+        # #169 deletes the bundled metadata PVC; keep reads the unpatched build.
+        self.assertEqual(self.run_check({"pvcs"}, PVC, obj("ConfigMap", "c", api="v1"), []), [])
+
+    def test_keep_patch_applied_or_switched_off_passes(self):
+        self.assertEqual(self.run_check({"crds"}, obj(), obj(opts="ServerSideApply=true, Prune=false"), [KEEP_CRD]), [])
+        self.assertEqual(self.run_check({"crds"}, obj()), [])
+
+    def test_later_patch_drops_annotation_fails(self):
+        drop = {"target": {"kind": "CustomResourceDefinition"}, "patch": "# purpose: y\n- op: remove\n"}
+        errors = self.run_check({"crds"}, obj(), obj(name="b.kubeflow.org") + obj(opts="Prune=false"), [KEEP_CRD, drop])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("CustomResourceDefinition/b.kubeflow.org has no Prune=false", errors[0])
+
+    def test_upstream_sync_options_fails_but_resource_policy_passes(self):
+        errors = self.run_check({"crds"}, obj(opts="Replace=true"), obj(opts="Prune=false"), [KEEP_CRD])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("upstream sets argocd.argoproj.io/sync-options on CustomResourceDefinition/", errors[0])
+        # cert-manager and Istio CRDs carry helm.sh/resource-policy: keep; only sync-options counts.
+        self.assertEqual(self.run_check({"crds"}, obj().replace("profiles.kubeflow.org", "c, annotations: {helm.sh/resource-policy: keep}")), [])
+
+    def test_registry_keep_and_app_modules(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = pathlib.Path(tmp)
+            (chart / "modules").mkdir()
+            (chart / "modules/pipelines.yaml").write_text("name: pipelines\nkeep: [crds, pvcs]\n")
+            (chart / "modules/istio.yaml").write_text("name: istio\n")
+            self.assertEqual((kc.registry_keep(chart, "pipelines"), kc.registry_keep(chart, "istio")), ({"crds", "pvcs"}, set()))
+            self.assertIsNone(kc.registry_keep(chart, "nope"))
+            (chart / "r.yaml").write_text(kc.yaml.safe_dump_all([
+                {"kind": "Application", "metadata": {"name": "mlflow-a", "labels": {"keelson.io/module": "mlflow"}}},
+                {"kind": "Application", "metadata": {"name": "dex"}}]))
+            self.assertEqual(kc.app_modules(chart / "r.yaml"), {"r.yaml:mlflow-a": "mlflow", "r.yaml:dex": "dex"})
+
+
+class BuildCache(unittest.TestCase):
+    def test_same_build_runs_once(self):  # #166: scenarios share Applications
+        calls, real = [], kc._build
+        kc._build = lambda *a: calls.append(a) or (0, "out")
+        try:
+            for p, ns in (([{"patch": "x", "target": {"kind": "C"}}], None), ([{"target": {"kind": "C"}, "patch": "x"}], None),
+                          ([], None), ([], "ml-team")):
+                self.assertEqual(kc.build(pathlib.Path("/t"), "a", p, ns), (0, "out"))
+            self.assertEqual(len(calls), 3)
+        finally:
+            kc._build = real
+            kc.BUILDS.clear()
+
+
 if __name__ == "__main__":
     unittest.main()
