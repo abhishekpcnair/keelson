@@ -56,7 +56,8 @@ case "${1:-}" in
     kubectl apply -k "$work" >/dev/null || fail "could not apply upstream PostgreSQL into $NS"
     kubectl -n "$NS" rollout status deployment/postgres --timeout=300s >/dev/null || fail "PostgreSQL in $NS did not roll out"
     start=$SECONDS
-    until timeout 30 kubectl -n "$NS" exec deploy/postgres -- pg_isready -q >/dev/null 2>&1; do
+    # -U: the alpine image runs as uid 999, which has no passwd entry, so pg_isready finds no default user (#169).
+    until timeout 30 kubectl -n "$NS" exec deploy/postgres -- pg_isready -q -U "$(pg_env POSTGRES_USER .value)" >/dev/null 2>&1; do
       (( SECONDS - start < 120 )) || fail "postgres.$NS did not answer pg_isready in 120s"
       sleep 5
     done
