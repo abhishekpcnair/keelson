@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline tests for tests/e2e/lib/kserve_classify.sh (#262, #265). Run by `make rules`; needs no cluster.
 # race-gateway-synthetic.log is synthetic (Istio's default access-log format): no raced run has printed one yet.
+# Its addresses are illustrative; port-forwarded requests come from 127.0.0.1 inside the gateway pod.
 # Fixtures: stdout cut from v0.2 matrix jobs 142415297424 (test 5) and 142415045396 (race; HTML body lines dropped).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -71,7 +72,8 @@ diag() { PATH="$tmp/bin:$PATH" kserve_race_diagnostics "$NS" localhost:8080 >"$t
 expect() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi; }
 
 diag
-expect "diag: one gw-log line, the host-route 404" '[[ $(grep -c "^gw-log" "$tmp/diag") == 1 ]] && grep -q "^gw-log  \[istio-ingressgateway-[^]]*\] .* 404 NR route_not_found .*\"isvc-sklearn.$NS.example.com\" \"-\" - " "$tmp/diag"'
+expect "diag: two gw-log lines, the host-route 404s" '[[ $(grep -c "^gw-log" "$tmp/diag") == 2 ]] && grep -q "^gw-log  \[istio-ingressgateway-[^]]*\] .* 404 NR route_not_found .*\"isvc-sklearn.$NS.example.com\" \"-\" - " "$tmp/diag"'
+expect "diag: a host-route 404 from an upstream keeps its cluster, not the addresses" 'grep -q " 404 - via_upstream .*\"isvc-sklearn.$NS.example.com\" \"10.244.0.40:8082\" outbound|80||centraldashboard.kubeflow.svc.cluster.local - -$" "$tmp/diag" && ! grep -q "127.0.0.1:52348" "$tmp/diag"'
 expect "diag: now status line and server header" 'grep -qx "now     HTTP/1.1 404 Not Found | server: istio-envoy" "$tmp/diag" && grep -qx "now     body: not found" "$tmp/diag"'
 expect "diag: only isvc-sklearn objects, with the header" '[[ $(grep -c "^objects" "$tmp/diag") == 3 ]] && ! grep -q sklearn-iris "$tmp/diag"'
 expect "diag: the token is never printed (stdout and stderr)" '! grep -q STUB-TOKEN-265 "$tmp/diag"'

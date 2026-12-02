@@ -23,7 +23,7 @@ set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
 # shellcheck source=tests/e2e/lib/kserve_classify.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, kserve_race_diagnostics
 
 # Python packages for upstream's script. Upstream gives version ranges only (kserve_test.sh runs
 # pip install "pytest>=7.0.0" "kserve>=0.16.0" "kubernetes>=18.20.0,<37" "requests>=2.18.4") and its
@@ -157,5 +157,7 @@ if kserve_test5_on_base "$OUT"; then
     "Follow-up: https://github.com/abhishekpcnair/keelson/issues/172"
   exit 0
 fi
-if (( attempt == 2 )) && kserve_propagation_race "$OUT"; then kserve_race_diagnostics "$PROFILE" "${KSERVE_INGRESS_HOST_PORT:-localhost:8080}" || true; fi
+if (( attempt == 2 )) && kserve_propagation_race "$OUT"; then
+  kserve_race_diagnostics "$PROFILE" "${KSERVE_INGRESS_HOST_PORT:-localhost:8080}" || true
+fi
 fail "upstream kserve_test.sh failed (exit $rc, attempt $attempt of 2); see the stdout lines above and $ERR"
