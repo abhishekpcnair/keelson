@@ -29,7 +29,7 @@ Keelson is a GitOps-first Kubeflow distribution: one Helm chart that renders Arg
 
 ## Upstream facts (verify against `.cache/upstream/<tag>`; paths move between releases)
 - Current target: Kubeflow Community Distribution `26.10.0`
-- Upstream ships Helm charts in `applications/*/helm` and `common/*/helm`. At 26.10.0 most are payloads of the Kustomize build, upstream's README calls its Helm charts experimental, and some chart READMEs say draft. Kubeflow modules stay on Kustomize. Don't switch a module unless it meets ADR 0011 (C1 to C7), one module per PR, and not before v1.0.0.
+- Upstream ships Helm charts in `applications/*/helm` and `common/*/helm`. At 26.10.0 most are payloads of the Kustomize build, upstream's README calls its Helm charts experimental, and some chart READMEs say draft. Kubeflow modules stay on Kustomize. Don't switch a module unless it meets ADR 0010 (C1 to C7), one module per PR, and not before v1.0.0.
 
 ## Style
 - Helm templates: `include` helpers, `nindent`, no logic in module YAML files.

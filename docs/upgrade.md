@@ -5,11 +5,13 @@ version, the chart's `appVersion`.
 
 The release matrix runs an automated upgrade test on Kind (`make e2e-upgrade`, #191): it installs the
 previous release tag, upgrades to the new chart with the same values, and reruns the smoke tests.
-An upgrade on AKS is **not yet verified end to end**; it is on the release checklist.
+An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
+([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
+**not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
 
 ## How to upgrade
 
-1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
+1. Read the release notes in [`CHANGELOG.md`](https://github.com/abhishekpcnair/keelson/blob/main/CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
 2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
    Take it from the new release tag, not from an old checkout:
@@ -52,9 +54,14 @@ The root Application renders the new chart and updates the module Applications.
 - **Each module Application syncs on its own.** Every Application has `automated` sync with `prune: true`
   and `selfHeal: true`, and `ServerSideApply=true`. A failed sync retries 10 times, with a backoff from 10
   seconds up to 5 minutes, so about 30 minutes in all.
-- **Removed objects are deleted.** With `prune: true`, ArgoCD deletes an object that the new release no
-  longer renders. Keelson protects only `Profile`s from this (`Prune=false`). PersistentVolumeClaims have no
-  such protection: if a new upstream release drops a PVC, ArgoCD deletes it, with its data. Back up first.
+- **Removed objects are deleted, except Profiles, CRDs and PVCs.** With `prune: true`, ArgoCD deletes an
+  object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD and
+  PVC of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
+  If a new upstream release (for example 27.03 in v0.6) drops or renames a CRD or a PVC, the old one stays.
+  Its Application shows it as requiring a prune and stays OutOfSync. Delete it by hand with `kubectl delete`
+  when you no longer need it. The `mlflow` PVC and Namespaces are not protected. Back up first.
+- **Let v0.5 sync once before you change a source path.** ArgoCD reads `Prune=false` from the live object.
+  Upgrade from v0.4 first, wait until every Application is Synced, then change `appSpecOverride.source.path`.
 - **New modules do not appear by themselves.** Add-on modules are opt-in
   ([ADR 0008](adr/0008-add-on-modules-are-opt-in.md)). A per-profile module, such as MLflow, renders nothing
   until a profile turns it on ([ADR 0009](adr/0009-per-profile-module-instances.md)).
