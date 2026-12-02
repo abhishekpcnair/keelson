@@ -43,7 +43,7 @@ All of these except `cluster-local-gateway` are on by default.
 - **No JWT check on the local gateway.** Keelson installs `base`, as upstream's example does. It accepts requests without a JWT. In-cluster calls are still limited by the AuthorizationPolicies in each profile namespace. Upstream's `m2m-auth` overlay needs a JWKS proxy that Keelson does not install on every platform.
 - **Domain.** Knative's `config-domain` keeps upstream's `example.com`. External Knative URLs do not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
 - **Not offered:** Knative Eventing, and the post-install Jobs (`knative-serving-post-install-jobs`).
-- **Image list.** The release image list and the SBOM leave out opt-in modules. Follow-up: [#165](https://github.com/abhishekpcnair/keelson/issues/165).
+- **Image list.** The release image list and SBOMs cover the modules turned on in `hack/release-values.yaml` (#165).
 - Turning a module off leaves its resources running. See [README.md](README.md#turning-a-module-off-leaves-its-resources-running).
 
 ## Webhook rules
