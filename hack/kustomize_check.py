@@ -40,7 +40,7 @@ Deployment/model-catalog-server, perf-data-init. The patched build has no init c
 KServe ART guard (#223): the unpatched kserve build's ConfigMap/inferenceservice-config `explainers`
 parses to exactly upstream's {art: {image: kserve/art-explainer, defaultImageVersion: latest}}. The
 patched build's is the same with the tag of the kserve-controller image in that build. Every other key
-is byte-identical, and no key KServe reads (all but `_example`) still names art-explainer with latest.
+is byte-identical except `ingress` (the KServe ingress guard, #164), and no key KServe reads (all but `_example`) still names art-explainer with latest.
 It fails closed: a missing ConfigMap, key or controller image is an error, and so is a run where no
 scenario built the kserve module with its patches.
 
@@ -517,6 +517,7 @@ KSERVE_CONFIG = "inferenceservice-config"
 KSERVE_CONTROLLER = ("kserve-controller-manager", "manager", "kserve/kserve-controller:")
 ART_UPSTREAM = {"art": {"image": "kserve/art-explainer", "defaultImageVersion": "latest"}}
 KSERVE_UNREAD_KEYS = {"_example"}  # upstream's commented sample; KServe does not read it
+KSERVE_GUARDED_ELSEWHERE = {"ingress"}  # the domain patch changes it; check_kserve_ingress guards it (#164)
 
 
 def check_kserve_art(where, base: str, patched: str, errors):
@@ -547,7 +548,7 @@ def check_kserve_art(where, base: str, patched: str, errors):
         errors.append(f"{where}: patched explainers is {explainers['patched']}, expected {want}: the ART tag "
                       f"must equal the kserve-controller tag (update keelson.translate.kserve)")
     b, p = data["unpatched"], data["patched"]
-    for key in sorted((set(b) | set(p)) - {"explainers"}):
+    for key in sorted((set(b) | set(p)) - {"explainers"} - KSERVE_GUARDED_ELSEWHERE):
         if b.get(key) != p.get(key):
             errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} differs after the patches")
     for key in sorted(set(p) - KSERVE_UNREAD_KEYS):

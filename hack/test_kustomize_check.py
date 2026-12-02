@@ -557,10 +557,11 @@ class BuildCache(unittest.TestCase):
             kc._build = real
             kc.BUILDS.clear()
 def kserve_build(version="latest", controller="kserve/kserve-controller:v0.21.0", ingress="{}",
-                 image="kserve/art-explainer", explainers=None, configmap=True):
+                 image="kserve/art-explainer", explainers=None, configmap=True, extra=None):
     """A minimal kserve build: the controller Deployment and ConfigMap/inferenceservice-config (#223)."""
     data = {"ingress": ingress, "_example": "art-explainer latest",
             "explainers": explainers or '{"art": {"image" : "%s", "defaultImageVersion": "%s"}}' % (image, version)}
+    data.update(extra or {})
     if explainers is False:
         del data["explainers"]
     docs = [{"kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"}, "data": data}] if configmap else []
@@ -582,7 +583,7 @@ class KserveArt(unittest.TestCase):
         "controller bump without a patch update": ({"controller": V22}, {"controller": V22},
                                                    "must equal the kserve-controller tag"),
         "other repository": ({}, {"image": "ghcr.io/x/art-explainer"}, "must equal the kserve-controller tag"),
-        "another key differs": ({}, {"ingress": "{1}"}, "key ingress differs"),
+        "another key differs": ({}, {"extra": {"logger": "{1}"}}, "key logger differs"),
         "latest left in a key KServe reads": ({"ingress": "kserve/art-explainer:latest"},
                                               {"ingress": "kserve/art-explainer:latest"}, "key ingress still names"),
         "controller image missing": ({}, {"controller": None}, "no kserve/kserve-controller: image"),
@@ -598,6 +599,9 @@ class KserveArt(unittest.TestCase):
 
     def test_clean_patch_passes(self):
         self.assertEqual(self.run_check({}, {}), [])
+
+    def test_ingress_change_is_left_to_the_ingress_guard(self):
+        self.assertEqual(self.run_check({}, {"ingress": '{"ingressDomain": "kubeflow.test"}'}), [])
 
     def test_each_case_fails_once(self):
         for name, (base, patched, want) in self.CASES.items():
