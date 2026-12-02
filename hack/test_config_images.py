@@ -36,32 +36,19 @@ def build(edit=None, csc=CSC, extra=()):
 
 
 def errors(docs, table=c.CONFIG_IMAGES):
-    return c.extract("kserve", docs, table)[2]
-
-
-def floating_table():
-    """The kserve row with the ART pair moved back to `floating`, as it was before #223."""
-    row = copy.deepcopy(c.CONFIG_IMAGES["kserve"])
-    cm = "ConfigMap/inferenceservice-config"
-    row["fields"][cm] = [f for f in row["fields"][cm] if isinstance(f, str)]
-    row["floating"] = {cm: [("explainers.art.image", "explainers.art.defaultImageVersion", "latest")]}
-    return {"kserve": row}
-
-
-def latest(d):
-    d["explainers"]["art"]["defaultImageVersion"] = "latest"
+    return c.extract("kserve", docs, table)[1]
 
 
 class Extract(unittest.TestCase):
-    def assertFails(self, docs, *parts, table=c.CONFIG_IMAGES):
-        errs = errors(docs, table)
+    def assertFails(self, docs, *parts):
+        errs = errors(docs)
         self.assertEqual(len(errs), 1, errs)
         for p in parts:
             self.assertIn(p, errs[0])
         self.assertIn("#180", errs[0])
 
     def test_26_10_shape(self):
-        images, floating, errs = c.extract("kserve", build())
+        images, errs = c.extract("kserve", build())
         self.assertEqual(errs, [])
         self.assertEqual(sorted(images), sorted([AGENT, SI, ROUTER, ART]))
         self.assertEqual(images[SI], ["ConfigMap/inferenceservice-config storageInitializer.image",
@@ -70,15 +57,15 @@ class Extract(unittest.TestCase):
         self.assertEqual(len(images[AGENT]), 3)
         self.assertEqual(images[ART], ["ConfigMap/inferenceservice-config explainers.art.image + "
                                        "explainers.art.defaultImageVersion"])
-        self.assertEqual(floating, {})
 
     def test_unknown_module_has_nothing(self):
-        self.assertEqual(c.extract("pipelines", build()), ({}, {}, []))
+        self.assertEqual(c.extract("pipelines", build()), ({}, []))
         self.assertEqual(c.describe("kserve", ["A/b x", "C/d y"]), "kserve: A/b x; C/d y (#180)")
 
     def test_new_image_key_is_drift(self):
         self.assertFails(build(lambda d: d.update(foo={"image": "kserve/foo:v1"})), "foo.image", "new image key")
         self.assertFails(build(lambda d: d["router"].update(bar={"sidecarImage": "x"})), "router.bar.sidecarImage")
+        self.assertFails(build(lambda d: d["agent"].update(containers=[{"image": "x"}])), "agent.containers[0].image")
 
     def test_images_list_is_drift_for_each_string(self):
         errs = errors(build(lambda d: d["agent"].update(extraImages=["a/b:1", "c/d:2"])))
@@ -121,30 +108,19 @@ class Extract(unittest.TestCase):
                      lambda d: d.pop("kernelcache"), lambda d: d["kernelcache"].update(enabled=0)):
             self.assertFails(build(edit), "kernelcache.enabled")
 
-    def test_pair_floating_missing_or_tagged_is_stale(self):
-        for art in ({"defaultImageVersion": "latest"}, {"defaultImageVersion": ""}, {"defaultImageVersion": 5},
-                    {"image": "kserve/art-explainer:v0.22.0"}, {"image": ""}):
+    def test_pair_version_not_pinned_points_at_the_223_patch(self):
+        for ver in ("latest", "0-latest", "v1-nightly"):
+            self.assertFails(build(lambda d: d["explainers"]["art"].update(defaultImageVersion=ver)),
+                             f"tag {ver!r} is not a pinned tag", "#223 patch")
+
+    def test_pair_missing_or_tagged_image_is_stale_and_name_comes_from_the_build(self):
+        for art in ({"image": "kserve/art-explainer:v0.22.0"}, {"image": ""}, {"defaultImageVersion": ""},
+                    {"defaultImageVersion": 5}):
             self.assertFails(build(lambda d: d["explainers"]["art"].update(art)),
                              "explainers.art.image + explainers.art.defaultImageVersion is", "stale")
         self.assertFails(build(lambda d: d["explainers"].pop("art")), "(None, None)", "stale")
-
-    def test_pair_name_comes_from_the_build(self):
-        images, _, errs = c.extract("kserve", build(lambda d: d["explainers"]["art"].update(image="kserve/art2")))
+        images, errs = c.extract("kserve", build(lambda d: d["explainers"]["art"].update(image="kserve/art2")))
         self.assertEqual((sorted(images)[1], errs), ("kserve/art2:v0.21.0", []))
-
-    def test_floating_pinned_now(self):
-        self.assertFails(build(), "pinned now", "list the pair in `fields`", table=floating_table())
-
-    def test_floating_changed_to_empty_or_another_tag_or_a_tagged_image(self):
-        for art in ({"defaultImageVersion": ""}, {"defaultImageVersion": "nightly"}, {"image": "kserve/art-explainer:v0.22.0"}):
-            errs = errors(build(lambda d: d["explainers"]["art"].update(art)), floating_table())
-            self.assertEqual(len(errs), 1, errs)
-            self.assertIn("floating entry changed", errs[0])
-
-    def test_floating_name_comes_from_the_build(self):
-        docs = build(lambda d: (latest(d), d["explainers"]["art"].update(image="kserve/art2")))
-        _, floating, errs = c.extract("kserve", docs, floating_table())
-        self.assertEqual((list(floating), errs), (["kserve/art2:latest"], []))
 
     def test_example_key_is_ignored_and_non_json_fails(self):
         docs = build()

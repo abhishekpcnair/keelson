@@ -11,7 +11,7 @@
 # Each scan uses its own dir under $TMPDIR; on failure it prints syft's exit code, its last
 # 20 stderr lines and df. syft 1.57.0 with -q writes no stderr, even on a failure (#266).
 # Fails, with the image names, when an image cannot be scanned. It never skips an image in
-# `modules`. Images under `unpublished` (no registry serves them, #179) and `unpinned` (a floating tag, #180) are not scanned.
+# `modules`. Images under `unpublished` are not scanned: no registry serves them (#179).
 set -euo pipefail
 
 json=${1:?usage: sbom.sh <images.json> <out-dir> [parallel]}

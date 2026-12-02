@@ -250,7 +250,7 @@ def check_unpublished(where, built: str, errors, guarded):
     if module in GUARDED_MODULES:
         guarded.add(module)
         docs = list(load_all(built))
-        errors += [f"{where}: {e}" for e in unpublished_images.check({module: docs}) + config_images.extract(module, docs)[2]]
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: docs}) + config_images.extract(module, docs)[1]]
 
 
 BUILDS = {}  # (tree, path, patches as JSON, namespace) -> (rc, output): many scenarios share Applications

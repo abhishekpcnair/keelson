@@ -7,8 +7,7 @@ the Application's inline patches) from .cache/upstream/<tag>, and collects the `
 field of every container. Writes:
   <out>/images.txt   sorted, unique, one image per line, as upstream writes it
   <out>/images.json  {"modules": {module: [images]}, "digests": {image: digest},
-                      "unpublished": {image: reason}, "config": {image: where},
-                      "unpinned": {image: where}}
+                      "unpublished": {image: reason}, "config": {image: where}}
 
 `digests` maps each image tag to its linux/amd64 manifest digest at release time
 (--resolve-digests, hack/image_digests.py). hack/sbom.sh scans `repo@digest`. An image
@@ -31,8 +30,8 @@ valuesObject instead; its images must be the chart's defaults (hack/helm_check.p
 
 Scope: `image:` fields in container specs of the built manifests, and the image options of
 a WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`). Images that a
-controller reads from its own ConfigMap or env at run time are listed only from hack/config_images.py
-(#180; a floating tag goes under `unpinned`). hack/sbom.sh makes a full SBOM for each listed image (#61).
+controller reads from its own ConfigMap or env at run time are listed only from
+hack/config_images.py (#180). hack/sbom.sh makes a full SBOM for each listed image (#61).
 
 Not listed, on purpose: the notebook images in upstream's `spawner_ui_config.yaml` (a
 ConfigMap of the notebooks-v1 Jupyter web app). Keelson does not offer notebooks-v1, so
@@ -118,27 +117,26 @@ def upstream_source(app):
     return None if "chart" in src or "path" not in src else src
 
 
-def images_document(by_module: dict, digests: dict, unpublished=(), config=None, unpinned=None) -> dict:
+def images_document(by_module: dict, digests: dict, unpublished=(), config=None) -> dict:
     """The images.json content."""
     return {"modules": dict(sorted(by_module.items())), "digests": dict(sorted(digests.items())),
             "unpublished": {i: unpublished_images.reason(i) for i in sorted(unpublished)},
-            "config": dict(sorted((config or {}).items())), "unpinned": dict(sorted((unpinned or {}).items()))}
+            "config": dict(sorted((config or {}).items()))}
 
 
-def config_found(name, docs, base_docs, config, unpinned):
+def config_found(name, docs, base_docs, config):
     """Config images of `name` (hack/config_images.py) and errors, with a rule 2 backstop against the base."""
-    images, floating, errs = config_images.extract(name, docs)
-    up_images, up_floating, _ = config_images.extract(name, base_docs)
+    images, errs = config_images.extract(name, docs)
+    up_images, _ = config_images.extract(name, base_docs)
     errs = [f"config image guard: {name}: {e}" for e in errs]
     # A pair's tag may differ from the base (#223 pins it; kustomize-check ties it to the controller tag),
     # but its repository may not.
-    repos = config_images.pair_repos(name, base_docs)
+    up_at = {loc: i.rsplit(":", 1)[0] for i, locs in up_images.items() for loc in locs}
     errs += [f"{name}: config image '{i}' is not in the upstream build (rule 2: no forked images)"
-             for i in sorted((set(images) | set(floating)) - set(up_images) - set(up_floating))
-             if not all(repos.get(loc) == i.rsplit(":", 1)[0] for loc in images.get(i, [None]))]
-    for found, out in ((images, config), (floating, unpinned)):
-        for i, locs in found.items():
-            out[i] = " | ".join(filter(None, [out.get(i), config_images.describe(name, locs)]))
+             for i in sorted(set(images) - set(up_images))
+             if not all(" + " in loc and up_at.get(loc) == i.rsplit(":", 1)[0] for loc in images[i])]
+    for i, locs in images.items():
+        config[i] = " | ".join(filter(None, [config.get(i), config_images.describe(name, locs)]))
     return set(images), errs
 
 
@@ -202,7 +200,7 @@ def main():
                     help="chart cache for helm modules (make chart-cache)")
     a = ap.parse_args()
 
-    by_module, errors, trees, builds, config, unpinned = {}, [], {}, {}, {}, {}
+    by_module, errors, trees, builds, config = {}, [], {}, {}, {}
     with tempfile.TemporaryDirectory() as tmp:
         for app in rendered_applications(a.chart, a.values):
             name = app["metadata"]["name"]
@@ -236,7 +234,7 @@ def main():
             base_docs = list(yaml.safe_load_all(base))
             builds[name] = list(yaml.safe_load_all(patched)) if patches else base_docs
             ours, upstream_images = images_in_docs(builds[name]), images_in_docs(base_docs)
-            found, errs = config_found(name, builds[name], base_docs, config, unpinned)
+            found, errs = config_found(name, builds[name], base_docs, config)
             errors += errs
             for image in sorted(ours - upstream_images):
                 errors.append(f"{name}: image '{image}' is not in the upstream build (rule 2: no forked images)")
@@ -262,9 +260,9 @@ def main():
     unique = [i for i in unique if i not in still]
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "images.txt").write_text("".join(f"{i}\n" for i in unique))
-    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests, still, config, unpinned), indent=2) + "\n")
+    (a.out / "images.json").write_text(json.dumps(images_document(by_module, digests, still, config), indent=2) + "\n")
     print(f"list_images: {len(unique)} unique image(s) from {len(by_module)} module(s), 0 not from upstream, "
-          f"{len(digests)} tag(s) resolved to a digest, {len(still)} unpublished and {len(unpinned)} unpinned (not scanned)")
+          f"{len(digests)} tag(s) resolved to a digest, {len(still)} unpublished (not scanned)")
 
 
 if __name__ == "__main__":
