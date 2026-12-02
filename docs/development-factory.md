@@ -40,7 +40,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - The change must include: code, a schema update, a golden scenario or an update to one, docs, and a `changes/<issue>.md` fragment.
 
 ### 4. Verify: `/verify`
-- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`), `health-check` and `error-codes` (`hack/check_error_codes.py`).
+- Runs `make verify`: `lint` (`helm lint`), `schema` (reject cases), `golden-check` (the golden diff), `kubeconform`, `rules` (`hack/check_rules.py`, plus `hack/check_downloads.py`: every `curl` download in CI and `hack/` retries and is checked against a pinned sha256), `kustomize-check`, `namespaces` (`hack/check_namespaces.py`), `health-check`, `schema-compat`, `golden-compat` and `error-codes` (`hack/check_error_codes.py`).
 - Optionally runs `make e2e`: Kind plus ArgoCD sync plus smoke tests. This is required for module, auth or upstream-bump changes.
 - **Gate:** every check is green locally before the branch is merged into the integration branch.
 
@@ -64,6 +64,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 
 ## Workflow rules
 - Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.
+- The one exception is `slsa-github-generator` (#243): its two generator workflows are pinned by an exact `@vX.Y.Z` tag, because `slsa-verifier` checks that tag. A bump of that tag (by Dependabot or by hand) must also update `SLSA_GENERATOR_SHA` in `release.yaml`, or the release dry run fails at the tag check. On a Dependabot or fork pull request, GitHub may instead refuse the workflow when the run starts, because the generators' jobs ask for `id-token: write`; this is not yet verified end to end.
 - Grant no write scope at workflow level. Grant it on the job that needs it. A dry run (a pull request or a manual run) gets a read-only token.
 - `scorecard.yaml` runs OpenSSF Scorecard weekly, on push to `main` and on branch-protection changes, and publishes the results.
 
@@ -73,9 +74,12 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 2. `/upstream-bump <tag>`:
    - The `upstream-scout` subagent reads the upstream release notes and the diff and produces an impact summary (renamed paths, removed overlays, new components, newly available upstream Helm charts).
    - The builder bumps `upstream.manifestsRef` and fixes module paths, then re-renders the golden scenarios and checks every patch (reapply, rewrite, or delete if it was fixed upstream).
+   - Runs `make kind-cache-registries-check`, and `make kind-cache-registries` if the registry list of the local Kind image cache is stale (#251).
    - Runs `make e2e`.
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
 4. **Target:** merged and released within four weeks of the upstream release.
+
+The first rehearsal of this loop, with the time per step and what broke, is in [the bump drill](upstream-bump-drill.md).
 
 ## Parallel work, WIP limits and cadence
 Several issues can be built at the same time. These rules keep that safe. They cover the maintainer's own milestone work. Pull requests from outside contributors are still squash-merged (see `CONTRIBUTING.md`).

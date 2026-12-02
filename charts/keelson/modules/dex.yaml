@@ -9,5 +9,6 @@ dependsOn: [istio]
 defaultEnabled: true
 stability: experimental
 translations: [auth]
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/auth-redirect.sh
 upstreamHelmChart: common/dex/helm

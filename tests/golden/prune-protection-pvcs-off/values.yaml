@@ -1,0 +1,8 @@
+# prune-protection-pvcs-off: kind-core with PVC prune protection off (#166).
+# Expect: the pipelines Application has only the CRD patch, and no Application has a PVC patch.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+argocd:
+  pruneProtection:
+    pvcs: false

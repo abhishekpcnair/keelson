@@ -9,12 +9,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch clean
 
 help: ## Show targets
-	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat error-codes ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -30,6 +30,7 @@ schema: ## Check that the schema rejects bad values
 	done; exit $$fail
 
 # Each scenario: tests/golden/<name>/values.yaml → expected.yaml
+# The render command must stay the same as helm_render() in hack/golden_compat.py.
 golden: ## Regenerate golden snapshots (review the diff!)
 	@for d in $(GOLDEN_DIR)/*/; do [ -f $$d/values.yaml ] || continue; \
 	  echo "render $$d"; helm template keelson $(CHART) -f $$d/values.yaml > $$d/expected.yaml; done
@@ -63,6 +64,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_list_images.py
 	python3 -m unittest hack/test_image_digests.py
 	python3 -m unittest hack/test_unpublished_images.py
+	python3 -m unittest hack/test_config_images.py
 	python3 -m unittest hack/test_image_watch.py
 	python3 -m unittest hack/test_release_notes.py
 	python3 -m unittest hack/test_deploykf_convert.py
@@ -77,6 +79,8 @@ rules: ## Check design rules on rendered output and patches
 	tests/e2e/test_db_mysql_check.sh
 	hack/test_kind_up_prepull.sh
 	hack/test_image_cache.sh
+	python3 -m unittest hack/test_kind_cache.py
+	hack/test_kind_cache.sh
 	hack/test_doctor.sh
 	hack/test_demo.sh
 	hack/test_print_tag.sh
@@ -92,6 +96,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
 	tests/e2e/test_kserve_classify.sh
+	tests/e2e/test_kserve_art.sh
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates --modules $(CHART)/modules --ledger docs/verification.md --workflows .github/workflows
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
@@ -112,6 +117,11 @@ values-ref-check: ## Fail if docs/reference/values.md or the docs/modules/README
 schema-compat: ## Fail on a removed key, narrowed type or enum, or changed default since the last release (#186)
 	python3 -m unittest hack/test_schema_compat.py
 	python3 hack/schema_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
+
+# Same base as schema-compat (SCHEMA_COMPAT_BASE overrides both). Skips: `golden/<scenario>` rows in docs/deprecations.md.
+golden-compat: ## Fail if a golden values.yaml from the last release no longer renders with the current chart (#240)
+	python3 -m unittest hack/test_golden_compat.py
+	python3 hack/golden_compat.py $(if $(SCHEMA_COMPAT_BASE),--base $(SCHEMA_COMPAT_BASE))
 
 error-codes: ## Check that every KSN-NNN code printed by a script is in docs/troubleshooting/codes.md, and the reverse
 	python3 -m unittest hack/test_check_error_codes.py
@@ -163,12 +173,24 @@ demo-stop: ## Stop the port-forward that make demo started (the cluster stays; m
 print-tag: ## Print the pinned upstream Kubeflow tag (upstream.manifestsRef in values.yaml)
 	@echo $(PINNED_TAG)
 
-kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD
+# KIND_CACHE=1: a local pull-through image cache for a laptop (#251, tests/e2e/README.md). Never for a proof run.
+kind-up: upstream-cache ## Create Kind cluster 'keelson' (upstream CI shape) and install pinned ArgoCD (KIND_CACHE=1: local image cache, dev only)
 	DOCTOR_FOR=kind-up UPSTREAM_TAG=$(TAG) hack/doctor.sh
-	UPSTREAM_TAG=$(TAG) hack/kind-up.sh
+	UPSTREAM_TAG=$(TAG) KIND_CACHE=$(KIND_CACHE) hack/kind-up.sh
 
-kind-down: ## Delete Kind cluster 'keelson'
+kind-down: ## Delete Kind cluster 'keelson' (keeps the KIND_CACHE=1 image cache)
 	hack/kind-down.sh
+
+kind-cache-down: ## Delete the KIND_CACHE=1 image cache (proxy containers and their volumes)
+	hack/kind-cache-down.sh
+
+kind-cache-registries: upstream-cache chart-cache ## Regenerate hack/kind_cache_registries.txt from hack/list_images.py (after an upstream bump)
+	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
+	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --write
+
+kind-cache-registries-check: upstream-cache chart-cache ## Fail when hack/kind_cache_registries.txt is stale (upstream-bump step 5h, #251)
+	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
+	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --check
 
 # Also fetches one reference file for kustomize-check (#220): kubeflow/pipelines config.json at the tag
 # that appVersion names in pipeline-install-config, as a one-file sparse clone in .kfp/<appVersion>.

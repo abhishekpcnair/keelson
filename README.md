@@ -133,7 +133,35 @@ sha256sum -c sbom-ref.sha256
 
 Every line should print `OK`. A re-run of the `sbom` job scans again and adds a new reference and file, so there can be more than one; the newest file is the one in `sbom.tar.gz`.
 
-From `0.4.0`, releases also carry build provenance: SLSA v1 provenance, Build L2. It is not L3: the release workflow builds and signs in the same job. There are two provenance attestations, one for the chart archive on the GitHub release and one for the chart digest on ghcr.io. `gh attestation verify` reads them from GitHub, so log in with `gh auth login` first. Check the chart on ghcr.io (use `0.4.0` or later):
+Releases carry SLSA v1 build provenance as follows:
+
+| Releases | Provenance |
+|---|---|
+| `0.1.0` to `0.3.x` | none (cosign signature and SBOMs only) |
+| `0.4.x` | SLSA v1, Build L2 (`gh attestation verify`) |
+| from `0.5.0` | SLSA v1, Build L3 (`slsa-verifier`), not yet verified on a tagged release; the L2 attestations are also kept |
+
+From `0.4.0`, each provenance level covers two subjects: the chart archive on the GitHub release and the chart digest on ghcr.io. From `0.5.0`, the L3 archive provenance is the release asset `keelson-<version>.tgz.intoto.jsonl`.
+
+The L3 provenance is made in separate jobs by [`slsa-github-generator`](https://github.com/slsa-framework/slsa-github-generator). The release job's steps can't reach its signing identity. Check it with [`slsa-verifier`](https://github.com/slsa-framework/slsa-verifier) `v2.7.1`. For the archive on the GitHub release:
+
+```sh
+go install github.com/slsa-framework/slsa-verifier/v2/cli/slsa-verifier@v2.7.1
+gh release download v<version> -R abhishekpcnair/keelson -p 'keelson-<version>.tgz*'
+slsa-verifier verify-artifact keelson-<version>.tgz \
+  --provenance-path keelson-<version>.tgz.intoto.jsonl \
+  --source-uri github.com/abhishekpcnair/keelson --source-tag v<version>
+```
+
+For the chart on ghcr.io, verify its digest:
+
+```sh
+digest=$(helm pull oci://ghcr.io/abhishekpcnair/charts/keelson --version <version> 2>&1 | awk '/^Digest:/{print $2}')
+slsa-verifier verify-image "ghcr.io/abhishekpcnair/charts/keelson@${digest}" \
+  --source-uri github.com/abhishekpcnair/keelson --source-tag v<version>
+```
+
+The L2 provenance is made in the release job itself by `actions/attest-build-provenance`. `gh attestation verify` reads it from GitHub, so log in with `gh auth login` first. Check the chart on ghcr.io (use `0.4.0` or later):
 
 ```sh
 gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> \
