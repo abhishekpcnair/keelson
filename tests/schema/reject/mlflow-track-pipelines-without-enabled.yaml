@@ -1,0 +1,7 @@
+# profiles[].mlflow.trackPipelines needs mlflow.enabled: true (#220).
+# expect: at '/profiles/0/mlflow': missing property 'enabled'
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      trackPipelines: true

@@ -217,7 +217,7 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "pipelinesMlflow" -}}
 {{- $patches := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}

@@ -45,6 +45,13 @@ keelson.translate.mlflow: chart values for one MLflow instance. Call with
 {{- if and (eq ($v.environment | default "dev") "production") (not (and $backend $dest)) -}}
 {{- fail (printf "profiles[%s].mlflow: environment production needs backendStore.secretRef.name and artifacts.destination; the SQLite and PVC defaults are not for production" $p.name) -}}
 {{- end -}}
+{{- /* #220: not in component mode, which cannot see the module switches (this helper never runs there). */ -}}
+{{- if eq (dig "trackPipelines" false $m) true -}}
+{{- $kfp := .root.Files.Get "modules/pipelines.yaml" | fromYaml -}}
+{{- if not (dig "pipelines" "enabled" $kfp.defaultEnabled (.root.Values.modules | default dict)) -}}
+{{- fail (printf "profiles[%s].mlflow.trackPipelines needs the pipelines module, but modules.pipelines.enabled is false" $p.name) -}}
+{{- end -}}
+{{- end -}}
 {{- $opts := dict "allowed_hosts" (include "keelson.mlflow.allowedHosts" (dict "root" .root "name" $p.name)) -}}
 {{- with include "keelson.domain.url" .root -}}{{- $_ := set $opts "cors_allowed_origins" . -}}{{- end -}}
 {{- $mlflow := dict -}}
@@ -102,6 +109,10 @@ keelson.mlflow.routes: component mlflow (ADR 0004). One VirtualService
 Service with no rewrite, because MLflow serves under that prefix itself
 (--static-prefix). oauth2-proxy at the gateway and the profile's
 AuthorizationPolicies decide access; Keelson adds no auth layer.
+For each profile with mlflow.trackPipelines (#220), also one ALLOW
+AuthorizationPolicy `mlflow-kfp-api-server`: the KFP API server's identity, to
+the MLflow REST API paths only, on the MLflow pod only (selector). Not /health,
+not ajax-api (#220 amendments 5, 16, 19).
 */}}
 {{- define "keelson.mlflow.routes" -}}
 {{- range include "keelson.mlflow.enabledProfiles" . | fromYamlArray }}
@@ -134,4 +145,136 @@ spec:
             port:
               number: 5000
 {{- end }}
+{{- range include "keelson.mlflow.trackedProfiles" . | fromYamlArray }}
+---
+# purpose: let the KFP API server create the parent MLflow run of each pipeline run in this profile (#220)
+# upstream: none
+# remove-when: upstream ships a per-profile MLflow policy for the KFP MLflow plugin
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: mlflow-kfp-api-server
+  namespace: {{ . }}
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  # Only the MLflow pod of this profile: the labels of its Service selector in MLflow's chart 3.18.0.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+      app.kubernetes.io/instance: mlflow-{{ . }}
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/kubeflow/sa/ml-pipeline
+      to:
+        - operation:
+            paths:
+              - /mlflow/{{ . }}/api/2.0/mlflow/*
+{{- end }}
+{{- end -}}
+
+{{/*
+keelson.mlflow.trackedProfiles: the names of the profiles with mlflow.enabled
+and mlflow.trackPipelines both true, in profiles[] order (#220). Returns a YAML
+list. Call with the root context.
+*/}}
+{{- define "keelson.mlflow.trackedProfiles" -}}
+{{- $out := list -}}
+{{- range .Values.profiles -}}
+{{- if and (eq (dig "mlflow" "enabled" false .) true) (eq (dig "mlflow" "trackPipelines" false .) true) -}}{{- $out = append $out .name -}}{{- end -}}
+{{- end -}}
+{{- toYaml $out -}}
+{{- end -}}
+
+{{/*
+keelson.translate.pipelinesMlflow: patches on the upstream `pipelines` module
+that turn on upstream's KFP MLflow plugin for the profiles with
+mlflow.trackPipelines (#220). No such profile: no patches.
+- The API server reads plugins.mlflow only from /config/config.json. So the
+  config is restated/kfp-apiserver-config.yaml (upstream's file, drift-guarded
+  by make kustomize-check) plus `plugins`, in a new key of
+  pipeline-install-config, mounted over /config/config.json with subPath.
+- authType none: MLflow has no auth of its own; Istio policies decide access.
+- One `namespaces` entry per linked profile, with that profile's endpoint. No
+  global endpoint: other profiles' runs must not go to one profile's server.
+- injectUserEnvVars false: step pods have no sidecar, and the profile policies
+  deny them (#220 proof gate b), so user code could not reach the URI.
+- With `domain`: links back to the KFP and MLflow UIs (keelson.domain.url).
+- A subPath mount never updates: the config hash annotation rolls the pod.
+Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
+*/}}
+{{- define "keelson.translate.pipelinesMlflow" -}}
+{{- $patches := list -}}
+{{- $tracked := include "keelson.mlflow.trackedProfiles" .root | fromYamlArray -}}
+{{- if and (eq .module.name "pipelines") $tracked -}}
+{{- $cfg := .root.Files.Get "restated/kfp-apiserver-config.yaml" | fromYaml -}}
+{{- if or (not $cfg) (hasKey $cfg "Error") (not $cfg.DBConfig) -}}
+{{- fail "restated/kfp-apiserver-config.yaml is missing or not valid YAML" -}}
+{{- end -}}
+{{- $settings := dict "authType" "none" "workspacesEnabled" false "injectUserEnvVars" false -}}
+{{- $url := include "keelson.domain.url" .root -}}
+{{- if $url -}}
+{{- $_ := set $settings "kfpBaseURL" $url -}}
+{{- $_ := set $settings "kfpRunURLPathTemplate" "/pipeline/#/runs/details/{run_id}" -}}
+{{- $_ := set $settings "mlflowBaseURL" $url -}}
+{{- end -}}
+{{- $namespaces := dict -}}
+{{- range $tracked -}}
+{{- $ns := dict "endpoint" (printf "http://mlflow.%s.svc.cluster.local:5000/mlflow/%s" . .) -}}
+{{- /* The UI link is mlflowBaseURL + this prefix. Without a base URL it is the endpoint, which has the prefix already. */ -}}
+{{- if $url -}}{{- $_ := set $ns "settings" (dict "mlflowUIPathPrefix" (printf "/mlflow/%s" .)) -}}{{- end -}}
+{{- $_ := set $namespaces . $ns -}}
+{{- end -}}
+{{- $_ := set $cfg "plugins" (dict "mlflow" (dict "timeout" "30s" "settings" $settings "namespaces" $namespaces)) -}}
+{{- $json := toPrettyJson $cfg -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.pipelinesMlflow.config" $json) "target" (dict "version" "v1" "kind" "ConfigMap" "name" "pipeline-install-config")) -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.pipelinesMlflow.mount" (sha256sum $json)) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "ml-pipeline")) -}}
+{{- end -}}
+{{- dict "patches" $patches | toYaml -}}
+{{- end -}}
+
+{{- define "keelson.translate.pipelinesMlflow.config" -}}
+# purpose: the KFP API server config.json with plugins.mlflow for the linked profiles (profiles[].mlflow.trackPipelines)
+# upstream: none
+# remove-when: KFP reads plugins.mlflow without a full config.json
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pipeline-install-config
+data:
+  keelson-apiserver-config.json: |
+    {{- . | nindent 4 }}
+{{- end -}}
+
+{{- define "keelson.translate.pipelinesMlflow.mount" -}}
+# purpose: mount the config.json with plugins.mlflow over the API server's /config/config.json
+# upstream: none
+# remove-when: KFP reads plugins.mlflow without a full config.json
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-pipeline
+spec:
+  template:
+    metadata:
+      annotations:
+        keelson.io/mlflow-config: {{ . | quote }}
+    spec:
+      volumes:
+        - name: keelson-apiserver-config
+          configMap:
+            name: pipeline-install-config
+            items:
+              - key: keelson-apiserver-config.json
+                path: config.json
+      containers:
+        - name: ml-pipeline-api-server
+          volumeMounts:
+            - name: keelson-apiserver-config
+              mountPath: /config/config.json
+              subPath: config.json
+              readOnly: true
 {{- end -}}

@@ -103,6 +103,39 @@ kubectl -n istio-system port-forward svc/istio-ingressgateway 8080:80
 # then open http://localhost:8080/mlflow/team-a/
 ```
 
+## Link Pipelines runs (experimental)
+
+A profile can record each Kubeflow Pipelines run as a run in its own MLflow server. Keelson turns on upstream's KFP MLflow plugin for that profile. This is **experimental** and **not yet verified end to end**.
+
+```yaml
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      trackPipelines: true   # default false; needs mlflow.enabled and the pipelines module
+```
+
+What you get:
+
+- One MLflow run per pipeline run, in the experiment `KFP-Default`. It has the tag `kfp.pipeline_run_id`.
+- To use another experiment for one run, set upstream's `plugins_input` field on the run: `{"mlflow": {"experiment_name": "my-experiment"}}`.
+- With `domain` set, the MLflow run links back to the run in the Pipelines UI, and the Pipelines run links to MLflow. The links use the scheme the gateway serves: `https`, or `http` when `tls.issuer` is `none`. Without `domain`, Keelson sets no UI links.
+
+What you do not get:
+
+- **Task-level runs are not supported.** Pipeline step pods have no Istio sidecar, so they have no identity, and the profile's policies deny them ([#220 proof gate](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7337914777)). So Keelson does not put `MLFLOW_TRACKING_URI` into your steps either.
+- No MLflow auth. The plugin uses `authType: none`. Istio decides access, as for the rest of MLflow. `bearer`, `basic-auth` and `kubernetes` auth are not supported.
+
+How it works:
+
+- The KFP API server reads its MLflow settings only from its `config.json`. Keelson writes upstream's file plus a `plugins` block into a new key of the ConfigMap `pipeline-install-config`, and mounts it over `/config/config.json`. `make verify` fails when upstream's file changes.
+- Each linked profile gets one endpoint, `http://mlflow.<profile>.svc.cluster.local:5000/mlflow/<profile>`. There is no shared endpoint.
+- Keelson adds one AuthorizationPolicy, `mlflow-kfp-api-server`, in each linked profile. It lets the KFP API server (`cluster.local/ns/kubeflow/sa/ml-pipeline`) call `/mlflow/<profile>/api/2.0/mlflow/*` on the MLflow pod, and nothing else.
+- The API server restarts when the list of linked profiles changes.
+
+**Other profiles see a warning.** When any profile opts in, runs in every other profile show a failed MLflow plugin output ("endpoint must be set"). The runs themselves are not affected.
+
 ## How it is wired
 
 - Application `mlflow-<profile>` (wave 50): MLflow's chart, served under `/mlflow/<profile>` (`--static-prefix`). The Deployment, Service (port 5000), PVC and ServiceAccount are all named `mlflow`.
