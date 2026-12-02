@@ -47,6 +47,10 @@ jobs:
         # kind binary only; the cluster comes from make kind-up. Keep these in step with
         # KIND_VERSION and the node image in upstream's tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
         with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # PyYAML for kind-up step 4c, as in the release job (#276).
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: pip install pyyaml
       # Same limits as upstream tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
       # istio-cni needs them; the runner default (128 instances) crash-loops it.
       - run: sudo sysctl -w fs.inotify.max_user_instances=2280 fs.inotify.max_user_watches=1255360
@@ -73,6 +77,8 @@ jobs:
           # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
           PREPULL_TRIES: "7"
           IMAGE_CACHE_DIR: ${{ github.workspace }}/.cache/e2e/image-cache
+          # kind-up skips the Workspace test image when CI=true; this job runs that step on each PR (#276).
+          KIND_UP_WORKSPACE_IMAGES: "1"
       # Saved right after kind-up, so a later e2e failure does not lose it. Only on a push to main,
       # on a miss, and only when every image has an entry (the "complete" file). Keys are immutable,
       # so a saved entry is never overwritten; a new ArgoCD pin or a new month gives a new key.

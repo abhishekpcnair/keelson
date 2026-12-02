@@ -15,12 +15,14 @@
 #   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
 #   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
 #                    hack/lib/image_cache.sh, #250)
+#   KIND_UP_WORKSPACE_IMAGES  1 pre-pulls the test Workspace image into the workers, 0 skips it (#276).
+#                    Unset: on (off when CI=true), and a missing cache or PyYAML only warns.
 set -euo pipefail
 
-ARGOCD_VERSION="v3.6.2"
+ARGOCD_VERSION="v3.6.3"
 # sha256 of manifests/install.yaml at ARGOCD_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://raw.githubusercontent.com/argoproj/argo-cd/<version>/manifests/install.yaml | sha256sum
-ARGOCD_INSTALL_SHA256="c948064d38294d857712ef78444768749a14293613098932f8533e37d067a2a2"
+ARGOCD_INSTALL_SHA256="22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
 METRICS_SERVER_VERSION="v0.9.1"
 # sha256 of the components.yaml release asset at METRICS_SERVER_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://github.com/kubernetes-sigs/metrics-server/releases/download/<version>/components.yaml | sha256sum
@@ -74,6 +76,13 @@ Set KIND_UP_ALLOW_LOW_INOTIFY=1 to create the cluster anyway.")"
     fi
   fi
 fi
+
+ws_images="${KIND_UP_WORKSPACE_IMAGES-}"
+case "$ws_images" in
+  0|1) ;;
+  "") [[ "${CI:-}" == true ]] && ws_images=0 || ws_images=default ;;
+  *) die "KIND_UP_WORKSPACE_IMAGES must be 0, 1 or unset, not '$ws_images'" ;;
+esac
 
 # Pins from the upstream test script at the pinned tag.
 # The tag comes from upstream.manifestsRef in values.yaml (the same key the Makefile reads).
@@ -232,6 +241,20 @@ rollout_or_diagnose kube-system deployment/metrics-server 300s || {
   exit "$rc"
 }
 k wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=300s
+
+# 4c. The notebook image of upstream's test Workspace (about 1.2 GiB), on the worker nodes only (#276),
+# so tests/e2e/workspaces.sh does not wait minutes for the pull. A failed pull only warns: the kubelet
+# pulls the image when the Workspace starts. Not yet verified end to end.
+if [[ "$ws_images" == 0 ]]; then
+  log "Not pre-pulling the Workspace test images (KIND_UP_WORKSPACE_IMAGES=0, or CI=true and unset)"
+else
+  log "Pre-pulling the Workspace test images (set KIND_UP_WORKSPACE_IMAGES=0 to skip)"
+  [[ ! -x "$ROOT/.cache/e2e/venv/bin/python" ]] || PREPULL_PYTHON="$ROOT/.cache/e2e/venv/bin/python"   # as upgrade.sh
+  rc=0; prepull_workspace_images "$ROOT" "$ROOT/.cache/upstream/$tag" "$CLUSTER_NAME" || rc=$?
+  (( rc != 2 )) || [[ "$ws_images" != 1 ]] \
+    || die "could not list the Workspace test images (message above), and KIND_UP_WORKSPACE_IMAGES=1. Run 'make upstream-cache' and install PyYAML, or set KIND_UP_WORKSPACE_IMAGES=0."
+  (( rc == 0 )) || log "warning: the Workspace test images are not pre-pulled; tests/e2e/workspaces.sh waits while the kubelet pulls them"
+fi
 
 # 5. Health customisations from #2, if present.
 health="$ROOT/hack/argocd/argocd-cm-health.yaml"

@@ -44,10 +44,12 @@ make kind-up
 ```
 
 This creates a Kind cluster named `keelson` with 1 control-plane node and 2 workers.
-It installs ArgoCD `v3.6.2`, metrics-server, and the ArgoCD health checks that Keelson needs.
+It installs ArgoCD `v3.6.3`, metrics-server, and the ArgoCD health checks that Keelson needs.
 The kubectl context is `kind-keelson`.
 It pulls the ArgoCD images inside each Kind node first, one at a time, and retries each pull for a few minutes when a registry limits pulls.
 It sets ArgoCD's image pull policy to `IfNotPresent`, so the cluster uses the pulled images. Not yet verified end to end.
+It also pulls the notebook image of the test Workspace from step 7 into each worker node: about 1.2 GiB per worker, 2.4 GiB in total.
+Set `KIND_UP_WORKSPACE_IMAGES=0` to skip this pull. Not yet verified end to end.
 If a rollout fails, `make kind-up` prints what went wrong and saves it to `.cache/e2e/diagnostics/kind-up/`.
 If a command prints an error code such as `KSN-001`, look it up in [Error codes](troubleshooting/codes.md).
 When the cluster already exists, `make kind-up` does not switch the context. Switch it yourself, so that the next steps use this cluster:
@@ -133,6 +135,8 @@ The root Application `keelson` itself has no `part-of` label and is not in this 
 Use the full name `applications.argoproj.io`: Pipelines installs a second `Application` kind (`applications.app.k8s.io`), and plain `applications` can pick that one.
 The core modules are in [`docs/modules/core.md`](modules/core.md). The dashboard is in [`docs/modules/dashboard.md`](modules/dashboard.md), Workspaces in [`docs/modules/workspaces.md`](modules/workspaces.md) and Pipelines in [`docs/modules/pipelines.md`](modules/pipelines.md).
 
+`make status` shows the same list by sync wave, with an [error code](troubleshooting/codes.md#check-an-install-make-status) for each known problem. It only reads from the cluster.
+
 `istio` can show `Degraded` for a short time while it starts. This is normal.
 After a plain Helm install, `/pipeline` can return `503` later. See [Istio sidecar](modules/pipelines.md#istio-sidecar).
 
@@ -190,9 +194,11 @@ kubectl apply -f ".cache/upstream/$TAG/tests/workspace.test.kubeflow-user-exampl
 kubectl -n kubeflow-user-example-com get workspace test -o jsonpath='{.status.state}{"\n"}'
 ```
 
-Run the second command until it prints `Running`. The first start pulls a large image and can take several
-minutes. It can show `Error` for up to 3 minutes while the readiness probe waits. If it stays `Error` longer, see
-[Workspaces](modules/workspaces.md).
+Run the second command until it prints `Running`. After `make kind-up` the image is already on the workers.
+It can still show `Error` for a short time while JupyterLab starts and the readiness probe fails.
+If you skipped the pre-pull (`KIND_UP_WORKSPACE_IMAGES=0`), it can also show `Error` while the image pulls.
+`make e2e` counts both as still starting and waits up to 15 minutes. Not yet verified end to end.
+If it stays `Error` longer, see [Workspaces](modules/workspaces.md).
 The dashboard menu links to `/workspaces/`, where you can open it. See [Workspaces](modules/workspaces.md).
 
 Delete it when you are done:

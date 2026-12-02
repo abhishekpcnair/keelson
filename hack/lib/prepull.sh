@@ -31,12 +31,19 @@
 #   prints the error. It dies itself when the manifest has no images or the cluster no nodes.
 #   It logs whether the image cache is on, and ends with one "image cache:" summary line, also
 #   written to $GITHUB_STEP_SUMMARY in CI, so a cold run can be told from a cached one.
+# prepull_workspace_images <tree> <upstream dir> <cluster>
+#   Pulls the image of upstream's test Workspace (hack/workspace_images.py, #276) into the worker
+#   nodes: no image cache, 2 tries of up to 600s. A subshell, so a die ends only this step. Returns 0,
+#   1 when a pull failed (with a warning), or 2 when there is no image list (cache, python3, PyYAML).
 # prefer_local_images <file>
 #   Rewrites `imagePullPolicy: Always` to `IfNotPresent` in the (temporary) manifest file, so the
 #   kubelet uses the pre-pulled image instead of asking the registry again.
 #
 # Needs: log() and die() (kind-up.sh defines them), and kind on PATH. PREPULL_PROVIDER is docker
 # or podman (default docker). IMAGE_CACHE_DIR: see hack/lib/image_cache.sh (default empty: off).
+# PREPULL_WORKERS_ONLY=1 pulls only on nodes named *-worker or *-workerN (all nodes when there is
+# none). PREPULL_LABEL names the images in the summary lines (default "ArgoCD images"); when a
+# caller sets it, each pull also logs "pulled <image> on <node> in <N>s".
 
 PREPULL_PROVIDER="${PREPULL_PROVIDER:-docker}"
 PREPULL_TRIES="${PREPULL_TRIES:-5}"
@@ -72,9 +79,11 @@ pull_with_retry() {
     return 0
   fi
   if image_cache_restore "$node" "$image"; then return 0; fi
+  local t0=$SECONDS
   for (( try = 1; try <= PREPULL_TRIES; try++ )); do
     if pull_once "$node" "$image"; then
       PREPULL_PULLED=$(( PREPULL_PULLED + 1 ))
+      [[ -z "${PREPULL_LABEL:-}" ]] || log "pulled $image on $node in $(( SECONDS - t0 ))s"
       image_cache_save "$node" "$image"
       return 0
     fi
@@ -100,6 +109,13 @@ prepull_images() {
   [[ -n "$images" ]] || die "no image: fields found in $file; cannot pre-pull its images"
   nodes="$(kind get nodes --name "$cluster")" || die "could not list the nodes of Kind cluster $cluster"
   [[ -n "$nodes" ]] || die "Kind cluster $cluster has no nodes; cannot pre-pull its images"
+  if [[ "${PREPULL_WORKERS_ONLY:-0}" == 1 ]]; then
+    if grep -Eq -- '-worker[0-9]*$' <<<"$nodes"; then
+      nodes="$(grep -E -- '-worker[0-9]*$' <<<"$nodes")"
+    else
+      log "no worker node in Kind cluster $cluster; pulling on every node"
+    fi
+  fi
   if [[ -n "$IMAGE_CACHE_DIR" ]]; then
     log "image cache: on ($IMAGE_CACHE_DIR)"
   else
@@ -121,11 +137,27 @@ prepull_images() {
   else
     summary="image cache: off (cold run); $PREPULL_PULLED pulled from the upstream registries"
   fi
-  log "$summary"
+  log "${PREPULL_LABEL:+$PREPULL_LABEL, }$summary"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    printf -- '- ArgoCD images, %s\n' "$summary" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+    printf -- '- %s, %s\n' "${PREPULL_LABEL:-ArgoCD images}" "$summary" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
   fi
 }
+
+prepull_workspace_images() (
+  local tree="$1" upstream="$2" cluster="$3" list python="${PREPULL_PYTHON:-python3}"
+  [[ -d "$upstream" ]] || { log "warning: $upstream not found; run 'make upstream-cache'"; exit 2; }
+  "$python" -c 'import yaml' 2>/dev/null || { log "warning: $python with PyYAML not found"; exit 2; }
+  list="$(mktemp)" || exit 2
+  trap 'rm -f "$list"' EXIT
+  if ! "$python" "$(dirname "${BASH_SOURCE[0]}")/../workspace_images.py" --tree "$tree" --upstream "$upstream" >"$list"; then
+    log "warning: hack/workspace_images.py failed (message above)"; exit 2
+  fi
+  if ! IMAGE_CACHE_DIR="" PREPULL_WORKERS_ONLY=1 PREPULL_TRIES=2 PREPULL_PULL_TIMEOUT=600 \
+      PREPULL_LABEL="Workspace test images" prepull_images "$list" "$cluster"; then
+    log "warning: could not pull $PREPULL_FAILED_IMAGE on node $PREPULL_FAILED_NODE after 2 tries; the kubelet pulls it when the Workspace starts"
+    exit 1
+  fi
+)
 
 # purpose: the kubelet must use the images kind-up pre-pulled, not ask the rate-limited registry again.
 # upstream: none

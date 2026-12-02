@@ -1,0 +1,246 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {
+    "resourceVersion": ""
+  },
+  "items": [
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "workspaces",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "workspaces"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "20"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Synced"
+        },
+        "health": {
+          "status": "Degraded"
+        },
+        "operationState": {
+          "phase": "Succeeded",
+          "message": "successfully synced (all tasks run)"
+        },
+        "resources": [
+          {
+            "group": "apps",
+            "kind": "Deployment",
+            "namespace": "kubeflow-workspaces",
+            "name": "workspaces-controller",
+            "status": "Synced",
+            "health": {
+              "status": "Degraded",
+              "message": "Deployment \"workspaces-controller\" exceeded its progress deadline"
+            }
+          },
+          {
+            "kind": "Service",
+            "namespace": "kubeflow-workspaces",
+            "name": "workspaces-webhook",
+            "status": "Synced",
+            "health": {
+              "status": "Healthy"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "pipelines",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "pipelines"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "20"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "OutOfSync"
+        },
+        "health": {
+          "status": "Missing"
+        },
+        "operationState": {
+          "phase": "Failed",
+          "message": "one or more objects failed to apply, reason: admission webhook\n\"validation.istio.io\" denied the request"
+        },
+        "conditions": [
+          {
+            "type": "SyncError",
+            "message": "Failed last sync attempt to [0123456789abcdef0123456789abcdef01234567]: one or more objects failed to apply, reason: admission webhook \"validation.istio.io\" denied the request"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "cert-manager",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "cert-manager"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "-100"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Synced",
+          "revision": "26.10.0"
+        },
+        "health": {
+          "status": "Healthy"
+        },
+        "operationState": {
+          "phase": "Succeeded",
+          "message": "successfully synced (all tasks run)"
+        }
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "istio",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "istio"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "-80"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Synced"
+        },
+        "health": {
+          "status": "Progressing"
+        },
+        "operationState": {
+          "phase": "Running",
+          "message": "waiting for healthy state of apps/Deployment/istiod"
+        }
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "dex",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "dex"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "-20"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Unknown"
+        },
+        "health": {
+          "status": "Healthy"
+        },
+        "conditions": [
+          {
+            "type": "ComparisonError",
+            "message": "Failed to load target state: failed to generate manifest for source 1 of 1: rpc error: code = Unknown desc = failed to fetch https://github.com/kubeflow/manifests: timeout"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "dashboard",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "dashboard"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "10"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "OutOfSync"
+        },
+        "health": {
+          "status": "Healthy"
+        },
+        "operationState": {
+          "phase": "Succeeded",
+          "message": "successfully synced (all tasks run)"
+        },
+        "resources": [
+          {
+            "group": "rbac.authorization.k8s.io",
+            "kind": "ClusterRole",
+            "name": "poddefaults-webhook-kubeflow-poddefaults-edit",
+            "status": "OutOfSync"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "keelson-profiles",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "keelson-profiles"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "10"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      }
+    }
+  ]
+}
