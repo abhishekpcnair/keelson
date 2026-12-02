@@ -19,37 +19,44 @@ on:
       - hack/unpublished_images.py
       - hack/release-values.yaml
       - hack/release_notes.py
+      - hack/cosign_retry.sh
+      - hack/sbom_attest.sh
       - charts/keelson/Chart.yaml
-permissions:
-  contents: write
-  packages: write
-  id-token: write   # keyless cosign signing
+# No scopes at workflow level. Each job grants only what it needs (#197).
+permissions: {}
 jobs:
+  # A tag push publishes.
   publish:
-    runs-on: ubuntu-latest
-    # A job-level block replaces the workflow-level one for this job. Only this job writes
-    # SLSA build provenance, so only it gets attestations: write (#203).
+    if: github.event_name == 'push'
+    # Only this job gets attestations: write, for the L2 provenance (#203). The L3 provenance
+    # jobs below get their own job-level scopes (#243).
     permissions:
-      contents: write
-      packages: write
+      contents: write       # gh release create
+      packages: write       # helm push to ghcr.io
       id-token: write       # keyless cosign signing, and the Sigstore certificate for provenance
       attestations: write   # actions/attest-build-provenance stores the attestation on GitHub
+    runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
-    env:
+      # For the SLSA generator jobs (#243): the OCI name and digest, and the chart archive.
+      name: ${{ steps.push.outputs.name }}
+      digest: ${{ steps.push.outputs.digest }}
+      hashes: ${{ steps.subjects.outputs.hashes }}
+      version: ${{ steps.subjects.outputs.version }}
+    env: &publish-env
       # Only a tag push publishes.
       DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+    services: &publish-services
       registry:   # the dry-run push target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+    steps: &publish-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: { cosign-release: v3.1.4 }
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install pyyaml
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
@@ -74,7 +81,7 @@ jobs:
         # Every module and every WorkspaceKind, not the defaults. Each tag is resolved to its
         # linux/amd64 digest now, and the map goes into images.json (#141).
         run: python3 hack/list_images.py --out dist --values hack/release-values.yaml --resolve-digests
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: images-json, path: dist/images.json }
       - name: Check the self-source default matches the push target
         env:
@@ -92,6 +99,31 @@ jobs:
           else:
               print(f"keelson.selfSource.repoURL matches the push target: {got}")
           EOF
+      - name: Check the SLSA generator tag has not moved
+        # The provenance jobs below call slsa-github-generator by tag, because its README says
+        # they MUST (#243). GitHub resolves that tag when the run starts, so this step detects a
+        # moved tag; it cannot prevent it. It runs before anything is pushed, signed or released,
+        # and fails closed: no answer, or any other commit, stops the release. It only reads,
+        # so dry runs run it too. A bump of the tag must also update SLSA_GENERATOR_SHA.
+        env:
+          SLSA_GENERATOR_SHA: f7dd8c54c2067bafc12ca7a55595d5ee9b75204a   # v2.1.0
+        run: |
+          # The tag comes from the uses: lines below, so a bump that misses the SHA fails here.
+          tags=$(grep -oE 'slsa-github-generator/\.github/workflows/generator_[a-z]+_slsa3\.yml@[^ ]+' \
+            .github/workflows/release.yaml | sed 's/.*@//' | sort -u)
+          [[ "$tags" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "want one vX.Y.Z tag for both generators, got: $tags"; exit 1; }
+          got=""
+          for i in 1 2 3; do
+            got=$(git ls-remote https://github.com/slsa-framework/slsa-github-generator "refs/tags/${tags}" | awk '{print $1}')
+            [ -n "$got" ] && break
+            echo "attempt $i: no answer from git ls-remote"
+            if [ "$i" -lt 3 ]; then sleep 10; fi
+          done
+          if [ "$got" != "$SLSA_GENERATOR_SHA" ]; then
+            echo "slsa-github-generator ${tags} is '${got}', want ${SLSA_GENERATOR_SHA}: the tag moved, or the lookup failed"
+            exit 1
+          fi
+          echo "slsa-github-generator ${tags} is still ${got}"
       - name: Package and push
         id: push
         env:
@@ -114,6 +146,18 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "could not parse the pushed digest from helm's output"; exit 1; }
           echo "ref=${registry}/charts/keelson@${digest}" >> "$GITHUB_OUTPUT"
           { echo "name=${registry}/charts/keelson"; echo "digest=${digest}"; } >> "$GITHUB_OUTPUT"
+      - name: Provenance subjects for the SLSA generator
+        # sha256sum output, base64-encoded, as generator_generic_slsa3.yml reads it (#243).
+        # It runs before the release is created, on tags and dry runs alike, and fails on an
+        # empty subject or one that does not name and match the archive.
+        id: subjects
+        run: |
+          version=$(grep '^version:' charts/keelson/Chart.yaml | awk '{print $2}')
+          h=$(cd dist && sha256sum "keelson-${version}.tgz" | base64 -w0)
+          [ -n "$h" ] || { echo "no sha256sum subject for dist/keelson-${version}.tgz"; exit 1; }
+          (cd dist && echo "$h" | base64 -d | sha256sum -c)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "hashes=${h}" >> "$GITHUB_OUTPUT"
       - name: Dry run only, pull the chart back
         if: env.DRY_RUN == 'true'
         run: |
@@ -124,8 +168,9 @@ jobs:
       - name: Sign and attest the image list (keyless)
         if: env.DRY_RUN == 'false'
         run: |
-          cosign sign --yes "${{ steps.push.outputs.ref }}"
-          cosign attest --yes --type custom --predicate dist/images.json "${{ steps.push.outputs.ref }}"
+          # hack/cosign_retry.sh: the same cosign call, retried on a Rekor or Fulcio outage (#278).
+          hack/cosign_retry.sh sign --yes "${{ steps.push.outputs.ref }}"
+          hack/cosign_retry.sh attest --yes --type custom --predicate dist/images.json "${{ steps.push.outputs.ref }}"
       - name: Dry run only, sign and attest with a throwaway key
         if: env.DRY_RUN == 'true'
         env:
@@ -136,13 +181,14 @@ jobs:
           # cosign v3 signs with the public-good signing config by default, which includes the
           # Rekor log. Turn that off, so a dry run writes nothing public.
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
-          cosign sign --yes "${flags[@]}" "$ref"
-          cosign attest --yes "${flags[@]}" --type custom --predicate dist/images.json "$ref"
+          hack/cosign_retry.sh sign --yes "${flags[@]}" "$ref"
+          hack/cosign_retry.sh attest --yes "${flags[@]}" --type custom --predicate dist/images.json "$ref"
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify "${verify[@]}" "$ref"
           cosign verify-attestation "${verify[@]}" --type custom "$ref"
-      # SLSA v1 build provenance, Build L2 (#203): one attestation for the chart archive, and one
-      # for the pushed OCI digest, stored on GitHub and pushed next to the chart on ghcr.io.
+      # SLSA v1 build provenance, L2, kept beside the L3 jobs until L3 is verified on a tag (#243).
+      # One attestation for the chart archive (#203), and one for the pushed OCI digest, stored
+      # on GitHub and pushed next to the chart on ghcr.io.
       # Storage records are for organization repositories only, so they are off.
       - name: Build provenance for the chart archive
         if: env.DRY_RUN == 'false'
@@ -164,7 +210,7 @@ jobs:
           NAME: ${{ steps.push.outputs.name }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          # The push step already fails on a bad digest.
+          # The push step already fails on a bad digest, and the subjects step on a bad archive hash.
           echo "would attest: $(ls dist/keelson-*.tgz), and ${NAME}@${DIGEST}"
       - name: GitHub release
         if: env.DRY_RUN == 'false'
@@ -176,31 +222,103 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
             --notes-file dist/notes.md "${flags[@]}"
 
+  # A pull request or a manual run is a dry run: the same steps (YAML aliases of the publish
+  # job), with a read-only token (#197). The DRY_RUN steps run instead of the publishing ones.
+  dry-run:
+    if: github.event_name != 'push'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    env: *publish-env
+    services: *publish-services
+    steps: *publish-steps
+
+  # SLSA v1 provenance, Build L3 (#243), not yet verified on a tagged release. Two isolated jobs
+  # from slsa-github-generator sign it: the release job's steps can't reach their signing
+  # identity. They run only on a tag push, because they always write to the public Rekor log.
+  # The generators MUST be called by an exact vX.Y.Z tag (their README; W1 exempts only these
+  # two lines, and only in release.yaml). The publish job checks the tag's commit first. No
+  # other job needs these jobs, so a generator failure does not block the sbom job or change
+  # the release; the L2 attestations from publish stay.
+  provenance-chart-archive:
+    needs: publish
+    if: github.event_name == 'push'
+    permissions:
+      actions: read     # the generator reads the workflow run
+      id-token: write   # keyless signing in the generator's own job
+      contents: write   # its upload-assets job asks for it at load time; that job is off here
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0 # v2.1.0
+    with:
+      base64-subjects: ${{ needs.publish.outputs.hashes }}
+      # Off: its upload edits the existing release (name, notes, draft and prerelease are sent
+      # back), or creates one if it is missing. The next job only adds the file.
+      upload-assets: false
+      provenance-name: keelson-${{ needs.publish.outputs.version }}.tgz.intoto.jsonl
+
+  # Attach the archive's provenance to the GitHub release. Only adds the file (#243).
+  provenance-chart-archive-upload:
+    needs: provenance-chart-archive
+    if: github.event_name == 'push'
+    permissions:
+      contents: write   # gh release upload
+    runs-on: ubuntu-latest
+    steps:
+      # Not hash-checked here: the generator does not output the file's sha256. slsa-verifier,
+      # which checks the signature, is the check.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: "${{ needs.provenance-chart-archive.outputs.provenance-name }}" }
+      - name: Upload the provenance to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ needs.provenance-chart-archive.outputs.provenance-name }}
+        run: |
+          # --clobber: a re-run replaces the file. Notes, prerelease flag and other assets are untouched.
+          gh release upload "${GITHUB_REF_NAME}" "$FILE" --clobber -R "$GITHUB_REPOSITORY"
+
+  provenance-chart-oci:
+    needs: publish
+    if: github.event_name == 'push'
+    permissions:
+      actions: read     # the generator reads the workflow run
+      id-token: write   # keyless signing in the generator's own job
+      packages: write   # cosign attest pushes the provenance next to the chart on ghcr.io
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@v2.1.0 # v2.1.0
+    with:
+      image: ${{ needs.publish.outputs.name }}
+      digest: ${{ needs.publish.outputs.digest }}
+      registry-username: ${{ github.actor }}
+    secrets:
+      registry-password: ${{ secrets.GITHUB_TOKEN }}
+
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
+  # A final tag push attests and uploads.
   sbom:
     needs: publish
-    if: >-
-      (github.event_name == 'push' && !contains(github.ref_name, '-')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.sbom)
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    permissions:
+      contents: write   # gh release upload
+      packages: write   # cosign attest to ghcr.io
+      id-token: write   # keyless cosign attest
     runs-on: ubuntu-latest
     timeout-minutes: 120   # every module's images (about 40), some large; the step summary records the time (#141)
-    defaults:
+    defaults: &sbom-defaults
       run:
         shell: bash   # bash -eo pipefail: a failed hack/sbom.sh fails a step that pipes it to tee
     env:
-      DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+      DRY_RUN: "false"
+      REF: ${{ needs.publish.outputs.ref }}   # the job env, as sbom-dry-run has no publish job to read
+    services: &sbom-services
       registry:   # the dry-run attestation target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+    steps: &sbom-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: images-json, path: dist }
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         if: env.DRY_RUN == 'true'
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: { cosign-release: v3.1.4 }
       # Copied from the e2e job: syft unpacks the large serving-runtime images on this disk (#266).
       - name: Free runner disk
@@ -223,19 +341,36 @@ jobs:
         run: hack/sbom.sh dist/images.json sbom 6 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Pack the SBOMs
         run: tar czf sbom.tar.gz sbom
-      - name: Attest each SBOM to the chart digest (keyless) and attach the archive
+      - name: Attach the SBOM archive to the release
+        # Before attesting, so a Rekor outage cannot cost the archive (#278).
         if: env.DRY_RUN == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ needs.publish.outputs.ref }}
         run: |
-          echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          # One attestation for each unique image (unique.txt), not for each module copy.
-          while read -r f; do
-            cosign attest --yes --type cyclonedx --predicate "sbom/$f" "$REF"
-          done < sbom/unique.txt
           # --clobber: a re-run of this job after a failure replaces the archive (#141).
           gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz --clobber
+          # An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). Upload
+          # each such file under its asset name first: a reference must never point at nothing.
+          hack/sbom_attest.sh --oversized sbom > oversized.tsv
+          while IFS=$'\t' read -r file bytes sha asset; do
+            echo "upload $asset ($bytes bytes, sha256:$sha)"
+            cp "sbom/$file" "$asset"
+            gh release upload "${GITHUB_REF_NAME}" "$asset" --clobber
+          done < oversized.tsv
+      - name: Attest each SBOM to the chart digest (keyless)
+        if: env.DRY_RUN == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # One attestation for each unique image (unique.txt), not for each module copy. A re-run
+          # skips the SBOMs this workflow's identity already attested (#278).
+          # GITHUB_REF is the tag. `gh run rerun` keeps it, so a re-run matches its own earlier
+          # attestations. Do not change the re-run into a dispatch from main.
+          export COSIGN_VERIFY_FLAGS="--certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml@${GITHUB_REF}"
+          # Where the step above uploaded each SBOM over 16 MiB (#278).
+          export SBOM_REF_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          hack/sbom_attest.sh "$REF" sbom
       - name: Dry run only, attest with a throwaway key to a local registry
         if: env.DRY_RUN == 'true'
         env:
@@ -249,8 +384,50 @@ jobs:
           ref="localhost:5000/charts/keelson@${digest}"
           cosign generate-key-pair
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
-          while read -r f; do
-            cosign attest --yes "${flags[@]}" --type cyclonedx --predicate "sbom/$f" "$ref"
-          done < sbom/unique.txt
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
-          cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l
+          export COSIGN_ATTEST_FLAGS="${flags[*]}" COSIGN_VERIFY_FLAGS="${verify[*]}"
+          # A placeholder: the dry run uploads nothing (#278).
+          export SBOM_REF_BASE_URL="https://example.invalid/dry-run"
+          # Twice: the second pass must find every SBOM attested and attest none (#278).
+          hack/sbom_attest.sh "$ref" sbom | tee first.txt
+          hack/sbom_attest.sh "$ref" sbom | tee second.txt
+          grep -q '^sbom: attested=0 referenced=0 ' second.txt || { echo "the second pass attested again"; exit 1; }
+          # The reference path ran: sglang's SBOM is over 16 MiB (#278).
+          if grep -q 'lmsysorg_sglang_' sbom/unique.txt; then
+            grep -q '^REFERENCE: ' first.txt || { echo "no reference attestation for sglang"; exit 1; }
+          fi
+          # cosign wrote each reference predicate as given: its sha256 is the file's.
+          rt=https://in-toto.io/attestation/reference/v0.1
+          hack/sbom_attest.sh --oversized sbom > oversized.tsv
+          refs=$( (cosign verify-attestation "${verify[@]}" --type "$rt" "$ref" || true) \
+            | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.references[0].digest.sha256') \
+            || { echo "could not decode the reference attestations"; exit 1; }
+          # The upload loop of the real step, with echo in place of the upload.
+          while IFS=$'\t' read -r file bytes sha asset; do
+            echo "would upload $asset ($bytes bytes, sha256:$sha)"
+            cp "sbom/$file" "$asset"
+            echo gh release upload "<tag>" "$asset" --clobber
+          done < oversized.tsv
+          while IFS=$'\t' read -r file bytes sha asset; do
+            grep -Fxq "$sha" <<< "$refs" || { echo "no reference with the sha256 of $file"; exit 1; }
+          done < oversized.tsv
+          want=$(wc -l < sbom/unique.txt)
+          full=$(cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l)
+          got=$((full + $(grep -c . <<< "$refs" || true)))
+          echo "attestations: $full in full + $((got - full)) references, unique images: $want"
+          [ "$got" -eq "$want" ] || { echo "the attestation count is not the unique image count"; exit 1; }
+
+  # A manual run with -f sbom=true dry-runs the sbom job: the same steps (YAML aliases),
+  # with a read-only token (#197). download-artifact uses the runtime token, not GITHUB_TOKEN.
+  sbom-dry-run:
+    needs: dry-run
+    if: github.event_name == 'workflow_dispatch' && inputs.sbom
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *sbom-defaults
+    env:
+      DRY_RUN: "true"
+    services: *sbom-services
+    steps: *sbom-steps

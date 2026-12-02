@@ -1,0 +1,9 @@
+{"items": [
+  {"kind": "Pod", "metadata": {"name": "ws-test-w775l-0"}, "spec": {"containers": [{"name": "main", "image": "ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.10.0"}, {"name": "istio-proxy", "image": "docker.io/istio/proxyv2:1.28.0"}]}, "status": {"phase": "Running", "initContainerStatuses": [{"name": "istio-init", "state": {"terminated": {"exitCode": 0}}}], "containerStatuses": [
+    {"name": "istio-proxy", "ready": true, "restartCount": 0, "state": {"running": {}}},
+    {"name": "main", "ready": true, "restartCount": 0, "state": {"running": {}}}
+  ]}},
+  {"kind": "Event", "involvedObject": {"name": "ws-test-w775l-0"}, "reason": "Pulled", "message": "Container image \"docker.io/istio/proxyv2:1.28.0\" already present on machine", "lastTimestamp": "2026-12-01T17:31:02Z"},
+  {"kind": "Event", "involvedObject": {"name": "ws-test-w775l-0"}, "reason": "Pulled", "message": "Successfully pulled image \"ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.10.0\" in 3m5.1s (3m5.1s including waiting). Image size: 1293846528 bytes.", "lastTimestamp": "2026-12-01T17:34:08Z"},
+  {"kind": "Event", "involvedObject": {"name": "ws-old-abcde-0"}, "reason": "Pulled", "message": "Container image \"ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.10.0\" already present on machine", "lastTimestamp": "2026-12-01T17:20:00Z"}
+]}

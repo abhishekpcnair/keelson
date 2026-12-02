@@ -53,5 +53,34 @@ class DuplicateAppName(unittest.TestCase):
         self.assertIn("Application name mlflow-mlflow-other is produced twice", r.stderr)
 
 
+class KeepGuard(unittest.TestCase):
+    """#166: `keep` is a list of crds and pvcs, with no duplicates, on a kustomize module."""
+
+    def render_with(self, module, edit):
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = pathlib.Path(tmp) / "keelson"
+            shutil.copytree(ROOT / "charts/keelson", chart)
+            f = chart / f"modules/{module}.yaml"
+            f.write_text(edit(f.read_text()))
+            return subprocess.run(["helm", "template", "keelson", str(chart), "-f", str(ROOT / "tests/golden/kind-core/values.yaml")],
+                                  capture_output=True, text=True)
+
+    def test_unchanged_registry_renders(self):
+        r = self.render_with("pipelines", lambda t: t)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("argocd.argoproj.io/sync-options: Prune=false", r.stdout)
+
+    def test_bad_keep_fails(self):
+        for module, old, new, want in (
+                ("pipelines", "keep: [crds, pvcs]", "keep: [crds, secrets]", "keep item secrets is not crds or pvcs"),
+                ("pipelines", "keep: [crds, pvcs]", "keep: crds", "keep must be a list"),
+                ("pipelines", "keep: [crds, pvcs]", "keep: [pvcs, pvcs]", "keep has a duplicate item"),
+                ("mlflow", "translations: [mlflow]", "translations: [mlflow]\nkeep: [pvcs]", "keep is only for source.type kustomize")):
+            with self.subTest(new=new):
+                r = self.render_with(module, lambda t: t.replace(old, new))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(f"modules/{module}.yaml: {want}", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

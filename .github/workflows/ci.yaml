@@ -9,12 +9,12 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # Full history with tags: make schema-compat compares with the newest v* tag (#186).
         with: { fetch-depth: 0 }
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install pyyaml
       - name: Install kubeconform (pinned, checksum-verified)
@@ -32,8 +32,8 @@ jobs:
       - name: Install argocd CLI (pinned, checksum-verified)
         env:
           # Must match ARGOCD_VERSION in hack/kind-up.sh. Bump both together.
-          ARGOCD_VERSION: v3.6.2
-          ARGOCD_SHA256: 80cc51ce8eb39d5601d54fd14225ed15a04ccf4baa3427f5c1e72a4e342aa0b2
+          ARGOCD_VERSION: v3.6.3
+          ARGOCD_SHA256: 3750cd7ed2a2ef05c640344b86f29aa99c9783e847c8f326c81e3900ad39412b
         run: |
           curl -fsSLo argocd --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
           echo "${ARGOCD_SHA256}  argocd" | sha256sum -c -

@@ -11,7 +11,7 @@
 # 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262; the
 # m2m-auth overlay likely gives upstream CI its 403, unverified, #172). The script stops there: tests
 # 6 and 7 do not run, and this row does not test cluster-local auth. Test 2b can race upstream's policy
-# poll; the wrapper then runs upstream's script once more, with a ::warning (lib/kserve_classify.sh).
+# poll; the wrapper prints race diagnostics (#265) and runs upstream's script once more, with a ::warning.
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -23,7 +23,9 @@ set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
 # shellcheck source=tests/e2e/lib/kserve_classify.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, kserve_race_diagnostics
+# shellcheck source=tests/e2e/lib/kserve_art.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_art.sh"   # kserve_art_default_check (#223)
 
 # Python packages for upstream's script. Upstream gives version ranges only (kserve_test.sh runs
 # pip install "pytest>=7.0.0" "kserve>=0.16.0" "kubernetes>=18.20.0,<37" "requests>=2.18.4") and its
@@ -84,6 +86,9 @@ kubectl -n "$PROFILE" get serviceaccount default-editor >/dev/null 2>&1 \
   || fail "no default-editor ServiceAccount in $PROFILE after 300s"
 ok "profile namespace $PROFILE with default-editor"
 
+# 3b. The ART explainer default tag is pinned (#223): a server-side dry run, no pod, no image pull.
+kserve_art_default_check "$PROFILE"
+
 # 4. The gateway on localhost:8080, then upstream CI's wait for the local gateway config to propagate.
 port_forward_gateway
 log "Waiting 60s for the Istio configuration to propagate (as upstream CI does)"
@@ -132,6 +137,7 @@ run_upstream() {
 attempt=1; run_upstream 1
 if (( rc != 0 )) && kserve_propagation_race "$OUT"; then
   echo "::warning::kserve.sh: upstream test 2b raced the AuthorizationPolicy propagation (poll stopped on HTTP 404); running upstream's script once more (#262)"
+  kserve_race_diagnostics "$PROFILE" "${KSERVE_INGRESS_HOST_PORT:-localhost:8080}" || true   # before the fixtures go
   delete_fixtures; wait_fixtures_gone
   attempt=2; run_upstream 2
 fi
@@ -155,5 +161,8 @@ if kserve_test5_on_base "$OUT"; then
     "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run. This row does not test cluster-local auth." \
     "Follow-up: https://github.com/abhishekpcnair/keelson/issues/172"
   exit 0
+fi
+if (( attempt == 2 )) && kserve_propagation_race "$OUT"; then
+  kserve_race_diagnostics "$PROFILE" "${KSERVE_INGRESS_HOST_PORT:-localhost:8080}" || true
 fi
 fail "upstream kserve_test.sh failed (exit $rc, attempt $attempt of 2); see the stdout lines above and $ERR"
