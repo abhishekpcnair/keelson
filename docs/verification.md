@@ -25,7 +25,7 @@ The release rule is in the [release checklist](release-checklist.md#rows-that-ar
 
 Run the command in the **Check** column, or find the CI run that ran it. When it passes, set **Status** to `verified` and fill in the run, the commit, the date and the Kubernetes version.
 For a CI run, link the run and name the job. Write only what the run proved: if the test skips a step or accepts a known failure, say so in the **Feature** cell.
-For a local run, link the issue comment that holds the transcript.
+For a local run, link the issue comment that holds the transcript. A local Kind run must use `E2E_PROOF=1 make e2e ...`, or its transcript must show the `image cache: off` line: a run on a cluster that pulled through the local image cache (`tests/e2e/README.md`, #251) does not count.
 When it fails, set **Status** to `failing`, open an issue and link it in **Last green run**.
 When it is `verified`, remove this row's "not yet verified" notes from the pages in the **Docs** column, and remove those pages from the row.
 A page can hold notes for several rows. Keep the note that belongs to another row, and keep that page in the other row.
@@ -51,6 +51,7 @@ Move a page's marker away when its note reaches `main`.
 | Self-signed TLS (#23) | | `make e2e MODULES=tls && tests/e2e/tls_selfsigned.sh` (CI: the `tls:helm` scope) | helm | v1.37.0 | [46629625632](https://github.com/abhishekpcnair/keelson/actions/runs/46629625632) on `6fe0776`, job `release tls:helm`; before it [46610049666](https://github.com/abhishekpcnair/keelson/actions/runs/46610049666) on `2061962` | 2026-12-01 | `verified` |
 | Quickstart "Install Keelson": root Application with a git source (#143) | `docs/quickstart-kind.md` | Follow `docs/quickstart-kind.md`, "What `make demo` does" > "Install Keelson", on a release commit | root-app (git) | | | | `pending-owner-run` |
 | `make kind-up` diagnostics when a rollout fails (#145) | `tests/e2e/README.md` | Make a rollout fail in `make kind-up`; check `.cache/e2e/diagnostics/kind-up/`. Offline test: `hack/test_kind_up_diagnostics.sh` | n/a | | | | `pending-owner-run` |
+| Local pull-through image cache for Kind, dev only (#251): the node image sets containerd's registry `config_path`, a second cluster pulls through the cache, upstream is the fallback | `tests/e2e/README.md` | The owner's WSL check list on [#251](https://github.com/abhishekpcnair/keelson/issues/251) (a dev check, not a proof run). After the second cached `make kind-up`, the `quay.io` proxy's log shows `GET /v2/argoproj/argocd/` requests (`tests/e2e/README.md`, "Local image cache for Kind"). Offline tests: `hack/test_kind_cache.sh`, `hack/test_kind_cache.py` | n/a | | | | `pending-owner-run` |
 | `make kind-up` stops on low inotify limits (#182) | | Lower `fs.inotify.max_user_instances`, run `make kind-up`, expect a stop with the limits in the message. Laptop only | n/a | | | | `pending-owner-run` |
 | `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195) | `docs/quickstart-kind.md` *(integration)* | On WSL: `make doctor`; apply the printed `.wslconfig` and `/etc/sysctl.d/99-keelson.conf`; `wsl --shutdown`; `make doctor` again shows no `FAIL` | n/a | | | | `pending-owner-run` |
 | `make demo`: clone to a running workspace and a finished pipeline run (#196) | `docs/quickstart-kind.md` *(integration)* | On WSL: `make kind-down; make demo` ends with the banner; workspace `test` in `kubeflow-user-example-com` is `Running`; a second `make demo` ends with the banner; `make demo-stop` | helm | | | | `pending-owner-run` |
@@ -84,6 +85,16 @@ These features are on the `integration/v0.4` branch.
 | Uninstall (#187) | `docs/uninstall.md` *(integration)* | Follow `docs/uninstall.md` on a Kind cluster with Keelson installed; nothing from Keelson is left | helm, root-app | | | | `pending-owner-run` |
 | Backup and restore (#189) | `docs/operations/backup-restore.md` *(integration)* | Follow each procedure in `docs/operations/backup-restore.md` on a test cluster, then restore into a new one | helm | | | | `pending-owner-run` |
 | `KSN` error codes printed by `make kind-up` and `make e2e` (#212) | `docs/troubleshooting/codes.md` *(integration)* | Make a `make kind-up` or `make e2e` step fail; the message names its `KSN-` code and the code's page section | n/a | | | | `pending-owner-run` |
+
+### Kind (v0.5 scope)
+
+These features are on the `integration/v0.5` branch.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| ArgoCD never prunes CRDs and PVCs; how often self-heal retries a kept orphan; the PVC kept when the Model Registry profile moves (#166) | `docs/adr/0011-argocd-never-prunes-crds-and-pvcs.md` *(integration)*, `docs/argocd.md` *(integration)*, `docs/modules/pipelines.md` *(integration)*, `docs/modules/hub.md` *(integration)* | `tests/e2e/prune_protection.sh` after `make e2e MODULES=core` (on `feat/166-prune-protection-e2e`, the second #166 branch), and the hub profile move in the #166 owner commands | helm, root-app | | | | `pending-owner-run` |
+| KServe ART explainer default tag is the `kserve-controller` tag (#223) | `docs/modules/kserve.md` *(integration)* | `make e2e MODULES=kserve` runs `kserve_art_default_check` (CI: the `kserve` scopes) | helm, root-app | | | | `pending-owner-run` |
+| Upstream bump drill: step 7 (`make e2e`) and its time (#209) | `docs/upstream-bump-drill.md` *(integration)* | On a bump branch: `make kind-up && time make e2e MODULES=core` | helm | | | | `pending-owner-run` |
 
 ### Release workflow
 
@@ -123,6 +134,7 @@ These checks need a published tag, so they can't block one. Run them on the firs
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
 | SLSA build provenance for the chart and the `.tgz` (#203) | | `gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> --repo abhishekpcnair/keelson --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml`, and the same for `keelson-<version>.tgz` from the GitHub release. On `integration/v0.4` | n/a | n/a | | | `pending-owner-run` |
+| SLSA Build L3 provenance for the chart digest and the `.tgz`, from `slsa-github-generator` (#243) | `README.md` *(integration)*, `docs/design/0001-architecture.md` *(integration)*, `docs/development-factory.md` *(integration)* | `docs/release-checklist.md`, the SLSA Build L3 item: both `slsa-verifier` commands from the README on the `v0.5.0` tag, and the release's notes, prerelease flag and assets are unchanged apart from the added `.intoto.jsonl` | n/a | n/a | | | `pending-owner-run` |
 
 ## Not checks
 

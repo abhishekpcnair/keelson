@@ -103,10 +103,13 @@ nav:
           - adr/0007-external-object-store.md
           - adr/0008-add-on-modules-are-opt-in.md
           - adr/0009-per-profile-module-instances.md
+          - adr/0010-upstream-kubeflow-helm-charts.md
+          - adr/0011-argocd-never-prunes-crds-and-pvcs.md
           - ADR template: adr/0000-template.md
       - Advisor decisions (2026-11-29): decisions/2026-11-29-advisor-run-to-v0.3.md
   - Contribute:
       - How Keelson is built: how-keelson-is-built.md
       - Development factory: development-factory.md
+      - Upstream bump drill: upstream-bump-drill.md
       - Roadmap to v1.0: roadmap.md
       - Seed backlog: backlog.md

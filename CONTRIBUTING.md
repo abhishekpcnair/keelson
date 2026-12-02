@@ -45,7 +45,7 @@ Download it from the `v3.6.3` release on GitHub and check it against the release
 
 ```sh
 make upstream-cache      # clone the pinned kubeflow/manifests into .cache/upstream/
-make verify              # lint, schema, golden-check, kubeconform, rules, kustomize-check, namespaces, health-check, schema-compat, error-codes (must pass)
+make verify              # lint, schema, golden-check, kubeconform, rules, kustomize-check, namespaces, health-check, schema-compat, golden-compat, error-codes (must pass)
 make e2e MODULES=core    # Kind + ArgoCD smoke test
 ```
 
@@ -60,7 +60,7 @@ make kind-down           # delete the cluster
 
 Plan for RAM. A full Kubeflow install needs about 16 GB for Docker. `MODULES=core` needs less. The script needs `kind` v0.33.0 or newer (the version upstream pins for 26.10.0), `kubectl` and Docker (or Podman, with `KIND_EXPERIMENTAL_PROVIDER=podman`). An older kind fails at the start with a clear message. It does not download tools or use `sudo`. On Linux it warns if your inotify limits are lower than upstream recommends.
 
-If you remove a values key, narrow its type or enum, or change a default, add a row to [`docs/deprecations.md`](docs/deprecations.md). `make verify` runs `make schema-compat`, which compares the schema and defaults with the last release tag and fails without that row.
+If you remove a values key, narrow its type or enum, or change a default, add a row to [`docs/deprecations.md`](docs/deprecations.md). `make verify` runs `make schema-compat`, which compares the schema and defaults with the last release tag and fails without that row. `make golden-compat` also renders each golden `values.yaml` from the last release with the current chart, and fails if one no longer renders.
 
 ## Docs site
 The pages in `docs/` also build into a site with mkdocs-material. `mkdocs.yml` sets the nav. A new page needs a nav entry, or the strict build fails. The versions are pinned with hashes in `requirements-docs.txt`; change `requirements-docs.in` and run `make docs-requirements` to re-pin.

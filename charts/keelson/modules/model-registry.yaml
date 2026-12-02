@@ -12,5 +12,6 @@ dependsOn: [keelson-profiles, dashboard, istio, kubeflow-istio-resources, oauth2
 defaultEnabled: false   # opt-in add-on
 stability: experimental
 translations: [hub]
+keep: [pvcs]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/model-registry.sh
 upstreamHelmChart: applications/hub/helm   # Draft, and locked to kubeflow-user-example-com; ADR 0002
