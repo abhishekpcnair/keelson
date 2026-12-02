@@ -504,6 +504,21 @@ def check_hub_external_db(where, module, base: str, patched: str, errors):
     if module == "model-catalog" and pg_env != CATALOG_PG_ENV:
         errors.append(f"{where}: upstream {dep} PG* env is {pg_env}, expected {CATALOG_PG_ENV} "
                       f"(update keelson.translate.hub.catalogDb)")
+    if module == "model-catalog":
+        # The patch is a strategic merge keyed by env name: it is only right for this base shape.
+        for e in b.get("env") or []:
+            var = e.get("name")
+            if var == "PGHOST" and set(e) != {"name", "value"}:
+                bad = e
+            elif var in ("PGUSER", "PGPASSWORD") and not (
+                    set(e) == {"name", "valueFrom"} and set(e["valueFrom"] or {}) == {"secretKeyRef"}
+                    and set(e["valueFrom"]["secretKeyRef"] or {}) == {"name", "key"}):
+                bad = e
+            else:
+                continue
+            errors.append(f"{where}: upstream {dep} env {var} has shape {bad}; expected PGHOST with only value, "
+                          f"PGUSER and PGPASSWORD with only valueFrom.secretKeyRef {{name, key}} "
+                          f"(update keelson.translate.hub.catalogDb)")
     removed = _ids(base) - _ids(patched)
     if removed != spec["bundled"]:
         errors.append(f"{where}: database.mode external must remove exactly {sorted(spec['bundled'])}; "

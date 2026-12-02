@@ -31,12 +31,13 @@ image, so it can't pin that one. A headed patch removes the init container and t
 `make kustomize-check` fails if upstream changes that init container. It also fails if any
 image in any built Application has no tag.
 
-### Catalog: not for production
+### Catalog: bundled database (not for production)
 
 The bundled PostgreSQL uses upstream's literal Secret `model-catalog-postgres`
 (`postgres`/`postgres`). Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 The build also ships the Secret `model-catalog-hf-api-key`, with a placeholder value. You can't set a
 real Hugging Face key yet: ArgoCD reverts edits to upstream Secrets. See #288.
+For production, see "Model Catalog: production database" below.
 
 ### Model Catalog: production database
 
@@ -54,11 +55,19 @@ hub:
         secretRef: { name: catalog-db }  # in namespace kubeflow; keys username, password
 ```
 
+Create the Secret before you switch. Namespace `kubeflow` exists before the catalog is installed.
+Until the Secret exists, the catalog pod waits with `CreateContainerConfigError`.
+
 The server reads the connection from `PGHOST`, `PGPORT`, `PGDATABASE`, `PGSSLMODE`, `PGUSER` and
-`PGPASSWORD`. Keelson sets them, and deletes the bundled StatefulSet, Service and Secret
-`model-catalog-postgres`. There is no data to move: the bundled database is on an `emptyDir`, and
-the server reads its lists again. Catalog database traffic goes through the Istio sidecar as plain
-TCP. TLS works as for the registry (see "TLS to the database"). This is not yet verified end to end.
+`PGPASSWORD` (and `PGSSLROOTCERT=system` with `verify-full`). Keelson sets them, and deletes the
+bundled StatefulSet, Service and Secret `model-catalog-postgres`. There is no data to move: the
+bundled database is on an `emptyDir`, and the server reads its lists again. After you change the
+password, restart the server: `kubectl -n kubeflow rollout restart deploy/model-catalog-server`.
+
+Catalog database traffic goes through the Istio sidecar. Istio proxies it as opaque TCP; with
+`require` or `verify-full` the PostgreSQL TLS session is kept end to end (see "TLS to the
+database"). With `outboundTrafficPolicy: REGISTRY_ONLY`, add a ServiceEntry for the database host.
+This is not yet verified end to end.
 
 ## Model Registry (`model-registry`)
 
@@ -120,11 +129,13 @@ no policy yet (#173). This is not yet verified end to end.
   Back it up first.
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
 
-### Registry: not for production
+### Registry: bundled database (not for production)
 
 - The bundled PostgreSQL uses upstream's literal Secret `model-registry-db-secrets` (`root`/`test`).
   Anyone who reads the upstream manifests knows it. Use it for evaluation only.
 - The UI requests 500m CPU and 2Gi of memory. On Kind, run it without other add-on modules.
+
+For production, see "Model Registry: production database" below.
 
 ### Model Registry: production database
 
@@ -164,8 +175,8 @@ The server's connection string holds no user name or password. The server reads 
 key names). Keelson deletes the bundled PostgreSQL: its Deployment, Service, PVC, Secret and
 ConfigMap. Rendering fails if `host`, `database` or `secretRef.name` is missing. After you change
 the password, restart the server: `kubectl -n ml-team rollout restart deploy/model-registry-deployment`.
-Database traffic skips the Istio sidecar, as upstream sets it up. With
-`outboundTrafficPolicy: REGISTRY_ONLY`, add a ServiceEntry for the database host.
+Database traffic skips the Istio sidecar, as upstream sets it up, so
+`outboundTrafficPolicy: REGISTRY_ONLY` doesn't apply to it and no ServiceEntry is needed.
 
 Move the data from the bundled database before you switch. Stop writes to the registry, then dump
 the bundled database and load it into your server:
