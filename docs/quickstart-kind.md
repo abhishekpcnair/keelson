@@ -249,8 +249,9 @@ If a check fails, the script writes logs to `.cache/e2e/diagnostics/`.
 
 ## Smaller machines: the lite profile
 
-The lite profile is for smaller machines, such as an 8 to 12 GB laptop, or WSL, where the VM gets half of the
-host's RAM by default. Memory is not yet measured (see [Memory](#memory) below).
+The lite profile is for smaller machines, such as a laptop or WSL, where the VM gets half of the host's RAM
+by default. Memory is not yet measured, so this page does not yet say how much RAM it needs (see
+[Memory](#memory) below).
 
 It leaves out one module: Pipelines. Everything else is as in step 3. Step 8 does not apply.
 
@@ -272,6 +273,10 @@ To run the checks in one command instead:
 make e2e MODULES=lite
 ```
 
+Run it instead of steps 3 to 7, not after them. If you already did step 3, run `make kind-down` and
+`make kind-up` first. Stop the step 5 port-forward on port 8080 too. See
+[Run the checks in one command](#run-the-checks-in-one-command).
+
 `make e2e MODULES=lite` does not install the values above. It installs
 [`tests/golden/kind-lite/values.yaml`](../tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
 the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
@@ -285,7 +290,8 @@ green `lite` run in CI and a run on an 8 to 12 GB WSL machine. Until then, there
 ### Known limit
 
 The dashboard menu still shows the Pipelines entries, and they open an error page. Ignore them.
-[#216](https://github.com/abhishekpcnair/keelson/issues/216) will hide menu entries of disabled modules.
+[#216](https://github.com/abhishekpcnair/keelson/issues/216) (planned, opt-in) may hide menu entries of
+disabled modules.
 
 The lite profile is not yet verified end to end.
 

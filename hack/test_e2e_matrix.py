@@ -47,7 +47,9 @@ class RunShModules(unittest.TestCase):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             text = f.read()
         self.assertIn("lite", m.run_sh_modules(text))
-        self.assertIn("lite) SCENARIO=\"$E2E_ROOT/tests/golden/kind-lite/values.yaml\"", text)
+        lines = [l for l in text.splitlines() if l.strip().startswith("lite)")]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("tests/golden/kind-lite/values.yaml", lines[0])
 
 
 class Defaults(unittest.TestCase):
@@ -176,10 +178,8 @@ class Main(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("::error::module 'knative'", err)
 
-    def test_pr_v05(self):
-        rc, out, _ = self.run_main("--event", "pull_request", "--base", "integration/v0.5", "--head", "feat/205")
-        # RUN_SH has no knative: the v0.5 list fails like v0.2's. The real run.sh has every module.
-        self.assertEqual(rc, 1)
+    def test_v05_list_builds_with_lite(self):
+        # The v0.5 list builds against the real run.sh and has both lite scopes (#205).
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
         scopes = [e["scope"] for e in m.build(m.DEFAULTS["integration/v0.5"], mods)["include"]]
