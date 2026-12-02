@@ -249,6 +249,13 @@ grep -q "^sbom: attested=1 referenced=0 skipped=0 failed=1 " "$tmp/out" || fail 
 reset a1; grow a1
 SBOM_REF_BASE_URL="" run "no base URL" 1
 grep -q "SBOM_REF_BASE_URL or GITHUB_REPOSITORY is not set" "$tmp/out" || fail "no message"
+
+reset a1; : > "$tmp/bin/calls"
+SBOM_TLOG_MAX_BYTES=16MiB run "threshold not a number" 1
+grep -q "SBOM_TLOG_MAX_BYTES must be a number" "$tmp/err" || fail "no message"
+[ -s "$tmp/bin/calls" ] && fail "cosign called"
+name="--oversized, threshold not a number"
+SBOM_TLOG_MAX_BYTES=x hack/sbom_attest.sh --oversized "$tmp/sbom" > "$tmp/out" 2> "$tmp/err" && fail "exit 0"
 unset SBOM_TLOG_MAX_BYTES GITHUB_REPOSITORY SBOM_REF_BASE_URL
 
 # Every cosign sign and attest in the release workflow goes through the retry wrapper.

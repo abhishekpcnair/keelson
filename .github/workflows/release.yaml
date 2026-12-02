@@ -286,7 +286,14 @@ jobs:
           rt=https://in-toto.io/attestation/reference/v0.1
           hack/sbom_attest.sh --oversized sbom > oversized.tsv
           refs=$( (cosign verify-attestation "${verify[@]}" --type "$rt" "$ref" || true) \
-            | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.references[0].digest.sha256')
+            | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.references[0].digest.sha256') \
+            || { echo "could not decode the reference attestations"; exit 1; }
+          # The upload loop of the real step, with echo in place of the upload.
+          while IFS=$'\t' read -r file bytes sha asset; do
+            echo "would upload $asset ($bytes bytes, sha256:$sha)"
+            cp "sbom/$file" "$asset"
+            echo gh release upload "<tag>" "$asset" --clobber
+          done < oversized.tsv
           while IFS=$'\t' read -r file bytes sha asset; do
             grep -Fxq "$sha" <<< "$refs" || { echo "no reference with the sha256 of $file"; exit 1; }
           done < oversized.tsv

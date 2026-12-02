@@ -40,6 +40,7 @@
 set -uo pipefail
 
 max_bytes=${SBOM_TLOG_MAX_BYTES:-16777216}
+[[ $max_bytes =~ ^[0-9]+$ ]] || { echo "sbom: SBOM_TLOG_MAX_BYTES must be a number" >&2; exit 1; }
 ref_type=https://in-toto.io/attestation/reference/v0.1
 # oversized <dir>: the lines described above.
 oversized() {
@@ -141,6 +142,9 @@ while IFS= read -r -u 3 f || [ -n "$f" ]; do
   if [ -n "$over" ]; then
     IFS=$'\t' read -r _ bytes sha asset <<< "$over"
     line="REFERENCE: $f $bytes sha256:$sha $asset"
+    # This skip fires only for the same bytes: the dry run's second pass. syft writes a random
+    # serialNumber and a timestamp into each SBOM, so a real re-run of the job makes a new
+    # sha256, and attests one more reference (and uploads one more sbom-ref-* asset).
     if grep -Fxq -- "$sha" "$work/refs"; then
       echo "sbom: skip $f: a reference to sha256:$sha is already attested"
       skipped=$((skipped + 1))
@@ -152,6 +156,8 @@ while IFS= read -r -u 3 f || [ -n "$f" ]; do
       streak=$((streak + 1))
       continue
     fi
+    # The reference name is "<component name>@<component version>". An SBOM without a valid
+    # component still gets its reference, named by its file path: the sha256 is what is checked.
     jq -n --arg id "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yaml" \
       --arg name "${key:-$f}" --arg url "$SBOM_REF_BASE_URL/$asset" --arg sha "$sha" --arg bytes "$bytes" \
       '{attester: {id: $id}, references: [{name: $name, downloadLocation: $url, digest: {sha256: $sha},
