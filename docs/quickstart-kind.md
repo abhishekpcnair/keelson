@@ -309,9 +309,11 @@ The lite profile is for smaller machines, such as a laptop or WSL, where the VM 
 by default. Memory is not yet measured, so this page does not yet say how much RAM it needs (see
 [Memory](#memory) below).
 
-It leaves out one module: Pipelines. Everything else is as in step 3. Step 8 does not apply.
+It leaves out one module: Pipelines. `make demo` has no lite option yet, because its last step runs a pipeline.
+Use the manual path in [What `make demo` does](#what-make-demo-does) or `make e2e` below.
+[Run a sample pipeline](#run-a-sample-pipeline) does not apply.
 
-To install it, add `modules.pipelines.enabled: false` to the values of the step 3 root Application:
+For the manual path, add `modules.pipelines.enabled: false` to the values in [Install Keelson](#install-keelson):
 
 ```yaml
       valuesObject:
@@ -321,7 +323,8 @@ To install it, add `modules.pipelines.enabled: false` to the values of the step 
             enabled: false
 ```
 
-Then follow steps 4 to 7. Step 6 still makes the profile by hand.
+Then follow the steps up to [Start a workspace](#start-a-workspace). The wait shows 13 Applications, not 14.
+[Make a profile namespace](#make-a-profile-namespace) still makes the profile by hand.
 
 To run the checks in one command instead:
 
@@ -329,12 +332,12 @@ To run the checks in one command instead:
 make e2e MODULES=lite
 ```
 
-Run it instead of steps 3 to 7, not after them. If you already did step 3, run `make kind-down` and
-`make kind-up` first. Stop the step 5 port-forward on port 8080 too. See
-[Run the checks in one command](#run-the-checks-in-one-command).
+Run it on a new cluster, not after the manual path. If you already installed Keelson, run `make kind-down` and
+`make kind-up` first, and stop the port-forward on port 8080. See
+[Running `make e2e` after the manual path or `make demo`](#running-make-e2e-after-the-manual-path-or-make-demo).
 
 `make e2e MODULES=lite` does not install the values above. It installs
-[`tests/golden/kind-lite/values.yaml`](../tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
+[`tests/golden/kind-lite/values.yaml`](https://github.com/abhishekpcnair/keelson/blob/main/tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
 the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
 The CI release matrix on `integration/v0.5` runs that file too. After its checks pass, it prints the memory the cluster uses.
 
