@@ -1,2 +1,3 @@
 # expect: database.external.katib.enabled is true, but modules.katib.enabled is false
+# The opt-in is set while modules.katib is off: the engine fails the render (#167, Advisor amendment 5).
 database: {mode: external, external: {host: db.example, secretRef: {name: kfp-db}, katib: {enabled: true}}}

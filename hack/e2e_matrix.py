@@ -7,7 +7,7 @@ a fresh runner.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
-    A release PR from an integration/v0.x branch into main uses the list of its head
+    A release PR from integration/v0.2 or integration/v0.3 into main uses the list of its head
     branch, because the merge result has that branch's modules.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the

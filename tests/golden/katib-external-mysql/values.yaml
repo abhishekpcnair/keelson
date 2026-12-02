@@ -12,5 +12,5 @@ database:
   mode: external
   external:
     host: mysql.e2e-db.svc.cluster.local
-    secretRef: {name: kfp-db}
+    secretRef: {name: kfp-db}       # required by the schema; unused (pipelines off)
     katib: {enabled: true, secretRef: {name: katib-db}}

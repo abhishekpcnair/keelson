@@ -8,8 +8,8 @@
 #
 # Checks:
 #   0. The profile namespace kubeflow-user-example-com (upstream's common/user-namespace/base) has a
-#      default-editor ServiceAccount and the metrics-collector label, and the four Katib Deployments
-#      are Available.
+#      default-editor ServiceAccount and the metrics-collector label, and the Katib Deployments
+#      are Available. katib-mysql is skipped when it does not exist (MODULES=katib-external-db, #167).
 #   1. Upstream's tests/katib_test.sh passes.
 #   2. The profile's default-editor ServiceAccount may list Experiments (kubectl auth can-i).
 #   3. A ServiceAccount from a namespace that is not a profile is refused with Forbidden.
@@ -92,7 +92,10 @@ fi
 wait_for 180 "ServiceAccount default-editor in $KF_PROFILE" \
   kubectl -n "$KF_PROFILE" get serviceaccount default-editor
 wait_for 180 "label katib.kubeflow.org/metrics-collector-injection=enabled on $KF_PROFILE" has_metrics_label
-for d in katib-controller katib-db-manager katib-mysql katib-ui; do
+deploys=(katib-controller katib-db-manager katib-ui)
+# With database.external.katib on (#167) the chart deletes bundled katib-mysql.
+if kubectl -n kubeflow get deployment katib-mysql >/dev/null 2>&1; then deploys+=(katib-mysql); fi
+for d in "${deploys[@]}"; do
   kubectl -n kubeflow wait --for=condition=Available "deployment/$d" --timeout=300s >/dev/null \
     || fail "Deployment $d in kubeflow is not Available after 300s"
 done

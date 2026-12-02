@@ -66,7 +66,7 @@ separate user from Pipelines if you can:
 
 ```sh
 kubectl -n kubeflow create secret generic katib-db --from-literal=username=katib --from-literal=password=...
-mysql -h mysql.example.internal -u root -p -e "CREATE DATABASE katib; GRANT CREATE, SELECT, INSERT, DELETE ON katib.* TO 'katib'@'%';"
+mysql -h mysql.example.internal -u root -p -e "CREATE DATABASE katib; CREATE USER 'katib'@'%' IDENTIFIED BY '...'; GRANT CREATE, SELECT, INSERT, DELETE ON katib.* TO 'katib'@'%';"
 ```
 
 A change to the Secret's content needs `kubectl -n kubeflow rollout restart deploy/katib-db-manager`.
@@ -75,12 +75,17 @@ A change to the Secret's content needs `kubectl -n kubeflow rollout restart depl
 ### Switching deletes the old trial metrics
 
 **ArgoCD prunes bundled Katib MySQL and its PVC, so earlier trial metrics are lost.** Copy them
-first. This subsection is not yet verified end to end.
+first, and load them before you turn on `katib.enabled`. The dump drops and recreates the tables,
+so a later load wipes newer metrics. Load as the server's admin user: the `katib` user can't drop
+or lock tables. This subsection is not yet verified end to end.
 
 ```sh
-kubectl -n kubeflow exec deploy/katib-mysql -- sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" katib' > katib.sql
-mysql -h mysql.example.internal -u katib -p katib < katib.sql
+kubectl -n kubeflow exec deploy/katib-mysql -- sh -c 'mysqldump -h127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" katib' > katib.sql
+mysql -h mysql.example.internal -u root -p katib < katib.sql
 ```
+
+Turning `katib.enabled` off again brings back bundled Katib MySQL with a new, empty PVC. Katib
+then no longer sees the history on the external server.
 
 ### Limits
 
@@ -90,6 +95,8 @@ mysql -h mysql.example.internal -u katib -p katib < katib.sql
 - The password goes into that string unescaped (`mysql.go` line 56, `v0.19.0`). Avoid `@`, `/`, `:`
   and `?` in it.
 - Katib uses Pipelines' host and port. It can't be external while Pipelines stays bundled.
+  `database.external.secretRef` is still required. With Pipelines off it can name the same Secret as
+  `katib.secretRef`.
 
 ## The pod webhook
 
