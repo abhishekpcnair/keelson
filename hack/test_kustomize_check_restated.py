@@ -163,6 +163,10 @@ def deployment(name, labels, sa):
             "spec": {"template": {"metadata": {"labels": labels}, "spec": {"serviceAccountName": sa}}}}
 
 
+ML_PIPELINE_LABELS = {"app": "ml-pipeline", "app.kubernetes.io/component": "ml-pipeline",
+                      "app.kubernetes.io/name": "kubeflow-pipelines", "application-crd-id": "kubeflow-pipelines"}
+
+
 class CheckSidecarEgress(unittest.TestCase):
     """#220 amendment 25: the root Sidecar guard, (a) to (d)."""
 
@@ -175,7 +179,7 @@ class CheckSidecarEgress(unittest.TestCase):
         self.root = sidecar("default", "istio-system", {"egress": [{"hosts": list(HOSTS)}]})
         self.ui = sidecar("ml-pipeline-ui-exception", "kubeflow",
                           {"workloadSelector": {"labels": {"app": "ml-pipeline-ui"}}, "egress": [{"hosts": ["*/*"]}]})
-        self.kfp = [deployment("ml-pipeline", {"app": "ml-pipeline"}, "ml-pipeline"),
+        self.kfp = [deployment("ml-pipeline", ML_PIPELINE_LABELS, "ml-pipeline"),
                     deployment("ml-pipeline-ui", {"app": "ml-pipeline-ui"}, "ml-pipeline-ui")]
 
     def tearDown(self):
@@ -215,7 +219,23 @@ class CheckSidecarEgress(unittest.TestCase):
     def test_c_upstream_sidecar_selects_ml_pipeline_fails(self):
         extra = sidecar("ml-pipeline-exception", "kubeflow",
                         {"workloadSelector": {"labels": {"app": "ml-pipeline"}}, "egress": [{"hosts": ["*/*"]}]})
-        self.assertIn("selects app: ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+        self.assertIn("selects Deployment ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+
+    def test_c_upstream_sidecar_selects_other_ml_pipeline_label_fails(self):
+        extra = sidecar("x", "kubeflow", {"workloadSelector": {"labels": {"app.kubernetes.io/component": "ml-pipeline"}}})
+        self.assertIn("selects Deployment ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+
+    def test_c_upstream_sidecar_selects_unrelated_label_passes(self):
+        extra = sidecar("x", "kubeflow", {"workloadSelector": {"labels": {"app.kubernetes.io/name": "kubeflow-pipelines",
+                                                                          "app": "ml-pipeline-ui"}}})
+        self.assertEqual(self.check(kfp=self.kfp + [extra]), [])
+
+    def test_c_namespace_wide_sidecar_in_kubeflow_fails(self):
+        extra = sidecar("default", "kubeflow", {"egress": [{"hosts": ["./*"]}]})
+        self.assertIn("without a workloadSelector", self.check(istio=[self.root, self.ui, extra])[0])
+
+    def test_d_deployment_missing_fails(self):
+        self.assertIn("Deployment ml-pipeline not found", self.check(kfp=self.kfp[1:])[0])
 
     def test_d_label_changed_fails(self):
         self.kfp[0] = deployment("ml-pipeline", {"app": "ml-pipeline-api"}, "ml-pipeline")

@@ -72,6 +72,7 @@ ARGOCD_NS = os.environ.get("KEELSON_ARGOCD_NAMESPACE", "argocd")
 WAIT_SECONDS = int(os.environ.get("KEELSON_MLFLOW_TIMEOUT_SECONDS", "900"))   # the -full image is large
 LINKED = os.environ.get("KEELSON_MLFLOW_LINKED_PROFILE", OWN)      # mlflow.trackPipelines: true
 UNLINKED = OTHER                                                     # mlflow.enabled only
+UNLINKED_RUNS = 1   # runs step 7 makes in UNLINKED; each may log one "sync skipped|failed" line
 LINK_MARGIN_SECONDS = int(os.environ.get("KEELSON_MLFLOW_LINK_MARGIN_SECONDS", "90"))
 RUN_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_MLFLOW_RUN_TIMEOUT_SECONDS", "900"))
 TASK_SETTLE_SECONDS = 60   # #220 amendment 28: task states may lag the run state
@@ -299,7 +300,8 @@ def pipelines_link():
           f"{linked_plugin.get('state_message', '')[:200]})")
     syncs = [line for line in logs.splitlines() if re.search(r"sync (skipped|failed)", line)]
     print(f"info API server 'sync skipped|failed' lines since {since}: {syncs}")
-    check(len(syncs) <= 1, f"8. at most one 'sync skipped|failed' line, for the one unlinked run ({len(syncs)})")
+    check(len(syncs) <= UNLINKED_RUNS,
+          f"8. at most {UNLINKED_RUNS} 'sync skipped|failed' line(s), one per unlinked run ({len(syncs)})")
     slow = mlflow_timeouts(LINKED, linked_id)
     check(not slow, f"8. {LINKED}: no MLflow call in the run's pods timed out; denied calls fail fast "
           f"(amendment 20; a timeout means stop and report on #220): {slow[:3]}")

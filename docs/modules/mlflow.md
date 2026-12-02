@@ -168,7 +168,7 @@ To remove everything:
 kubectl -n team-a delete deployment,service,serviceaccount,pvc -l app.kubernetes.io/name=mlflow
 kubectl -n team-a delete virtualservice mlflow
 kubectl -n team-a delete authorizationpolicy mlflow-kfp-api-server --ignore-not-found
-kubectl -n kubeflow delete sidecar keelson-ml-pipeline-mlflow --ignore-not-found
+kubectl -n kubeflow delete sidecars.networking.istio.io keelson-ml-pipeline-mlflow --ignore-not-found
 ```
 
 If you keep the PVC and turn MLflow on again, the new server uses the same PVC name, so it should find the old data. This is **not yet verified end to end**.

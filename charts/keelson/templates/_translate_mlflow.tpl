@@ -183,7 +183,7 @@ spec:
 {{- end }}
 {{- with include "keelson.mlflow.trackedProfiles" . | fromYamlArray }}
 {{- $up := $.Files.Get "restated/istio-default-sidecar-egress.yaml" | fromYaml }}
-{{- if or (not $up) (hasKey $up "Error") (not $up.hosts) }}
+{{- if or (not $up) (hasKey $up "Error") (not $up.hosts) (not (kindIs "slice" $up.hosts)) }}
 {{- fail "restated/istio-default-sidecar-egress.yaml is missing, empty or not valid YAML" }}
 {{- end }}
 ---

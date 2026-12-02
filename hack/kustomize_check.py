@@ -34,8 +34,9 @@ ml-pipeline-api-server must have no command, no args and no mount at /config.
 
 Root Sidecar guard (#220): the build of the istio module's source.path has a Sidecar istio-system/default
 without a workloadSelector, whose spec is exactly {egress: [{hosts: <restated/istio-default-sidecar-egress.yaml>}]};
-no upstream Sidecar in kubeflow (istio and pipelines builds) selects app: ml-pipeline; and in the pipelines
-build only Deployment ml-pipeline has pod label app: ml-pipeline, with serviceAccountName ml-pipeline.
+no upstream Sidecar in kubeflow (istio and pipelines builds) has no workloadSelector, or selects a subset of
+the built Deployment ml-pipeline's pod labels; and in the pipelines build Deployment ml-pipeline exists, and only
+it has pod label app: ml-pipeline, with serviceAccountName ml-pipeline.
 
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
@@ -287,11 +288,27 @@ def check_sidecar_egress(chart: pathlib.Path, istio_built: str, kfp_built: str, 
                       "keelson-ml-pipeline-mlflow may no longer be needed (#220)")
     elif ours and root[0].get("spec") != {"egress": [{"hosts": ours}]}:
         errors.append(f"{f}: drift from Sidecar istio-system/default in {istio_path}: spec is {root[0].get('spec')}")
+    api = [p for d in kfp if d.get("kind") == "Deployment" and _nsname(d)[1] == KFP_API_DEPLOYMENT
+           for p in _pod_templates(d)]
+    if not api:
+        errors.append(f"{KFP_PATH}: Deployment {KFP_API_DEPLOYMENT} not found (#220 Sidecar, policy)")
+    pod_labels = api[0][0].items() if api else {}.items()
+    # (c) Istio leaves two selector Sidecars on one workload undefined, so flag any that selects a non-empty subset
+    # of ml-pipeline's pod labels, as built. A Sidecar without a selector in kubeflow does not clash: Keelson's,
+    # with a selector, takes precedence for ml-pipeline. But it, not istio-system/default, would then be what
+    # ml-pipeline had before, so the re-stated hosts would be the wrong copy. Istio ignores the name, so flag any.
     for d in sidecars:
-        sel = ((d.get("spec") or {}).get("workloadSelector") or {}).get("labels") or {}
-        if _nsname(d)[0] == "kubeflow" and sel.get("app") == ML_PIPELINE[0]:
-            errors.append(f"upstream Sidecar kubeflow/{_nsname(d)[1]} selects app: {ML_PIPELINE[0]}; two Sidecars on one "
-                          "workload are undefined in Istio (#220)")
+        ns, name = _nsname(d)
+        spec = d.get("spec") or {}
+        sel = (spec.get("workloadSelector") or {}).get("labels") or {}
+        if ns != "kubeflow" or name == "keelson-ml-pipeline-mlflow":
+            continue
+        if "workloadSelector" not in spec:
+            errors.append(f"upstream Sidecar kubeflow/{name} without a workloadSelector; restated hosts are from "
+                          "istio-system/default (#220)")
+        elif sel and sel.items() <= pod_labels:
+            errors.append(f"upstream Sidecar kubeflow/{name} selects Deployment {KFP_API_DEPLOYMENT} ({sel}); two "
+                          "Sidecars on one workload are undefined in Istio (#220)")
     for d in kfp:
         for labels, pod in _pod_templates(d):
             if d.get("kind") == "Deployment" and _nsname(d)[1] == KFP_API_DEPLOYMENT:
