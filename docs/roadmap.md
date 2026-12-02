@@ -15,7 +15,7 @@ Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issu
 | Kubeflow ships two base releases a year (`YY.03`, `YY.10`), before KubeCon Europe and North America, with optional patch releases | `README.md` at `26.10.0` | The next base release is `27.03`. No date is announced yet. `26.10.1` may come first |
 | Component versions are set by the distribution tag (at `26.10.0`: Pipelines 2.18.0, KServe v0.21.0, Katib v0.19.0, Trainer v2.4.0) | same | Keelson never bumps one component alone. Component plans reach us only through a tag |
 | Notebooks v1 is removed in `27.03` | `example/kustomization.yaml` at `26.10.0` | No work. Keelson never offered it (Q5) |
-| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. A switch needs an ADR |
+| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. Switch criteria: [ADR 0010](adr/0010-upstream-kubeflow-helm-charts.md) |
 | Kubernetes maintains its three newest minors | Kubernetes version skew policy | Test the version upstream CI uses, plus the AKS default |
 | ArgoCD patches its three newest minors | ArgoCD release process | Test the pinned minor now, and the two newest minors from v0.5 |
 
