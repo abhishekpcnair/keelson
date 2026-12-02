@@ -119,6 +119,20 @@ cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
+An SBOM over 16 MiB is not attested in full, because the public transparency log refuses an entry that large. For such an SBOM, the release attests a signed reference: the file's sha256 and its download URL. The file is on the release (`sbom-ref-<name>.<sha256 prefix>.cdx.json`) and in `sbom.tar.gz`. Today that is the SBOM of `lmsysorg/sglang:v0.5.14`. This starts with the release after `0.4.1` and is not yet verified end to end. Check the reference and the file (with the same identity flags):
+
+```sh
+cosign verify-attestation --type https://in-toto.io/attestation/reference/v0.1 ghcr.io/abhishekpcnair/charts/keelson:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v' \
+  | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.references[]
+      | "\(.digest.sha256)  \(.downloadLocation | split("/") | last)"' > sbom-ref.sha256
+gh release download v<version> -R abhishekpcnair/keelson -p 'sbom-ref-*'
+sha256sum -c sbom-ref.sha256
+```
+
+Every line should print `OK`. A re-run of the `sbom` job scans again and adds a new reference and file, so there can be more than one; the newest file is the one in `sbom.tar.gz`.
+
 From `0.4.0`, releases also carry build provenance: SLSA v1 provenance, Build L2. It is not L3: the release workflow builds and signs in the same job. There are two provenance attestations, one for the chart archive on the GitHub release and one for the chart digest on ghcr.io. `gh attestation verify` reads them from GitHub, so log in with `gh auth login` first. Check the chart on ghcr.io (use `0.4.0` or later):
 
 ```sh

@@ -125,7 +125,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Still non-goals | ARM64, installs without ArgoCD, Airflow, Keycloak or Authentik |
 
 **Security posture**
-- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart.
+- Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart, or a signed reference for an SBOM over 16 MiB.
 - No inline secrets; the schema rejects them. The AppProject allowlists sources and namespaces.
 - Pod Security baseline on profile namespaces. No forked images, so image CVEs are reported upstream and fixed by a bump.
 - A published threat model. `SECURITY.md` names a private route and a response target.
