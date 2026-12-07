@@ -1,0 +1,12 @@
+# expected: Progressing
+# expected-message: istio: waiting for health, last sync Failed: one or more objects failed to apply
+# A first sync failed before ArgoCD reported health; the message does not claim a health it does not have (#214).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio
+  namespace: argocd
+status:
+  operationState:
+    phase: Failed
+    message: one or more objects failed to apply

@@ -1,4 +1,5 @@
 # expected: Progressing
+# expected-message: keelson-profiles: sync Running (resources Degraded)
 # A Degraded child whose sync is still retrying waits too, so a retry can still fix it (#163).
 apiVersion: argoproj.io/v1alpha1
 kind: Application

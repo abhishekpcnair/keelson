@@ -1,4 +1,5 @@
 # expected: Progressing
+# expected-message: keelson-profiles: sync Running (resources Healthy): Retrying attempt #1
 # A child whose resources are Healthy but whose first sync is still retrying (#163).
 apiVersion: argoproj.io/v1alpha1
 kind: Application

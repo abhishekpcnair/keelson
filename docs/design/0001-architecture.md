@@ -5,7 +5,7 @@
 | Status | Draft, open for review |
 | Author | Abhishek |
 | Created | 2026-11-22 |
-| Target upstream | Kubeflow Community Distribution **26.10.0** (`kubeflow/manifests` tag `26.10.0`) |
+| Target upstream | Kubeflow Community Distribution **26.10.0** (`kubeflow/community-distribution`, formerly `kubeflow/manifests`, tag `26.10.0`; both URLs are accepted, #201) |
 | Working name | `keelson` (rename in one place: see `PROJECT_NAME` in the `Makefile`) |
 
 ---
@@ -78,7 +78,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
 - One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. It also adds `Prune=false` to the CRDs and PVCs that a module's registry `keep` list names (ADR 0011). A per-module `appSpecOverride` is the escape hatch.
-- An `AppProject` restricts source repos to an allowlist (upstream `kubeflow/manifests`, pinned Helm repos, and the user's own repo for patches).
+- An `AppProject` restricts source repos to an allowlist (the upstream repo set in `upstream.manifestsRepo`, which is `kubeflow/manifests` or its new name `kubeflow/community-distribution`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
 ### 5.2 Layer 2: translation
@@ -264,7 +264,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
 - **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy; #161, ADR 0009), Hub/Model Registry
-- **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
+- **v0.4 and later:** see [`docs/roadmap.md`](../roadmap.md) for the release train, its rules and the v1.0 definition. Release dates and scope moves are tracked in [issue #273](https://github.com/abhishekpcnair/keelson/issues/273).
 
 ## 17. Risks
 | Risk | Mitigation |

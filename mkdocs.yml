@@ -107,6 +107,7 @@ nav:
           - adr/0011-argocd-never-prunes-crds-and-pvcs.md
           - ADR template: adr/0000-template.md
       - Advisor decisions (2026-11-29): decisions/2026-11-29-advisor-run-to-v0.3.md
+      - Upstream repo rename (2026-12-01): decisions/2026-12-01-upstream-repo-rename.md
       - E2E image sizes (2026-12-07): decisions/2026-12-07-e2e-image-sizes.md
   - Contribute:
       - How Keelson is built: how-keelson-is-built.md

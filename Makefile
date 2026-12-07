@@ -87,12 +87,14 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_print_tag.sh
 	hack/test_install_kind_tools.sh
 	python3 -m unittest hack/test_kustomize_check.py
+	python3 -m unittest hack/test_kustomize_run.py
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
 	python3 -m unittest tests/e2e/test_workspace_state.py
 	python3 -m unittest hack/test_check_downloads.py
 	python3 -m unittest hack/test_app_status.py
+	python3 -m unittest hack/test_sidecar_check.py
 	hack/test_status.sh
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
