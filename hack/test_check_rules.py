@@ -7,6 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import contextlib  # noqa: E402
 import io  # noqa: E402
 import os  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -14,9 +15,9 @@ from unittest import mock  # noqa: E402
 import yaml  # noqa: E402
 
 from check_rules import (  # noqa: E402
-    CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, check_app, check_kind_cache_rendered, check_kind_cache_repo,
-    check_ledger, check_modules, check_resource, check_symlinks, check_templates, check_workflows, patch_sets_image,
-    pinned_config_exempt, tracked_markdown,
+    CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
+    check_kind_cache_repo, check_ledger, check_modules, check_resource, check_symlinks, check_templates,
+    check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
 )
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -740,6 +741,61 @@ class PinnedConfigTest(unittest.TestCase):
         errors = self.run_app(art_patch(header=""))
         self.assertTrue(any(e.startswith("R4 ") for e in errors), errors)
         self.assertFalse(any(e.startswith("R5 ") for e in errors), errors)
+
+    def test_new_upstream_url_is_exempt(self):
+        """#201: the renamed upstream repo keeps the exemption."""
+        self.assertEqual(self.run_app(repo="https://github.com/kubeflow/community-distribution"), [])
+        self.assertEqual(self.run_app(repo="https://github.com/kubeflow/community-distribution/"), [])
+
+    def test_kserve_render_with_new_url_passes(self):
+        """#201: the kserve golden values rendered with the new URL pass every rule check."""
+        if not shutil.which("helm"):
+            self.skipTest("helm not installed")
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "kserve.yaml"
+            r = subprocess.run(["helm", "template", "keelson", str(REPO / "charts/keelson"),
+                                "-f", str(REPO / "tests/golden/kserve/values.yaml"),
+                                "--set", "upstream.manifestsRepo=https://github.com/kubeflow/community-distribution"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("repoURL: https://github.com/kubeflow/community-distribution", r.stdout)
+            self.assertNotIn("https://github.com/kubeflow/manifests", r.stdout)
+            out.write_text(r.stdout)
+            r = subprocess.run([sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(out)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class TestUpstreamRepos(unittest.TestCase):
+    """R1 accepts kubeflow/manifests and its new name, kubeflow/community-distribution, exactly (#201)."""
+
+    OLD, NEW = "https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution"
+
+    def run_app(self, repo, rev="26.10.0"):
+        src = {"repoURL": repo, "targetRevision": rev, "path": "common/dex/base"}
+        app = {"metadata": {"name": "dex", "annotations": {"argocd.argoproj.io/sync-wave": "10"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, DEFAULT_ALLOWED + sorted(CHART_REPOS), errors)
+        return errors
+
+    def test_both_names_are_allowed(self):
+        self.assertEqual(UPSTREAM_REPOS, (self.OLD, self.NEW))
+        for repo in (self.OLD, self.NEW, self.NEW + "/"):
+            with self.subTest(repo):
+                self.assertEqual(self.run_app(repo), [])
+
+    def test_other_forms_fail_r1(self):
+        for repo in (self.NEW + ".git", "http://github.com/kubeflow/community-distribution",
+                     "https://github.com/Kubeflow/Community-Distribution", "https://github.com/evil/community-distribution",
+                     self.NEW + "-fork", "https://gitlab.com/kubeflow/community-distribution"):
+            with self.subTest(repo):
+                errors = self.run_app(repo)
+                self.assertTrue(any(e.startswith("R1 ") and "repo not allowed" in e for e in errors), errors)
+
+    def test_floating_ref_on_new_url_fails_r2(self):
+        errors = self.run_app(self.NEW, rev="master")
+        self.assertTrue(any(e.startswith("R2 ") and "floating targetRevision" in e for e in errors), errors)
 
 
 if __name__ == "__main__":
