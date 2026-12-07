@@ -80,37 +80,84 @@ dex_state() {
     -o custom-columns='POD:.metadata.name,CREATED:.metadata.creationTimestamp,DELETED:.metadata.deletionTimestamp,READY:.status.conditions[?(@.type=="Ready")].status' || true
 }
 
-# dex_pod_logs: best effort, the last 40 log lines of each Dex pod, in a log group (#265).
-dex_pod_logs() {
-  local pod
-  echo "::group::Dex pod logs, last 40 lines each (#265)"
-  for pod in $(kubectl -n auth get pods -l app=dex --request-timeout=10s -o name 2>/dev/null || true); do
-    kubectl -n auth logs "$pod" --tail=40 --request-timeout=10s 2>&1 | sed "s#^#${pod#pod/} #" || true
-  done
-  echo "::endgroup::"
+# wait_dex_settled: kubectl rollout status deploy/dex (120 s) before the login. A precondition of
+# upstream's dex_login_test.py, whose parallel check needs 2 Ready Dex pods (get_dex_pods), not the
+# fix of the #265 401. Fails with dex_state.
+wait_dex_settled() {
+  if ! kubectl -n auth rollout status deploy/dex --timeout=120s; then
+    dex_state; fail "deploy/dex did not finish its rollout in 120s"
+  fi
 }
 
-# wait_dex_settled: the gate before a Dex login (#265). ArgoCD can report Healthy while a Dex pod is
-# not Ready yet. Waits for the rollout of deploy/dex (120 s), then up to DEX_SETTLE_TIMEOUT (60) s
-# until the app=dex pods number spec.replicas and none is terminating. Fails with dex_state.
-wait_dex_settled() {
-  local end want pods
-  if ! kubectl -n auth rollout status deploy/dex --timeout=120s; then
-    dex_state; fail "deploy/dex did not finish its rollout in 120s (#265)"
-  fi
-  end=$((SECONDS + ${DEX_SETTLE_TIMEOUT:-60}))
-  while :; do
-    want="$(kubectl -n auth get deploy/dex --request-timeout=10s -o jsonpath='{.spec.replicas}' 2>/dev/null)" || want=
-    pods="$(kubectl -n auth get pods -l app=dex --request-timeout=10s \
-      -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null)" || pods=
-    if [[ -n "$want" && "$(grep -c . <<<"$pods" || true)" == "$want" ]] && ! grep -q '=.' <<<"$pods"; then
-      log "deploy/dex settled: $want pods, none terminating (#265)"
+# gateway_dex_kid_lines <kid...>: one line per istio-ingressgateway pod, "gateway <pod> has Dex kid
+# <kids>: yes|no", from the pod's Envoy config_dump (dex_kid_in, tests/e2e/lib/dex_login.sh). True
+# when there is a pod and every pod has a kid. Best effort: a failed exec reads as "no".
+gateway_dex_kid_lines() {
+  local pod dump kids n=0 missing=0
+  kids="$(IFS=,; echo "${*:-none}")"
+  dump="$(mktemp)"
+  for pod in $(kubectl -n istio-system get pods -l app=istio-ingressgateway --request-timeout=10s -o name 2>/dev/null || true); do
+    n=$((n + 1))
+    kubectl -n istio-system exec "$pod" -c istio-proxy --request-timeout=30s -- pilot-agent request GET config_dump >"$dump" 2>/dev/null || : >"$dump"
+    if dex_kid_in "$dump" "$@"; then
+      echo "gateway ${pod#pod/} has Dex kid $kids: yes"
+    else
+      echo "gateway ${pod#pod/} has Dex kid $kids: no"; missing=1
+    fi
+  done
+  rm -f "$dump"
+  (( n > 0 && missing == 0 ))
+}
+
+# gateway_dex_kids: the kids of GET $GATEWAY_BASE/dex/keys (outside both auth policies), one per line.
+gateway_dex_kids() {
+  curl -s --max-time 10 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/dex/keys" 2>/dev/null | dex_kids
+}
+
+# wait_gateway_dex_jwks: the #265 gate. Run after port_forward_gateway, before the login. Upstream
+# documents the window: istiod gives the gateway placeholder keys until its next JWKS refresh after
+# Dex answers (PILOT_JWT_PUB_KEY_REFRESH_INTERVAL=1m in the oauth2-proxy overlay). Polls every 5 s, up
+# to 150 s, until every gateway pod's config holds a Dex kid, and logs one line: present at the first
+# poll or not, and the seconds waited. On timeout: a ::warning:: and the diagnostics group, then it
+# returns 0. The login is the assertion; the inline-JWKS check is from memory and must not fail a run.
+wait_gateway_dex_jwks() {
+  local i first=present lines
+  local -a kids
+  for (( i = 0; i <= 30; i++ )); do
+    mapfile -t kids < <(gateway_dex_kids)
+    if lines="$(gateway_dex_kid_lines ${kids[@]+"${kids[@]}"})"; then
+      log "gateway JWKS (#265): Dex kid $first at first poll, waited $((i * 5))s"
+      printf '%s\n' "$lines"
       return 0
     fi
-    (( SECONDS < end )) || break
-    sleep 2
+    first=absent
+    if (( i < 30 )); then sleep 5; fi
   done
-  dex_state; fail "the app=dex pods did not settle to spec.replicas with none terminating in ${DEX_SETTLE_TIMEOUT:-60}s (#265)"
+  echo "::warning title=Dex kid not in the gateway config after 150s (#265)::gateway JWKS (#265): Dex kid absent at first poll, still absent after 150s; running the login anyway. See #265."
+  dex_login_diagnostics
+}
+
+# dex_login_diagnostics: best effort, one log group of at most 100 lines (#265): gateway access-log
+# lines with 401, 403 or 5xx of the last 120 s (the path tells the hop: /oauth2/callback is
+# oauth2-proxy, / is the gateway's JWT check), the kid line of each gateway pod, dex_state, Dex's
+# login and error lines, istiod's JWT lines and the oauth2-proxy tail. Raw lines, nothing parsed.
+dex_login_diagnostics() {
+  local -a kids
+  echo "::group::Dex login diagnostics (#265) at $(date -u +%FT%TZ)"
+  {
+    echo "-- gateway access log, 401/403/5xx, last 120s"
+    { kubectl -n istio-system logs -l app=istio-ingressgateway --prefix --since=120s --tail=-1 --request-timeout=10s 2>&1 | gw_denied_lines | tail -n 30; } || true
+    mapfile -t kids < <(gateway_dex_kids)
+    gateway_dex_kid_lines ${kids[@]+"${kids[@]}"} || true
+    dex_state
+    echo "-- dex, login successful and level=ERROR, last 120s"
+    { kubectl -n auth logs -l app=dex --prefix --since=120s --tail=-1 --request-timeout=10s 2>&1 | dex_login_lines | tail -n 10; } || true
+    echo "-- istiod, jwks|jwt|public key"
+    { kubectl -n istio-system logs -l app=istiod --tail=-1 --request-timeout=10s 2>&1 | istiod_jwt_lines | tail -n 20; } || true
+    echo "-- oauth2-proxy, last 120s"
+    { kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --prefix --since=120s --tail=40 --request-timeout=10s 2>&1 | tail -n 40; } || true
+  } | head -n 98 || true
+  echo "::endgroup::"
 }
 
 # gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).

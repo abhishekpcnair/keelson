@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2030,SC2031  # expect() evals its single-quoted checks; PATH is set per subshell on purpose
-# Offline tests for the Dex login settle gate and retry (#265): dex_login_401 and dex_login_retry
-# (tests/e2e/lib/dex_login.sh), wait_dex_settled (tests/e2e/lib.sh). Run by `make rules`; needs no cluster.
-# The fixtures in tests/e2e/fixtures/dex are synthetic: built from the error strings of upstream
-# tests/dex_login_test.py at 26.10.0. No CI log of a 401 run could be read (#265).
+# Offline tests for the Dex login check of #265: dex_login_401, the kid detection (dex_kids, dex_kid_in,
+# gateway_dex_kid_lines, wait_gateway_dex_jwks), the diagnostics selectors and dex_login_run
+# (tests/e2e/lib/dex_login.sh, tests/e2e/lib.sh). Run by `make rules`; needs no cluster.
+# The fixtures in tests/e2e/fixtures/dex are synthetic. The *.out files use the error strings of upstream
+# tests/dex_login_test.py at 26.10.0 (:220 and the "; " join at :489); parallel-mixed.out and
+# parallel-cross.out are the review's repros of an over-match. The logs and config dumps are shaped like
+# Istio's default access log, istiod and Dex logs, and an Envoy config_dump; no 401 run could be read.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # shellcheck source=tests/e2e/lib.sh
@@ -17,70 +20,89 @@ FIX=tests/e2e/fixtures/dex
 failures=0
 expect() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi; }
 
-# The signature.
+# The 401 signature (it selects the diagnostics only).
 expect "401 on the login POST is the signature" 'dex_login_401 "$FIX/login-401.out"'
 expect "401 in a parallel session is the signature" 'dex_login_401 "$FIX/parallel-401.out"'
+sed "s/\\(session=3 error=.*\\)$/\\1; session=5 error=HTTP status code '401' for POST against: http:\\/\\/localhost:8080\\/dex\\/auth\\/local\\/login/" "$FIX/parallel-401.out" >"$tmp/two401"
+expect "two parallel sessions, both the 401, is the signature" 'dex_login_401 "$tmp/two401" && grep -q "; session=5 error=" "$tmp/two401"'
+expect "a timeout in one session and a 401 in another is not" '! dex_login_401 "$FIX/parallel-mixed.out"'
+expect "a 401 on the approval and a 500 on the login POST is not (no match across sessions)" '! dex_login_401 "$FIX/parallel-cross.out"'
+sed 's#/dex/auth/local/login?.*#/dex/auth/local/loginx#' "$FIX/login-401.out" >"$tmp/loginx"
+expect "a longer path than local/login is not" '! dex_login_401 "$tmp/loginx"'
 sed "s/'401'/'403'/" "$FIX/login-401.out" >"$tmp/403"
 expect "403 on the login POST is not" '! dex_login_401 "$tmp/403"'
 sed 's/for POST against/for GET against/' "$FIX/login-401.out" >"$tmp/get"
 expect "401 on a GET is not" '! dex_login_401 "$tmp/get"'
 sed 's#/dex/auth/local/login?.*#/dex/approval?req=x#' "$FIX/login-401.out" >"$tmp/approval"
 expect "401 on the approval POST is not" '! dex_login_401 "$tmp/approval"'
-echo "Dex authentication test failed: Authentication credentials are probably invalid - no redirect after POST to: http://localhost:8080/dex/auth/local/login?back=&state=x" >"$tmp/nored"
-expect "no redirect after the POST is not" '! dex_login_401 "$tmp/nored"'
 echo "Dex authentication test failed: Expected at least 2 Dex pods (selector: app=dex) in namespace auth, found: ['dex-a']." >"$tmp/pods"
 expect "too few Dex pods is not" '! dex_login_401 "$tmp/pods"'
 
-# Stubs first on PATH: kubectl records its arguments and answers from files; sleep returns at once.
+# Kid detection.
+expect "kids: two keys give two kids" '[[ $(dex_kids <"$FIX/dex-keys.json" | wc -l) == 2 ]] && dex_kids <"$FIX/dex-keys.json" | grep -qx 5f1c0e2a9b7d4c36a1e8f02b4d6c9a71e3b5d7f9'
+expect "kids: an empty or bad /dex/keys gives none" '[[ -z $(echo "{\"keys\":[]}" | dex_kids) && -z $(echo "<html>503</html>" | dex_kids) && -z $(dex_kids </dev/null) ]]'
+mapfile -t KIDS < <(dex_kids <"$FIX/dex-keys.json")
+expect "kid in: the Dex kid inline in the jwt_authn filter is present" 'dex_kid_in "$FIX/gateway-config-dump-dex.json" "${KIDS[@]}"'
+expect "kid in: istiod placeholder keys are absent" '! dex_kid_in "$FIX/gateway-config-dump-placeholder.json" "${KIDS[@]}"'
+expect "kid in: no kid is absent" '! dex_kid_in "$FIX/gateway-config-dump-dex.json" && ! dex_kid_in "$FIX/gateway-config-dump-dex.json" ""'
+
+# Diagnostics selectors: raw lines.
+expect "select: gateway lines with 401, 403 and 5xx only" '[[ $(gw_denied_lines <"$FIX/gateway-access.log" | wc -l) == 3 ]] && gw_denied_lines <"$FIX/gateway-access.log" | grep -q "\"GET / HTTP/1.1\" 401 " && ! gw_denied_lines <"$FIX/gateway-access.log" | grep -q "Envoy proxy is ready"'
+expect "select: Dex login successful and level=ERROR lines" '[[ $(dex_login_lines <"$FIX/dex.log" | wc -l) == 2 ]]'
+expect "select: istiod JWT and public key lines" '[[ $(istiod_jwt_lines <"$FIX/istiod.log" | wc -l) == 3 ]] && ! istiod_jwt_lines <"$FIX/istiod.log" | grep -q "Push debounce"'
+
+# Stubs first on PATH. kubectl records its arguments: config_dump per pod from $STUB_DIR/dump-<pod>,
+# logs from $STUB_LOG (60 times over). curl serves $STUB_KEYS. sleep records its argument.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$STUB_DIR/kubectl.args"
 case "$*" in
-  *"rollout status"*) exit "${STUB_ROLLOUT_RC:-0}" ;;
-  *"get deploy/dex"*"{.spec.replicas}"*) echo 2 ;;
-  *"get pods"*"{end}"*) cat "$STUB_DIR/pods" ;;
-  *"get pods"*"-o name"*) printf '%s\n' pod/dex-a pod/dex-b ;;
-  *" logs "*) echo "dex log line" ;;
+  *"get pods -l app=istio-ingressgateway"*) printf '%s\n' pod/gw-a pod/gw-b ;;
+  *"exec pod/gw-a "*) cat "$STUB_DIR/dump-gw-a" ;;
+  *"exec pod/gw-b "*) cat "$STUB_DIR/dump-gw-b" ;;
+  *" logs "*) for _ in $(seq 60); do cat "$STUB_LOG"; done ;;
   *) echo "stub kubectl $*" ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\n' >"$tmp/bin/sleep"
-chmod +x "$tmp/bin/kubectl" "$tmp/bin/sleep"
-export STUB_DIR="$tmp"
-# fake_login: fails with the 401 until the call number reaches LOGIN_PASS_AT, or with LOGIN_OTHER.
+printf '#!/usr/bin/env bash\ncat "$STUB_KEYS"\n' >"$tmp/bin/curl"
+printf '#!/usr/bin/env bash\necho "$*" >>"$STUB_DIR/sleep.args"\n' >"$tmp/bin/sleep"
+chmod +x "$tmp/bin/kubectl" "$tmp/bin/curl" "$tmp/bin/sleep"
+export STUB_DIR="$tmp" STUB_KEYS="$FIX/dex-keys.json" STUB_LOG="$FIX/gateway-access.log"
+GATEWAY_BASE=http://localhost:8080
+GATEWAY_CURL=()
+dumps() { cp "$FIX/gateway-config-dump-$1.json" "$tmp/dump-gw-a"; cp "$FIX/gateway-config-dump-$2.json" "$tmp/dump-gw-b"; }
+# run <command...>: in a subshell (fail exits), stubs on PATH; output in $tmp/out, exit code in $tmp/rc.
+run() {
+  rm -f "$tmp/kubectl.args" "$tmp/sleep.args" "$tmp/calls"
+  (PATH="$tmp/bin:$PATH"; "$@") >"$tmp/out" 2>&1 && echo 0 >"$tmp/rc" || echo $? >"$tmp/rc"
+}
+rc() { cat "$tmp/rc"; }
+sleeps() { if [[ -f "$tmp/sleep.args" ]]; then wc -l <"$tmp/sleep.args"; else echo 0; fi; }
+
+dumps dex placeholder; run gateway_dex_kid_lines "${KIDS[@]}"
+expect "kid lines: two gateway pods, one absent: yes and no, false" '[[ $(rc) != 0 ]] && grep -q "^gateway gw-a has Dex kid .*: yes$" "$tmp/out" && grep -q "^gateway gw-b has Dex kid .*: no$" "$tmp/out" && grep -q "pilot-agent request GET config_dump" "$tmp/kubectl.args"'
+dumps dex dex; run wait_gateway_dex_jwks
+expect "gate: present at the first poll, no sleep" '[[ $(rc) == 0 && $(sleeps) == 0 ]] && grep -q "Dex kid present at first poll, waited 0s" "$tmp/out"'
+dumps placeholder placeholder; run wait_gateway_dex_jwks
+expect "gate: timeout after 30 sleeps of 5 s warns, prints the group and returns 0" '[[ $(rc) == 0 && $(sleeps) == 30 ]] && [[ $(sort -u "$tmp/sleep.args") == 5 ]] && grep -q "^::warning .*#265" "$tmp/out" && grep -q "^::group::Dex login diagnostics" "$tmp/out"'
+STUB_KEYS=/dev/null run wait_gateway_dex_jwks
+expect "gate: an empty /dex/keys is absent, never present" '[[ $(sleeps) == 30 ]] && grep -q "has Dex kid none: no" "$tmp/out"'
+
+# dex_login_run: the login runs once.
 fake_login() {
-  local n; n=$(( $(cat "$tmp/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$tmp/calls"
-  if [[ -n "${LOGIN_OTHER:-}" ]]; then echo "$LOGIN_OTHER" >&2; return 1; fi
-  (( n >= LOGIN_PASS_AT )) && { echo "Dex parallel authentication and GC validation passed"; return 0; }
-  cat "$FIX/login-401.out" >&2; return 1
+  echo 1 >>"$tmp/calls"
+  if [[ -n "${LOGIN_OUT:-}" ]]; then cat "$LOGIN_OUT" >&2; return 1; fi
+  echo "Dex parallel authentication and GC validation passed"
 }
-# run_retry <pass at>: dex_login_retry in a subshell (fail exits); output in $tmp/out, exit code in $tmp/rc.
-run_retry() {
-  rm -f "$tmp/calls" "$tmp/kubectl.args"
-  (PATH="$tmp/bin:$PATH" LOGIN_PASS_AT="$1"; dex_login_retry "$tmp/login.out" fake_login) >"$tmp/out" 2>&1 && echo 0 >"$tmp/rc" || echo $? >"$tmp/rc"
-}
-warnings() { grep -c '^::warning .*#265' "$tmp/out" || true; }
-
-run_retry 1
-expect "retry: a pass at once has no warning, one dex_state" '[[ $(cat "$tmp/rc") == 0 && $(warnings) == 0 && $(grep -c "^dex_state at" "$tmp/out") == 1 ]]'
-run_retry 2
-expect "retry: a pass on attempt 2 passes and keeps its warning" '[[ $(cat "$tmp/rc") == 0 && $(cat "$tmp/calls") == 2 && $(warnings) == 1 ]]'
-expect "retry: the warning is followed by dex_state and 40 log lines of each Dex pod" 'grep -A1 "^::warning" "$tmp/out" | grep -q "^dex_state at" && grep -q "logs pod/dex-a --tail=40" "$tmp/kubectl.args" && grep -q "logs pod/dex-b --tail=40" "$tmp/kubectl.args"'
-run_retry 9
-expect "retry: three 401s fail after 3 attempts, 2 warnings" '[[ $(cat "$tmp/rc") != 0 && $(cat "$tmp/calls") == 3 && $(warnings) == 2 ]] && grep -q "FAIL: .*401 .*3 attempts" "$tmp/out"'
-LOGIN_OTHER="Dex authentication test failed: HTTP status code '500' for GET against oauth2/start" run_retry 9
-expect "retry: any other failure fails at once, no warning" '[[ $(cat "$tmp/rc") != 0 && $(cat "$tmp/calls") == 1 && $(warnings) == 0 ]]'
-
-# wait_dex_settled: a subshell each (fail exits). DEX_SETTLE_TIMEOUT=0: one poll only.
-settle() { (PATH="$tmp/bin:$PATH" DEX_SETTLE_TIMEOUT=0; wait_dex_settled) >"$tmp/out" 2>&1 && echo 0 >"$tmp/rc" || echo $? >"$tmp/rc"; }
-printf '%s\n' dex-a= dex-b= >"$tmp/pods"; settle
-expect "settle: 2 pods of 2, none terminating, passes" '[[ $(cat "$tmp/rc") == 0 ]]'
-printf '%s\n' dex-a= dex-b= dex-old=2026-12-07T14:14:40Z >"$tmp/pods"; settle
-expect "settle: a terminating pod fails, with dex_state" '[[ $(cat "$tmp/rc") != 0 ]] && grep -q "^dex_state at" "$tmp/out"'
-printf '%s\n' dex-a= >"$tmp/pods"; settle
-expect "settle: 1 pod of 2 fails" '[[ $(cat "$tmp/rc") != 0 ]]'
-printf '%s\n' dex-a= dex-b= >"$tmp/pods"; STUB_ROLLOUT_RC=1 settle
-expect "settle: a rollout that does not finish fails, with dex_state" '[[ $(cat "$tmp/rc") != 0 ]] && grep -q "^dex_state at" "$tmp/out" && grep -q "rollout status deploy/dex --timeout=120s" "$tmp/kubectl.args"'
+dumps dex placeholder
+run dex_login_run "$tmp/login.out" fake_login
+expect "login: a pass prints no group" '[[ $(rc) == 0 ]] && ! grep -q "^::group::" "$tmp/out"'
+LOGIN_OUT="$FIX/login-401.out" run dex_login_run "$tmp/login.out" fake_login
+expect "login: a 401 runs once, then the group of at most 100 lines, and fails" '[[ $(rc) != 0 && $(wc -l <"$tmp/calls") == 1 ]] && sed -n "/^::group::/,/^::endgroup::/p" "$tmp/out" >"$tmp/group" && (( $(wc -l <"$tmp/group") <= 100 )) && grep -q "^::endgroup::" "$tmp/group" && grep -q "^gateway gw-b has Dex kid .*: no$" "$tmp/group" && grep -q "^dex_state at" "$tmp/group" && grep -q "FAIL: .*401 on the last hop" "$tmp/out"'
+expect "login: the group reads 120 s of the gateway, Dex and oauth2-proxy logs" 'grep -q "^-n istio-system logs -l app=istio-ingressgateway .*--since=120s" "$tmp/kubectl.args" && grep -q "^-n auth logs -l app=dex .*--since=120s" "$tmp/kubectl.args" && grep -q "^-n oauth2-proxy logs .*--since=120s" "$tmp/kubectl.args"'
+expect "no retry: nothing sleeps in the login" '[[ $(sleeps) == 0 && $(wc -l <"$tmp/calls") == 1 ]]'
+LOGIN_OUT="$FIX/parallel-mixed.out" run dex_login_run "$tmp/login.out" fake_login
+expect "login: any other failure prints dex_state, no group" '[[ $(rc) != 0 ]] && ! grep -q "^::group::" "$tmp/out" && grep -q "^dex_state at" "$tmp/out"'
 
 (( failures == 0 )) || { echo "$failures case(s) failed"; exit 1; }

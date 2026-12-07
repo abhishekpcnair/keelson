@@ -1,0 +1,1 @@
+Dex authentication test failed: Parallel authentication session failures: session=1 error=HTTP status code '401' for POST against: http://localhost:8080/dex/approval?req=a; session=2 error=HTTP status code '500' for POST against: http://localhost:8080/dex/auth/local/login?state=y
