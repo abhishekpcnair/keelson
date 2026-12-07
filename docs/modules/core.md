@@ -27,3 +27,5 @@ Notes:
   `403 RBAC: access denied` there. This is expected: Envoy skips `ext_authz` for a request that
   matches no route. The e2e test checks the sign-in chain on a test-only route instead (#106).
   The dashboard module is on by default, and it serves `/`.
+- cert-manager runs `cert-manager-acmesolver` for ACME HTTP-01 challenges. It is named in the
+  controller's args, and the release image list includes it (#222).

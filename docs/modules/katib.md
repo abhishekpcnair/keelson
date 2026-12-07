@@ -17,6 +17,8 @@ Everything goes into the `kubeflow` namespace, at sync wave `40`:
 
 All images are upstream's. Keelson adds no patch, except for [external MySQL](#external-mysql).
 
+Katib also runs metrics collector, suggestion and early stopping images named in `katib-config`, and trial images named in `trial-templates`. The release image list and SBOMs include them (#222).
+
 ## Turn it on
 
 ```yaml
