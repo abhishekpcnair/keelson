@@ -429,21 +429,25 @@ class ModelRegistry(unittest.TestCase):
         self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
 
 
-
 GATEWAY_SA = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
 
 
-def registry_policy(users=None):
-    """Upstream's AuthorizationPolicy/model-registry-service; users adds the #173 `when` to rule 0."""
+PATCHED = ["system:serviceaccount:ml-team:*"]
+
+
+def registry_policy(users=None, extra=None):
+    """Upstream's AuthorizationPolicy/model-registry-service; users adds the #173 `when` to rule 0,
+    and extra is a third rule."""
     rule0 = {"from": [{"source": {"principals": [GATEWAY_SA]}}]}
     if users is not None:
         rule0["when"] = [{"key": "request.headers[kubeflow-userid]", "values": users}]
     rule1 = {"from": [{"source": {"namespaces": ["kubeflow"]}}],
              "when": [{"key": "request.headers[authorization]", "values": ["*"]},
                       {"key": "request.headers[kubeflow-userid]", "notValues": ["*"]}]}
+    rules = [rule0, rule1] + ([extra] if extra is not None else [])
     return kc.yaml.safe_dump({"apiVersion": "security.istio.io/v1beta1", "kind": "AuthorizationPolicy",
                               "metadata": {"name": "model-registry-service", "namespace": "ml-team"},
-                              "spec": {"action": "ALLOW", "rules": [rule0, rule1]}})
+                              "spec": {"action": "ALLOW", "rules": rules}})
 
 
 class RegistryApi(unittest.TestCase):
@@ -470,6 +474,40 @@ class RegistryApi(unittest.TestCase):
         errors = self.run_check(registry())
         self.assertEqual(errors, ["m.yaml:model-registry: no AuthorizationPolicy/model-registry-service in the build "
                                   "(update keelson.translate.hub, #173)"])
+
+    def assert_rule2_fails(self, rule):
+        errors = self.run_check(registry_policy(PATCHED, extra=rule))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("rule 2 admits every gateway user", errors[0])
+        rule = dict(rule, when=[{"key": "request.headers[kubeflow-userid]", "values": PATCHED}])
+        self.assertEqual(self.run_check(registry_policy(PATCHED, extra=rule)), [])
+
+    def test_rule_without_from_admits_the_gateway(self):
+        self.assert_rule2_fails({"to": [{"operation": {"methods": ["GET"]}}]})
+
+    def test_rule_with_empty_from_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": []})
+
+    def test_wildcard_principal_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"principals": ["*"]}}]})
+
+    def test_istio_system_principal_prefix_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"principals": ["cluster.local/ns/istio-system/sa/*"]}}]})
+
+    def test_istio_system_namespace_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"namespaces": ["istio-system"]}}]})
+
+    def test_not_principals_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"notPrincipals": ["cluster.local/ns/kubeflow/sa/x"]}}]})
+
+    def test_not_namespaces_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"notNamespaces": ["kubeflow"]}}]})
+
+    def test_non_gateway_rule_is_ignored(self):
+        rule = {"from": [{"source": {"principals": ["cluster.local/ns/kubeflow/sa/kserve-controller"],
+                                     "namespaces": ["kubeflow"]}}]}
+        self.assertEqual(self.run_check(registry_policy(PATCHED, extra=rule)), [])
+
 
 def pvcs(*claims):
     """A build with a Service and the given PVCs, each (name, sync-options or None)."""

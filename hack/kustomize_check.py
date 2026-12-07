@@ -70,7 +70,8 @@ host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, an
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
 Hub registry API guard (#173): in the final model-registry build, every rule of
-AuthorizationPolicy model-registry-service whose source names the ingress gateway principal has a
+AuthorizationPolicy model-registry-service that can match the ingress gateway (no `from`; a principal
+that is the gateway's, `*` or in istio-system; namespace istio-system; notPrincipals or notNamespaces) has a
 request.headers[kubeflow-userid] condition, and its values all start with
 system:serviceaccount:<namespace>:. A missing policy is an error.
 
@@ -935,6 +936,21 @@ GATEWAY_PRINCIPAL = "cluster.local/ns/istio-system/sa/istio-ingressgateway-servi
 USERID = "request.headers[kubeflow-userid]"
 
 
+def admits_gateway(rule):
+    """True if an ALLOW rule can match the ingress gateway: no `from`, or a source with the gateway
+    principal, `*`, any istio-system principal, namespace istio-system, notPrincipals or notNamespaces."""
+    sources = [f.get("source") or {} for f in rule.get("from") or []]
+    if not sources:
+        return True
+    for src in sources:
+        if src.get("notPrincipals") or src.get("notNamespaces") or "istio-system" in (src.get("namespaces") or []):
+            return True
+        if any(p in (GATEWAY_PRINCIPAL, "*") or str(p).startswith("cluster.local/ns/istio-system/")
+               for p in src.get("principals") or []):
+            return True
+    return False
+
+
 def check_registry_api(where, built: str, ns: str, errors):
     """Hub registry API guard (#173): every rule of the registry policy that admits the ingress
     gateway also requires kubeflow-userid, and only ServiceAccounts of ns."""
@@ -944,7 +960,7 @@ def check_registry_api(where, built: str, ns: str, errors):
         errors.append(f"{where}: no AuthorizationPolicy/{REGISTRY_POLICY} in the build (update keelson.translate.hub, #173)")
     for pol in pols:
         for i, rule in enumerate((pol.get("spec") or {}).get("rules") or []):
-            if not any(GATEWAY_PRINCIPAL in ((f.get("source") or {}).get("principals") or []) for f in rule.get("from") or []):
+            if not admits_gateway(rule):
                 continue
             users = [v for w in rule.get("when") or [] if w.get("key") == USERID for v in w.get("values") or []]
             if not users or any(not str(v).startswith(f"system:serviceaccount:{ns}:") for v in users):

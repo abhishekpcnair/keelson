@@ -124,7 +124,7 @@ Check them against the new release.
 ### v0.4.2 to v0.5.0
 
 - Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
-  groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
+  viewers, groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
 
 ## After an upgrade
 

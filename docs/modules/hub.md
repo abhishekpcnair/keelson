@@ -120,29 +120,33 @@ The UI and API routes are on the shared gateway.
 
 The REST API at `/api/model_registry/` admits only users with access to the registry's profile (#173):
 
-- the profile owner, its `contributors` (from `profiles[]`, or added with **Manage contributors** in the
-  dashboard) and its `groups`. The profile's own AuthorizationPolicies admit them.
+- the profile owner, its `contributors` and `viewers` (from `profiles[]`, or added with **Manage
+  contributors** in the dashboard) and its `groups`, `view` groups included. The profile's own
+  AuthorizationPolicies admit them.
 - ServiceAccount tokens from the profile namespace, such as `default-editor`. Keelson patches upstream's
   gateway rule to admit only `system:serviceaccount:<profile>:*`.
 
-Everyone else gets `403 RBAC: access denied`. Workloads in the profile namespace still call
+Everyone else gets `403 RBAC: access denied`. The API has no read-only role: anyone it admits, viewers
+included, can read and write models. Workloads in the profile namespace still call
 `model-registry-service` in-cluster, and the KServe controller keeps upstream's rule.
+
+On Kind, with the gateway port-forwarded to `localhost:8080`:
 
 ```bash
 TOKEN="$(kubectl -n ml-team create token default-editor)"
-curl -H "Authorization: Bearer $TOKEN" https://kubeflow.example.com/api/model_registry/v1alpha3/registered_models
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/model_registry/v1alpha3/registered_models
 ```
 
-The gateway checks ServiceAccount tokens only on Kind, or with `auth.serviceAccountIssuers`. Elsewhere,
-use a Dex login. The UI route (`/model-registry/`) still admits every signed-in user at the gateway. The UI
-checks the user's access to the namespace itself.
+The gateway checks ServiceAccount tokens only on platform `kind`. Elsewhere, use a Dex login.
+The UI route (`/model-registry/`) still admits every signed-in user at the gateway. The UI checks the
+user's access to the namespace itself.
 
-The e2e test proves the owner path and the ServiceAccount path. Contributors and groups are not yet
-verified end to end.
+The e2e test proves the owner path and the ServiceAccount path. Contributors, viewers and groups are
+not yet verified end to end.
 
 **Upgrade note.** Before v0.5.0, any signed-in user could read and write the models. Users of other
-profiles, and ServiceAccount tokens from other namespaces, now get `403`. Add them as contributors if
-they need access.
+profiles, and ServiceAccount tokens from other namespaces, now get `403`. Add them as contributors, or
+to one of the profile's `groups`, if they need access.
 
 ### Changing or removing the profile
 
