@@ -161,13 +161,13 @@ in the same commit:
 1. Upgrade Keelson and wait until `model-registry` is `Synced`.
 2. Then change `hub.modelRegistry.profile` in a second commit.
 
-The Application has `selfHeal: true` and stays `OutOfSync` after a move. The e2e check waits
-90 seconds after the move and logs how often ArgoCD synced again in that time. That result is not
-recorded yet. The check runs in helm install mode only. With a root Application, a repeated sync
-may show `model-registry`, and so the root, as `Progressing` for a moment. That effect is not
-measured.
+The Application has `selfHeal: true` and stays `OutOfSync` after a move. Measured on Kind (#170
+laptop run on `50acdd5`): over 90 seconds, helm mode had no new sync (0 of 18 samples `Running`);
+with a root Application, a few self-heal retries in the first 30 seconds, then none, and the root
+stayed `Synced` and `Healthy` from 60 seconds. The PVC kept its UID, and moving back reused it
+within 75 seconds.
 
-Status: the kept PVC, the move back and the cascade delete are not yet verified end to end.
+Status: the cascade delete is not tested; the kept PVC and the move back ran once, without `E2E_PROOF=1`.
 `tests/e2e/hub-profile-move.sh` checks them in the `hub:helm` release-matrix row. The upgrade-first
 rule is not yet verified end to end, and that check does not cover it.
 
