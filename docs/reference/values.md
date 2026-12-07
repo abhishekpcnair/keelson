@@ -285,8 +285,8 @@ See [Stability](../modules/README.md#stability).
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `upstream` | object, required | — | — | The pinned upstream Kubeflow manifests that every Application uses. |
-| `upstream.manifestsRef` | string, required | — | pattern `^[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$` | Pinned kubeflow/manifests release tag, e.g. 26.10.0. Branches and HEAD are not allowed. |
-| `upstream.manifestsRepo` | string, required | — | format `uri` | Git URL of the upstream Kubeflow manifests. Every Application pulls from it. |
+| `upstream.manifestsRef` | string, required | — | pattern `^[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$` | Pinned Kubeflow Community Distribution release tag, e.g. 26.10.0. Branches and HEAD are not allowed. |
+| `upstream.manifestsRepo` | string, required | — | format `uri` | Git URL of the upstream Kubeflow Community Distribution: https://github.com/kubeflow/manifests (default) or https://github.com/kubeflow/community-distribution (the same repository after its rename). Every Application pulls from it. |
 
 ## `workspaces`
 
