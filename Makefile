@@ -93,6 +93,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest tests/e2e/test_workspace_state.py
 	python3 -m unittest hack/test_check_downloads.py
 	python3 -m unittest hack/test_app_status.py
+	python3 -m unittest hack/test_sidecar_check.py
 	hack/test_status.sh
 	python3 hack/check_downloads.py --repo .
 	tests/e2e/test_lib_exit.sh
