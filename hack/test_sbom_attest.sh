@@ -177,6 +177,51 @@ want_attested "a1 a2 a3 a4"
 GITHUB_STEP_SUMMARY="$tmp/summary" run "step summary" 0
 grep -q "attested=2 referenced=0 skipped=2 failed=0" "$tmp/summary" || fail "no counts in the step summary"
 
+# An image scanned as name:tag@sha256:… gets the tag as its version from syft (run 47813703220:
+# seaweedfs 4.51, metacontroller v4.17.6). Its key is then name@serialNumber, so a second pass
+# over the same files attests nothing. A missing version uses the same key. (sbom() writes a
+# serialNumber that is not a UUID, so the cases above never use this key.)
+uuid() { printf '%08d-0000-4000-8000-%012d' "$1" "$1"; }
+setc() {  # setc <file> <jq filter>: edit an SBOM in place
+  jq "$2" "$tmp/sbom/m/$1.cdx.json" > "$tmp/x" && mv "$tmp/x" "$tmp/sbom/m/$1.cdx.json"
+}
+reset a1 a2 a3 a4 a5
+setc a1 ".metadata.component.version = \"4.51\" | .serialNumber = \"urn:uuid:$(uuid 1)\""
+setc a2 "del(.metadata.component.version) | .serialNumber = \"urn:uuid:$(uuid 2)\""
+setc a3 ".metadata.component.version = \"v4.17.6\" | del(.serialNumber)"
+setc a4 "del(.metadata.component) | .serialNumber = \"urn:uuid:$(uuid 4)\""
+run "tag@digest, first pass" 0
+want_attested "a1 a2 a3 a4 a5"
+: > "$tmp/bin/calls"
+run "tag@digest, second pass" 0
+# a3 has no serialNumber and a4 no component: never skipped, a duplicate is harmless.
+want_attested "a3 a4"
+grep -Fxq "sbom: skip quay.io/x/a1@urn:uuid:$(uuid 1): already attested" "$tmp/out" || fail "a1 not skipped by serialNumber"
+grep -Fxq "sbom: skip quay.io/x/a2@urn:uuid:$(uuid 2): already attested" "$tmp/out" || fail "a2 not skipped by serialNumber"
+grep -q "^sbom: attested=2 referenced=0 skipped=3 " "$tmp/out" || fail "counts"
+
+# The dry run's rule: when every SBOM has a key, the second pass attests 0.
+reset a1 a2 a3
+setc a1 ".metadata.component.version = \"4.51\" | .serialNumber = \"urn:uuid:$(uuid 1)\""
+setc a2 ".metadata.component.version = \"v4.17.6\" | .serialNumber = \"urn:uuid:$(uuid 2)\""
+run "dry run, first pass" 0
+: > "$tmp/bin/calls"
+run "dry run, second pass" 0
+grep -q '^attest' "$tmp/bin/calls" && fail "attested again"
+grep -q "^sbom: attested=0 referenced=0 skipped=3 " "$tmp/out" || fail "counts"
+
+# Not a skip: the same tag with another serialNumber (a new scan), a serialNumber that is not
+# urn:uuid:<lowercase uuid>, the same serialNumber under another name.
+reset a1 a2 a3
+setc a1 ".metadata.component.version = \"4.51\" | .serialNumber = \"urn:uuid:$(uuid 1)\""
+setc a2 ".metadata.component.version = \"4.51\" | .serialNumber = \"$(uuid 2)\""
+setc a3 ".metadata.component.version = \"4.51\" | .serialNumber = \"urn:uuid:$(uuid 3)\""
+store a1; store a2; store a3
+jq -c ".predicate.serialNumber = \"urn:uuid:$(uuid 9)\"" "$tmp/bin/store/pre-a1.json" > "$tmp/x" && mv "$tmp/x" "$tmp/bin/store/pre-a1.json"
+jq -c '.predicate.metadata.component.name = "quay.io/x/other"' "$tmp/bin/store/pre-a3.json" > "$tmp/x" && mv "$tmp/x" "$tmp/bin/store/pre-a3.json"
+run "serialNumber mismatch" 0
+want_attested "a1 a2 a3"
+
 # Oversized SBOMs (#278): a file over SBOM_TLOG_MAX_BYTES gets a signed reference, not the full SBOM.
 export SBOM_TLOG_MAX_BYTES=1000 GITHUB_REPOSITORY=x/keelson
 export SBOM_REF_BASE_URL=https://github.com/x/keelson/releases/download/v0.4.1
