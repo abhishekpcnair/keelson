@@ -12,6 +12,8 @@ Status: the smoke test passes on Kind in both install modes ([verification ledge
 
 Images are upstream only: six `gcr.io/knative-releases/...@sha256` images, and `docker.io/istio/proxyv2:1.31.3` (the same image as the `istio` module).
 
+Knative also runs the `queue` sidecar image, named in `config-deployment` and the `queue-proxy` Image. The release image list and SBOMs include it (#222).
+
 ## Turn it on
 
 Turn on both modules:

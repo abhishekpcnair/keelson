@@ -13,6 +13,8 @@ To use the KFP SDK or Kale from a Workspace, see [Client tools in a Workspace](.
 
 All images are upstream images. Keelson sets none.
 
+Pipelines also runs `kfp-driver` and `kfp-launcher` (named in the API server's env), `argoexec` (named in the Argo controller's args) and the cache image (in `pipeline-install-config`). The release image list and SBOMs include them (#222).
+
 To turn Pipelines off, set `modules.pipelines.enabled: false`. On a small Kind machine, see
 [the lite profile](../quickstart-kind.md#smaller-machines-the-lite-profile).
 

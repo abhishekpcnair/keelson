@@ -180,6 +180,23 @@ class ConfigFound(unittest.TestCase):
             _, errs, _ = self.run_with(self.docs(image), self.docs())
             self.assertEqual(errs, [f"kserve: config image '{image}' is not in the upstream build (rule 2: no forked images)"])
 
+    def test_env_and_args_images_join_the_module_and_the_backstop(self):
+        """#222: an env image and an args image are listed; a patch that changes one fails rule 2."""
+        def docs(driver="ghcr.io/kubeflow/kfp-driver:2.18.0"):
+            c = {"name": "api", "image": "ghcr.io/kubeflow/api:2", "env": [{"name": "DRIVER_IMAGE", "value": driver}],
+                 "args": ["--executor-image", "quay.io/argoproj/argoexec:v4.1.6"]}
+            return [{"kind": "Deployment", "metadata": {"name": "d"}, "spec": {"template": {"spec": {"containers": [c]}}}}]
+        at = "spec.template.spec.containers[api]."
+        row = {"pipelines": {"issue": 222, "fields": {"Deployment/d": [at + "env[DRIVER_IMAGE]", at + "args"]}}}
+        config = {}
+        with mock.patch.dict(list_images.config_images.CONFIG_IMAGES, row, clear=True):
+            found, errs = list_images.config_found("pipelines", docs(), docs(), config)
+            self.assertEqual((found, errs), ({"ghcr.io/kubeflow/kfp-driver:2.18.0", "quay.io/argoproj/argoexec:v4.1.6"}, []))
+            self.assertEqual(config["quay.io/argoproj/argoexec:v4.1.6"], f"pipelines: Deployment/d {at}args (#222)")
+            _, errs = list_images.config_found("pipelines", docs("ghcr.io/fork/kfp-driver:2.18.0"), docs(), {})
+        self.assertEqual(errs, ["pipelines: config image 'ghcr.io/fork/kfp-driver:2.18.0' is not in the upstream build "
+                                "(rule 2: no forked images)"])
+
 
 AMD64 = "sha256:" + "a" * 64
 INDEX = json.dumps({"mediaType": "application/vnd.oci.image.index.v1+json",
