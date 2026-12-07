@@ -234,6 +234,15 @@ class ConfigEnvArgs(unittest.TestCase):
         self.fails("katib", katib(lambda cfg, t: cfg["runtime"]["suggestions"][1].pop("image")), "suggestions[].image is None")
         self.fails("katib", katib(lambda cfg, t: cfg["runtime"].update(earlyStoppings=[])), "earlyStoppings[].image is None", "stale")
         self.fails("katib", katib(lambda cfg, t: cfg["runtime"].update(foo=[{"image": "ghcr.io/x/f:1"}])), "runtime.foo[0].image")
+        self.fails("katib", katib(lambda cfg, t: cfg["runtime"]["suggestions"][0].update(x=[{}, {"image": "ghcr.io/x/d:1"}])),
+                   "suggestions[0].x[1].image")  # only `[]` itself matches a numeric index
+
+    def test_bad_or_stale_format_entry_fails(self):
+        for fmt, part in (({"ConfigMap/gone": "raw"}, "format names ConfigMap/gone"), ({"ConfigMap/katib-config": "toml"}, "'toml'")):
+            row = {**c.CONFIG_IMAGES["katib"], "format": {**c.CONFIG_IMAGES["katib"]["format"], **fmt}}
+            images, errs = c.extract("katib", katib(), {"katib": row})
+            self.assertEqual((images, len(errs)), ({}, 1), errs)
+            self.assertIn(part, errs[0])
 
     def test_container_lists_in_listed_data_are_read(self):
         side = {"name": "side", "image": "ghcr.io/x/side:1"}

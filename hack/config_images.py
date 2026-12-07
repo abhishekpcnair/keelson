@@ -6,14 +6,14 @@ extract() runs on each build of a listed module and fails on a stale `fields` en
 key named `*image(s)`, or an image-shaped string, in a non-CRD object outside container lists and WorkspaceKind
 image options, or in a container's env values, args or command); and on a changed `off` field. A listed ConfigMap
 is read per data key (not `_example`), container lists included, as JSON unless `format` says `yaml` or `raw`.
-A location may start with a data key that holds dots (the longest key wins), `[]` reads every list item (each
-must be an image; an empty list is stale), and `containers[<name>].env[<VAR>]` or `containers[<name>].args`
-reads a container's env value or the images in its args and command (#222). A `fields` pair (image location,
-version location) lists the joined image; its version must be a vX.Y.Z tag (#223; kustomize-check also ties it
-to the controller tag). `copies` names generator ConfigMaps (fnmatch, for the content hash) whose images at the
-given keys copy the repository of a container image in the build; nothing is listed from them. Not caught: an
-image with no slash (`busybox:1.36`) under another key, or one composed in code (kfp-profile-controller joins
-kfp-frontend and KFP_VERSION) or built into a binary. A new row needs an issue and Advisor approval.
+A location may start with a data key that holds dots (the longest key wins); `[]` reads every list item (each
+must be an image; an empty list is stale); `containers[<name>].env[<VAR>]` reads a container's env value, and
+`containers[<name>].args` lists every image in its args and command, with no drift error for them (#222). A
+`fields` pair (image location, version location) lists the joined image; its version must be a vX.Y.Z tag (#223;
+kustomize-check also ties it to the controller tag). `copies` names generator ConfigMaps (fnmatch, for the hash)
+whose images at the given keys copy the repository of a container image in the build; nothing is listed from them.
+Not caught: an image with no slash (`busybox:1.36`) under another key, or one composed in code (kfp-profile-controller
+joins kfp-frontend and KFP_VERSION) or built into a binary. A new row needs an issue and Advisor approval.
 """
 import fnmatch
 import json
@@ -72,6 +72,7 @@ _REF = rf"(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9._-]+(?:/[a-z0-9._-]+)+(?:{_TAG}|{
 IMAGE = re.compile(rf"(?<![\w.:/@-])({_REF})(?![\w.:/@-])")
 PINNED = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 CONTAINER_LISTS = ("containers", "initContainers", "ephemeralContainers")
+FORMATS = {"json": json.loads, "yaml": yaml.safe_load, "raw": str}
 WSK_OPTION = re.compile(r"spec\.podTemplate\.options\.imageConfig\.values\[\d+\]\.spec\.image")
 
 
@@ -105,9 +106,11 @@ def _get(tree, path):
         return [tree]
     if path.startswith("[]"):
         return [v for item in (tree if isinstance(tree, list) and tree else [None]) for v in _get(item, path[2:].lstrip("."))]
-    keys = [k for k in tree if isinstance(k, str) and (path == k or path.startswith((f"{k}.", f"{k}[")))] \
-        if isinstance(tree, dict) else []
-    return _get(tree[max(keys, key=len)], path[len(max(keys, key=len)):].lstrip(".")) if keys else [None]
+    keys = [k for k in tree if isinstance(k, str) and (path == k or path.startswith((f"{k}.", f"{k}[")))] if isinstance(tree, dict) else []
+    if not keys:
+        return [None]
+    k = max(keys, key=len)
+    return _get(tree[k], path[len(k):].lstrip("."))
 
 
 def _repo(image):
@@ -119,10 +122,8 @@ def _containers(node, path=""):
     if isinstance(node, dict):
         for k, v in node.items():
             p = f"{path}.{k}" if path else str(k)
-            if k in CONTAINER_LISTS and isinstance(v, list):
-                yield from ((f"{p}[{c.get('name')}]", c) for c in v if isinstance(c, dict))
-            else:
-                yield from _containers(v, p)
+            listed = k in CONTAINER_LISTS and isinstance(v, list)
+            yield from ((f"{p}[{c.get('name')}]", c) for c in v if isinstance(c, dict)) if listed else _containers(v, p)
     elif isinstance(node, list):
         for i, v in enumerate(node):
             yield from _containers(v, f"{path}[{i}]")
@@ -148,7 +149,7 @@ def _view(obj, d, listed, fmt, errors, fix):
     data = {k: v for k, v in data.items() if k != "_example"}
     if obj not in listed:
         return d, _hits(rest) + _hits(data, "data")
-    tree, parse = {}, {"json": json.loads, "yaml": yaml.safe_load, "raw": str}[fmt]
+    tree, parse = {}, FORMATS[fmt]
     for key, raw in data.items():
         try:
             tree[key] = parse(raw)
@@ -165,6 +166,10 @@ def extract(module, docs, table=CONFIG_IMAGES):
     fix = f"(#{row['issue']}; classify it in hack/config_images.py)"
     offs, fmt, copies = row.get("off") or {}, row.get("format") or {}, row.get("copies") or {}
     listed = set(row["fields"]) | set(offs)
+    bad = [f"format names {o}, which is not in fields or off {fix}" for o in sorted(set(fmt) - listed)]
+    bad += [f"format of {o} is {f!r}, not json, yaml or raw {fix}" for o, f in sorted(fmt.items()) if f not in FORMATS]
+    if bad:
+        return {}, bad
     repos = {_repo(c["image"]) for d in docs for _, c in _containers(d) if isinstance(c.get("image"), str)}
     images, errors, seen, copied = {}, [], set(), set()
     for d in docs:
@@ -173,8 +178,7 @@ def extract(module, docs, table=CONFIG_IMAGES):
         obj = f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
         pattern = next((p for p in copies if fnmatch.fnmatchcase(obj, p)), None)
         tree, hits = _view(obj, d, listed | {obj} if pattern else listed, "raw" if pattern else fmt.get(obj, "json"), errors, fix)
-        chits = _container_hits(d)
-        hits += chits
+        hits += (chits := _container_hits(d))
         known = {p for loc in row["fields"].get(obj, []) for p in ((loc,) if isinstance(loc, str) else loc)}
         if d.get("kind") == "WorkspaceKind":
             known |= {p for p, _ in hits if WSK_OPTION.fullmatch(p)}
