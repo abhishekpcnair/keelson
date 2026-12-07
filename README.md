@@ -21,7 +21,7 @@ Keelson is an independent project. It is not affiliated with the Kubeflow projec
 
 ## Status
 
-Checked on 2026-12-02 against the tags, releases and CI runs of this repository.
+Checked on 2026-12-07 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|
@@ -29,14 +29,15 @@ Checked on 2026-12-02 against the tags, releases and CI runs of this repository.
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
 | `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
 | `v0.3.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
-| `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. |
-| `v0.4.1` | Released 2026-12-02 (tag on `5f0b7df`), the newest published release: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.1). Adds `make status`, the Workspace image pre-pull in `make kind-up`, and cosign retries in the release workflow. Its `sbom` job attached `sbom.tar.gz`, then failed in the attest step ([run 46775367687](https://github.com/abhishekpcnair/keelson/actions/runs/46775367687), #278). |
+| `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Its `sbom` job failed, so it has no SBOM archive ([run 46761926365](https://github.com/abhishekpcnair/keelson/actions/runs/46761926365), #275). |
+| `v0.4.1` | Released 2026-12-02 (tag on `5f0b7df`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.1). Adds `make status`, the Workspace image pre-pull in `make kind-up`, and cosign retries in the release workflow. Its `sbom` job attached `sbom.tar.gz`, then failed in the attest step ([run 46775367687](https://github.com/abhishekpcnair/keelson/actions/runs/46775367687), #278). |
+| `v0.4.2` | Released 2026-12-08 (tag pending), the newest release. The launch release: adds `make doctor` and `make demo`, the docs site, governance docs and the [verification ledger](docs/verification.md). The chart is the same as `v0.4.1` apart from its version. What it was tested with, and what is not yet verified, is in the [changelog](CHANGELOG.md#v042) and the ledger. No `sbom` job has passed on its tree yet (#278). |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
 ## What you get
 
-What the chart on `main` (`0.4.1`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+What the chart on `main` (`0.4.2`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
 
 | Area | Item | State |
 |---|---|---|
@@ -97,16 +98,18 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
+> The commands below work once the maintainer has tagged and published `v0.4.2`. Until then, use `0.4.1`.
+
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.1
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.2
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.1 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
@@ -114,12 +117,12 @@ cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.1 \
 From `0.1.0`, each release also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest). Check the attestations:
 
 ```sh
-cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.1 \
+cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
-An SBOM over 16 MiB is not attested in full, because the public transparency log refuses an entry that large. For such an SBOM, the release attests a signed reference: the file's sha256 and its download URL. The file is on the release (`sbom-ref-<name>.<sha256 prefix>.cdx.json`) and in `sbom.tar.gz`. Today that is the SBOM of `lmsysorg/sglang:v0.5.14`. This starts with the release after `0.4.1` and is not yet verified end to end. Check the reference and the file (with the same identity flags):
+An SBOM over 16 MiB is not attested in full, because the public transparency log refuses an entry that large. For such an SBOM, the release attests a signed reference: the file's sha256 and its download URL. The file is on the release (`sbom-ref-<name>.<sha256 prefix>.cdx.json`) and in `sbom.tar.gz`. Today that is the SBOM of `lmsysorg/sglang:v0.5.14`. This starts with `0.4.2` and is not yet verified end to end. Check the reference and the file (with the same identity flags):
 
 ```sh
 cosign verify-attestation --type https://in-toto.io/attestation/reference/v0.1 ghcr.io/abhishekpcnair/charts/keelson:<version> \

@@ -1,5 +1,75 @@
 # Changelog
 
+## v0.4.2
+
+The launch release. The chart is the same as in v0.4.1: no key, default, template or Application changed. No values changes: for every golden scenario, the only change is the chart version.
+
+What ran on this tree:
+
+- **Release e2e matrix**, 5 scopes, in CI on aad649e ([run 46830501768](https://github.com/abhishekpcnair/keelson/actions/runs/46830501768)): tls, profiles by `helm install` and through the root Application, external MySQL, and the upgrade from v0.4.1. All passed. The release workflow's chart dry run passed on the same commit ([run 46830501774](https://github.com/abhishekpcnair/keelson/actions/runs/46830501774)).
+- **knative and kserve through the root Application**, in CI on aad649e ([run 46845365844](https://github.com/abhishekpcnair/keelson/actions/runs/46845365844)). Both passed.
+- **The `demo` CI job** on aad649e ([run 46830501714](https://github.com/abhishekpcnair/keelson/actions/runs/46830501714)): `make demo` ends with its banner, the Workspace is `Running`, the gateway answers, a second `make demo` passes, and `make demo-stop` passes.
+- **Laptop runs (Kind on WSL) on this branch**, each on a fresh cluster with the Workspace image pre-pulled, by `helm install`: katib on 3f29e9f, with the Katib trial images also pre-pulled ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7333802179); the first try on 576ecfc timed out while a 3 GB trial image pulled, [#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7331122596)); trainer on 576ecfc ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7331669225)); kserve on 576ecfc ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7332381501)) and on aad649e ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7338596813)); mlflow on 3f29e9f ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7332985390)). kserve through the root Application on aad649e failed once at the 45-minute timeout, with `kserve` and `kserve-ui` not yet created ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7340033622)). A second run on the same commit passed, with `kserve` about 12 minutes late ([#265](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7342066491), see Known issues). `make doctor` and `make demo` from a fresh clone on bac975b took 27m53s to a finished pipeline run ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7324160918)).
+
+The other module scopes (katib, trainer, mlflow and hub in both install modes, knative and kserve by `helm install`) did not run in CI on this tree. That is accepted because the chart is the same as in v0.4.1. Apart from its version, it is also the chart on which every module scope passed in the full v0.4.0 release matrix (17 scopes, [run 46709178801](https://github.com/abhishekpcnair/keelson/actions/runs/46709178801) on 3b87fc4). The laptop runs above cover katib, trainer, kserve and mlflow on this branch.
+
+<!-- SBOM: replace with the dry-run text if run X is green -->
+SBOM: the `sbom` job has not passed on this tree: no dry run finished green before the tag, and the job failed on the last four stable tags. Treat the SBOM attestations of `v0.4.2` as absent until the ledger row says `verified`. The chart signature and the build provenance do not depend on that job.
+
+### Features
+
+- `make doctor` checks the prerequisites for Kind (tools, Docker memory, disk, port 8080, inotify, WSL) and prints a fix for each problem; `make kind-up` runs it first (#195)
+- `make demo` goes from a clone to a Kind cluster with a kept notebook and a finished pipeline run, and `make demo-stop` stops its port-forward (#196)
+
+### Fixes
+
+- kind-up names error code KSN-002 when an image pull runs out of tries, and KSN-002 now names the rate limit that #145's diagnostics found (#145)
+- CI pins every action by commit SHA, grants write scopes per job only, and runs OpenSSF Scorecard (#197)
+- `make e2e KEEP=1` forwards the port the gateway serves and prints a URL that works when `domain` is set (#244)
+- CI installs kind and kubectl with retries and pinned checksums instead of helm/kind-action (#259)
+- kserve e2e prints the gateway access log, a fresh host-route reply and the route objects when upstream test 2b races (#265)
+- the weekly image check reports an image whose registry still answers HTTP 429 after retries as not checked, not as missing (#269)
+- tests/e2e/trainer.sh points to upstream-bump step 5e (the Trainer pin check), not 5d (#270)
+- an SBOM over 16 MiB gets a signed reference attestation in place of a full one, so the release sbom job can pass (#278)
+
+### Docs
+
+- the README states the real release status, what you get with its test state, and a try-it block for Kind (#193)
+- `docs/verification.md` lists what e2e has proven; `make verify` fails when a "not yet verified" note has no ledger row, and a stable tag needs a green e2e release matrix, `verified` ledger rows for what the matrix covers, and release notes that list every other row that is not `verified`; a module with no green matrix scope ships as `-beta.N` (#194)
+- the Kind quickstart leads with `make doctor` and `make demo`, keeps one manual install path under "What `make demo` does", and `make print-tag` prints the pinned upstream tag (#198)
+- publish docs/ as a mkdocs-material site on GitHub Pages, with a strict build in CI and pinned, hashed requirements (#199)
+- add "Choosing a Kubeflow installer", a dated and sourced comparison page with when not to pick Keelson (#200)
+- add GOVERNANCE.md, MAINTAINERS.md and "How Keelson is built" (AI agents draft, a human maintainer signs off the release merge and tag), a "first PR in 30 minutes" path in CONTRIBUTING, and a human sign-off step in the release checklist (#202)
+
+### Not yet verified
+
+These rows of the [verification ledger](docs/verification.md) are not `verified`. Each needs a run before its docs drop the note.
+
+- Profile viewers, `profiles[].viewers` (#9): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The quickstart install with a git source (#143): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make kind-up` diagnostics when a rollout fails (#145), and the stop on low inotify limits (#182): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- KServe Standard mode (#157): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Module page notes that no smoke test covers (#157, #159, #161, #173): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The move from deployKF (#160, #171): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The external object store `weed` gate (#38): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- `helm upgrade`, the snapshot upload when the upgrade test fails, and the upgrade on AKS (#187, #191): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Uninstall (#187): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Backup and restore (#189): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- The `KSN` error codes of `make kind-up`, `make e2e` and `make status` (#212, #213): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+
+### Known issues
+
+- A member of a profile group gets `403` on Workspaces through the gateway (#260). [Ledger](docs/verification.md#kind-v01-scope).
+- The `sbom` job has no green run on a tag (#278). [Ledger](docs/verification.md#release-workflow).
+- `v0.2.0`, `v0.3.0` and `v0.4.0` have no `sbom.tar.gz`, because their `sbom` jobs failed (`v0.4.0`: [run 46761926365](https://github.com/abhishekpcnair/keelson/actions/runs/46761926365)) (#275). [Ledger](docs/verification.md#release-workflow).
+- `make` targets in the hack tools that build the trainer module can fail when the remote JobSet manifest fetch fails. A rerun usually passes (#272).
+- On a slower machine with the root-app install, kserve and kserve-ui can appear 10 to 15 minutes after the other Applications. knative-serving's sync needs retries, and the #163 health check keeps the root waiting. It finishes healthy (#265 comments [7341842970](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7341842970), [7342066491](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7342066491)). In one laptop run on aad649e they were not created within the 45-minute e2e timeout ([#249](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7340033622)).
+
+### Moved to v0.5.0
+
+- Artifact Hub listing (#204). It changes `Chart.yaml`, which fits a minor release better.
+
 ## v0.4.1
 
 The release e2e matrix (tls, profiles in both install modes, external MySQL, upgrade) passed in CI on 5b24550 before this release commit. A local Kind run is in progress and is not yet a result. SBOM archives: v0.2.0 and v0.3.0 have no `sbom.tar.gz`, because their sbom jobs failed at a Rekor 502. The v0.4.0 sbom job was still running when this commit was made, and its archive is not attached yet. The cosign retry (#278) is new in this release, so it does not help those tags; their archives stay missing until their sbom jobs are re-run (#275). No values changes: for every golden scenario, the only change is the chart version.

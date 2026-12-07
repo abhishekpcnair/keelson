@@ -91,8 +91,6 @@ before `make e2e` on a cluster that `make demo` made.
 If it fails, the message says which step failed. [What `make demo` does](#what-make-demo-does) lists each step,
 so you can look at that part or run the rest by hand.
 
-`make demo` is not yet verified end to end.
-
 ## 4. Stop and clean up
 
 `make demo` leaves a port-forward to the gateway on `localhost:8080` running in the background. It holds port 8080, so stop it before `make e2e`:
