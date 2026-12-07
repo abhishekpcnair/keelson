@@ -4,6 +4,7 @@
 #
 # 1. The registry runs in the profile named by hub.modelRegistry.profile: the four VirtualService
 #    and DestinationRule hosts and the three ClusterRoleBinding subjects name that namespace.
+#    With the bundled database, PVC metadata-postgres has sync-options Prune=false,Delete=false (#170).
 # 2. Upstream's own tests/model_registry_test.sh from .cache/upstream/<tag>. Upstream hard-codes
 #    kubeflow-user-example-com, so the namespace is swapped to the profile with sed into a temp
 #    file at run time. Nothing else changes, and nothing is copied into this repo (the same
@@ -38,7 +39,8 @@ for b in model-registry-create-sars-binding model-registry-retrieve-clusterroleb
 done
 log "hosts and ClusterRoleBinding subjects name $PROFILE"
 # With an external database (#169, KEELSON_HUB_DB=external from run.sh), Keelson deletes the bundled
-# model-registry-db, so it must be absent; with the bundled one it must roll out.
+# model-registry-db, so it must be absent; with the bundled one it must roll out, and its PVC must
+# carry Prune=false,Delete=false (#170).
 deps=(model-registry-deployment model-registry-ui)
 if [[ "${KEELSON_HUB_DB:-bundled}" == external ]]; then
   ! kubectl -n "$PROFILE" get deployment/model-registry-db >/dev/null 2>&1 \
@@ -46,6 +48,11 @@ if [[ "${KEELSON_HUB_DB:-bundled}" == external ]]; then
   log "model-registry-db is absent (external database)"
 else
   deps=(model-registry-db "${deps[@]}")
+  opts="$(kubectl -n "$PROFILE" get pvc metadata-postgres -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/sync-options}')" \
+    || fail "no PVC metadata-postgres in $PROFILE"
+  py -c 'import sys;o={x.strip() for x in sys.argv[1].split(",") if x.strip()};sys.exit(o!={"Prune=false","Delete=false"})' "$opts" \
+    || fail "PVC metadata-postgres has sync-options '$opts', not Prune=false,Delete=false (#170)"
+  log "PVC metadata-postgres has Prune=false,Delete=false"
 fi
 for d in "${deps[@]}"; do
   kubectl -n "$PROFILE" rollout status "deployment/$d" --timeout=300s >/dev/null || fail "$d did not roll out in $PROFILE"

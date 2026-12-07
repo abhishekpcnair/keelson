@@ -103,8 +103,8 @@ Upstream writes everything into `kubeflow-user-example-com`. Keelson sets
 `source.kustomize.namespace` on the Application, so ArgoCD moves every object, and the
 ClusterRoleBinding subjects, to your profile. Upstream also writes four service hosts as literal
 text. Four headed patches point them at your profile. With `profile: kubeflow-user-example-com`
-nothing needs a patch, so Keelson adds none. `make kustomize-check` fails if any
-`kubeflow-user-example-com` is left after the move.
+no host needs a patch. With the bundled database, one more patch keeps the database PVC (see below).
+`make kustomize-check` fails if any `kubeflow-user-example-com` is left after the move.
 
 The Application has `CreateNamespace=false`: the profile controller owns the namespace. On a first
 install without a root Application, the registry may retry until the profile namespace exists.
@@ -125,11 +125,51 @@ no policy yet (#173). This is not yet verified end to end.
 
 ### Changing or removing the profile
 
-- Changing `profile` deletes the registry in the old namespace. From v0.5, its PVC `metadata-postgres`
-  should stay in the old namespace (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes), #170).
-  The move also changes the destination namespace and the AppProject, so this is not yet verified end to
-  end. Back it up first, and delete the old PVC by hand when you no longer need it.
+Changing `profile` moves the registry. ArgoCD deletes the old Deployments, Services and routes.
+It **keeps PVC `metadata-postgres`** and its data in the old namespace (#170). With the bundled
+database, Keelson adds the annotation `argocd.argoproj.io/sync-options: Prune=false,Delete=false` to
+that PVC. `Prune=false` is also what every kustomize module PVC gets from
+[What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes) (#166); `Delete=false` is only on
+this PVC.
+
+- The registry in the new namespace starts **empty**. Keelson does not copy data. To move the data,
+  back it up and restore it yourself.
+- ArgoCD then shows `model-registry` as `OutOfSync`, because the old PVC "requires pruning". This is
+  on purpose: it reminds you that old data is still there.
+- Moving the profile back re-uses the old PVC and its data. The PVC in the namespace you leave is
+  kept in the same way; delete it as shown below once you no longer need it.
+- Deleting the Application with cascade (`argocd app delete model-registry`) also keeps the PVC.
+- Deleting the old profile's namespace (for example, by deleting its `Profile` by hand) deletes the
+  PVC with it.
+- With `database.mode: external` there is no `metadata-postgres` in the build, so a move leaves no
+  registry data behind, except a PVC kept from an earlier bundled database (see below).
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
+
+To delete the old data, back it up first. Then delete the PVC:
+
+```sh
+kubectl -n ml-team delete pvc metadata-postgres
+```
+
+The volume may be deleted with it, because most storage classes use `reclaimPolicy: Delete`.
+After that, `model-registry` returns to `Synced`.
+
+**Upgrade first.** The protection starts once the PVC has the annotation, after the first sync on
+this version. ArgoCD reads the annotation from the live PVC. So don't upgrade and change `profile`
+in the same commit:
+
+1. Upgrade Keelson and wait until `model-registry` is `Synced`.
+2. Then change `hub.modelRegistry.profile` in a second commit.
+
+The Application has `selfHeal: true` and stays `OutOfSync` after a move. Measured on Kind (#170
+laptop run on `50acdd5`): over 90 seconds, helm mode had no new sync (0 of 18 samples `Running`);
+with a root Application, a few self-heal retries in the first 30 seconds, then none, and the root
+stayed `Synced` and `Healthy` from 60 seconds. The PVC kept its UID, and moving back reused it
+within 75 seconds.
+
+Status: the cascade delete is not tested; the kept PVC and the move back ran once, without `E2E_PROOF=1`.
+`tests/e2e/hub-profile-move.sh` checks them in the `hub:helm` release-matrix row. The upgrade-first
+rule is not yet verified end to end, and that check does not cover it.
 
 ### Registry: bundled database (not for production)
 

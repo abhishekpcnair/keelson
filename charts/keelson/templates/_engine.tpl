@@ -221,12 +221,17 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 `instance`: the profiles[] item of that instance.
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
+A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, whatever
+`argocd.pruneProtection` says. Only `hub` on a `kustomize` module may (ADR 0011 amendment), or
+rendering fails. Each must contain Prune=false: kustomize-check checks it for metadata-postgres,
+and for kept kinds while the keep patch is on.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
 {{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" -}}
 {{- $patches := list -}}
+{{- $after := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}
 {{- with .module.instance -}}
@@ -239,6 +244,8 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- end -}}
 {{- $out := include (printf "keelson.translate.%s" .) $ctx | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
+{{- $after = concat $after ($out.afterKeep | default list) -}}
+{{- if and $out.afterKeep (ne . "hub") -}}{{- fail (printf "module %s: translation %s returns afterKeep; only hub may, and a second user needs an Advisor ruling (#170)" $.module.name .) -}}{{- end -}}
 {{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
 {{- with $out.namespace -}}
@@ -250,7 +257,8 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- $ns = . -}}
 {{- end -}}
 {{- end -}}
-{{- $res := dict "patches" $patches "values" $values "skip" $skip -}}
+{{- if and $after (ne .module.source.type "kustomize") -}}{{- fail (printf "module %s: afterKeep patches need source.type kustomize" .module.name) -}}{{- end -}}
+{{- $res := dict "patches" $patches "afterKeep" $after "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
 {{- $res | toYaml -}}
 {{- end -}}
@@ -330,9 +338,11 @@ source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
   path: {{ .module.resolvedPath }}
-  {{- /* Prune protection (#166) comes after the translation patches, and before any appSpecOverride patch. */}}
-  {{- $patches := include "keelson.translations" . | fromYaml | dig "patches" list | default list }}
+  {{- /* Prune protection (#166) comes after the translation patches, then afterKeep (#170), then any appSpecOverride patch. */}}
+  {{- $tr := include "keelson.translations" . | fromYaml }}
+  {{- $patches := $tr.patches | default list }}
   {{- $patches = concat $patches (include "keelson.keepPatches" . | fromYaml | dig "patches" list | default list) }}
+  {{- $patches = concat $patches ($tr.afterKeep | default list) }}
   {{- if or $patches .module.kustomizeNamespace }}
   kustomize:
     {{- with .module.kustomizeNamespace }}

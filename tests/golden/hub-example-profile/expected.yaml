@@ -889,6 +889,20 @@ spec:
         target:
           kind: PersistentVolumeClaim
           version: v1
+      - patch: |-
+          # purpose: keep the Model Registry database when hub.modelRegistry.profile changes or the Application is deleted
+          # upstream: none
+          # remove-when: Keelson stops offering upstream's bundled PostgreSQL for the registry (#169), or upstream annotates this PVC
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: metadata-postgres
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false,Delete=false
+        target:
+          kind: PersistentVolumeClaim
+          name: metadata-postgres
+          version: v1
     path: applications/hub/overlays/model-registry
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0

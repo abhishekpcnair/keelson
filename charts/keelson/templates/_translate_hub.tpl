@@ -13,15 +13,18 @@ model-registry: one instance, in the profile named by hub.modelRegistry.profile.
 writes four hosts as literal text in kubeflow-user-example-com; four patches point them at the
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
+With the bundled database, an `afterKeep` patch keeps PVC metadata-postgres on a profile change or
+Application delete (#170); it comes after the #166 keep patch, which would drop Delete=false.
+`make kustomize-check` fails on a second PVC, or if this one lacks Prune=false or Delete=false.
 
 hub.modelRegistry.database.mode external (#169): one JSON6902 patch points the server at the
 user's PostgreSQL server. The DSN argument holds no credentials; pgx reads them from PGUSER and
 PGPASSWORD, which come from the user's Secret (hard rule 6). A delete patch removes the 5 bundled
-database objects, PVC metadata-postgres included. `make kustomize-check` fails if a bump changes
-the server's database wiring, or if any object still reads the bundled database.
+database objects, PVC metadata-postgres included, so the #170 PVC patch is skipped. `make kustomize-check`
+fails if a bump changes the server's database wiring, or if any object still reads the bundled database.
 hub.modelCatalog.database.mode external: the catalog server reads only PG* variables. One patch
 sets them, and a delete patch removes the 3 model-catalog-postgres objects.
-Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace: <ns>}`.
+Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], afterKeep: [...], namespace: <ns>}`.
 */}}
 {{- define "keelson.translate.hub" -}}
 {{- $patches := list -}}
@@ -57,6 +60,8 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 {{- $ext := include "keelson.translate.hub.external" (dict "db" $db "key" "hub.modelRegistry.database") | fromYaml -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDb" $ext) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "model-registry-deployment")) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDbDelete" .) "target" (dict "name" "^(model-registry-db|model-registry-db-secrets|model-registry-db-parameters|metadata-postgres)$")) -}}
+{{- else -}}
+{{- $_ := set $out "afterKeep" (list (dict "patch" (include "keelson.translate.hub.registryPvc" .) "target" (dict "version" "v1" "kind" "PersistentVolumeClaim" "name" "metadata-postgres"))) -}}
 {{- end -}}
 {{- end -}}
 {{- $_ := set $out "patches" $patches -}}
@@ -72,6 +77,19 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 - op: replace
   path: {{ .path }}
   value: {{ .host }}
+{{- end -}}
+
+{{/* keelson.translate.hub.registryPvc: keep the registry database PVC (#170). */}}
+{{- define "keelson.translate.hub.registryPvc" -}}
+# purpose: keep the Model Registry database when hub.modelRegistry.profile changes or the Application is deleted
+# upstream: none
+# remove-when: Keelson stops offering upstream's bundled PostgreSQL for the registry (#169), or upstream annotates this PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: metadata-postgres
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 {{- end -}}
 
 {{- define "keelson.translate.hub.catalogDemo" -}}

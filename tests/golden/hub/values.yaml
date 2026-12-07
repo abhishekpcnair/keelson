@@ -1,6 +1,8 @@
 # hub: the opt-in Hub modules (#162). model-catalog in kubeflow, with the demo init container
 # dropped (its busybox image has no tag). model-registry moved to profile ml-team: the Application
 # has source.kustomize.namespace ml-team, four host patches and CreateNamespace=false.
+# The last patch, after the #166 keep patch, keeps PVC metadata-postgres on a profile change or
+# Application delete (#170).
 # MODULES=hub in tests/e2e/run.sh installs it, with the keelson.selfSource override (#129).
 platform: kind
 profiles:
