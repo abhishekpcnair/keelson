@@ -30,3 +30,14 @@ The profile namespaces come from `profiles[]` (ADR 0004). So the natural unit is
 - A Kubeflow bump does not change instance modules. A chart bump changes every instance at once, because they share the module's pinned version.
 - Data stays when an opt-in goes away (point 7). The module docs say how to delete or keep the PVC.
 - A later per-profile module (for example a Model Registry per profile) can reuse `instances` if its upstream source has no cluster-wide objects that would collide.
+
+## Amendment: link a shared module to a per-profile instance (#220, 2026-12)
+- Decided by the Advisor under the owner's delegation ([#220 plan approval](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7322978164), [proof gate ruling](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7337914777)).
+
+1. A shared module may point at a per-profile instance through upstream's own per-namespace config. The first case: `profiles[].mlflow.trackPipelines` turns on upstream's KFP MLflow plugin, with one `plugins.mlflow.namespaces.<profile>` entry per linked profile in the `pipelines` module.
+2. Keelson never writes an object that an upstream controller owns. Here that is the namespace ConfigMap `kfp-launcher`, which the pipelines profile controller owns. So credentials, which only `kfp-launcher` can name, are out of scope.
+3. One re-stated upstream file: `charts/keelson/restated/kfp-apiserver-config.yaml`, from `github.com/kubeflow/pipelines`, path `backend/src/apiserver/config/config.json`, at the tag that `appVersion` names in `pipeline-install-config` (`2.18.0` for `26.10.0`). `make upstream-cache` fetches that one file at that tag as a reference copy. No template reads it. `make kustomize-check` fails on drift. This is not a precedent for other files from that repository.
+4. `authType: none`. MLflow has no auth of its own. Istio policies decide access: one ALLOW policy per linked profile, for the KFP API server's identity, on the MLflow pod and its REST API paths only.
+5. Opting in one profile changes other profiles: their runs show a failed MLflow plugin output, because they have no endpoint. A global endpoint would send their runs to one profile's server, so there is none.
+6. Task-level runs are not supported. Step pods have no Istio sidecar, so they have no identity, and the profile policies deny them. The proof gate showed this.
+7. `bearer`, `basic-auth` and `kubernetes` auth are out of scope. `kubernetes` auth needs `kubeflow/mlflow-integration`, a new source repository.

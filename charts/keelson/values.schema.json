@@ -536,8 +536,15 @@
             "type": "object",
             "additionalProperties": false,
             "description": "An MLflow tracking server for this profile, from MLflow's own chart, served at /mlflow/<name>/ (#161, ADR 0009). See docs/modules/mlflow.md.",
+            "allOf": [
+              {
+                "if": { "required": ["trackPipelines"], "properties": { "trackPipelines": { "const": true } } },
+                "then": { "required": ["enabled"], "properties": { "enabled": { "const": true } } }
+              }
+            ],
             "properties": {
               "enabled": { "type": "boolean", "default": false, "description": "Run an MLflow tracking server in this profile's namespace (Application mlflow-<name>)." },
+              "trackPipelines": { "type": "boolean", "default": false, "description": "Experimental: record each Kubeflow Pipelines run in this profile as one run in this profile's MLflow server (KFP MLflow plugin, #220). Needs enabled: true and the pipelines module. Task-level runs are not supported." },
               "storage": {
                 "type": "object",
                 "additionalProperties": false,
