@@ -121,6 +121,11 @@ Check them against the new release.
   scenario of v0.4.1, the only change in v0.4.2 is the chart version that Keelson components pull
   (`0.4.1` becomes `0.4.2`).
 
+### v0.4.2 to v0.5.0
+
+- Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
+  groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
+
 ## After an upgrade
 
 1. Every Keelson Application is `Synced` and `Healthy`:

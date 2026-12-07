@@ -429,6 +429,48 @@ class ModelRegistry(unittest.TestCase):
         self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
 
 
+
+GATEWAY_SA = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+
+
+def registry_policy(users=None):
+    """Upstream's AuthorizationPolicy/model-registry-service; users adds the #173 `when` to rule 0."""
+    rule0 = {"from": [{"source": {"principals": [GATEWAY_SA]}}]}
+    if users is not None:
+        rule0["when"] = [{"key": "request.headers[kubeflow-userid]", "values": users}]
+    rule1 = {"from": [{"source": {"namespaces": ["kubeflow"]}}],
+             "when": [{"key": "request.headers[authorization]", "values": ["*"]},
+                      {"key": "request.headers[kubeflow-userid]", "notValues": ["*"]}]}
+    return kc.yaml.safe_dump({"apiVersion": "security.istio.io/v1beta1", "kind": "AuthorizationPolicy",
+                              "metadata": {"name": "model-registry-service", "namespace": "ml-team"},
+                              "spec": {"action": "ALLOW", "rules": [rule0, rule1]}})
+
+
+class RegistryApi(unittest.TestCase):
+    def run_check(self, built, ns="ml-team"):
+        errors = []
+        kc.check_registry_api("m.yaml:model-registry", built, ns, errors)
+        return errors
+
+    def test_patched_policy_passes(self):
+        self.assertEqual(self.run_check(registry_policy(["system:serviceaccount:ml-team:*"])), [])
+
+    def test_unpatched_upstream_rule_fails(self):
+        errors = self.run_check(registry_policy())
+        self.assertEqual(len(errors), 1)
+        self.assertIn("AuthorizationPolicy/model-registry-service rule 0 admits every gateway user "
+                      "(update keelson.translate.hub, #173)", errors[0])
+
+    def test_other_namespace_fails(self):
+        errors = self.run_check(registry_policy(["system:serviceaccount:ml-team:*", "system:serviceaccount:*"]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("rule 0 admits every gateway user", errors[0])
+
+    def test_missing_policy_fails(self):
+        errors = self.run_check(registry())
+        self.assertEqual(errors, ["m.yaml:model-registry: no AuthorizationPolicy/model-registry-service in the build "
+                                  "(update keelson.translate.hub, #173)"])
+
 def pvcs(*claims):
     """A build with a Service and the given PVCs, each (name, sync-options or None)."""
     docs = [{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model-registry-service"}}]

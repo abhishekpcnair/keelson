@@ -877,6 +877,28 @@ spec:
       namespace: kubeflow-user-example-com
       patches:
       - patch: |-
+          # purpose: admit gateway calls to the registry API only for users of profile kubeflow-user-example-com; owner, contributors and groups come from the profile's own policies (#173)
+          # upstream: none
+          # remove-when: upstream's model-registry-service AuthorizationPolicy checks kubeflow-userid against the profile
+          - op: test
+            path: /spec/rules/0
+            value:
+              from:
+                - source:
+                    principals:
+                      - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+          - op: add
+            path: /spec/rules/0/when
+            value:
+              - key: request.headers[kubeflow-userid]
+                values:
+                  - "system:serviceaccount:kubeflow-user-example-com:*"
+        target:
+          group: security.istio.io
+          kind: AuthorizationPolicy
+          name: model-registry-service
+          version: v1beta1
+      - patch: |-
           # purpose: ArgoCD never prunes a PVC; pruning one deletes its data (#166)
           # upstream: none
           # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.pvcs

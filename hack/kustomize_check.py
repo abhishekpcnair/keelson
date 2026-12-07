@@ -69,6 +69,11 @@ Hub registry guard (#162): for model-registry, every VirtualService route host a
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
+Hub registry API guard (#173): in the final model-registry build, every rule of
+AuthorizationPolicy model-registry-service whose source names the ingress gateway principal has a
+request.headers[kubeflow-userid] condition, and its values all start with
+system:serviceaccount:<namespace>:. A missing policy is an error.
+
 Hub registry PVC guard (#170): the unpatched model-registry build has exactly one
 PersistentVolumeClaim, metadata-postgres. The final build has it with
 argocd.argoproj.io/sync-options Prune=false and Delete=false (compared as a set, not as a string).
@@ -925,6 +930,28 @@ def check_model_registry(where, built: str, ns: str, errors):
                       f"(update keelson.translate.hub)")
 
 
+REGISTRY_POLICY = "model-registry-service"
+GATEWAY_PRINCIPAL = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+USERID = "request.headers[kubeflow-userid]"
+
+
+def check_registry_api(where, built: str, ns: str, errors):
+    """Hub registry API guard (#173): every rule of the registry policy that admits the ingress
+    gateway also requires kubeflow-userid, and only ServiceAccounts of ns."""
+    pols = [d for d in _docs(built) if d.get("kind") == "AuthorizationPolicy"
+            and (d.get("metadata") or {}).get("name") == REGISTRY_POLICY]
+    if not pols:
+        errors.append(f"{where}: no AuthorizationPolicy/{REGISTRY_POLICY} in the build (update keelson.translate.hub, #173)")
+    for pol in pols:
+        for i, rule in enumerate((pol.get("spec") or {}).get("rules") or []):
+            if not any(GATEWAY_PRINCIPAL in ((f.get("source") or {}).get("principals") or []) for f in rule.get("from") or []):
+                continue
+            users = [v for w in rule.get("when") or [] if w.get("key") == USERID for v in w.get("values") or []]
+            if not users or any(not str(v).startswith(f"system:serviceaccount:{ns}:") for v in users):
+                errors.append(f"{where}: AuthorizationPolicy/{REGISTRY_POLICY} rule {i} admits every gateway user "
+                              f"(update keelson.translate.hub, #173)")
+
+
 REGISTRY_PVC = "metadata-postgres"
 REGISTRY_PVC_OPTIONS = {"Prune=false", "Delete=false"}
 
@@ -965,6 +992,7 @@ def check_final(where, src, built: str, errors):
         check_namespace(where, built, ns, errors)
     if where.split(":")[-1] == "model-registry":
         check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+        check_registry_api(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
 
 
 KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs"}

@@ -116,12 +116,33 @@ A second instance would fight over them. Per-namespace registries need an upstre
 
 ### Access
 
-The UI and API routes are on the shared gateway, so every signed-in user can reach them.
+The UI and API routes are on the shared gateway.
 
-Any signed-in user can call the registry REST API at `/api/model_registry/` and read or write its
-models. This includes users of other profiles. Upstream's AuthorizationPolicy admits all gateway
-traffic. Only the UI (`/model-registry/`) checks the user's access to the namespace. Keelson adds
-no policy yet (#173). This is not yet verified end to end.
+The REST API at `/api/model_registry/` admits only users with access to the registry's profile (#173):
+
+- the profile owner, its `contributors` (from `profiles[]`, or added with **Manage contributors** in the
+  dashboard) and its `groups`. The profile's own AuthorizationPolicies admit them.
+- ServiceAccount tokens from the profile namespace, such as `default-editor`. Keelson patches upstream's
+  gateway rule to admit only `system:serviceaccount:<profile>:*`.
+
+Everyone else gets `403 RBAC: access denied`. Workloads in the profile namespace still call
+`model-registry-service` in-cluster, and the KServe controller keeps upstream's rule.
+
+```bash
+TOKEN="$(kubectl -n ml-team create token default-editor)"
+curl -H "Authorization: Bearer $TOKEN" https://kubeflow.example.com/api/model_registry/v1alpha3/registered_models
+```
+
+The gateway checks ServiceAccount tokens only on Kind, or with `auth.serviceAccountIssuers`. Elsewhere,
+use a Dex login. The UI route (`/model-registry/`) still admits every signed-in user at the gateway. The UI
+checks the user's access to the namespace itself.
+
+The e2e test proves the owner path and the ServiceAccount path. Contributors and groups are not yet
+verified end to end.
+
+**Upgrade note.** Before v0.5.0, any signed-in user could read and write the models. Users of other
+profiles, and ServiceAccount tokens from other namespaces, now get `403`. Add them as contributors if
+they need access.
 
 ### Changing or removing the profile
 

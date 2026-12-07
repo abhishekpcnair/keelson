@@ -100,7 +100,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Ray, observability, multi-cluster, GPU intent | none yet |
 | EKS and GKE guides | none yet |
 | Spark Operator module (deferred, no milestone) | #206 |
-| M2M JWT on `cluster-local-gateway`; per-user Model Registry access | #172, #173 |
+| M2M JWT on `cluster-local-gateway` | #172 |
 | From the deployKF research: LDAP connector; `profiles[].resourceQuota` with a LimitRange; dashboard links; air-gapped and mirror guide; placement and resources intent ADR; bring-your-own Istio and cert-manager check; 200-profile scale test | none yet |
 | deployKF converter extensions and the package split. Frozen until a user files an issue with a real values file (S5) | #176 |
 
