@@ -221,11 +221,10 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 `instance`: the profiles[] item of that instance.
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
-A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, so they can
-set more sync-options on a kept object. Contract: only `kustomize` modules read them (a `helm`
-module ignores them); each patch must contain Prune=false (make kustomize-check checks it); they
-are rendered whatever `argocd.pruneProtection` says. #170 is the only user (ADR 0011 amendment).
-A second translation that wants `afterKeep` needs an Advisor ruling first.
+A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, whatever
+`argocd.pruneProtection` says. Only `hub` on a `kustomize` module may (ADR 0011 amendment), or
+rendering fails. Each must contain Prune=false: kustomize-check checks it for metadata-postgres,
+and for kept kinds while the keep patch is on.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
@@ -246,6 +245,7 @@ A second translation that wants `afterKeep` needs an Advisor ruling first.
 {{- $out := include (printf "keelson.translate.%s" .) $ctx | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
 {{- $after = concat $after ($out.afterKeep | default list) -}}
+{{- if and $out.afterKeep (ne . "hub") -}}{{- fail (printf "module %s: translation %s returns afterKeep; only hub may, and a second user needs an Advisor ruling (#170)" $.module.name .) -}}{{- end -}}
 {{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
 {{- with $out.namespace -}}
@@ -257,6 +257,7 @@ A second translation that wants `afterKeep` needs an Advisor ruling first.
 {{- $ns = . -}}
 {{- end -}}
 {{- end -}}
+{{- if and $after (ne .module.source.type "kustomize") -}}{{- fail (printf "module %s: afterKeep patches need source.type kustomize" .module.name) -}}{{- end -}}
 {{- $res := dict "patches" $patches "afterKeep" $after "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
 {{- $res | toYaml -}}

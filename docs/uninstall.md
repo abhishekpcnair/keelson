@@ -20,7 +20,7 @@ Application deletes **only the Application**. Everything it deployed keeps runni
 | `Profile`s | you remove a profile from values (`Prune=false`) | you delete the `Profile` (Steps, step 3) |
 | A profile namespace and its PVCs | the `Profile` exists | the `Profile` is deleted |
 | PVCs of a module (Pipelines, Katib, MLflow) | the module's Application is deleted as is | the module's Application is deleted with the finalizer |
-| PVC `metadata-postgres` of the Model Registry (`Delete=false`, #170) | `model-registry` is deleted, with or without the finalizer | you delete it, or the `Profile` is deleted |
+| PVC `metadata-postgres` of the Model Registry (`Delete=false`, [#170](modules/hub.md#changing-or-removing-the-profile)) | `model-registry` is deleted, with or without the finalizer | you delete it, or the `Profile` is deleted |
 | Namespaces that ArgoCD created (`CreateNamespace=true`) | always | you delete them (Steps, step 6) |
 
 `Prune=false` only stops a prune during a sync. `Delete=false` is the ArgoCD option that keeps a resource when

@@ -13,10 +13,9 @@ model-registry: one instance, in the profile named by hub.modelRegistry.profile.
 writes four hosts as literal text in kubeflow-user-example-com; four patches point them at the
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
-With the bundled database, one more patch, for every profile, keeps PVC metadata-postgres (the
-registry database) when the profile changes or the Application is deleted (#170). It is returned
-as `afterKeep`, so it comes after the #166 keep patch, which would otherwise drop Delete=false. `make kustomize-check`
-fails if upstream's build has any other PVC, or if the patched PVC lacks Prune=false and Delete=false.
+With the bundled database, an `afterKeep` patch keeps PVC metadata-postgres on a profile change or
+Application delete (#170); it comes after the #166 keep patch, which would drop Delete=false.
+`make kustomize-check` fails on a second PVC, or if this one lacks Prune=false or Delete=false.
 
 hub.modelRegistry.database.mode external (#169): one JSON6902 patch points the server at the
 user's PostgreSQL server. The DSN argument holds no credentials; pgx reads them from PGUSER and

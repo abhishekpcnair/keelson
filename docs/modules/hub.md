@@ -103,7 +103,7 @@ Upstream writes everything into `kubeflow-user-example-com`. Keelson sets
 `source.kustomize.namespace` on the Application, so ArgoCD moves every object, and the
 ClusterRoleBinding subjects, to your profile. Upstream also writes four service hosts as literal
 text. Four headed patches point them at your profile. With `profile: kubeflow-user-example-com`
-no host needs a patch, so Keelson adds none. With the bundled database, one more patch keeps the database PVC (see below).
+no host needs a patch. With the bundled database, one more patch keeps the database PVC (see below).
 `make kustomize-check` fails if any `kubeflow-user-example-com` is left after the move.
 
 The Application has `CreateNamespace=false`: the profile controller owns the namespace. On a first
@@ -142,7 +142,7 @@ this PVC.
 - Deleting the old profile's namespace (for example, by deleting its `Profile` by hand) deletes the
   PVC with it.
 - With `database.mode: external` there is no `metadata-postgres` in the build, so a move leaves no
-  registry data behind (see "Model Registry: production database" below).
+  registry data behind, except a PVC kept from an earlier bundled database (see below).
 - You can't remove a profile from `profiles[]` while `hub.modelRegistry.profile` names it. Rendering fails.
 
 To delete the old data, back it up first. Then delete the PVC:
