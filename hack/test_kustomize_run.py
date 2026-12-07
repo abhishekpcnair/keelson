@@ -1,4 +1,5 @@
 """Offline tests for hack/kustomize_run.py: retry a kustomize build on a remote fetch failure (#272)."""
+import ast
 import contextlib
 import io
 import pathlib
@@ -23,6 +24,44 @@ ARGO = ("Error: accumulating resources from 'https://github.com/argoproj/argo-wo
 LOCAL = "Error: accumulating resources from 'missing.yaml': evalsymlink failure on '/x/missing.yaml'"
 PATCH = "Error: no matches for Id Deployment.v1.apps/foo.[noNs]; failed to find unique target for patch"
 CONFIGMAP = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ok, namespace: kubeflow}\n"
+
+
+RUNNERS = {"run", "call", "check_call", "check_output", "Popen", "system", "popen", "getoutput",
+           "getstatusoutput"}
+KUST = re.compile(r"kustomize", re.I)
+
+
+def direct_builds(text):
+    """Lines of Python source that run `kustomize build` without kustomize_run: a list or tuple
+    with a "build" element and an element that names kustomize, directly or through a name
+    assigned from one (an alias, an os.environ lookup, a shutil.which), or a string command
+    with `build` passed to subprocess or os."""
+    tree = ast.parse(text)
+    assigns = [(n.targets if isinstance(n, ast.Assign) else [n.target], n.value) for n in ast.walk(tree)
+               if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+    names = lambda node: {x.id if isinstance(x, ast.Name) else x.attr for x in ast.walk(node)
+                          if isinstance(x, (ast.Name, ast.Attribute))}
+    aliases, grew = set(), True
+    while grew:
+        grew = False
+        for targets, value in assigns:
+            if KUST.search(ast.unparse(value)) or names(value) & aliases:
+                new = set().union(*(names(t) for t in targets)) - aliases
+                aliases |= new
+                grew |= bool(new)
+    kust = lambda node: bool(KUST.search(ast.unparse(node)) or names(node) & aliases)
+    is_build = lambda e: isinstance(e, ast.Constant) and e.value == "build"
+    hits = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.List, ast.Tuple)) and any(map(is_build, n.elts)) \
+                and any(kust(e) for e in n.elts if not is_build(e)):
+            hits.add(n.lineno)
+        if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", "")) in RUNNERS:
+            for a in n.args + [k.value for k in n.keywords]:
+                if isinstance(a, (ast.Constant, ast.JoinedStr, ast.BinOp)) and re.search(r"\bbuild\b", ast.unparse(a)) \
+                        and kust(a):
+                    hits.add(n.lineno)
+    return sorted(hits)
 
 
 class Fake:
@@ -99,6 +138,14 @@ class Retry(unittest.TestCase):
         self.assertEqual((r.returncode, f.calls(), self.slept), (124, 2, [5]))
         self.assertIn("timed out after 0.2 s", r.stderr)
         self.assertIn("(after 2 attempts)", r.stderr)
+        self.assertIn("timed out after 0.2 s (attempt 2/2), retrying in 5 s", self.log.getvalue())
+
+    def test_timeout_keeps_partial_stderr(self):
+        f = Fake(self.root, hang=True)
+        f.path.write_text("#!/bin/sh\necho partial-warning >&2\nexec sleep 2\n")
+        r = self.run_build(f, attempts=1, timeout=0.5)
+        self.assertEqual(r.returncode, 124)
+        self.assertIn("partial-warning", r.stderr)
 
     def test_is_remote_failure(self):
         for text, want in [
@@ -109,6 +156,7 @@ class Retry(unittest.TestCase):
             ("accumulating resources from 'git::https://github.com/a/b': exit status 128", True),
             ("accumulating resources from '../base/deployment.yaml': no such file", False),
             ("something: URL is a git repository", True),
+            ("Error: failed to run '/usr/bin/git fetch --depth=1 https://github.com/a/b HEAD': exit status 128", True),
         ]:
             self.assertEqual(kustomize_run.is_remote_failure(text), want, text)
 
@@ -155,14 +203,35 @@ class Wiring(unittest.TestCase):
         self.assertEqual((found, self.fake.calls()), ({"kubeflow"}, 2))
 
     def test_no_direct_kustomize_build(self):
-        py = re.compile(r"""\bKUSTOMIZE\b\s*,\s*["']build["']|["']kustomize["']\s*,\s*["']build["']""")
         sh = re.compile(r"""^[^#]*\b(kustomize|KUSTOMIZE)\b["'}]*\s+build\b""", re.M)
-        offenders = [str(p.relative_to(HACK)) for p in sorted(HACK.rglob("*"))
-                     if p.is_file() and p.suffix in (".py", ".sh") and not p.name.startswith("test_")
-                     and p.name != "kustomize_run.py"
-                     and (py if p.suffix == ".py" else sh).search(p.read_text())]
+        offenders = []
+        for p in sorted(HACK.rglob("*")):
+            if not p.is_file() or p.suffix not in (".py", ".sh") or p == HACK / "kustomize_run.py":
+                continue
+            text = p.read_text()
+            lines = direct_builds(text) if p.suffix == ".py" else \
+                [text.count("\n", 0, m.start()) + 1 for m in sh.finditer(text)]
+            offenders += [f"{p.relative_to(HACK)}:{n}" for n in lines]
         self.assertEqual(offenders, [], "run kustomize build through hack/kustomize_run.py")
 
+    def test_guard_fires(self):
+        for src in [
+            'subprocess.run([KUSTOMIZE, "build", p])',
+            'subprocess.run(["kustomize", "build", p])',
+            'K = os.environ.get("KUSTOMIZE", "kustomize")\nsubprocess.run([K, "build", p])',
+            'K = os.environ["KUSTOMIZE"]\nbin = K\ncmd = (bin, "build", str(p))\nsubprocess.run(cmd)',
+            'tool = shutil.which("kustomize")\nsubprocess.check_output([tool, "build", p])',
+            'os.system(f"kustomize build {p}")',
+            'K = KUSTOMIZE\nsubprocess.run(f"{K} build {p}", shell=True)',
+        ]:
+            self.assertTrue(direct_builds(src), src)
+        for src in [
+            'r = kustomize_run.build(KUSTOMIZE, p)',
+            'fails.append(f"kustomize build {p} failed")',
+            'subprocess.run([KUSTOMIZE, "version"])',
+            'subprocess.run(["docker", "build", "."])',
+        ]:
+            self.assertEqual(direct_builds(src), [], src)
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ import pathlib
 import sys
 
 import yaml
+
 import kustomize_run
 from kustomize_check import VersionError, check_version
 
