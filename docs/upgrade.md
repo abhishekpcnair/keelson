@@ -54,12 +54,12 @@ The root Application renders the new chart and updates the module Applications.
 - **Each module Application syncs on its own.** Every Application has `automated` sync with `prune: true`
   and `selfHeal: true`, and `ServerSideApply=true`. A failed sync retries 10 times, with a backoff from 10
   seconds up to 5 minutes, so about 30 minutes in all.
-- **Removed objects are deleted, except Profiles, CRDs and PVCs.** With `prune: true`, ArgoCD deletes an
-  object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD and
-  PVC of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
+- **Removed objects are deleted, except Profiles, CRDs, PVCs and Namespaces.** With `prune: true`, ArgoCD deletes an
+  object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD,
+  PVC and Namespace of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
   If a new upstream release (for example 27.03 in v0.6) drops or renames a CRD or a PVC, the old one stays.
   Its Application shows it as requiring a prune and stays OutOfSync. Delete it by hand with `kubectl delete`
-  when you no longer need it. The `mlflow` PVC and Namespaces are not protected. Back up first.
+  when you no longer need it. The `mlflow` PVC is not protected. Back up first.
 - **Let v0.5 sync once before you change a source path.** ArgoCD reads `Prune=false` from the live object.
   Upgrade from v0.4 first, wait until every Application is Synced, then change `appSpecOverride.source.path`.
 - **New modules do not appear by themselves.** Add-on modules are opt-in
@@ -123,6 +123,8 @@ Check them against the new release.
 
 ### v0.4.2 to v0.5.0
 
+- Behaviour change: ArgoCD no longer prunes the Namespaces that upstream ships, such as `kubeflow` and
+  `istio-system` (`argocd.pruneProtection.namespaces`, #289).
 - Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
   viewers, groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
 

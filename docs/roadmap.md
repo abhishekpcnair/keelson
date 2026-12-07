@@ -45,7 +45,7 @@ The `stability` field (#190) goes first: it may ship in v0.2, else it is the fir
 | CI: retries and checksums for tool downloads | #208 |
 | SLSA build provenance for the chart | #203 |
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
-| Protect CRDs and PVCs from prune | #166, #170 |
+| Protect CRDs, PVCs and Namespaces from prune | #166, #170, #289 |
 | Knative domain translation | #164 |
 | Remote sync: deferred after its proof gate failed; a second gate runs on the SeaweedFS version of upstream `27.03` (ADR 0007) | #38 |
 | Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |

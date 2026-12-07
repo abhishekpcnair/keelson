@@ -24,6 +24,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `argocd.project` | string, required | — | min length 1 | Name of the AppProject that Keelson creates. Every Application uses it. |
 | `argocd.pruneProtection` | object | — | — | Kinds that ArgoCD must never prune (#166). The engine adds argocd.argoproj.io/sync-options: Prune=false to them, in each module whose registry `keep` lists the kind. |
 | `argocd.pruneProtection.crds` | boolean | true | — | Never prune a CustomResourceDefinition. Pruning one deletes every resource of its kind, in every namespace. |
+| `argocd.pruneProtection.namespaces` | boolean | true | — | Never prune a Namespace that an upstream build ships, for example kubeflow (#289). Pruning one deletes every object in it, PVCs included. |
 | `argocd.pruneProtection.pvcs` | boolean | true | — | Never prune a PersistentVolumeClaim, for example the Pipelines MySQL volume. Pruning one deletes its data. |
 
 ## `auth`
