@@ -41,18 +41,25 @@ expect "too few Dex pods is not" '! dex_login_401 "$tmp/pods"'
 # Kid detection.
 expect "kids: two keys give two kids" '[[ $(dex_kids <"$FIX/dex-keys.json" | wc -l) == 2 ]] && dex_kids <"$FIX/dex-keys.json" | grep -qx 5f1c0e2a9b7d4c36a1e8f02b4d6c9a71e3b5d7f9'
 expect "kids: an empty or bad /dex/keys gives none" '[[ -z $(echo "{\"keys\":[]}" | dex_kids) && -z $(echo "<html>503</html>" | dex_kids) && -z $(dex_kids </dev/null) ]]'
+expect "kids: a kid shorter than 16 characters is skipped" '[[ -z $(echo "{\"keys\":[{\"kid\":\"abc123456789012\"}]}" | dex_kids) ]]'
 mapfile -t KIDS < <(dex_kids <"$FIX/dex-keys.json")
-expect "kid in: the Dex kid inline in the jwt_authn filter is present" 'dex_kid_in "$FIX/gateway-config-dump-dex.json" "${KIDS[@]}"'
+expect "kid in: both Dex kids inline in the jwt_authn filter are present" 'dex_kid_in "$FIX/gateway-config-dump-dex.json" "${KIDS[@]}"'
 expect "kid in: istiod placeholder keys are absent" '! dex_kid_in "$FIX/gateway-config-dump-placeholder.json" "${KIDS[@]}"'
+sed 's/8a2d4f6b1c3e5a7092b4d6f8e0a2c4e6b8d0f2a4/rotated-away-0001/' "$FIX/gateway-config-dump-dex.json" >"$tmp/one-kid.json"
+expect "kid in: one of two kids is absent" '! dex_kid_in "$tmp/one-kid.json" "${KIDS[@]}" && dex_kid_in "$tmp/one-kid.json" "${KIDS[0]}"'
 expect "kid in: no kid is absent" '! dex_kid_in "$FIX/gateway-config-dump-dex.json" && ! dex_kid_in "$FIX/gateway-config-dump-dex.json" ""'
 
 # Diagnostics selectors: raw lines.
-expect "select: gateway lines with 401, 403 and 5xx only" '[[ $(gw_denied_lines <"$FIX/gateway-access.log" | wc -l) == 3 ]] && gw_denied_lines <"$FIX/gateway-access.log" | grep -q "\"GET / HTTP/1.1\" 401 " && ! gw_denied_lines <"$FIX/gateway-access.log" | grep -q "Envoy proxy is ready"'
+expect "select: gateway lines with 401, 403 and 5xx in the status field only (not a 401 byte count)" '[[ $(gw_denied_lines <"$FIX/gateway-access.log" | wc -l) == 3 ]] && gw_denied_lines <"$FIX/gateway-access.log" | grep -q "\"GET / HTTP/1.1\" 401 " && ! gw_denied_lines <"$FIX/gateway-access.log" | grep -q "Envoy proxy is ready"'
 expect "select: Dex login successful and level=ERROR lines" '[[ $(dex_login_lines <"$FIX/dex.log" | wc -l) == 2 ]]'
+seq 200 | cap_lines 98 >"$tmp/cap200"; seq 98 | cap_lines 98 >"$tmp/cap98"
+expect "cap: 200 lines give 97 and -- truncated; 98 lines pass whole" '[[ $(wc -l <"$tmp/cap200") == 98 && $(tail -n 1 "$tmp/cap200") == "-- truncated" && $(sed -n 97p "$tmp/cap200") == 97 ]] && [[ $(wc -l <"$tmp/cap98") == 98 && $(tail -n 1 "$tmp/cap98") == 98 ]]'
+expect "the exec streams are bounded by timeout 30, not --request-timeout" 'grep -q "timeout 30 kubectl -n istio-system exec" tests/e2e/lib.sh && ! grep -q "exec .*--request-timeout" tests/e2e/lib.sh'
 expect "select: istiod JWT and public key lines" '[[ $(istiod_jwt_lines <"$FIX/istiod.log" | wc -l) == 3 ]] && ! istiod_jwt_lines <"$FIX/istiod.log" | grep -q "Push debounce"'
 
 # Stubs first on PATH. kubectl records its arguments: config_dump per pod from $STUB_DIR/dump-<pod>,
-# logs from $STUB_LOG (60 times over). curl serves $STUB_KEYS. sleep records its argument.
+# logs from $STUB_LOG (60 times over). curl serves $STUB_KEYS, or nothing once while $STUB_DIR/keys-empty
+# exists. sleep is a function: it records its argument and moves SECONDS on, so the 150 s deadline runs.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
@@ -65,9 +72,9 @@ case "$*" in
   *) echo "stub kubectl $*" ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\ncat "$STUB_KEYS"\n' >"$tmp/bin/curl"
-printf '#!/usr/bin/env bash\necho "$*" >>"$STUB_DIR/sleep.args"\n' >"$tmp/bin/sleep"
-chmod +x "$tmp/bin/kubectl" "$tmp/bin/curl" "$tmp/bin/sleep"
+printf '#!/usr/bin/env bash\nif [[ -f "$STUB_DIR/keys-empty" ]]; then rm "$STUB_DIR/keys-empty"; exit 0; fi\ncat "$STUB_KEYS"\n' >"$tmp/bin/curl"
+chmod +x "$tmp/bin/kubectl" "$tmp/bin/curl"
+sleep() { echo "$*" >>"$STUB_DIR/sleep.args"; SECONDS=$((SECONDS + $1)); }
 export STUB_DIR="$tmp" STUB_KEYS="$FIX/dex-keys.json" STUB_LOG="$FIX/gateway-access.log"
 GATEWAY_BASE=http://localhost:8080
 GATEWAY_CURL=()
@@ -83,11 +90,14 @@ sleeps() { if [[ -f "$tmp/sleep.args" ]]; then wc -l <"$tmp/sleep.args"; else ec
 dumps dex placeholder; run gateway_dex_kid_lines "${KIDS[@]}"
 expect "kid lines: two gateway pods, one absent: yes and no, false" '[[ $(rc) != 0 ]] && grep -q "^gateway gw-a has Dex kid .*: yes$" "$tmp/out" && grep -q "^gateway gw-b has Dex kid .*: no$" "$tmp/out" && grep -q "pilot-agent request GET config_dump" "$tmp/kubectl.args"'
 dumps dex dex; run wait_gateway_dex_jwks
-expect "gate: present at the first poll, no sleep" '[[ $(rc) == 0 && $(sleeps) == 0 ]] && grep -q "Dex kid present at first poll, waited 0s" "$tmp/out"'
+expect "gate: present at the first poll, no sleep" '[[ $(rc) == 0 && $(sleeps) == 0 ]] && grep -q "first poll: kid present, 2 kid(s) from /dex/keys" "$tmp/out" && grep -q "kid present, first poll: kid present, waited 0s" "$tmp/out" && [[ $(grep -c "^gateway gw-.* yes$" "$tmp/out") == 2 ]]'
 dumps placeholder placeholder; run wait_gateway_dex_jwks
-expect "gate: timeout after 30 sleeps of 5 s warns, prints the group and returns 0" '[[ $(rc) == 0 && $(sleeps) == 30 ]] && [[ $(sort -u "$tmp/sleep.args") == 5 ]] && grep -q "^::warning .*#265" "$tmp/out" && grep -q "^::group::Dex login diagnostics" "$tmp/out"'
+# The stubs take real time too, so the deadline can come a poll or two early: up to 30 sleeps of 5 s.
+expect "gate: timeout at the 150 s deadline warns, prints the group and returns 0" '[[ $(rc) == 0 ]] && (( $(sleeps) >= 25 && $(sleeps) <= 30 )) && [[ $(sort -u "$tmp/sleep.args") == 5 ]] && grep -q "first poll: kid absent, 2 kid(s)" "$tmp/out" && grep -Eq "^::warning .*still kid absent after 15[0-9]s.*#265" "$tmp/out" && grep -q "^::group::Dex login diagnostics" "$tmp/out"'
 STUB_KEYS=/dev/null run wait_gateway_dex_jwks
-expect "gate: an empty /dex/keys is absent, never present" '[[ $(sleeps) == 30 ]] && grep -q "has Dex kid none: no" "$tmp/out"'
+expect "gate: an empty /dex/keys is its own state, never present" '(( $(sleeps) >= 25 )) && grep -q "first poll: no kids from /dex/keys, 0 kid(s)" "$tmp/out" && grep -Eq "still no kids from /dex/keys after 15[0-9]s" "$tmp/out"'
+dumps dex dex; touch "$tmp/keys-empty"; run wait_gateway_dex_jwks
+expect "gate: no kids at the first poll, then the kids, is not 'kid absent'" '[[ $(rc) == 0 && $(sleeps) == 1 ]] && grep -q "first poll: no kids from /dex/keys" "$tmp/out" && grep -Eq "kid present, first poll: no kids from /dex/keys, waited [5-9]s" "$tmp/out"'
 
 # dex_login_run: the login runs once.
 fake_login() {
@@ -100,6 +110,7 @@ run dex_login_run "$tmp/login.out" fake_login
 expect "login: a pass prints no group" '[[ $(rc) == 0 ]] && ! grep -q "^::group::" "$tmp/out"'
 LOGIN_OUT="$FIX/login-401.out" run dex_login_run "$tmp/login.out" fake_login
 expect "login: a 401 runs once, then the group of at most 100 lines, and fails" '[[ $(rc) != 0 && $(wc -l <"$tmp/calls") == 1 ]] && sed -n "/^::group::/,/^::endgroup::/p" "$tmp/out" >"$tmp/group" && (( $(wc -l <"$tmp/group") <= 100 )) && grep -q "^::endgroup::" "$tmp/group" && grep -q "^gateway gw-b has Dex kid .*: no$" "$tmp/group" && grep -q "^dex_state at" "$tmp/group" && grep -q "FAIL: .*401 on the last hop" "$tmp/out"'
+expect "login: the group keeps the oauth2-proxy section and its newest line, not truncated" 'grep -qx -- "-- oauth2-proxy, last 120s" "$tmp/group" && [[ $(tail -n 2 "$tmp/group" | head -n 1) == "$(tail -n 1 "$STUB_LOG")" ]] && ! grep -qx -- "-- truncated" "$tmp/group"'
 expect "login: the group reads 120 s of the gateway, Dex and oauth2-proxy logs" 'grep -q "^-n istio-system logs -l app=istio-ingressgateway .*--since=120s" "$tmp/kubectl.args" && grep -q "^-n auth logs -l app=dex .*--since=120s" "$tmp/kubectl.args" && grep -q "^-n oauth2-proxy logs .*--since=120s" "$tmp/kubectl.args"'
 expect "no retry: nothing sleeps in the login" '[[ $(sleeps) == 0 && $(wc -l <"$tmp/calls") == 1 ]]'
 LOGIN_OUT="$FIX/parallel-mixed.out" run dex_login_run "$tmp/login.out" fake_login

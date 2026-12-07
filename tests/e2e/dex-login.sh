@@ -4,9 +4,7 @@
 # It needs something serving "/" behind the gateway, so it is the dashboard module's
 # smokeTest (#7), not core's. Run auth-redirect.sh first: upstream's test passes
 # without logging in when "/" doesn't redirect.
-# Before the login it waits for the Dex rollout, then for the gateway's config to hold a Dex key id
-# (#265). The login runs once. On a 401 on the last hop after the login POST it prints a diagnostics
-# group (tests/e2e/lib/dex_login.sh).
+# The login runs once, after two gates; on its 401 it prints diagnostics (#265: tests/e2e/lib/dex_login.sh).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
