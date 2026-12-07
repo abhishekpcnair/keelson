@@ -983,6 +983,19 @@ spec:
           name: model-registry-ui
           version: v1alpha3
       - patch: |-
+          # purpose: ArgoCD never prunes a PVC; pruning one deletes its data (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.pvcs
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: PersistentVolumeClaim
+          version: v1
+      - patch: |-
           # purpose: keep the Model Registry database when hub.modelRegistry.profile changes or the Application is deleted
           # upstream: none
           # remove-when: Keelson stops offering upstream's bundled PostgreSQL for the registry (#169), or upstream annotates this PVC
@@ -995,19 +1008,6 @@ spec:
         target:
           kind: PersistentVolumeClaim
           name: metadata-postgres
-          version: v1
-      - patch: |-
-          # purpose: ArgoCD never prunes a PVC; pruning one deletes its data (#166)
-          # upstream: none
-          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.pvcs
-          apiVersion: v1
-          kind: PersistentVolumeClaim
-          metadata:
-            name: keelson-prune-protection  # ignored: the target selects the objects
-            annotations:
-              argocd.argoproj.io/sync-options: Prune=false
-        target:
-          kind: PersistentVolumeClaim
           version: v1
     path: applications/hub/overlays/model-registry
     repoURL: https://github.com/kubeflow/manifests

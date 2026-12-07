@@ -14,7 +14,8 @@ writes four hosts as literal text in kubeflow-user-example-com; four patches poi
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
 With the bundled database, one more patch, for every profile, keeps PVC metadata-postgres (the
-registry database) when the profile changes or the Application is deleted (#170). `make kustomize-check`
+registry database) when the profile changes or the Application is deleted (#170). It is returned
+as `afterKeep`, so it comes after the #166 keep patch, which would otherwise drop Delete=false. `make kustomize-check`
 fails if upstream's build has any other PVC, or if the patched PVC lacks Prune=false and Delete=false.
 
 hub.modelRegistry.database.mode external (#169): one JSON6902 patch points the server at the
@@ -24,7 +25,7 @@ database objects, PVC metadata-postgres included, so the #170 PVC patch is skipp
 fails if a bump changes the server's database wiring, or if any object still reads the bundled database.
 hub.modelCatalog.database.mode external: the catalog server reads only PG* variables. One patch
 sets them, and a delete patch removes the 3 model-catalog-postgres objects.
-Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace: <ns>}`.
+Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], afterKeep: [...], namespace: <ns>}`.
 */}}
 {{- define "keelson.translate.hub" -}}
 {{- $patches := list -}}
@@ -61,7 +62,7 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], namespace:
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDb" $ext) "target" (dict "group" "apps" "version" "v1" "kind" "Deployment" "name" "model-registry-deployment")) -}}
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryDbDelete" .) "target" (dict "name" "^(model-registry-db|model-registry-db-secrets|model-registry-db-parameters|metadata-postgres)$")) -}}
 {{- else -}}
-{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryPvc" .) "target" (dict "version" "v1" "kind" "PersistentVolumeClaim" "name" "metadata-postgres")) -}}
+{{- $_ := set $out "afterKeep" (list (dict "patch" (include "keelson.translate.hub.registryPvc" .) "target" (dict "version" "v1" "kind" "PersistentVolumeClaim" "name" "metadata-postgres"))) -}}
 {{- end -}}
 {{- end -}}
 {{- $_ := set $out "patches" $patches -}}

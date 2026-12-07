@@ -1,7 +1,8 @@
 # hub-example-profile: model-registry in upstream's own namespace, kubeflow-user-example-com (#162).
 # The Application has source.kustomize.namespace and CreateNamespace=false, and no host patches:
 # they would change nothing.
-# One patch keeps PVC metadata-postgres on a profile change or Application delete (#170).
+# The last patch, after the #166 keep patch, keeps PVC metadata-postgres on a profile change or
+# Application delete (#170).
 platform: kind
 profiles:
   - name: kubeflow-user-example-com

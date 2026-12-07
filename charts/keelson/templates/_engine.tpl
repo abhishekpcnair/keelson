@@ -221,12 +221,15 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 `instance`: the profiles[] item of that instance.
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
+A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, so they can
+set more sync-options on a kept object. They must keep Prune=false (make kustomize-check checks it).
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
 {{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" -}}
 {{- $patches := list -}}
+{{- $after := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}
 {{- with .module.instance -}}
@@ -239,6 +242,7 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- end -}}
 {{- $out := include (printf "keelson.translate.%s" .) $ctx | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
+{{- $after = concat $after ($out.afterKeep | default list) -}}
 {{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
 {{- with $out.namespace -}}
@@ -250,7 +254,7 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- $ns = . -}}
 {{- end -}}
 {{- end -}}
-{{- $res := dict "patches" $patches "values" $values "skip" $skip -}}
+{{- $res := dict "patches" $patches "afterKeep" $after "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
 {{- $res | toYaml -}}
 {{- end -}}
@@ -330,9 +334,11 @@ source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
   path: {{ .module.resolvedPath }}
-  {{- /* Prune protection (#166) comes after the translation patches, and before any appSpecOverride patch. */}}
-  {{- $patches := include "keelson.translations" . | fromYaml | dig "patches" list | default list }}
+  {{- /* Prune protection (#166) comes after the translation patches, then afterKeep (#170), then any appSpecOverride patch. */}}
+  {{- $tr := include "keelson.translations" . | fromYaml }}
+  {{- $patches := $tr.patches | default list }}
   {{- $patches = concat $patches (include "keelson.keepPatches" . | fromYaml | dig "patches" list | default list) }}
+  {{- $patches = concat $patches ($tr.afterKeep | default list) }}
   {{- if or $patches .module.kustomizeNamespace }}
   kustomize:
     {{- with .module.kustomizeNamespace }}
