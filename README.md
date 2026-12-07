@@ -27,9 +27,9 @@ Checked on 2026-12-07 against the tags, releases and CI runs of this repository.
 |---|---|
 | `v0.1.0-alpha.1` | Tagged. The release run pushed the chart `0.1.0-alpha.1` to the public registry, then failed at signing. That chart is not signed and has no GitHub release. |
 | `v0.1.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.1.0). |
-| `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Its `sbom` job failed, so it has no SBOM archive. |
-| `v0.3.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. |
-| `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Its `sbom` job failed, so it has no SBOM archive ([run 46761926365](https://github.com/abhishekpcnair/keelson/actions/runs/46761926365), #275). |
+| `v0.2.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.2.0). Adds opt-in Knative, KServe, Katib and Trainer modules. Known limit, will not be fixed (#275): no `sbom.tar.gz`, and only some of its SBOMs are attested. Use `v0.4.1` or later. |
+| `v0.3.0` | Released: signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.3.0). Adds an MLflow server per profile and the Hub modules (Model Registry and Model Catalog). The `e2e` workflow passed on `main` at `bb7d641` ([run 46671527325](https://github.com/abhishekpcnair/keelson/actions/runs/46671527325)). Check the e2e badge for the current state. Known limit, will not be fixed (#275): no `sbom.tar.gz`, and only some of its SBOMs are attested. Use `v0.4.1` or later. |
+| `v0.4.0` | Released 2026-12-01 (tag on `70db251`). Adds upgrade and uninstall guides with an upgrade test, `KSN` error codes and SLSA build provenance. Known limit, will not be fixed (#275): no `sbom.tar.gz`, and only some of its SBOMs are attested ([run 46761926365](https://github.com/abhishekpcnair/keelson/actions/runs/46761926365)). Use `v0.4.1` or later. |
 | `v0.4.1` | Released 2026-12-02 (tag on `5f0b7df`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.1). Adds `make status`, the Workspace image pre-pull in `make kind-up`, and cosign retries in the release workflow. Its `sbom` job attached `sbom.tar.gz`, then failed in the attest step ([run 46775367687](https://github.com/abhishekpcnair/keelson/actions/runs/46775367687), #278). |
 | `v0.4.2` | Released 2026-12-08 (tag pending), the newest release. The launch release: adds `make doctor` and `make demo`, the docs site, governance docs and the [verification ledger](docs/verification.md). The chart is the same as `v0.4.1` apart from its version. What it was tested with, and what is not yet verified, is in the [changelog](CHANGELOG.md#v042) and the ledger. No `sbom` job has passed on its tree yet (#278). |
 
@@ -114,7 +114,26 @@ cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.2 \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
-From `0.1.0`, each release also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest). Check the attestations:
+From `0.1.0`, each release except three also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest).
+
+`v0.2.0`, `v0.3.0` and `v0.4.0` are the exception. Their `sbom` job failed in the attest step, on an SBOM that is too large for the public transparency log. They have no `sbom.tar.gz`, and the check below shows only the SBOMs that were attested before the failure (about 35 of 80 to 85, some more than once after re-runs). This will not be fixed: a later run would have to sign with another identity than the one this page checks. The signature, the image list and (from `0.4.0`) the build provenance of these charts are complete. Their images are the same as in `v0.4.1`: the `images.json` of `v0.3.0`, `v0.4.0` and `v0.4.1` is the same file, and every image digest of `v0.2.0` is in it. So the SBOM of each image is in the `sbom.tar.gz` of `v0.4.1`. Compare the lists yourself. For `v0.3.0` and `v0.4.0`, the two files are the same:
+
+```sh
+gh release download v0.4.1 -R abhishekpcnair/keelson -p images.json -O new.json
+gh release download v0.3.0 -R abhishekpcnair/keelson -p images.json -O old.json
+cmp old.json new.json && echo same
+```
+
+The `v0.2.0` file is shorter, so `cmp` reports a difference. Check that every image and every digest in it is in the `v0.4.1` file. This prints `true`:
+
+```sh
+gh release download v0.2.0 -R abhishekpcnair/keelson -p images.json -O old-0.2.0.json
+jq -e --slurpfile n new.json '([.modules[][]] - [$n[0].modules[][]] == []) and ((.digests | to_entries) - ($n[0].digests | to_entries) == [])' old-0.2.0.json
+```
+
+For a complete, attested set, use `v0.4.1` or later. On `v0.4.1`, one SBOM (`lmsysorg/sglang:v0.5.14`) is in the archive but not attested (#278).
+
+Check the attestations:
 
 ```sh
 cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.4.2 \
