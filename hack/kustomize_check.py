@@ -69,6 +69,12 @@ Hub registry guard (#162): for model-registry, every VirtualService route host a
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
+Hub registry API guard (#173): in the final model-registry build, every rule of
+AuthorizationPolicy model-registry-service that can match the ingress gateway (no `from`; a principal
+that is the gateway's, `*` or in istio-system; namespace istio-system; notPrincipals or notNamespaces) has a
+request.headers[kubeflow-userid] condition, and its values all start with
+system:serviceaccount:<namespace>:. A missing policy is an error.
+
 Hub registry PVC guard (#170): the unpatched model-registry build has exactly one
 PersistentVolumeClaim, metadata-postgres. The final build has it with
 argocd.argoproj.io/sync-options Prune=false and Delete=false (compared as a set, not as a string).
@@ -84,9 +90,9 @@ in that module, and cannot schedule. A bump that changes the image or the node a
 Config image guard (#180): the same builds run hack/config_images.py extract(). A bump that adds,
 moves or turns on an image named only in config fails here.
 
-Keep guard (#166): on every built source, the module's registry `keep` names every kind (crds, pvcs)
-of CRD or PVC in the final build, and each kept kind is in the unpatched build (a translation may
-delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
+Keep guard (#166, #289): on every built source, the module's registry `keep` names every kind
+(crds, pvcs, namespaces) of CRD, PVC or Namespace in the final build, and each kept kind is in the
+unpatched build (a translation may delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
 upstream sets no argocd.argoproj.io/sync-options on them.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
@@ -111,6 +117,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import config_images  # noqa: E402
+import kustomize_run  # noqa: E402
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
@@ -446,7 +453,7 @@ def _build(tree: pathlib.Path, path: str, patches, namespace=None):
         if namespace:
             k["namespace"] = namespace
         kfile.write_text(yaml.safe_dump(k, sort_keys=False))
-        r = subprocess.run([KUSTOMIZE, "build", str(d)], capture_output=True, text=True)
+        r = kustomize_run.build(KUSTOMIZE, str(d))
         return r.returncode, r.stdout if r.returncode == 0 else r.stderr
     finally:
         kfile.write_text(original)
@@ -925,6 +932,43 @@ def check_model_registry(where, built: str, ns: str, errors):
                       f"(update keelson.translate.hub)")
 
 
+REGISTRY_POLICY = "model-registry-service"
+GATEWAY_PRINCIPAL = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+USERID = "request.headers[kubeflow-userid]"
+
+
+def admits_gateway(rule):
+    """True if an ALLOW rule can match the ingress gateway: no `from`, or a source with the gateway
+    principal, `*`, any istio-system principal, namespace istio-system, notPrincipals or notNamespaces."""
+    sources = [f.get("source") or {} for f in rule.get("from") or []]
+    if not sources:
+        return True
+    for src in sources:
+        if src.get("notPrincipals") or src.get("notNamespaces") or "istio-system" in (src.get("namespaces") or []):
+            return True
+        if any(p in (GATEWAY_PRINCIPAL, "*") or str(p).startswith("cluster.local/ns/istio-system/")
+               for p in src.get("principals") or []):
+            return True
+    return False
+
+
+def check_registry_api(where, built: str, ns: str, errors):
+    """Hub registry API guard (#173): every rule of the registry policy that admits the ingress
+    gateway also requires kubeflow-userid, and only ServiceAccounts of ns."""
+    pols = [d for d in _docs(built) if d.get("kind") == "AuthorizationPolicy"
+            and (d.get("metadata") or {}).get("name") == REGISTRY_POLICY]
+    if not pols:
+        errors.append(f"{where}: no AuthorizationPolicy/{REGISTRY_POLICY} in the build (update keelson.translate.hub, #173)")
+    for pol in pols:
+        for i, rule in enumerate((pol.get("spec") or {}).get("rules") or []):
+            if not admits_gateway(rule):
+                continue
+            users = [v for w in rule.get("when") or [] if w.get("key") == USERID for v in w.get("values") or []]
+            if not users or any(not str(v).startswith(f"system:serviceaccount:{ns}:") for v in users):
+                errors.append(f"{where}: AuthorizationPolicy/{REGISTRY_POLICY} rule {i} admits every gateway user "
+                              f"(update keelson.translate.hub, #173)")
+
+
 REGISTRY_PVC = "metadata-postgres"
 REGISTRY_PVC_OPTIONS = {"Prune=false", "Delete=false"}
 
@@ -965,9 +1009,10 @@ def check_final(where, src, built: str, errors):
         check_namespace(where, built, ns, errors)
     if where.split(":")[-1] == "model-registry":
         check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+        check_registry_api(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
 
 
-KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs"}
+KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs", "Namespace": "namespaces"}  # #289
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 
 
@@ -991,7 +1036,7 @@ def prune_disabled(d):
 
 
 def keep_patched(patches):
-    """The keep kinds (crds, pvcs) that the patches protect: a patch whose target kind is a keep
+    """The keep kinds (crds, pvcs, namespaces) that the patches protect: a patch whose target kind is a keep
     kind and that sets Prune=false in argocd.argoproj.io/sync-options."""
     return {KEEP_KINDS[k] for p in patches if (k := (p.get("target") or {}).get("kind")) in KEEP_KINDS
             and SYNC_OPTIONS in str(p.get("patch", "")) and "Prune=false" in str(p.get("patch", ""))}
@@ -1057,18 +1102,18 @@ def main():
         check_version(a.cache / tag)
     except VersionError as e:
         sys.exit(f"kustomize_check: {e}")
-    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KIND_M2M_OVERLAY)], capture_output=True, text=True)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KIND_M2M_OVERLAY))
     if r.returncode:
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
-    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KFP_PATH)], capture_output=True, text=True)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KFP_PATH))
     if r.returncode:
         errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")
     else:
         errors += check_restated_kfp(a.chart, a.cache / tag, r.stdout)
         istio_path = yaml.safe_load((a.chart / "modules/istio.yaml").read_text())["source"]["path"]
-        ri = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / istio_path)], capture_output=True, text=True)
+        ri = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / istio_path))
         errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     plain, plain_built = plain_sources(a.rendered), 0

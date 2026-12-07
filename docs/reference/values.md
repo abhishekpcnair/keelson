@@ -24,6 +24,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `argocd.project` | string, required | — | min length 1 | Name of the AppProject that Keelson creates. Every Application uses it. |
 | `argocd.pruneProtection` | object | — | — | Kinds that ArgoCD must never prune (#166). The engine adds argocd.argoproj.io/sync-options: Prune=false to them, in each module whose registry `keep` lists the kind. |
 | `argocd.pruneProtection.crds` | boolean | true | — | Never prune a CustomResourceDefinition. Pruning one deletes every resource of its kind, in every namespace. |
+| `argocd.pruneProtection.namespaces` | boolean | true | — | Never prune a Namespace that an upstream build ships, for example kubeflow (#289). Pruning one deletes every object in it, PVCs included. |
 | `argocd.pruneProtection.pvcs` | boolean | true | — | Never prune a PersistentVolumeClaim, for example the Pipelines MySQL volume. Pruning one deletes its data. |
 
 ## `auth`
@@ -285,8 +286,8 @@ See [Stability](../modules/README.md#stability).
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `upstream` | object, required | — | — | The pinned upstream Kubeflow manifests that every Application uses. |
-| `upstream.manifestsRef` | string, required | — | pattern `^[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$` | Pinned kubeflow/manifests release tag, e.g. 26.10.0. Branches and HEAD are not allowed. |
-| `upstream.manifestsRepo` | string, required | — | format `uri` | Git URL of the upstream Kubeflow manifests. Every Application pulls from it. |
+| `upstream.manifestsRef` | string, required | — | pattern `^[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$` | Pinned Kubeflow Community Distribution release tag, e.g. 26.10.0. Branches and HEAD are not allowed. |
+| `upstream.manifestsRepo` | string, required | — | format `uri` | Git URL of the upstream Kubeflow Community Distribution: https://github.com/kubeflow/manifests (default) or https://github.com/kubeflow/community-distribution (the same repository after its rename). Every Application pulls from it. |
 
 ## `workspaces`
 

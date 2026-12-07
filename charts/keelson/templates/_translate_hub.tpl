@@ -13,6 +13,9 @@ model-registry: one instance, in the profile named by hub.modelRegistry.profile.
 writes four hosts as literal text in kubeflow-user-example-com; four patches point them at the
 profile. For kubeflow-user-example-com itself they would change nothing, so there are none.
 `make kustomize-check` fails if any kubeflow-user-example-com is left after the move.
+Upstream's AuthorizationPolicy model-registry-service admits every gateway user to the REST API.
+One patch, for every profile, admits only the profile's own ServiceAccounts there (#173).
+`make kustomize-check` fails if a rule that names the gateway lacks that kubeflow-userid condition.
 With the bundled database, an `afterKeep` patch keeps PVC metadata-postgres on a profile change or
 Application delete (#170); it comes after the #166 keep patch, which would drop Delete=false.
 `make kustomize-check` fails on a second PVC, or if this one lacks Prune=false or Delete=false.
@@ -55,6 +58,7 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], afterKeep:
 {{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryHost" $ctx) "target" (dict "group" "networking.istio.io" "version" "v1alpha3" "kind" (index $h 0) "name" (index $h 1))) -}}
 {{- end -}}
 {{- end -}}
+{{- $patches = append $patches (dict "patch" (include "keelson.translate.hub.registryApiAccess" (dict "profile" $p)) "target" (dict "group" "security.istio.io" "version" "v1beta1" "kind" "AuthorizationPolicy" "name" "model-registry-service")) -}}
 {{- $db := dig "modelRegistry" "database" (dict) (.root.Values.hub | default dict) -}}
 {{- if eq ($db.mode | default "bundled") "external" -}}
 {{- $ext := include "keelson.translate.hub.external" (dict "db" $db "key" "hub.modelRegistry.database") | fromYaml -}}
@@ -77,6 +81,30 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...], afterKeep:
 - op: replace
   path: {{ .path }}
   value: {{ .host }}
+{{- end -}}
+
+{{/*
+keelson.translate.hub.registryApiAccess: upstream's gateway rule (rule 0) admits every signed-in user
+to the REST API. The `when` keeps only the profile's own ServiceAccount tokens there; the owner,
+contributors and groups get in through the profile's namespace-wide policies (#173).
+*/}}
+{{- define "keelson.translate.hub.registryApiAccess" -}}
+# purpose: admit gateway calls to the registry API only for users of profile {{ .profile }}; owner, contributors and groups come from the profile's own policies (#173)
+# upstream: none
+# remove-when: upstream's model-registry-service AuthorizationPolicy checks kubeflow-userid against the profile
+- op: test
+  path: /spec/rules/0
+  value:
+    from:
+      - source:
+          principals:
+            - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+- op: add
+  path: /spec/rules/0/when
+  value:
+    - key: request.headers[kubeflow-userid]
+      values:
+        - {{ printf "system:serviceaccount:%s:*" .profile | quote }}
 {{- end -}}
 
 {{/* keelson.translate.hub.registryPvc: keep the registry database PVC (#170). */}}

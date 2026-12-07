@@ -72,6 +72,19 @@ spec:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/cert-manager/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -193,6 +206,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/istio/istio-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -228,6 +256,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/kubeflow-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -322,6 +365,19 @@ spec:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/dex/overlays/oauth2-proxy
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -357,6 +413,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/oauth2-proxy/overlays/m2m-dex-and-kind
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -708,6 +779,19 @@ spec:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: applications/workspaces/overlays/istio
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -1030,6 +1114,28 @@ spec:
           kind: DestinationRule
           name: model-registry-ui
           version: v1alpha3
+      - patch: |-
+          # purpose: admit gateway calls to the registry API only for users of profile ml-team; owner, contributors and groups come from the profile's own policies (#173)
+          # upstream: none
+          # remove-when: upstream's model-registry-service AuthorizationPolicy checks kubeflow-userid against the profile
+          - op: test
+            path: /spec/rules/0
+            value:
+              from:
+                - source:
+                    principals:
+                      - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+          - op: add
+            path: /spec/rules/0/when
+            value:
+              - key: request.headers[kubeflow-userid]
+                values:
+                  - "system:serviceaccount:ml-team:*"
+        target:
+          group: security.istio.io
+          kind: AuthorizationPolicy
+          name: model-registry-service
+          version: v1beta1
       - patch: |-
           # purpose: model-registry uses the user's PostgreSQL server, with the user name and password from Secret registry-db (hub.modelRegistry.database external)
           # upstream: none

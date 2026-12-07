@@ -59,7 +59,7 @@ class Extract(unittest.TestCase):
                                        "explainers.art.defaultImageVersion"])
 
     def test_unknown_module_has_nothing(self):
-        self.assertEqual(c.extract("pipelines", build()), ({}, []))
+        self.assertEqual(c.extract("trainer", build()), ({}, []))
         self.assertEqual(c.describe("kserve", ["A/b x", "C/d y"]), "kserve: A/b x; C/d y (#180)")
 
     def test_new_image_key_is_drift(self):
@@ -139,6 +139,130 @@ class Extract(unittest.TestCase):
         self.assertTrue(any("hack/config_images.py" in e and "module kserve" in e for e in errs), errs)
         self.assertTrue(any("hack/unpublished_images.py" in e and "module kserve" in e for e in errs), errs)
         self.assertEqual(kc.unguarded(kc.GUARDED_MODULES), [])
+
+
+DRIVER, LAUNCHER, EXEC = "ghcr.io/kubeflow/kfp-driver:2.18.0", "ghcr.io/kubeflow/kfp-launcher:2.18.0", "quay.io/argoproj/argoexec:v4.1.6"
+FRONT, SOLVER = "ghcr.io/kubeflow/kfp-frontend:2.18.0", "quay.io/jetstack/cert-manager-acmesolver:v1.21.2"
+QUEUE = "gcr.io/knative-releases/knative.dev/serving/cmd/queue@sha256:" + "a" * 64
+KATIB = "ghcr.io/kubeflow/katib/"
+
+
+def deploy(name, container, image="x/ctl:1", env=None, args=None):
+    c = {"name": container, "image": image, **({"env": env} if env else {}), **({"args": args} if args else {})}
+    return {"kind": "Deployment", "metadata": {"name": name}, "spec": {"template": {"spec": {"containers": [c]}}}}
+
+
+def kfp(edit=None):
+    """A pipelines build with the #222 locations (26.10.0 shape)."""
+    docs = [deploy("ml-pipeline", "ml-pipeline-api-server", env=[{"name": "V2_DRIVER_IMAGE", "value": DRIVER},
+                                                                 {"name": "V2_LAUNCHER_IMAGE", "value": LAUNCHER},
+                                                                 {"name": "LOG_LEVEL", "value": "info"}]),
+            deploy("workflow-controller", "workflow-controller", args=["--executor-image", EXEC, "--loglevel", "info"]),
+            {"kind": "ConfigMap", "metadata": {"name": "pipeline-install-config"},
+             "data": {"cacheImage": "mirror.gcr.io/library/alpine:3.23.7", "ConMaxLifeTime": "120s", "warning": "1. Do not"}},
+            {"kind": "ConfigMap", "metadata": {"name": "ml-pipeline-ui-signing-key-init-ckk2d4958b"},
+             "data": {"image": FRONT, "job-template": "spec:\n  containers:\n  - image: ghcr.io/kubeflow/kfp-frontend:dummy\n"}},
+            {"kind": "Job", "metadata": {"name": "ml-pipeline-ui-signing-key-init-ckk2d4958b"},
+             "spec": {"template": {"spec": {"containers": [{"name": "initialize", "image": FRONT}]}}}}]
+    if edit:
+        edit(docs)
+    return docs
+
+
+def katib(edit=None):
+    cfg = {"runtime": {"metricsCollectors": [{"kind": "StdOut", "image": KATIB + "file-metrics-collector:v0.19.0"}],
+                       "suggestions": [{"algorithmName": "random", "image": KATIB + "suggestion-hyperopt:v0.19.0"},
+                                       {"algorithmName": "tpe", "image": KATIB + "suggestion-hyperopt:v0.19.0"},
+                                       {"algorithmName": "grid", "image": KATIB + "suggestion-optuna:v0.19.0"}],
+                       "earlyStoppings": [{"algorithmName": "medianstop", "image": KATIB + "earlystopping-medianstop:v0.19.0"}]}}
+    job = {"spec": {"template": {"spec": {"containers": [{"name": "t", "image": KATIB + "pytorch-mnist-cpu:v0.19.0",
+                                                          "command": ["python3", "--lr=${trialParameters.lr}"]}]}}}}
+    pt = {"spec": {"pytorchReplicaSpecs": {r: copy.deepcopy(job["spec"]) for r in ("Master", "Worker")}}}
+    templates = {"defaultTrialTemplate.yaml": job, "enasCPUTemplate": copy.deepcopy(job), "pytorchJobTemplate": pt}
+    if edit:
+        edit(cfg, templates)
+    return [{"kind": "ConfigMap", "metadata": {"name": "katib-config"}, "data": {"katib-config.yaml": "---\n" + json.dumps(cfg)}},
+            {"kind": "ConfigMap", "metadata": {"name": "trial-templates"}, "data": {k: json.dumps(v) for k, v in templates.items()}}]
+
+
+class ConfigEnvArgs(unittest.TestCase):
+    """#222: Knative, Katib, Pipelines and cert-manager rows, and their mechanisms."""
+
+    def fails(self, module, docs, *parts):
+        errs = c.extract(module, docs)[1]
+        self.assertEqual(len(errs), 1, errs)
+        for p in parts:
+            self.assertIn(p, errs[0])
+        self.assertIn("#222", errs[0])
+
+    def test_env_and_args_images_are_extracted(self):
+        images, errs = c.extract("pipelines", kfp())
+        self.assertEqual((sorted(images), errs), (sorted([DRIVER, LAUNCHER, EXEC, "mirror.gcr.io/library/alpine:3.23.7"]), []))
+        self.assertEqual(images[DRIVER], ["Deployment/ml-pipeline spec.template.spec.containers[ml-pipeline-api-server].env[V2_DRIVER_IMAGE]"])
+        cm = [deploy("cert-manager", "cert-manager-controller", args=["--v=2", f"--acme-http01-solver-image={SOLVER}"])]
+        self.assertEqual(c.extract("cert-manager", cm), ({SOLVER: ["Deployment/cert-manager spec.template.spec.containers"
+                                                                   "[cert-manager-controller].args"]}, []))
+
+    def test_new_env_or_args_image_is_drift(self):
+        env = lambda e: lambda d: d[0]["spec"]["template"]["spec"]["containers"][0]["env"].append(e)  # noqa: E731
+        self.fails("pipelines", kfp(env({"name": "FOO_IMAGE", "value": "x"})), "env[FOO_IMAGE]")
+        self.fails("pipelines", kfp(env({"name": "HELPER", "value": "ghcr.io/x/helper:1"})), "env[HELPER]", "ghcr.io/x/helper:1")
+        self.fails("pipelines", kfp(lambda d: d.append(deploy("other", "o", args=["--img=ghcr.io/x/o:1"]))),
+                   "Deployment/other spec.template.spec.containers[o].args")
+
+    def test_removed_env_or_args_image_is_stale(self):
+        self.fails("pipelines", kfp(lambda d: d[0]["spec"]["template"]["spec"]["containers"][0]["env"].pop(1)),
+                   "env[V2_LAUNCHER_IMAGE] is None", "stale")
+        self.fails("pipelines", kfp(lambda d: d[1]["spec"]["template"]["spec"]["containers"][0].update(args=["--x"])),
+                   "containers[workflow-controller].args is None", "stale")
+
+    def test_raw_and_yaml_formats(self):
+        cm = {"kind": "ConfigMap", "metadata": {"name": "config-deployment"},
+              "data": {"progressDeadline": "600s", "queue-sidecar-image": QUEUE, "_example": "x: ghcr.io/a/b:1"}}
+        img = {"kind": "Image", "metadata": {"name": "queue-proxy"}, "spec": {"image": QUEUE}}
+        self.assertEqual(c.extract("knative-serving", [cm, img]), ({QUEUE: ["ConfigMap/config-deployment queue-sidecar-image",
+                                                                            "Image/queue-proxy spec.image"]}, []))
+        docs = katib()
+        docs[0]["data"]["bad"] = "a: [b"
+        self.fails("katib", docs, "data.bad is not YAML")
+
+    def test_dotted_key_and_list_items(self):
+        images, errs = c.extract("katib", katib())
+        self.assertEqual((len(images), errs), (5, []))
+        self.assertEqual(images[KATIB + "suggestion-hyperopt:v0.19.0"],
+                         ["ConfigMap/katib-config katib-config.yaml.runtime.suggestions[].image"])
+        self.fails("katib", katib(lambda cfg, t: cfg["runtime"]["suggestions"][1].pop("image")), "suggestions[].image is None")
+        self.fails("katib", katib(lambda cfg, t: cfg["runtime"].update(earlyStoppings=[])), "earlyStoppings[].image is None", "stale")
+        self.fails("katib", katib(lambda cfg, t: cfg["runtime"].update(foo=[{"image": "ghcr.io/x/f:1"}])), "runtime.foo[0].image")
+        self.fails("katib", katib(lambda cfg, t: cfg["runtime"]["suggestions"][0].update(x=[{}, {"image": "ghcr.io/x/d:1"}])),
+                   "suggestions[0].x[1].image")  # only `[]` itself matches a numeric index
+
+    def test_bad_or_stale_format_entry_fails(self):
+        for fmt, part in (({"ConfigMap/gone": "raw"}, "format names ConfigMap/gone"), ({"ConfigMap/katib-config": "toml"}, "'toml'")):
+            row = {**c.CONFIG_IMAGES["katib"], "format": {**c.CONFIG_IMAGES["katib"]["format"], **fmt}}
+            images, errs = c.extract("katib", katib(), {"katib": row})
+            self.assertEqual((images, len(errs)), ({}, 1), errs)
+            self.assertIn(part, errs[0])
+
+    def test_container_lists_in_listed_data_are_read(self):
+        side = {"name": "side", "image": "ghcr.io/x/side:1"}
+        images, errs = c.extract("katib", katib(lambda cfg, t: t["enasCPUTemplate"]["spec"]["template"]["spec"]["containers"].append(side)))
+        self.assertEqual((side["image"] in images, errs), (True, []))  # `[]` reads each container
+        self.fails("katib", katib(lambda cfg, t: t.update(newTemplate={"spec": {"containers": [side]}})),
+                   "newTemplate.spec.containers[0].image")
+
+    def test_copies_share_a_container_repository(self):
+        def cm(edit):
+            return lambda d: edit(d[3]["data"])
+        self.fails("pipelines", kfp(cm(lambda data: data.update(image="ghcr.io/fork/kfp-frontend:2.18.0"))),
+                   "ml-pipeline-ui-signing-key-init-ckk2d4958b image", "not a copy")
+        self.fails("pipelines", kfp(cm(lambda data: data.update(other="ghcr.io/x/y:1"))), "init-ckk2d4958b other")
+        self.fails("pipelines", kfp(lambda d: d.pop(3)), "no object matches ConfigMap/ml-pipeline-ui-signing-key-init-*", "stale")
+
+    def test_kserve_container_env_image_is_drift(self):
+        env = deploy("ctl2", "m", env=[{"name": "SIDECAR", "value": "kserve/sidecar:v0.21.0"}])
+        self.assertEqual(len(errors(build(extra=[env]))), 1)
+        self.assertIn("containers[m].env[SIDECAR]", errors(build(extra=[env]))[0])
 
 
 if __name__ == "__main__":

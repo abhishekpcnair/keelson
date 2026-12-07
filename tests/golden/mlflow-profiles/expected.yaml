@@ -77,6 +77,19 @@ spec:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/cert-manager/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -198,6 +211,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/istio/istio-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -233,6 +261,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/kubeflow-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -327,6 +370,19 @@ spec:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
           version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/dex/overlays/oauth2-proxy
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -362,6 +418,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/oauth2-proxy/overlays/m2m-dex-and-kind
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -809,6 +880,19 @@ spec:
         target:
           group: apiextensions.k8s.io
           kind: CustomResourceDefinition
+          version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
           version: v1
     path: applications/workspaces/overlays/istio
     repoURL: https://github.com/kubeflow/manifests

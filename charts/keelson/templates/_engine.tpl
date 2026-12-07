@@ -388,21 +388,22 @@ ignoreDifferences:
 {{- end -}}
 
 {{/*
-keelson.keepPatches: (#166) for each kind in the module's `keep` that argocd.pruneProtection
-turns on (crds, then pvcs), one patch that adds argocd.argoproj.io/sync-options: Prune=false
+keelson.keepPatches: (#166, #289) for each kind in the module's `keep` that argocd.pruneProtection
+turns on (crds, then pvcs, then namespaces), one patch that adds argocd.argoproj.io/sync-options: Prune=false
 to every object of that kind. A missing or null key counts as on; only false turns it off. Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 */}}
 {{- define "keelson.keepPatches" -}}
 {{- $kinds := dict
   "crds" (dict "api" "apiextensions.k8s.io/v1" "target" (dict "group" "apiextensions.k8s.io" "version" "v1" "kind" "CustomResourceDefinition") "short" "a CRD" "why" "pruning one deletes every resource of its kind")
-  "pvcs" (dict "api" "v1" "target" (dict "version" "v1" "kind" "PersistentVolumeClaim") "short" "a PVC" "why" "pruning one deletes its data") -}}
+  "pvcs" (dict "api" "v1" "target" (dict "version" "v1" "kind" "PersistentVolumeClaim") "short" "a PVC" "why" "pruning one deletes its data")
+  "namespaces" (dict "api" "v1" "target" (dict "version" "v1" "kind" "Namespace") "short" "a Namespace" "why" "pruning one deletes every object in it, PVCs included" "issue" "#289") -}}
 {{- $on := .root.Values.argocd.pruneProtection | default dict -}}
 {{- $keep := .module.keep | default list -}}
 {{- $patches := list -}}
-{{- range $k := list "crds" "pvcs" -}}
+{{- range $k := list "crds" "pvcs" "namespaces" -}}
 {{- if and (has $k $keep) (ne (toString (get $on $k)) "false") -}}
 {{- $d := get $kinds $k -}}
-{{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (#166)
+{{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (%s)
 # upstream: none
 # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.%s
 apiVersion: %s
@@ -410,7 +411,7 @@ kind: %s
 metadata:
   name: keelson-prune-protection  # ignored: the target selects the objects
   annotations:
-    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why $k $d.api $d.target.kind -}}
+    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why ($d.issue | default "#166") $k $d.api $d.target.kind -}}
 {{- $patches = append $patches (dict "target" $d.target "patch" $patch) -}}
 {{- end -}}
 {{- end -}}
@@ -418,17 +419,17 @@ metadata:
 {{- end -}}
 
 {{/*
-keelson.checkKeep: a module's `keep` (#166) lists crds and/or pvcs, with no duplicates, on a
+keelson.checkKeep: a module's `keep` (#166, #289) lists crds, pvcs and/or namespaces, with no duplicates, on a
 `source.type: kustomize` module. `make kustomize-check` checks it against the build.
 Call with (dict "path" $path "module" $m).
 */}}
 {{- define "keelson.checkKeep" -}}
 {{- $k := .module.keep -}}
-{{- if not (kindIs "slice" $k) -}}{{- fail (printf "%s: keep must be a list (crds, pvcs)" .path) -}}{{- end -}}
+{{- if not (kindIs "slice" $k) -}}{{- fail (printf "%s: keep must be a list (crds, pvcs, namespaces)" .path) -}}{{- end -}}
 {{- if ne (toString .module.source.type) "kustomize" -}}
 {{- fail (printf "%s: keep is only for source.type kustomize (#166); a %s source cannot be patched" .path (toString .module.source.type)) -}}
 {{- end -}}
-{{- range $k -}}{{- if not (has (toString .) (list "crds" "pvcs")) -}}{{- fail (printf "%s: keep item %v is not crds or pvcs" $.path .) -}}{{- end -}}{{- end -}}
+{{- range $k -}}{{- if not (has (toString .) (list "crds" "pvcs" "namespaces")) -}}{{- fail (printf "%s: keep item %v is not crds, pvcs or namespaces" $.path .) -}}{{- end -}}{{- end -}}
 {{- if ne (len $k) (len (uniq $k)) -}}{{- fail (printf "%s: keep has a duplicate item" .path) -}}{{- end -}}
 {{- end -}}
 

@@ -1,0 +1,11 @@
+# expected: Progressing
+# expected-message: istio: sync Running (resources Unknown)
+# A first sync is running and ArgoCD has not reported health yet (#214).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio
+  namespace: argocd
+status:
+  operationState:
+    phase: Running

@@ -45,7 +45,7 @@ The `stability` field (#190) goes first: it may ship in v0.2, else it is the fir
 | CI: retries and checksums for tool downloads | #208 |
 | SLSA build provenance for the chart | #203 |
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
-| Protect CRDs and PVCs from prune | #166, #170 |
+| Protect CRDs, PVCs and Namespaces from prune | #166, #170, #289 |
 | Knative domain translation | #164 |
 | Remote sync: deferred after its proof gate failed; a second gate runs on the SeaweedFS version of upstream `27.03` (ADR 0007) | #38 |
 | Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |
@@ -100,7 +100,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Ray, observability, multi-cluster, GPU intent | none yet |
 | EKS and GKE guides | none yet |
 | Spark Operator module (deferred, no milestone) | #206 |
-| M2M JWT on `cluster-local-gateway`; per-user Model Registry access | #172, #173 |
+| M2M JWT on `cluster-local-gateway` | #172 |
 | From the deployKF research: LDAP connector; `profiles[].resourceQuota` with a LimitRange; dashboard links; air-gapped and mirror guide; placement and resources intent ADR; bring-your-own Istio and cert-manager check; 200-profile scale test | none yet |
 | deployKF converter extensions and the package split. Frozen until a user files an issue with a real values file (S5) | #176 |
 

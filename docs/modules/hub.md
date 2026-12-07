@@ -116,12 +116,37 @@ A second instance would fight over them. Per-namespace registries need an upstre
 
 ### Access
 
-The UI and API routes are on the shared gateway, so every signed-in user can reach them.
+The UI and API routes are on the shared gateway.
 
-Any signed-in user can call the registry REST API at `/api/model_registry/` and read or write its
-models. This includes users of other profiles. Upstream's AuthorizationPolicy admits all gateway
-traffic. Only the UI (`/model-registry/`) checks the user's access to the namespace. Keelson adds
-no policy yet (#173). This is not yet verified end to end.
+The REST API at `/api/model_registry/` admits only users with access to the registry's profile (#173):
+
+- the profile owner, its `contributors` and `viewers` (from `profiles[]`, or added with **Manage
+  contributors** in the dashboard) and its `groups`, `view` groups included. The profile's own
+  AuthorizationPolicies admit them.
+- ServiceAccount tokens from the profile namespace, such as `default-editor`. Keelson patches upstream's
+  gateway rule to admit only `system:serviceaccount:<profile>:*`.
+
+Everyone else gets `403 RBAC: access denied`. The API has no read-only role: anyone it admits, viewers
+included, can read and write models. Workloads in the profile namespace still call
+`model-registry-service` in-cluster, and the KServe controller keeps upstream's rule.
+
+On Kind, with the gateway port-forwarded to `localhost:8080`:
+
+```bash
+TOKEN="$(kubectl -n ml-team create token default-editor)"
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/model_registry/v1alpha3/registered_models
+```
+
+The gateway checks ServiceAccount tokens only on platform `kind`. Elsewhere, use a Dex login.
+The UI route (`/model-registry/`) still admits every signed-in user at the gateway. The UI checks the
+user's access to the namespace itself.
+
+The e2e test proves the owner path and the ServiceAccount path. Contributors, viewers and groups are
+not yet verified end to end.
+
+**Upgrade note.** Before v0.5.0, any signed-in user could read and write the models. Users of other
+profiles, and ServiceAccount tokens from other namespaces, now get `403`. Add them as contributors, or
+to one of the profile's `groups`, if they need access.
 
 ### Changing or removing the profile
 

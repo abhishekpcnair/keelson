@@ -1,5 +1,7 @@
 # Keelson values. See docs/design/0001-architecture.md §5.3 for the full planned API.
 upstream:
+  # kubeflow/manifests was renamed kubeflow/community-distribution; both URLs work (#201).
+  # The default moves to the new URL at the next upstream bump.
   manifestsRepo: https://github.com/kubeflow/manifests
   manifestsRef: "26.10.0"
 # Cluster type: generic | kind. Selects platform-specific upstream overlays.
@@ -66,11 +68,12 @@ argocd:
   destinationServer: https://kubernetes.default.svc
   # Extra repos the AppProject may pull from (for example, your own patch repo).
   extraSourceRepos: []
-  # Add argocd.argoproj.io/sync-options: Prune=false to every CRD and PVC that a kustomize module ships,
-  # so a sync never deletes them (#166). docs/argocd.md, "What ArgoCD never prunes".
+  # Add argocd.argoproj.io/sync-options: Prune=false to every CRD, PVC and Namespace that a kustomize
+  # module ships, so a sync never deletes them (#166, #289). docs/argocd.md, "What ArgoCD never prunes".
   pruneProtection:
     crds: true
     pvcs: true
+    namespaces: true
 # Kubeflow profiles as code. Each entry becomes a Profile owned by `owner`.
 # Removing an entry never deletes the namespace (Prune=false). See
 # docs/configuration/profiles.md.

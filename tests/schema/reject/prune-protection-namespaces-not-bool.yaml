@@ -1,0 +1,5 @@
+# argocd.pruneProtection.namespaces is a boolean (#289).
+# expect: /argocd/pruneProtection/namespaces
+argocd:
+  pruneProtection:
+    namespaces: "no"
