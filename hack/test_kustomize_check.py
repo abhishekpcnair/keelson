@@ -705,12 +705,15 @@ def obj(kind="CustomResourceDefinition", name="profiles.kubeflow.org", opts=None
 
 
 PVC = obj("PersistentVolumeClaim", "mysql-pv-claim", api="v1")
+NS = obj("Namespace", "kubeflow", api="v1")
+KEEP_NS = {"target": {"version": "v1", "kind": "Namespace"},
+           "patch": "# purpose: x\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false\n"}
 KEEP_CRD = {"target": {"group": "apiextensions.k8s.io", "version": "v1", "kind": "CustomResourceDefinition"},
             "patch": "# purpose: x\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false\n"}
 
 
 class Keep(unittest.TestCase):
-    """Keep guard (#166)."""
+    """Keep guard (#166, #289)."""
 
     def run_check(self, keep, base, final=None, patches=()):
         errors = []
@@ -722,6 +725,13 @@ class Keep(unittest.TestCase):
                          ["s.yaml:m: module m ships CustomResourceDefinition/profiles.kubeflow.org; "
                           "add crds to keep in modules/m.yaml (#166)"])
         self.assertIn("add pvcs to keep", self.run_check({"crds"}, obj() + PVC)[0])
+        self.assertIn("add namespaces to keep", self.run_check(set(), NS)[0])  # #289
+
+    def test_namespace_keep_patch_applied_passes(self):  # #289
+        self.assertEqual(self.run_check({"namespaces"}, NS, obj("Namespace", "kubeflow", opts="Prune=false", api="v1"), [KEEP_NS]), [])
+        errors = self.run_check({"namespaces"}, NS, NS, [KEEP_NS])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Namespace/kubeflow has no Prune=false", errors[0])
 
     def test_no_crd_or_pvc_or_no_module_file_passes(self):
         self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1")) + self.run_check(None, obj()), [])

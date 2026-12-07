@@ -4,6 +4,7 @@
 - Date: 2026-12-01
 - Decided by the Advisor under the owner's delegation (plan approval on issue #166, amendment 1).
 - Amended 2026-12-07 (#170): one exception to point 4, and a patch slot after the keep patches. See Amendments.
+- Amended 2026-12-07 (#289): Namespaces are covered too. See Amendments.
 
 ## Context
 Every module Application syncs with `prune: true`. When an object leaves the rendered source, ArgoCD deletes it. For most objects that is what we want. For two kinds it loses data:
@@ -28,7 +29,6 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 - Protection works only for objects that were synced with the annotation before they left the source. Let v0.5 sync once before you change `appSpecOverride.source.path`.
 - Self-heal may retry the sync of an Application with a kept orphan. How often is not yet verified end to end; the e2e for #166 measures it.
 - An `appSpecOverride` patch that sets `argocd.argoproj.io/sync-options` on a CRD or PVC replaces `Prune=false`, because override patches come last. The kustomize check sees only the golden scenarios, so `docs/argocd.md` tells users to include `Prune=false` in such a value.
-- Namespaces are not covered: pruning a Namespace still deletes the PVCs in it. That is a separate decision.
 
 ## Amendments
 ### Amendment 2026-12-07 (#170): `Delete=false` on one PVC
@@ -36,3 +36,9 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 - Point 1: a translation may return `afterKeep` patches. The engine adds them after the keep patches and before any `appSpecOverride` patch. They must keep `Prune=false`.
 - Point 3: with `argocd.pruneProtection.pvcs: false`, this one patch is still rendered. With both switches `false`, the render is the v0.4 render plus this patch.
 - With an external registry database (#169) there is no PVC and no patch.
+
+### Amendment 2026-12-07 (#289): Namespaces
+- Points 1 to 3 cover a third kind, `Namespace`. Pruning a Namespace deletes every object in it, so every PVC in it goes too, annotated or not.
+- `keep` accepts `namespaces`, and `argocd.pruneProtection.namespaces` (default `true`) switches it. At 26.10.0, 8 modules ship 9 Namespaces: `cert-manager`, `dex` (`auth`), `istio-namespace` (`istio-system`), `knative-serving`, `kserve`, `kubeflow-namespace` (`kubeflow`, `kubeflow-system`), `oauth2-proxy` and `workspaces` (`kubeflow-workspaces`).
+- A namespace that ArgoCD creates with `CreateNamespace=true` is not tracked, so ArgoCD never prunes or deletes it; nothing changes there. Points 4 and 5 stand: no `Delete=false` and no `IgnoreExtraneous`, so a cascade delete still deletes an upstream Namespace and the uninstall works as before.
+- The Namespace case is not yet verified end to end.

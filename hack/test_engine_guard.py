@@ -59,7 +59,7 @@ class DuplicateAppName(unittest.TestCase):
 
 
 class KeepGuard(unittest.TestCase):
-    """#166: `keep` is a list of crds and pvcs, with no duplicates, on a kustomize module."""
+    """#166, #289: `keep` is a list of crds, pvcs and namespaces, with no duplicates, on a kustomize module."""
 
     def render_with(self, module, edit):
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,7 +77,8 @@ class KeepGuard(unittest.TestCase):
 
     def test_bad_keep_fails(self):
         for module, old, new, want in (
-                ("pipelines", "keep: [crds, pvcs]", "keep: [crds, secrets]", "keep item secrets is not crds or pvcs"),
+                ("pipelines", "keep: [crds, pvcs]", "keep: [crds, secrets]", "keep item secrets is not crds, pvcs or namespaces"),
+                ("kserve", "keep: [crds, namespaces]", "keep: [crds, namespace]", "keep item namespace is not crds, pvcs or namespaces"),
                 ("pipelines", "keep: [crds, pvcs]", "keep: crds", "keep must be a list"),
                 ("pipelines", "keep: [crds, pvcs]", "keep: [pvcs, pvcs]", "keep has a duplicate item"),
                 ("mlflow", "translations: [mlflow]", "translations: [mlflow]\nkeep: [pvcs]", "keep is only for source.type kustomize")):

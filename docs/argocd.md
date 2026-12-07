@@ -109,17 +109,19 @@ module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ## What ArgoCD never prunes
 
 Every module Application syncs with `prune: true`: ArgoCD deletes an object that leaves the rendered
-source. Keelson stops this for CRDs and PVCs ([ADR 0011](adr/0011-argocd-never-prunes-crds-and-pvcs.md), #166).
-Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data.
+source. Keelson stops this for CRDs, PVCs and Namespaces ([ADR 0011](adr/0011-argocd-never-prunes-crds-and-pvcs.md),
+#166, #289). Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data. Pruning a
+Namespace deletes every object in it, PVCs included.
 
-The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD and PVC that a kustomize
-module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
-Pipelines. `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs` (both `true`) turn it off.
+The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD, PVC and Namespace that a
+kustomize module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
+Pipelines and `keep: [namespaces]` for `kubeflow-namespace`. `argocd.pruneProtection.crds`,
+`argocd.pruneProtection.pvcs` and `argocd.pruneProtection.namespaces` (all `true`) turn it off.
 The Model Registry PVC `metadata-postgres` keeps `Prune=false,Delete=false` when `pvcs` is `false` (#170).
 
 **An override can replace the annotation.** The patch order is: translation patches, keep patches,
 `afterKeep` patches (#170), then `appSpecOverride` patches. If an override patch
-sets `argocd.argoproj.io/sync-options` on a CRD or PVC, include `Prune=false` in the value, for example
+sets `argocd.argoproj.io/sync-options` on a CRD, PVC or Namespace, include `Prune=false` in the value, for example
 `Replace=true,Prune=false`.
 
 **A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
@@ -137,8 +139,10 @@ Limits:
   v0.4, let every Application sync once before you change `appSpecOverride.source.path`.
 - **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal may start a new
   sync after each backoff. How often is not yet verified end to end.
-- **Not for Helm modules or Namespaces.** The `mlflow` chart has no value for PVC annotations (#290).
-  Pruning a Namespace still deletes every PVC in it (#289).
+- **Not for Helm modules.** The `mlflow` chart has no value for PVC annotations (#290).
+- **Only Namespaces that upstream ships.** A namespace that ArgoCD creates (`CreateNamespace=true`) is not
+  tracked, so ArgoCD never prunes it anyway. `Prune=false` changes only the prune: deleting an Application
+  with the resources finalizer still deletes the Namespaces it ships ([Uninstall](uninstall.md)).
 - `Delete=false` is not set, except on the Model Registry PVC `metadata-postgres` (#170,
   [Hub](modules/hub.md#changing-or-removing-the-profile)). Deleting an Application with the resources
   finalizer still deletes its other PVCs ([Uninstall](uninstall.md)).

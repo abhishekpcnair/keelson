@@ -84,9 +84,9 @@ in that module, and cannot schedule. A bump that changes the image or the node a
 Config image guard (#180): the same builds run hack/config_images.py extract(). A bump that adds,
 moves or turns on an image named only in config fails here.
 
-Keep guard (#166): on every built source, the module's registry `keep` names every kind (crds, pvcs)
-of CRD or PVC in the final build, and each kept kind is in the unpatched build (a translation may
-delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
+Keep guard (#166, #289): on every built source, the module's registry `keep` names every kind
+(crds, pvcs, namespaces) of CRD, PVC or Namespace in the final build, and each kept kind is in the
+unpatched build (a translation may delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
 upstream sets no argocd.argoproj.io/sync-options on them.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
@@ -967,7 +967,7 @@ def check_final(where, src, built: str, errors):
         check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
 
 
-KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs"}
+KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs", "Namespace": "namespaces"}  # #289
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 
 
@@ -991,7 +991,7 @@ def prune_disabled(d):
 
 
 def keep_patched(patches):
-    """The keep kinds (crds, pvcs) that the patches protect: a patch whose target kind is a keep
+    """The keep kinds (crds, pvcs, namespaces) that the patches protect: a patch whose target kind is a keep
     kind and that sets Prune=false in argocd.argoproj.io/sync-options."""
     return {KEEP_KINDS[k] for p in patches if (k := (p.get("target") or {}).get("kind")) in KEEP_KINDS
             and SYNC_OPTIONS in str(p.get("patch", "")) and "Prune=false" in str(p.get("patch", ""))}
