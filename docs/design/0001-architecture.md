@@ -264,7 +264,7 @@ A module is accepted only if it has a golden test scenario, a smoke test (or a d
 - **v0.1:** core + auth + profiles + Pipelines + Workspaces, Kind + AKS docs
 - **v0.2:** KServe (+ Knative), Katib, Trainer, deployKF converter
 - **v0.3:** MLflow module (per-profile tracking servers, SSO through oauth2-proxy; #161, ADR 0009), Hub/Model Registry
-- **v0.4+:** Airflow module (only with a co-maintainer), Spark, Keycloak/Authentik optional IdP
+- **v0.4 and later:** see [`docs/roadmap.md`](../roadmap.md) for the release train, its rules and the v1.0 definition. Release dates and scope moves are tracked in [issue #273](https://github.com/abhishekpcnair/keelson/issues/273).
 
 ## 17. Risks
 | Risk | Mitigation |
