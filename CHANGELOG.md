@@ -26,7 +26,7 @@ SBOM: the `sbom` job has not passed on this tree: no dry run finished green befo
 - kind-up names error code KSN-002 when an image pull runs out of tries, and KSN-002 now names the rate limit that #145's diagnostics found (#145)
 - CI pins every action by commit SHA, grants write scopes per job only, and runs OpenSSF Scorecard (#197)
 - `make e2e KEEP=1` forwards the port the gateway serves and prints a URL that works when `domain` is set (#244)
-- CI installs kind and kubectl with retries and pinned checksums instead of helm/kind-action (#259)
+- The e2e workflow installs kind and kubectl with retries and pinned checksums instead of helm/kind-action (#259). The `demo` workflow still uses helm/kind-action.
 - kserve e2e prints the gateway access log, a fresh host-route reply and the route objects when upstream test 2b races (#265)
 - the weekly image check reports an image whose registry still answers HTTP 429 after retries as not checked, not as missing (#269)
 - tests/e2e/trainer.sh points to upstream-bump step 5e (the Trainer pin check), not 5d (#270)
