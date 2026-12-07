@@ -125,6 +125,8 @@ Check them against the new release.
 
 - Behaviour change: ArgoCD no longer prunes the Namespaces that upstream ships, such as `kubeflow` and
   `istio-system` (`argocd.pruneProtection.namespaces`, #289).
+- Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
+  viewers, groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
 
 ### Switch to the renamed upstream repo
 

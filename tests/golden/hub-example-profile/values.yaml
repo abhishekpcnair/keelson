@@ -3,6 +3,7 @@
 # they would change nothing.
 # The last patch, after the #166 keep patch, keeps PVC metadata-postgres on a profile change or
 # Application delete (#170).
+# Plus the API access patch on AuthorizationPolicy model-registry-service (#173).
 platform: kind
 profiles:
   - name: kubeflow-user-example-com
