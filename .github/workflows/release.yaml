@@ -22,36 +22,35 @@ on:
       - hack/cosign_retry.sh
       - hack/sbom_attest.sh
       - charts/keelson/Chart.yaml
-permissions:
-  contents: write
-  packages: write
-  id-token: write   # keyless cosign signing
+# No scopes at workflow level. Each job grants only what it needs (#197).
+permissions: {}
 jobs:
+  # A tag push publishes. Only this job gets write scopes.
   publish:
-    runs-on: ubuntu-latest
-    # A job-level block replaces the workflow-level one for this job. Only this job writes
-    # SLSA build provenance, so only it gets attestations: write (#203).
+    if: github.event_name == 'push'
+    # Only this job writes SLSA build provenance, so only it gets attestations: write (#203).
     permissions:
-      contents: write
-      packages: write
+      contents: write       # gh release create
+      packages: write       # helm push to ghcr.io
       id-token: write       # keyless cosign signing, and the Sigstore certificate for provenance
       attestations: write   # actions/attest-build-provenance stores the attestation on GitHub
+    runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.push.outputs.ref }}   # the pushed chart digest, for the sbom job
-    env:
+    env: &publish-env
       # Only a tag push publishes.
       DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+    services: &publish-services
       registry:   # the dry-run push target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+    steps: &publish-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: { cosign-release: v3.1.4 }
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install pyyaml
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
@@ -76,7 +75,7 @@ jobs:
         # Every module and every WorkspaceKind, not the defaults. Each tag is resolved to its
         # linux/amd64 digest now, and the map goes into images.json (#141).
         run: python3 hack/list_images.py --out dist --values hack/release-values.yaml --resolve-digests
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: images-json, path: dist/images.json }
       - name: Check the self-source default matches the push target
         env:
@@ -179,31 +178,46 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
             --notes-file dist/notes.md "${flags[@]}"
 
+  # A pull request or a manual run is a dry run: the same steps (YAML aliases of the publish
+  # job), with a read-only token (#197). The DRY_RUN steps run instead of the publishing ones.
+  dry-run:
+    if: github.event_name != 'push'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    env: *publish-env
+    services: *publish-services
+    steps: *publish-steps
+
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
+  # A final tag push attests and uploads. Only this job gets write scopes.
   sbom:
     needs: publish
-    if: >-
-      (github.event_name == 'push' && !contains(github.ref_name, '-')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.sbom)
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    permissions:
+      contents: write   # gh release upload
+      packages: write   # cosign attest to ghcr.io
+      id-token: write   # keyless cosign attest
     runs-on: ubuntu-latest
     timeout-minutes: 120   # every module's images (about 40), some large; the step summary records the time (#141)
-    defaults:
+    defaults: &sbom-defaults
       run:
         shell: bash   # bash -eo pipefail: a failed hack/sbom.sh fails a step that pipes it to tee
     env:
-      DRY_RUN: ${{ github.event_name != 'push' }}
-    services:
+      DRY_RUN: "false"
+      REF: ${{ needs.publish.outputs.ref }}   # the job env, as sbom-dry-run has no publish job to read
+    services: &sbom-services
       registry:   # the dry-run attestation target
         image: registry:2.8.3
         ports: ["5000:5000"]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+    steps: &sbom-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: images-json, path: dist }
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         if: env.DRY_RUN == 'true'
         with: { version: v4.3.2 }
-      - uses: sigstore/cosign-installer@v4.1.4
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with: { cosign-release: v3.1.4 }
       # Copied from the e2e job: syft unpacks the large serving-runtime images on this disk (#266).
       - name: Free runner disk
@@ -234,11 +248,18 @@ jobs:
         run: |
           # --clobber: a re-run of this job after a failure replaces the archive (#141).
           gh release upload "${GITHUB_REF_NAME}" sbom.tar.gz --clobber
+          # An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). Upload
+          # each such file under its asset name first: a reference must never point at nothing.
+          hack/sbom_attest.sh --oversized sbom > oversized.tsv
+          while IFS=$'\t' read -r file bytes sha asset; do
+            echo "upload $asset ($bytes bytes, sha256:$sha)"
+            cp "sbom/$file" "$asset"
+            gh release upload "${GITHUB_REF_NAME}" "$asset" --clobber
+          done < oversized.tsv
       - name: Attest each SBOM to the chart digest (keyless)
         if: env.DRY_RUN == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ needs.publish.outputs.ref }}
         run: |
           echo "$GH_TOKEN" | cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # One attestation for each unique image (unique.txt), not for each module copy. A re-run
@@ -246,6 +267,8 @@ jobs:
           # GITHUB_REF is the tag. `gh run rerun` keeps it, so a re-run matches its own earlier
           # attestations. Do not change the re-run into a dispatch from main.
           export COSIGN_VERIFY_FLAGS="--certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yaml@${GITHUB_REF}"
+          # Where the step above uploaded each SBOM over 16 MiB (#278).
+          export SBOM_REF_BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           hack/sbom_attest.sh "$REF" sbom
       - name: Dry run only, attest with a throwaway key to a local registry
         if: env.DRY_RUN == 'true'
@@ -262,11 +285,48 @@ jobs:
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           export COSIGN_ATTEST_FLAGS="${flags[*]}" COSIGN_VERIFY_FLAGS="${verify[*]}"
+          # A placeholder: the dry run uploads nothing (#278).
+          export SBOM_REF_BASE_URL="https://example.invalid/dry-run"
           # Twice: the second pass must find every SBOM attested and attest none (#278).
-          hack/sbom_attest.sh "$ref" sbom
+          hack/sbom_attest.sh "$ref" sbom | tee first.txt
           hack/sbom_attest.sh "$ref" sbom | tee second.txt
-          grep -q '^sbom: attested=0 ' second.txt || { echo "the second pass attested again"; exit 1; }
+          grep -q '^sbom: attested=0 referenced=0 ' second.txt || { echo "the second pass attested again"; exit 1; }
+          # The reference path ran: sglang's SBOM is over 16 MiB (#278).
+          if grep -q 'lmsysorg_sglang_' sbom/unique.txt; then
+            grep -q '^REFERENCE: ' first.txt || { echo "no reference attestation for sglang"; exit 1; }
+          fi
+          # cosign wrote each reference predicate as given: its sha256 is the file's.
+          rt=https://in-toto.io/attestation/reference/v0.1
+          hack/sbom_attest.sh --oversized sbom > oversized.tsv
+          refs=$( (cosign verify-attestation "${verify[@]}" --type "$rt" "$ref" || true) \
+            | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.references[0].digest.sha256') \
+            || { echo "could not decode the reference attestations"; exit 1; }
+          # The upload loop of the real step, with echo in place of the upload.
+          while IFS=$'\t' read -r file bytes sha asset; do
+            echo "would upload $asset ($bytes bytes, sha256:$sha)"
+            cp "sbom/$file" "$asset"
+            echo gh release upload "<tag>" "$asset" --clobber
+          done < oversized.tsv
+          while IFS=$'\t' read -r file bytes sha asset; do
+            grep -Fxq "$sha" <<< "$refs" || { echo "no reference with the sha256 of $file"; exit 1; }
+          done < oversized.tsv
           want=$(wc -l < sbom/unique.txt)
-          got=$(cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l)
-          echo "attestations: $got, unique images: $want"
+          full=$(cosign verify-attestation "${verify[@]}" --type cyclonedx "$ref" | wc -l)
+          got=$((full + $(grep -c . <<< "$refs" || true)))
+          echo "attestations: $full in full + $((got - full)) references, unique images: $want"
           [ "$got" -eq "$want" ] || { echo "the attestation count is not the unique image count"; exit 1; }
+
+  # A manual run with -f sbom=true dry-runs the sbom job: the same steps (YAML aliases),
+  # with a read-only token (#197). download-artifact uses the runtime token, not GITHUB_TOKEN.
+  sbom-dry-run:
+    needs: dry-run
+    if: github.event_name == 'workflow_dispatch' && inputs.sbom
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults: *sbom-defaults
+    env:
+      DRY_RUN: "true"
+    services: *sbom-services
+    steps: *sbom-steps

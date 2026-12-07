@@ -1,0 +1,3 @@
+# Source for requirements-docs.txt. Pin exact versions only (hard rule 3).
+# Regenerate with: make docs-requirements
+mkdocs-material==9.8.2

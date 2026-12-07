@@ -5,18 +5,20 @@ version, the chart's `appVersion`.
 
 The release matrix runs an automated upgrade test on Kind (`make e2e-upgrade`, #191): it installs the
 previous release tag, upgrades to the new chart with the same values, and reruns the smoke tests.
-An upgrade on AKS is **not yet verified end to end**; it is on the release checklist.
+An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
+([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
+**not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
 
 ## How to upgrade
 
-1. Read the release notes in [`CHANGELOG.md`](../CHANGELOG.md) for every release between yours and
+1. Read the release notes in [`CHANGELOG.md`](https://github.com/abhishekpcnair/keelson/blob/main/CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
 2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
    Take it from the new release tag, not from an old checkout:
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.1/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.2/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -26,7 +28,7 @@ An upgrade on AKS is **not yet verified end to end**; it is on the release check
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.4.1"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.4.2"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -35,7 +37,7 @@ An upgrade on AKS is **not yet verified end to end**; it is on the release check
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.1 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.2 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -107,6 +109,12 @@ Check them against the new release.
 - No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
   scenario of v0.4.0, the only change in v0.4.1 is the chart version that Keelson components pull
   (`0.4.0` becomes `0.4.1`).
+
+### v0.4.1 to v0.4.2
+
+- No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
+  scenario of v0.4.1, the only change in v0.4.2 is the chart version that Keelson components pull
+  (`0.4.1` becomes `0.4.2`).
 
 ## After an upgrade
 

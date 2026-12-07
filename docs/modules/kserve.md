@@ -3,7 +3,7 @@
 Two modules install KServe for model serving and its models web app. They build on the [Knative modules](knative.md).
 Both are **off by default** (opt-in, [ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
-Status: not yet verified end to end.
+Status: the Serverless smoke test passes on Kind in both install modes ([verification ledger](../verification.md)). It does not test cluster-local auth.
 
 | Module | Wave | Upstream path (`26.10.0`) | Namespace | What it installs |
 |---|---|---|---|---|

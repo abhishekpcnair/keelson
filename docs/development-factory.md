@@ -53,13 +53,19 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - An issue branch merges into its integration branch with `--no-ff` (see "Parallel work" below). The milestone PR then merges the integration branch into `main`.
 
 ### 7. Release: `/release <version>`
-- Collects the `changes/*.md` fragments into `CHANGELOG.md`, bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed), and tags `v<version>`.
+- Collects the `changes/*.md` fragments into `CHANGELOG.md` and bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed). The maintainer tags `v<version>` after the merge.
 - `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign, attests SLSA build provenance and creates the GitHub release.
+- **Gate (human):** the maintainer merges the release PR and creates a signed tag, with their own DCO sign-off on the merge (`docs/release-checklist.md`, "Human sign-off"; why: [How Keelson is built](how-keelson-is-built.md)).
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn
 - When a reviewer finding or a CI failure happens twice, add a rule to `CLAUDE.md` → "Lessons", or a check to `hack/check_rules.py`.
-- Decisions that bend a design principle become ADRs in `docs/adr/`.
+- Decisions that bend a design principle become ADRs in `docs/adr/`. Add each new ADR, and each dated record in `docs/decisions/`, to `nav` in `mkdocs.yml`, or the strict docs build fails.
+
+## Workflow rules
+- Pin every `uses:` to a full commit SHA, with the tag as a comment: `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`. `make rules` (W1) fails on a tag, a branch, or a SHA without the tag comment. Dependabot updates the SHA and the comment.
+- Grant no write scope at workflow level. Grant it on the job that needs it. A dry run (a pull request or a manual run) gets a read-only token.
+- `scorecard.yaml` runs OpenSSF Scorecard weekly, on push to `main` and on branch-protection changes, and publishes the results.
 
 ## The upstream-bump loop (the reason this project exists)
 

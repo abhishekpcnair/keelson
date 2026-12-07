@@ -40,15 +40,32 @@ jobs:
     runs-on: ubuntu-latest   # full Kubeflow needs ~16 GB RAM; use a larger runner if core alone is not enough
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v7
-      - uses: azure/setup-helm@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: helm/kind-action@v1
-        # kind binary only; the cluster comes from make kind-up. Keep these in step with
-        # KIND_VERSION and the node image in upstream's tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
-        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # kind and kubectl only; the cluster comes from make kind-up. The pins in
+      # hack/install_kind_tools.sh follow KIND_VERSION and the node image in upstream's
+      # tests/install_KinD_create_KinD_cluster_install_kustomize.sh. hack/test_install_kind_tools.sh
+      # checks this when .cache/upstream is present (locally and in /upstream-bump), not in CI.
+      - name: Install kind and kubectl (pinned, checksum-verified, #259)
+        run: |
+          hack/install_kind_tools.sh "$RUNNER_TEMP/kind-bin"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+      # GITHUB_PATH applies from this step on: fail unless PATH finds the pinned versions.
+      - name: Check kind and kubectl versions (#259)
+        run: |
+          want_kind=$(sed -nE 's/^KIND_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          want_kubectl=$(sed -nE 's/^KUBECTL_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          kind version
+          kubectl version --client
+          have_kind=$(kind version | awk '{print $2}')
+          have_kubectl=$(kubectl version --client -o json | jq -r .clientVersion.gitVersion)
+          if [[ -z "$want_kind" || -z "$want_kubectl" || "$have_kind" != "$want_kind" || "$have_kubectl" != "$want_kubectl" ]]; then
+            echo "::error::want kind $want_kind and kubectl $want_kubectl, got kind $have_kind ($(command -v kind)) and kubectl $have_kubectl ($(command -v kubectl))"
+            exit 1
+          fi
       # PyYAML for kind-up step 4c, as in the release job (#276).
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.13" }
       - run: pip install pyyaml
       # Same limits as upstream tests/install_KinD_create_KinD_cluster_install_kustomize.sh.
@@ -138,7 +155,7 @@ jobs:
       - if: github.event_name == 'pull_request'
         run: tests/e2e/tls_selfsigned.sh
       - if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-diagnostics
           path: .cache/e2e/diagnostics/
@@ -159,7 +176,7 @@ jobs:
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the matrix
         id: matrix
         env:
@@ -190,17 +207,32 @@ jobs:
     # 160 is truthy, so the && || form is safe.
     timeout-minutes: ${{ matrix.upgrade && 160 || 120 }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         # 0 (all history and tags) for an upgrade scope: tests/e2e/upgrade.sh checks out the last
         # release tag (#191). 1 otherwise.
         with: { fetch-depth: "${{ matrix.fetch_depth }}" }
-      - uses: azure/setup-helm@v5
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with: { version: v4.3.2 }
-      - uses: helm/kind-action@v1
-        # Same kind and kubectl as the kind job above.
-        with: { install_only: true, version: v0.33.0, kubectl_version: v1.37.0 }
+      # Same kind and kubectl as the kind job above.
+      - name: Install kind and kubectl (pinned, checksum-verified, #259)
+        run: |
+          hack/install_kind_tools.sh "$RUNNER_TEMP/kind-bin"
+          echo "$RUNNER_TEMP/kind-bin" >> "$GITHUB_PATH"
+      # GITHUB_PATH applies from this step on: fail unless PATH finds the pinned versions.
+      - name: Check kind and kubectl versions (#259)
+        run: |
+          want_kind=$(sed -nE 's/^KIND_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          want_kubectl=$(sed -nE 's/^KUBECTL_VERSION=(v[0-9.]+)$/\1/p' hack/install_kind_tools.sh)
+          kind version
+          kubectl version --client
+          have_kind=$(kind version | awk '{print $2}')
+          have_kubectl=$(kubectl version --client -o json | jq -r .clientVersion.gitVersion)
+          if [[ -z "$want_kind" || -z "$want_kubectl" || "$have_kind" != "$want_kind" || "$have_kubectl" != "$want_kubectl" ]]; then
+            echo "::error::want kind $want_kind and kubectl $want_kubectl, got kind $have_kind ($(command -v kind)) and kubectl $have_kubectl ($(command -v kubectl))"
+            exit 1
+          fi
       # ubuntu-latest now ships Python 3.14; the kserve SDK supports 3.10 to 3.13 (tests/e2e/kserve.sh).
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.13" }
       - run: pip install pyyaml
       # mlflow and hub add large images to full Kubeflow. Remove preinstalled toolchains the e2e
@@ -257,7 +289,7 @@ jobs:
       # cancelled() too: a run that hits timeout-minutes is cancelled, and that is when the
       # snapshots matter most.
       - if: failure() || cancelled()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-diagnostics-${{ matrix.name }}
           # The upgrade/ files exist only for an upgrade scope: the snapshots and the old release's
