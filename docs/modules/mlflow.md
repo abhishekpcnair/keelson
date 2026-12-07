@@ -124,7 +124,7 @@ What you get:
 
 What you do not get:
 
-- **Task-level runs are not supported.** Pipeline step pods have no Istio sidecar, so they have no identity, and the profile's policies deny them ([#220 proof gate](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7337914777)). So Keelson does not put `MLFLOW_TRACKING_URI` into your steps either.
+- **Task-level runs are not supported.** Pipeline step pods have no Istio sidecar, so they have no identity, and the profile's policies deny them ([#220 proof gate](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7337914777)). So Keelson does not put `MLFLOW_TRACKING_URI` into your steps either. The run's driver pod logs `failed to create task-level MLflow run: MLflow API error (HTTP 403, )` and then `runID is required to update nested MLflow run`. That is expected: no nested runs appear in MLflow, and the steps still succeed.
 - No MLflow auth. The plugin uses `authType: none`. Istio decides access, as for the rest of MLflow. `bearer`, `basic-auth` and `kubernetes` auth are not supported.
 
 How it works:
