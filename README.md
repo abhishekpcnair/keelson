@@ -116,12 +116,19 @@ cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.4.2 \
 
 From `0.1.0`, each release except three also has a CycloneDX SBOM for each upstream image (`sbom.tar.gz` on the release, and attestations on the chart digest).
 
-`v0.2.0`, `v0.3.0` and `v0.4.0` are the exception. Their `sbom` job failed in the attest step, on an SBOM that is too large for the public transparency log. They have no `sbom.tar.gz`, and the check below shows only the SBOMs that were attested before the failure (about 35 of 80 to 85, some more than once after re-runs). This will not be fixed: a later run would have to sign with another identity than the one this page checks. The signature, the image list and (from `0.4.0`) the build provenance of these charts are complete. Their images are the same as in `v0.4.1`: the `images.json` of `v0.3.0`, `v0.4.0` and `v0.4.1` is the same file, and every image digest of `v0.2.0` is in it. So the SBOM of each image is in the `sbom.tar.gz` of `v0.4.1`. Compare the lists yourself:
+`v0.2.0`, `v0.3.0` and `v0.4.0` are the exception. Their `sbom` job failed in the attest step, on an SBOM that is too large for the public transparency log. They have no `sbom.tar.gz`, and the check below shows only the SBOMs that were attested before the failure (about 35 of 80 to 85, some more than once after re-runs). This will not be fixed: a later run would have to sign with another identity than the one this page checks. The signature, the image list and (from `0.4.0`) the build provenance of these charts are complete. Their images are the same as in `v0.4.1`: the `images.json` of `v0.3.0`, `v0.4.0` and `v0.4.1` is the same file, and every image digest of `v0.2.0` is in it. So the SBOM of each image is in the `sbom.tar.gz` of `v0.4.1`. Compare the lists yourself. For `v0.3.0` and `v0.4.0`, the two files are the same:
 
 ```sh
-gh release download v0.3.0 -R abhishekpcnair/keelson -p images.json -O old.json
 gh release download v0.4.1 -R abhishekpcnair/keelson -p images.json -O new.json
+gh release download v0.3.0 -R abhishekpcnair/keelson -p images.json -O old.json
 cmp old.json new.json && echo same
+```
+
+The `v0.2.0` file is shorter, so `cmp` reports a difference. Check that every image and every digest in it is in the `v0.4.1` file. This prints `true`:
+
+```sh
+gh release download v0.2.0 -R abhishekpcnair/keelson -p images.json -O old-0.2.0.json
+jq -e --slurpfile n new.json '([.modules[][]] - [$n[0].modules[][]] == []) and ((.digests | to_entries) - ($n[0].digests | to_entries) == [])' old-0.2.0.json
 ```
 
 For a complete, attested set, use `v0.4.1` or later. On `v0.4.1`, one SBOM (`lmsysorg/sglang:v0.5.14`) is in the archive but not attested (#278).
