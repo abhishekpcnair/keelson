@@ -25,5 +25,6 @@ Upstream renamed `github.com/kubeflow/manifests` to `github.com/kubeflow/communi
 ## Consequences
 
 - The next upstream bump switches the default to the new URL. In the same PR it updates the other mentions of the old URL: `Chart.yaml` `sources`, the `Makefile` `upstream-cache` clone URL, and `.github/workflows/upstream-watch.yaml` (the clone URL and the issue title).
+- Binding rule 1 names `kubeflow/manifests` in two places: `CLAUDE.md` hard rule 1 and its copy in `docs/design/0001-architecture.md` §4 ("Wrap, don't copy"). Both get the new name in the owner's `CLAUDE.md` commit or, at the latest, in the bump PR.
 - If upstream announces that the redirect ends sooner, a separate issue switches the default in a patch release.
 - ArgoCD repo credentials: both repos are public. A credential template for `https://github.com/kubeflow` matches both URLs by prefix.

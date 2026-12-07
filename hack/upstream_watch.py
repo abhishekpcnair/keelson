@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Detect a newer kubeflow/manifests release than the one Keelson pins.
+"""Detect a newer release of the upstream Kubeflow Community Distribution (kubeflow/manifests,
+renamed kubeflow/community-distribution) than the one Keelson pins.
 
 upstream.manifestsRepo must be in check_rules.UPSTREAM_REPOS (#201): the old or the new repo name.
 
@@ -50,8 +51,8 @@ def parse(tag):
 
 
 def check_repo(repo):
-    """Exit unless repo is the upstream repo under one of its names (#201)."""
-    if repo not in UPSTREAM_REPOS:
+    """Exit unless repo is the upstream repo under one of its names (#201). Same match as R1."""
+    if repo.rstrip("/") not in UPSTREAM_REPOS:
         sys.exit(f"upstream_watch: upstream.manifestsRepo is {repo}, not an upstream repo: "
                  f"use one of {', '.join(UPSTREAM_REPOS)}")
 

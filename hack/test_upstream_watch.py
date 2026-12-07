@@ -183,7 +183,8 @@ class CheckRepo(unittest.TestCase):
     """upstream.manifestsRepo must be one of check_rules.UPSTREAM_REPOS (#201)."""
 
     def test_both_upstream_names_pass(self):
-        for repo in ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution"):
+        for repo in ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution",
+                     "https://github.com/kubeflow/community-distribution/"):
             with self.subTest(repo):
                 upstream_watch.check_repo(repo)
 
