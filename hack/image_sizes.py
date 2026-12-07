@@ -103,6 +103,8 @@ def scope_images(values: pathlib.Path, chart: str, cache: pathlib.Path, charts: 
             continue
         tag = str(src["targetRevision"])
         if tag not in trees:
+            if not (cache / tag).is_dir():
+                sys.exit(f"image_sizes: {cache / tag} missing; run 'make upstream-cache TAG={tag}'")
             kc.check_version(cache / tag)
             trees[tag] = pathlib.Path(tempfile.mkdtemp()) / tag
             shutil.copytree(cache / tag, trees[tag], ignore=shutil.ignore_patterns(".git"))
@@ -127,6 +129,7 @@ def measure(images, get=d.http_get):
 
 
 def floating(image: str) -> bool:
+    """A tag in FLOATING. An untagged reference fails parse_ref, so it shows as missing, not floating."""
     return not d.is_pinned(image) and image.rpartition(":")[2] in FLOATING
 
 
@@ -137,7 +140,7 @@ def budget(argocd_bytes: int) -> int:
 
 def proposal(by_scope: dict, sizes: dict, limit: int):
     """[(image, bytes)] by the proposed rule: deployed or config images of the kind job's scopes,
-    no floating tag, rate-limited registries first, then by size; stop at the budget."""
+    no floating tag, rate-limited registries first, then by size; skip what doesn't fit the budget."""
     pool = {i for s in CACHE_SCOPES for i, c in by_scope.get(s, {}).items()
             if c != "on-demand" and i in sizes and not floating(i)}
     order = sorted(pool, key=lambda i: (kind_cache.registry_of(i) not in RATE_LIMITED, -sizes[i], i))
@@ -161,14 +164,14 @@ def report(by_scope, sizes, missing, argocd, limit, picked) -> str:
             imgs = [i for i, c in images.items() if c == cat]
             cols.append(f"{len(imgs)}, {gb(sum(sizes.get(i, 0) for i in imgs))}")
         lines.append(f"| {scope} | {' | '.join(cols)} | {sum(i in missing for i in images)} | not measured |")
-    lines += ["", "| Image | Registry | MB | Category | Scopes | Tag | Proposed |", "|---|---|---|---|---|---|---|"]
+    lines += ["", "| Image | MB | Category | Scopes | Tag | Proposed |", "|---|---|---|---|---|---|"]
     order = {i: n for n, (i, _) in enumerate(picked, 1)}
     rows = {i for s in CACHE_SCOPES for i in by_scope.get(s, {})}
     for image in sorted(rows, key=lambda i: (-sizes.get(i, -1), i)):
         cat = next(by_scope[s][image] for s in CACHE_SCOPES if image in by_scope.get(s, {}))
         used = sum(image in imgs for imgs in by_scope.values())
         mb = f"{sizes[image] / 10**6:.0f}" if image in sizes else "missing"
-        lines.append(f"| `{image}` | {kind_cache.registry_of(image)} | {mb} | {cat} | {used}/{len(by_scope)} | "
+        lines.append(f"| `{image}` | {mb} | {cat} | {used}/{len(by_scope)} | "
                      f"{'floating' if floating(image) else 'pinned'} | {order.get(image, 'no')} |")
     lines += ["", f"ArgoCD entry: {gb(argocd)} GB. Budget per Kubeflow entry: (10 / 2 - {gb(argocd)}) x 0.9 = {gb(limit)} GB. "
               f"Proposed: {len(picked)} images, {gb(sum(b for _, b in picked))} GB."]

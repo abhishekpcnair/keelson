@@ -193,7 +193,7 @@ kind-cache-registries-check: upstream-cache chart-cache ## Fail when hack/kind_c
 	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
 	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --check
 
-image-sizes: upstream-cache chart-cache ## Measure the images of each e2e scope (network; not in verify, #252). ARGS: --scope, --argocd-images, --allow-missing
+image-sizes: upstream-cache chart-cache ## Measure the images of each e2e scope (network; not in verify, #252). ARGS: --scope, --argocd-images FILE (ArgoCD install.yaml images, hack/lib/prepull.sh), --allow-missing
 	python3 hack/image_sizes.py --out dist/image-sizes $(ARGS)
 
 # Also fetches one reference file for kustomize-check (#220): kubeflow/pipelines config.json at the tag

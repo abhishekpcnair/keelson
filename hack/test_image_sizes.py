@@ -105,8 +105,8 @@ class Budget(unittest.TestCase):
                  "docker.io/b/kubectl:latest": 1, "ghcr.io/kserve-only:1": 1}
         self.assertEqual(s.proposal(by_scope, sizes, 5), [("docker.io/i/small:1", 1), ("ghcr.io/mid:1", 3)])
         out = s.report(by_scope, sizes, {"ghcr.io/x:1": "HTTP 403"}, 0, 5, [("ghcr.io/mid:1", 3)])
-        self.assertIn("| `docker.io/b/kubectl:latest` | docker.io | 0 | deployed | 1/2 | floating | no |", out)
-        self.assertIn("| `ghcr.io/mid:1` | ghcr.io | 0 | config | 1/2 | pinned | 1 |", out)
+        self.assertIn("| `docker.io/b/kubectl:latest` | 0 | deployed | 1/2 | floating | no |", out)
+        self.assertIn("| `ghcr.io/mid:1` | 0 | config | 1/2 | pinned | 1 |", out)
         self.assertNotIn("kserve-only", out)
         self.assertIn("- `ghcr.io/x:1`: HTTP 403", out)
 
