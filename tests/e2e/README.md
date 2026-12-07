@@ -255,6 +255,8 @@ To tell a cold run from a cached one, read the `make kind-up` log or the job's s
 
 On a miss, the first node pulls and exports each image, and the other nodes import that export. So a `kind` run on a pull request also tests the export and the import. Kind deletes the compressed layers after a pull (`discard_unpacked_layers = true`), and the export needs them, so the first node fetches them again with `ctr content fetch` before it exports. A miss run asks the registry for each image twice, not three times (once per node) as a cold run does. A failed fetch or export only skips the cache, and the log line says why. `IMAGE_CACHE_DIR` turns it on outside CI too; leave it unset for a normal `make kind-up`. Not yet verified end to end. Offline test: `hack/test_image_cache.sh` (run by `make rules`).
 
+Which Kubeflow images CI could cache as well is an open investigation (#252). `make image-sizes` measures the compressed size of each e2e scope's images; the numbers and the proposed rule are in [the image size report](../../docs/decisions/2026-12-07-e2e-image-sizes.md). It needs network access and is not part of `make verify`.
+
 ## Local image cache for Kind (`KIND_CACHE=1`, #251)
 
 `make kind-down` deletes the Kind nodes and every image in them. So each new cluster downloads many GB again. On your own laptop, you can keep those images in a local cache:

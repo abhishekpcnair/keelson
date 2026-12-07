@@ -9,7 +9,7 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch image-sizes clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
@@ -71,6 +71,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_e2e_matrix.py
 	python3 -m unittest hack/test_upgrade_check.py
 	python3 -m unittest hack/test_workspace_images.py
+	python3 -m unittest hack/test_image_sizes.py
 	hack/test_sbom.sh
 	hack/test_cosign_retry.sh
 	hack/test_sbom_attest.sh
@@ -191,6 +192,9 @@ kind-cache-registries: upstream-cache chart-cache ## Regenerate hack/kind_cache_
 kind-cache-registries-check: upstream-cache chart-cache ## Fail when hack/kind_cache_registries.txt is stale (upstream-bump step 5h, #251)
 	python3 hack/list_images.py --out .cache/kind-cache --values hack/release-values.yaml
 	python3 hack/kind_cache.py --images .cache/kind-cache/images.txt --check
+
+image-sizes: upstream-cache chart-cache ## Measure the images of each e2e scope (network; not in verify, #252). ARGS: --scope, --argocd-images, --allow-missing
+	python3 hack/image_sizes.py --out dist/image-sizes $(ARGS)
 
 # Also fetches one reference file for kustomize-check (#220): kubeflow/pipelines config.json at the tag
 # that appVersion names in pipeline-install-config, as a one-file sparse clone in .kfp/<appVersion>.
