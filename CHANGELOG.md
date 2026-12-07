@@ -13,8 +13,11 @@ What ran on this tree:
 
 The other module scopes (katib, trainer, mlflow and hub in both install modes, knative and kserve by `helm install`) did not run in CI on this tree. That is accepted because the chart is the same as in v0.4.1. Apart from its version, it is also the chart on which every module scope passed in the full v0.4.0 release matrix (17 scopes, [run 46709178801](https://github.com/abhishekpcnair/keelson/actions/runs/46709178801) on 3b87fc4). The laptop runs above cover katib, trainer, kserve and mlflow on this branch.
 
-<!-- SBOM: replace with the dry-run text if run X is green -->
-SBOM: the `sbom` job has not passed on this tree: no dry run finished green before the tag, and the job failed on the last four stable tags. Treat the SBOM attestations of `v0.4.2` as absent until the ledger row says `verified`. The chart signature and the build provenance do not depend on that job.
+SBOM: the SBOM of `lmsysorg/sglang:v0.5.14` is over 16 MiB (23,466,818 bytes). It gets a signed reference attestation (its sha256 and its download URL), not a full attestation (#278). The sbom dry run passed on `213878a` ([run 47822992540](https://github.com/abhishekpcnair/keelson/actions/runs/47822992540), 33 min): the first pass attested 84 SBOMs in full and 1 by reference, and a second pass attested none (`attested=0 referenced=0 skipped=85`). The dry run uses a throwaway key and does not write to the public transparency log, so this tag is the first real run. Not yet verified end to end: the reference attestation and the cosign retry against the real Rekor. The `sbom` job failed on `v0.2.0`, `v0.3.0`, `v0.4.0` and `v0.4.1`. See the [verification ledger](docs/verification.md) for the result on this tag.
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:20914cee012b5000b20f673fa9c4ecf4ce09e5f704048f795e7fd67d6b7d7585 sbom-ref-lmsysorg_sglang_v0.5.14.20914cee012b.cdx.json
+```
 
 ### Features
 
