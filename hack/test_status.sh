@@ -10,12 +10,19 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 # stub: STUB_FIXTURE is the JSON to print; STUB_FAIL=1 fails the get like an unreachable cluster.
+# STUB_NAMESPACES: the namespaces with istio-injection=enabled; STUB_PODS: the pod list (#277);
+# STUB_PODS_FAIL=1 refuses the pod read like missing RBAC.
 echo "$*" >>"$STUB_LOG"
 case "$*" in
   "config current-context") echo kind-test ;;
   "--request-timeout=20s -n ${STUB_NS:-argocd} get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json")
     [[ "${STUB_FAIL:-0}" == 1 ]] && { echo "The connection to the server localhost:8080 was refused" >&2; exit 1; }
     cat "$STUB_FIXTURE" ;;
+  "--request-timeout=20s get namespaces -l istio-injection=enabled -o jsonpath={.items[*].metadata.name}")
+    printf '%s' "${STUB_NAMESPACES-kubeflow kubeflow-system}" ;;
+  "--request-timeout=20s get pods -A -o json")
+    [[ "${STUB_PODS_FAIL:-0}" == 1 ]] && { echo 'Error from server (Forbidden): pods is forbidden: User "dev" cannot list resource "pods"' >&2; exit 1; }
+    cat "${STUB_PODS:-tests/status/pods-ok.json}" ;;
   *) echo "stub kubectl: unexpected args: $*" >&2; exit 2 ;;
 esac
 STUB
@@ -32,6 +39,7 @@ check "all Synced and Healthy exits 0" '(( rc == 0 ))'
 check "summary counts" 'has "3 Applications: 3 Synced and Healthy, 0 in progress, 0 with a problem."'
 check "no problems section" '! has "Problems:"'
 check "names the namespace and context" 'has "Keelson Applications in namespace argocd (context kind-test)"'
+check "sidecars checked, none missing" 'has "Istio sidecars in kubeflow kubeflow-system: 0 Deployments without one."'
 
 run progress.json
 check "in progress only exits 2" '(( rc == 2 ))'
@@ -56,6 +64,27 @@ check "ARGOCD_NS picks the namespace" '(( rc == 0 )) && has "in namespace kf"'
 STUB_FAIL=1 run healthy.json
 check "kubectl failure exits 1 and shows its error" '(( rc == 1 )) && has "cannot list Applications in namespace argocd: The connection to the server"'
 
-run mixed.json
-check "read-only: only get and config current-context" '! grep -vE "^(--request-timeout=20s -n argocd get |config current-context$)" "$STUB_LOG"'
+# Pods without the Istio sidecar (#277).
+STUB_PODS=tests/status/pods-missing.json run healthy.json
+check "missing sidecar exits 1" '(( rc == 1 ))'
+check "one line per Deployment with its namespace" 'has "kubeflow/ml-pipeline-ui: running pods have no istio-proxy sidecar; restart: kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui" && has "kubeflow-system/katib-controller:" && has "#ksn-010)"'
+check "two sidecar lines, nothing else" '(( $(grep -c "#ksn-" <<<"$out") == 2 )) && has "Problems:" && has "2 Deployments without one."'
+check "never restarts" '! grep -q rollout "$STUB_LOG"'
+
+STUB_PODS=tests/status/pods-missing.json run mixed.json
+check "sidecar lines after Application problems" '(( rc == 1 )) && (( $(grep -c "#ksn-" <<<"$out") == 6 )) && (( $(grep -c "^Problems:" <<<"$out") == 1 ))'
+
+STUB_PODS=tests/status/pods-missing.json STUB_NAMESPACES=kubeflow run healthy.json
+check "only labelled namespaces count" '(( rc == 1 )) && has "kubeflow/ml-pipeline-ui:" && ! has "katib-controller"'
+
+STUB_PODS_FAIL=1 run healthy.json
+check "pod read refused: not checked, exit from Applications" '(( rc == 0 )) && has "pods not checked: Error from server (Forbidden): pods is forbidden"'
+STUB_PODS_FAIL=1 run progress.json
+check "pod read refused keeps exit 2" '(( rc == 2 )) && has "pods not checked:"'
+
+STUB_NAMESPACES="" run healthy.json
+check "no injected namespace: not checked" '(( rc == 0 )) && has "pods not checked: no namespace is labelled istio-injection=enabled" && ! grep -q "get pods" "$STUB_LOG"'
+
+STUB_PODS=tests/status/pods-missing.json run mixed.json
+check "read-only: only get and config current-context" '! grep -vE "^(--request-timeout=20s (-n argocd )?get |config current-context$)" "$STUB_LOG"'
 exit "$fails"
