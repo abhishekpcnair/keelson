@@ -142,10 +142,12 @@ Each release also attests its image list (`images.json`) to the chart digest. Ch
 cosign verify-attestation --type custom ghcr.io/abhishekpcnair/charts/keelson:<version> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v' \
-  | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.Data | fromjson'
+  | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.Data | fromjson' > attested.json
+gh release download v<version> -R abhishekpcnair/keelson -p images.json -O released.json
+diff <(jq -S . attested.json) <(jq -S . released.json) && echo same
 ```
 
-The output should equal the release's `images.json`. Releases up to the type change use `--type custom`; later releases will use their own type ([#229](https://github.com/abhishekpcnair/keelson/issues/229)).
+It should print `same`. Releases so far use `--type custom`. A later release will switch to its own type ([#229](https://github.com/abhishekpcnair/keelson/issues/229)).
 
 Releases carry SLSA v1 build provenance as follows:
 
