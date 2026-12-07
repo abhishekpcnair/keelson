@@ -20,10 +20,11 @@ The tag comes from upstream.manifestsRef in values.yaml. $KUSTOMIZE overrides `k
 import argparse
 import os
 import pathlib
-import subprocess
 import sys
 
 import yaml
+
+import kustomize_run
 from kustomize_check import VersionError, check_version
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
@@ -35,7 +36,7 @@ class MissingTool(Exception):
 
 def found_namespaces(path: pathlib.Path):
     try:
-        r = subprocess.run([KUSTOMIZE, "build", str(path)], capture_output=True, text=True)
+        r = kustomize_run.build(KUSTOMIZE, path)
     except FileNotFoundError:
         raise MissingTool(f"'{KUSTOMIZE}' not found on PATH; install the pinned kustomize (or set KUSTOMIZE)") from None
     except OSError as e:
