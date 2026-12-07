@@ -2,6 +2,7 @@
 # Check the argocd-cm health scripts offline against tests/health/*.yaml.
 # Each fixture's first line is `# expected: <Healthy|Progressing|Degraded|Suspended|Missing|Unknown>`.
 # An optional second line `# expected-message: <text>` must match the MESSAGE line exactly (#214).
+# Expected messages must be single-line; `# expected-message:` on any other line fails the fixture.
 # Needs the argocd CLI v3.6.3, the ARGOCD_VERSION pin in hack/kind-up.sh (ARGOCD env var, else `argocd` on PATH,
 # else .cache/bin/argocd). See CONTRIBUTING.md.
 set -euo pipefail
@@ -17,6 +18,9 @@ show_err() { grep -v '"level":"info"' "$err" | sed 's/^/     /' || true; }
 fail=0 n=0
 for f in "$ROOT"/tests/health/*.yaml; do
   want="$(sed -n '1s/^# expected: *//p' "$f")"
+  if sed -n '1p;3,$p' "$f" | grep -q '^# expected-message:'; then
+    echo "FAIL $(basename "$f"): '# expected-message:' must be on line 2"; fail=1; n=$((n + 1)); continue
+  fi
   has_msg=0; want_msg=""
   if sed -n '2p' "$f" | grep -q '^# expected-message:'; then
     has_msg=1; want_msg="$(sed -n '2s/^# expected-message: *//p' "$f")"

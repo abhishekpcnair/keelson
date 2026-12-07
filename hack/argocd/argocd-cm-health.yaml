@@ -53,7 +53,11 @@ data:
         end
       elseif op ~= nil and (op.phase == "Failed" or op.phase == "Error") then
         -- The status stays the child's health; the message says the last sync did not succeed (#214).
-        hs.message = name .. ": " .. health .. ", last sync " .. op.phase
+        local state = health
+        if obj.status.health == nil then
+          state = "waiting for health"
+        end
+        hs.message = name .. ": " .. state .. ", last sync " .. op.phase
         if op.message ~= nil and op.message ~= "" then
           hs.message = hs.message .. ": " .. op.message
         end

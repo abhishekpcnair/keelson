@@ -43,8 +43,9 @@ An instance Application is named `<module>-<profile>`, so its message names the 
 | Health is known | `istio: Degraded: Deployment istiod has 0 ready replicas` |
 | A sync is running or terminating | `keelson-profiles: sync Running (resources Healthy): Retrying attempt #1` |
 | The last sync failed | `pipelines: Degraded, last sync Failed: one or more objects failed to apply` |
+| The last sync failed before ArgoCD reported health | `istio: waiting for health, last sync Failed: one or more objects failed to apply` |
 
-The child's own message, or the sync operation's message, follows the last colon when there is one.
+The child's own message, or the sync operation's message, follows the phase after a colon, when there is one.
 Only the message changes; the status follows the table above.
 `make health-check` tests each form offline. The messages are not yet seen in the ArgoCD UI.
 
