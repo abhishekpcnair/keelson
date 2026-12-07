@@ -68,6 +68,51 @@ restart_without_sidecar() {
   [[ -z "$deploys" ]] || fail "still no istio-proxy sidecar in $ns after the restart: $deploys"
 }
 
+# dex_state: best effort, a few lines on deploy/dex for the login 401 (#265). Revision 1 and no
+# terminating pod mean there was no second rollout.
+dex_state() {
+  local rev='.metadata.annotations.deployment\.kubernetes\.io/revision'
+  echo "dex_state at $(date -u +%FT%TZ)"
+  kubectl -n auth get deploy/dex --request-timeout=10s 2>&1 -o jsonpath='deploy/dex generation={.metadata.generation} observed={.status.observedGeneration} revision={'"$rev"'} replicas spec={.spec.replicas} updated={.status.updatedReplicas} ready={.status.readyReplicas} available={.status.availableReplicas}{"\n"}' || true
+  kubectl -n auth get replicasets -l app=dex --request-timeout=10s 2>&1 \
+    -o custom-columns="REPLICASET:.metadata.name,REVISION:$rev,DESIRED:.spec.replicas,READY:.status.readyReplicas" || true
+  kubectl -n auth get pods -l app=dex --request-timeout=10s 2>&1 \
+    -o custom-columns='POD:.metadata.name,CREATED:.metadata.creationTimestamp,DELETED:.metadata.deletionTimestamp,READY:.status.conditions[?(@.type=="Ready")].status' || true
+}
+
+# dex_pod_logs: best effort, the last 40 log lines of each Dex pod, in a log group (#265).
+dex_pod_logs() {
+  local pod
+  echo "::group::Dex pod logs, last 40 lines each (#265)"
+  for pod in $(kubectl -n auth get pods -l app=dex --request-timeout=10s -o name 2>/dev/null || true); do
+    kubectl -n auth logs "$pod" --tail=40 --request-timeout=10s 2>&1 | sed "s#^#${pod#pod/} #" || true
+  done
+  echo "::endgroup::"
+}
+
+# wait_dex_settled: the gate before a Dex login (#265). ArgoCD can report Healthy while a Dex pod is
+# not Ready yet. Waits for the rollout of deploy/dex (120 s), then up to DEX_SETTLE_TIMEOUT (60) s
+# until the app=dex pods number spec.replicas and none is terminating. Fails with dex_state.
+wait_dex_settled() {
+  local end want pods
+  if ! kubectl -n auth rollout status deploy/dex --timeout=120s; then
+    dex_state; fail "deploy/dex did not finish its rollout in 120s (#265)"
+  fi
+  end=$((SECONDS + ${DEX_SETTLE_TIMEOUT:-60}))
+  while :; do
+    want="$(kubectl -n auth get deploy/dex --request-timeout=10s -o jsonpath='{.spec.replicas}' 2>/dev/null)" || want=
+    pods="$(kubectl -n auth get pods -l app=dex --request-timeout=10s \
+      -o jsonpath='{range .items[*]}{.metadata.name}={.metadata.deletionTimestamp}{"\n"}{end}' 2>/dev/null)" || pods=
+    if [[ -n "$want" && "$(grep -c . <<<"$pods" || true)" == "$want" ]] && ! grep -q '=.' <<<"$pods"; then
+      log "deploy/dex settled: $want pods, none terminating (#265)"
+      return 0
+    fi
+    (( SECONDS < end )) || break
+    sleep 2
+  done
+  dex_state; fail "the app=dex pods did not settle to spec.replicas with none terminating in ${DEX_SETTLE_TIMEOUT:-60}s (#265)"
+}
+
 # gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
 # The values come from release keelson (helm mode) or, with no release, from the root Application
 # keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither

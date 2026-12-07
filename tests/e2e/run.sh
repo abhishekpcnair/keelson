@@ -167,6 +167,13 @@ collect_diagnostics() {
     kd -n "${PROFILE:-ml-team}" logs deploy/model-registry-deployment --all-containers --tail=500 >"$DIAG/model-registry.log" 2>&1 || true
     kd -n kubeflow logs deploy/model-catalog-server --all-containers --tail=500 >"$DIAG/model-catalog.log" 2>&1 || true
   fi
+  if [[ "$MODULES" == kserve ]]; then   # an InferenceService the KServe controller never reconciled (#265)
+    kd -n kserve logs deploy/kserve-controller-manager -c manager --tail=500 >"$DIAG/kserve-controller.log" 2>&1 || true
+    kd -n kserve logs deploy/kserve-controller-manager -c manager --previous --tail=500 >"$DIAG/kserve-controller-previous.log" 2>&1 || true
+    kd get inferenceservices.serving.kserve.io -A -o yaml >"$DIAG/inferenceservices.yaml" 2>&1 || true
+    kd -n kserve get pods -o wide >"$DIAG/kserve-pods.txt" 2>&1 || true
+    kd -n knative-serving logs deploy/controller --tail=200 >"$DIAG/knative-controller.log" 2>&1 || true
+  fi
   # OOM matches the kubelet's SystemOOM (a node-level OOM; Kind runs no node-problem-detector) and
   # OOMKilling. Upstream's MySQL has no memory limit, so SystemOOM is the likely one (#234).
   warn_events="$(kd get events -A --field-selector type=Warning 2>/dev/null | grep -E 'OOM|Evict|BackOff' || true)"

@@ -4,14 +4,19 @@
 # It needs something serving "/" behind the gateway, so it is the dashboard module's
 # smokeTest (#7), not core's. Run auth-redirect.sh first: upstream's test passes
 # without logging in when "/" doesn't redirect.
+# Before the login it waits for the Dex pods to settle, and it retries only Dex's 401 on the login
+# POST, at most 3 attempts in total (#265, tests/e2e/lib/dex_login.sh).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/e2e/lib/dex_login.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/dex_login.sh"
 
 test_py="$(upstream_dir)/tests/dex_login_test.py"
 [[ -f "$test_py" ]] || fail "$test_py not found; upstream may have moved it (check during /upstream-bump)"
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "upstream's dex_login_test.py hard-codes localhost:8080; unset GATEWAY_PORT"
 
+wait_dex_settled   # before the skip below, so the tls scope gets the gate too (#265)
 gateway_values
 if (( ! GATEWAY_LOCALHOST )); then
   # Upstream's test hard-codes http://localhost:8080. With `domain` set the Gateway serves only that
@@ -21,5 +26,5 @@ if (( ! GATEWAY_LOCALHOST )); then
 fi
 port_forward_gateway
 log "Running upstream $test_py"
-py "$test_py"
+dex_login_retry "$E2E_CACHE/dex-login.out" py "$test_py"
 log "dex-login: OK"
