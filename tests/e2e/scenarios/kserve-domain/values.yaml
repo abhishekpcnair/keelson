@@ -1,0 +1,3 @@
+# Test-only values for tests/e2e/kserve_domain.sh (#164). Added on top of the installed values
+# (tests/golden/kserve/values.yaml for MODULES=kserve). Knative and KServe use this domain.
+domain: kubeflow.test

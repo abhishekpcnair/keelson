@@ -7,7 +7,7 @@ Keelson never changes your `argocd-cm`. You apply the health checks yourself, on
 ## Prerequisites
 
 - ArgoCD with `resource.customizations.health.<group>_<kind>` keys in `argocd-cm`.
-  Keelson tests with **ArgoCD v3.6.2**, the version `make kind-up` installs. Older versions are untested.
+  Keelson tests with **ArgoCD v3.6.3**, the version `make kind-up` installs. Older versions are untested.
 
 ## Apply the health checks
 
@@ -55,7 +55,7 @@ spec:
   source:
     repoURL: https://github.com/abhishekpcnair/keelson
     path: charts/keelson
-    targetRevision: v0.4.0 # example: a Keelson release tag; never a branch
+    targetRevision: v0.4.1 # example: a Keelson release tag; never a branch
     helm:
       valuesObject:
         platform: kind             # only on Kind; leave it out on other clusters (default: generic)
@@ -105,6 +105,43 @@ A module's wave must be higher than the wave of every module in its `dependsOn`.
 ```
 module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ```
+
+## What ArgoCD never prunes
+
+Every module Application syncs with `prune: true`: ArgoCD deletes an object that leaves the rendered
+source. Keelson stops this for CRDs and PVCs ([ADR 0011](adr/0011-argocd-never-prunes-crds-and-pvcs.md), #166).
+Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data.
+
+The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD and PVC that a kustomize
+module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
+Pipelines. `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs` (both `true`) turn it off.
+
+**An override can replace the annotation.** `appSpecOverride` patches come after the keep patch. If one
+sets `argocd.argoproj.io/sync-options` on a CRD or PVC, include `Prune=false` in the value, for example
+`Replace=true,Prune=false`.
+
+**A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
+Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A manual
+`argocd app sync --prune` skips it too. Example: after you switch Pipelines to `database.mode: external`
+and load your dump into the new server, delete the old volume:
+
+```bash
+kubectl -n kubeflow delete pvc mysql-pv-claim
+```
+
+Limits:
+
+- **The annotation must be live first.** ArgoCD reads it from the live object. After an upgrade from
+  v0.4, let every Application sync once before you change `appSpecOverride.source.path`.
+- **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal may start a new
+  sync after each backoff. How often is not yet verified end to end.
+- **Not for Helm modules or Namespaces.** The `mlflow` chart has no value for PVC annotations (#290).
+  Pruning a Namespace still deletes every PVC in it (#289).
+- `Delete=false` is not set, except on the Model Registry PVC `metadata-postgres` (#170,
+  [Hub](modules/hub.md#changing-or-removing-the-profile)). Deleting an Application with the resources
+  finalizer still deletes its other PVCs ([Uninstall](uninstall.md)).
+
+This is not yet verified end to end.
 
 ## Single sign-on
 

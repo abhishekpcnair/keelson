@@ -1,0 +1,8 @@
+# expect: hub.modelRegistry.database.external.host is required
+# mode external needs the server host (#169). Checked at render time: the keys are ignored while the module is off.
+profiles: [{ name: ml-team, owner: user@example.com }]
+modules: { model-registry: { enabled: true } }
+hub:
+  modelRegistry:
+    profile: ml-team
+    database: { mode: external, external: { database: model_registry, secretRef: { name: registry-db } } }

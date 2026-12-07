@@ -9,6 +9,7 @@ dependsOn: [kubeflow-namespace, istio]   # istio: the injector sets the label th
 defaultEnabled: false   # add-on modules are opt-in (ADR 0008)
 stability: experimental
 translations: []
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/trainer.sh
 upstreamHelmChart: applications/trainer/helm   # Draft (with helm-crds and helm-runtimes); ADR 0002
 # Aggregated ClusterRole: upstream ships `rules: []` and the RBAC controller fills .rules at runtime.

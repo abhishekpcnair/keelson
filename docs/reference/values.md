@@ -22,6 +22,9 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `argocd.extraSourceRepos` | array | — | — | Extra repos allowed in the AppProject, after upstream.manifestsRepo. |
 | `argocd.namespace` | string, required | — | min length 1 | Namespace of ArgoCD. Keelson creates the AppProject and the Applications in it. |
 | `argocd.project` | string, required | — | min length 1 | Name of the AppProject that Keelson creates. Every Application uses it. |
+| `argocd.pruneProtection` | object | — | — | Kinds that ArgoCD must never prune (#166). The engine adds argocd.argoproj.io/sync-options: Prune=false to them, in each module whose registry `keep` lists the kind. |
+| `argocd.pruneProtection.crds` | boolean | true | — | Never prune a CustomResourceDefinition. Pruning one deletes every resource of its kind, in every namespace. |
+| `argocd.pruneProtection.pvcs` | boolean | true | — | Never prune a PersistentVolumeClaim, for example the Pipelines MySQL volume. Pruning one deletes its data. |
 
 ## `auth`
 
@@ -78,13 +81,20 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `database` | object | — | — | Pipelines database. bundled: upstream's single MySQL pod (not for production). external: your MySQL server (#39). |
+| `database` | object | — | — | Pipelines database, and Katib's when external.katib.enabled is true. bundled: upstream's MySQL pods (not for production). external: your MySQL server (#39, #167). |
 | `database.external` | object | — | — | Your MySQL server. Used only with mode external. |
 | `database.external.databases` | object | — | — | Optional database names. Empty: upstream's names (mlpipeline, cachedb, metadb). |
 | `database.external.databases.cache` | string | — | pattern `^[A-Za-z0-9_]+$` | Cache database. Upstream: cachedb. |
 | `database.external.databases.metadata` | string | — | pattern `^[A-Za-z0-9_]+$` | ML Metadata database. Upstream: metadb. |
 | `database.external.databases.pipeline` | string | — | pattern `^[A-Za-z0-9_]+$` | Pipelines database. Upstream: mlpipeline. |
 | `database.external.host` | string | — | max length 253; pattern `^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$` | Host name or IPv4 address of the MySQL server, reachable from namespace kubeflow. No scheme, port or path. |
+| `database.external.katib` | object | — | — | Katib on the same server (#167). Off by default. Turning it on deletes bundled Katib MySQL and its PVC. |
+| `database.external.katib.database` | string | "katib" | pattern `^[A-Za-z0-9_]+$` | Katib database. It must exist; Katib does not create it. Upstream: katib. |
+| `database.external.katib.enabled` | boolean | false | — | true: katib-db-manager uses this server. Needs mode external and modules.katib.enabled. |
+| `database.external.katib.secretRef` | object | — | — | Secret in namespace kubeflow with Katib's MySQL user name and password. Default: external.secretRef. Keelson never creates it. |
+| `database.external.katib.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(katib-mysql-secrets\|mysql-secret)$` | Secret name. Not katib-mysql-secrets or mysql-secret: those are upstream's Secrets with literal passwords. |
+| `database.external.katib.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
+| `database.external.katib.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
 | `database.external.port` | integer | 3306 | 1 to 65535 | MySQL port. |
 | `database.external.secretRef` | object | — | — | Secret in namespace kubeflow with the MySQL user name and password. Keelson never creates it. |
 | `database.external.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^mysql-secret$` | Secret name. Not mysql-secret: that is upstream's Secret with public literals. |
@@ -96,7 +106,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
-| `domain` | string | — | empty or max length 253; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$` | Hostname for Kubeflow, no scheme, lowercase only (e.g. kubeflow.example.com). Empty keeps the upstream default: Gateway hosts "*", HTTP. |
+| `domain` | string | — | empty or max length 253; pattern `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$` | Hostname for Kubeflow, no scheme, lowercase only (e.g. kubeflow.example.com). Empty keeps the upstream default: Gateway hosts "*", HTTP. Also sets Knative's config-domain and KServe's ingressDomain. |
 
 ## `environment`
 
@@ -115,7 +125,30 @@ For the full default values, see `charts/keelson/values.yaml`.
 | Key | Type | Default | Allowed | Description |
 |---|---|---|---|---|
 | `hub` | object | — | — | Kubeflow Hub modules (model-catalog, model-registry). Both are off by default. |
+| `hub.modelCatalog` | object | — | — | The Model Catalog. |
+| `hub.modelCatalog.database` | object | — | — | The catalog database. The Secret goes in namespace kubeflow. |
+| `hub.modelCatalog.database.external` | object | — | — | Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required. |
+| `hub.modelCatalog.database.external.database` | string | — | max length 63; pattern `^[A-Za-z0-9_]+$` | Database name. It must exist, and the user must be able to create tables in it. |
+| `hub.modelCatalog.database.external.host` | string | — | max length 253; pattern `^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$` | Host name or IPv4 address of the PostgreSQL server. No scheme, user, port or path. |
+| `hub.modelCatalog.database.external.port` | integer | 5432 | 1 to 65535 | PostgreSQL port. |
+| `hub.modelCatalog.database.external.secretRef` | object | — | — | Secret with the PostgreSQL user name and password, in the module's namespace. Keelson never creates it. |
+| `hub.modelCatalog.database.external.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(model-registry-db-secrets\|model-catalog-postgres)$` | Secret name. Not model-registry-db-secrets or model-catalog-postgres: those are upstream's Secrets with public literals. |
+| `hub.modelCatalog.database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
+| `hub.modelCatalog.database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
+| `hub.modelCatalog.database.external.sslMode` | string | "require" | one of `disable`, `require`, `verify-full` | disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image. |
+| `hub.modelCatalog.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data. |
 | `hub.modelRegistry` | object | — | — | The one Model Registry instance. |
+| `hub.modelRegistry.database` | object | — | — | The registry database. The Secret goes in the profile namespace. |
+| `hub.modelRegistry.database.external` | object | — | — | Your PostgreSQL server. Used only with mode external; host, database and secretRef.name are then required. |
+| `hub.modelRegistry.database.external.database` | string | — | max length 63; pattern `^[A-Za-z0-9_]+$` | Database name. It must exist, and the user must be able to create tables in it. |
+| `hub.modelRegistry.database.external.host` | string | — | max length 253; pattern `^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$` | Host name or IPv4 address of the PostgreSQL server. No scheme, user, port or path. |
+| `hub.modelRegistry.database.external.port` | integer | 5432 | 1 to 65535 | PostgreSQL port. |
+| `hub.modelRegistry.database.external.secretRef` | object | — | — | Secret with the PostgreSQL user name and password, in the module's namespace. Keelson never creates it. |
+| `hub.modelRegistry.database.external.secretRef.name` | string, required | — | max length 253; pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`; not matching `^(model-registry-db-secrets\|model-catalog-postgres)$` | Secret name. Not model-registry-db-secrets or model-catalog-postgres: those are upstream's Secrets with public literals. |
+| `hub.modelRegistry.database.external.secretRef.passwordKey` | string | "password" | pattern `^[-._a-zA-Z0-9]+$` | Key of the password in the Secret. |
+| `hub.modelRegistry.database.external.secretRef.usernameKey` | string | "username" | pattern `^[-._a-zA-Z0-9]+$` | Key of the user name in the Secret. |
+| `hub.modelRegistry.database.external.sslMode` | string | "require" | one of `disable`, `require`, `verify-full` | disable: no TLS. require: TLS without a certificate check. verify-full: TLS, checked against the system CAs in the server image. |
+| `hub.modelRegistry.database.mode` | string | "bundled" | one of `bundled`, `external` | bundled or external. external deletes the bundled PostgreSQL objects. ArgoCD keeps a bundled PVC (the registry's metadata-postgres; Prune=false, #166), and the Application stays OutOfSync until you delete it by hand after moving the data. |
 | `hub.modelRegistry.profile` | string | "" | max length 63; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | The profiles[].name whose namespace gets the registry. Required when modules.model-registry.enabled is true; ignored otherwise. |
 
 ## `keelson`
@@ -269,6 +302,7 @@ The chart fails to render when one of these rules is broken.
 - If `auth.staticUsers.enabled` is `false`, then `auth.dex.connectors` has at least 1 item.
 - If `auth.dex.connectors` has at least 1 item, then `domain` is not empty.
 - If `database.mode` is `external`, then `database.external.host` is set; `database.external.secretRef` is set.
+- If `database.external.katib.enabled` is `true`, then `database.mode` is `external`.
 - If `tls.issuer` is `existing`, then `domain` is not empty; `tls.secretRef.name` is not empty and is not `keelson-tls`.
 - If `tls.issuer` is `external`, then `domain` is not empty.
 - If `tls.issuer` is `selfsigned`, then `domain` is not empty.

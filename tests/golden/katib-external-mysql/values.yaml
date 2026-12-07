@@ -1,0 +1,16 @@
+# katib-external-mysql: the katib scenario with katib-db-manager on an external MySQL server and its
+# own Secret (#167). Bundled Katib MySQL is deleted. e2e: MODULES=katib-external-db.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  katib: {enabled: true}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}
+database:
+  mode: external
+  external:
+    host: mysql.e2e-db.svc.cluster.local
+    secretRef: {name: kfp-db}       # required by the schema; unused (pipelines off)
+    katib: {enabled: true, secretRef: {name: katib-db}}
