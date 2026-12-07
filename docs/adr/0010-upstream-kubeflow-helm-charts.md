@@ -28,7 +28,7 @@ Keelson facts:
 - The engine takes a `helm` source only as a chart from a Helm or OCI repo ([ADR 0005](0005-helm-sources-for-non-kubeflow-charts.md); `charts/keelson/templates/_engine.tpl:65,310-317`). It has no source for a chart at a git path, such as `applications/katib/helm` in `kubeflow/manifests`.
 - Translations reach a Helm source only as `helm.valuesObject` (design §5.2). ArgoCD applies no Kustomize patches to a Helm source.
 - 10 Kubeflow modules have translations: cert-manager, dashboard, dex, oauth2-proxy, kubeflow-istio-resources, pipelines, workspace-kinds, model-catalog, model-registry and kserve.
-- 11 `kustomize` modules list `keep` ([ADR 0011](0011-argocd-never-prunes-crds-and-pvcs.md)): ArgoCD never prunes their CRDs or PVCs. `keep` works only for `source.type: kustomize`; `helm` modules get no `Prune=false` (ADR 0011 point 6, `charts/keelson/modules/README.md:22`).
+- 14 `kustomize` modules list `keep` ([ADR 0011](0011-argocd-never-prunes-crds-and-pvcs.md)): ArgoCD never prunes their CRDs, PVCs or Namespaces. `keep` works only for `source.type: kustomize`; `helm` modules get no `Prune=false` (ADR 0011 point 6, `charts/keelson/modules/README.md:22`).
 - Nothing in `hack/` or `templates/` reads `upstreamHelmChart`. It only tracks the chart.
 
 ## Decision

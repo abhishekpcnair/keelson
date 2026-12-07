@@ -77,7 +77,7 @@ These are binding rules, and the factory enforces them (see `docs/development-fa
 
 ### 5.1 Layer 3: engine
 - A **module registry** (`charts/keelson/modules/*.yaml`, loaded with `.Files.Glob`) declares, for each module: name, sync wave, source type (`kustomize` | `helm` | `keelson`), upstream path or chart (or, for `keelson`, the component this chart renders in component mode, ADR 0004), dependencies, and a default enabled state.
-- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. It also adds `Prune=false` to the CRDs and PVCs that a module's registry `keep` list names (ADR 0011). A per-module `appSpecOverride` is the escape hatch.
+- One template iterates over the registry and renders an `Application` for each enabled module. A module with `instances` (ADR 0009) renders one `Application` per opted-in profile instead, named `<module>-<profile>`, in the profile namespace. A shared `defaultAppSpec` provides ServerSideApply, CreateNamespace, retries with backoff and automated sync. It also adds `Prune=false` to the CRDs, PVCs and Namespaces that a module's registry `keep` list names (ADR 0011). A per-module `appSpecOverride` is the escape hatch.
 - An `AppProject` restricts source repos to an allowlist (the upstream repo set in `upstream.manifestsRepo`, which is `kubeflow/manifests` or its new name `kubeflow/community-distribution`, pinned Helm repos, and the user's own repo for patches).
 - A `raw:` escape hatch lets users add arbitrary manifests. It is unsupported but available.
 
@@ -187,7 +187,7 @@ stability: experimental           # experimental | ga (roadmap graduation rule);
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)
-# keep: [crds, pvcs]             # optional, kustomize only: kinds ArgoCD never prunes (ADR 0011)
+# keep: [crds, pvcs]             # optional, kustomize only: kinds ArgoCD never prunes (crds, pvcs, namespaces; ADR 0011)
 upstreamHelmChart: applications/pipeline/helm  # tracked; a switch follows ADR 0010
 ```
 
