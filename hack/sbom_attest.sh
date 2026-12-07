@@ -12,10 +12,14 @@
 # The two flag vars are split on spaces (no eval), so no single flag value may contain a space.
 #
 # 1. One `cosign verify-attestation --type cyclonedx` lists what is already attested. An SBOM
-#    counts as attested only when a verified CycloneDX payload has the same non-empty
-#    metadata.component.name and a sha256 version equal to the file's. Anything else (an
-#    error, a parse error, a missing field) means "not attested": a duplicate attestation is
-#    harmless, a missing one is not.
+#    counts as attested only when a verified CycloneDX payload has the same key as the file.
+#    The key is "<metadata.component.name>@<version>" when the version is sha256:<64 hex>.
+#    syft writes the tag as the version for an image scanned as name:tag@sha256:… (and could
+#    write none), so otherwise the key is "<name>@<serialNumber>", for a serialNumber of the
+#    form urn:uuid:<lowercase uuid>. syft writes a random one per scan, so this key skips only
+#    the same file (the dry run's second pass); a real re-run rescans and attests it again.
+#    Anything else (an error, a parse error, no name, neither field valid) means "not
+#    attested": a duplicate attestation is harmless, a missing one is not.
 # 2. Each other SBOM is attested through hack/cosign_retry.sh, with the same flags as before.
 #    A failure does not stop the loop. 3 failures in a row stop it: Rekor is likely down.
 # 3. The counts and each failure (file, bytes, last error line) go to stdout and to
@@ -73,11 +77,16 @@ trap 'rm -rf "$work"' EXIT
 : > "$work/refs"
 oversized "$dir" > "$work/over"
 
-# "name@version" of a CycloneDX component; prints nothing unless both are valid.
-component='select(type == "object") | .metadata.component
-  | select(type == "object" and (.name | type) == "string" and (.name | length) > 0
-      and (.version | type) == "string" and (.version | test("^sha256:[0-9a-f]{64}$")))
-  | "\(.name)@\(.version)"'
+# The skip key of a CycloneDX SBOM (see 1. above); prints nothing without a valid one. Both
+# the verify side and the attest side use it.
+component='select(type == "object") | .serialNumber as $s | .metadata.component
+  | select(type == "object" and (.name | type) == "string" and (.name | length) > 0)
+  | if (.version | type) == "string" and (.version | test("^sha256:[0-9a-f]{64}$"))
+      then "\(.name)@\(.version)"
+    elif ($s | type) == "string"
+      and ($s | test("^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"))
+      then "\(.name)@\($s)"
+    else empty end'
 
 # verified <type> <what> <out>: the decoded statements of the verified <type> attestations on
 # <ref>, one per line, in <out>. One JSON line per attestation: the legacy shape (.payload) or
@@ -156,8 +165,8 @@ while IFS= read -r -u 3 f || [ -n "$f" ]; do
       streak=$((streak + 1))
       continue
     fi
-    # The reference name is "<component name>@<component version>". An SBOM without a valid
-    # component still gets its reference, named by its file path: the sha256 is what is checked.
+    # The reference name is the skip key (see 1. above). An SBOM without a valid
+    # key still gets its reference, named by its file path: the sha256 is what is checked.
     jq -n --arg id "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yaml" \
       --arg name "${key:-$f}" --arg url "$SBOM_REF_BASE_URL/$asset" --arg sha "$sha" --arg bytes "$bytes" \
       '{attester: {id: $id}, references: [{name: $name, downloadLocation: $url, digest: {sha256: $sha},

@@ -18,7 +18,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.1/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.2/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -28,7 +28,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.4.1"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.4.2"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -37,7 +37,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.1 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.2 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -114,6 +114,12 @@ Check them against the new release.
 - No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
   scenario of v0.4.0, the only change in v0.4.1 is the chart version that Keelson components pull
   (`0.4.0` becomes `0.4.1`).
+
+### v0.4.1 to v0.4.2
+
+- No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
+  scenario of v0.4.1, the only change in v0.4.2 is the chart version that Keelson components pull
+  (`0.4.1` becomes `0.4.2`).
 
 ## After an upgrade
 

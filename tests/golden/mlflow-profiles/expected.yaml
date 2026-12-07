@@ -581,7 +581,7 @@ spec:
         - name: no-mlflow
           owner: nobody@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.1
+    targetRevision: 0.4.2
   syncPolicy:
     automated:
       prune: true
@@ -1092,7 +1092,7 @@ spec:
         - name: no-mlflow
           owner: nobody@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.1
+    targetRevision: 0.4.2
   syncPolicy:
     automated:
       prune: true
