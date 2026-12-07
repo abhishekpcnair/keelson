@@ -20,6 +20,8 @@ The codes in `make kind-up`, `make e2e` and `make status` are not yet verified e
 `make status` lists the Keelson Applications on your current kube context, by sync wave.
 It shows sync status, health and the phase of the last sync. For each known problem it prints a code.
 It also lists Deployments whose pods run without the Istio sidecar, in namespaces labelled `istio-injection=enabled` (KSN-010).
+A namespace without that label is not checked. Upstream sets it on `kubeflow`, `kubeflow-system` and `knative-serving`; it is not verified for profile namespaces.
+The check reads pods in all namespaces, so it needs cluster-wide `list pods`.
 It only reads from the cluster, so it is safe on any cluster with ArgoCD, not only Kind.
 
 ```text
@@ -35,7 +37,7 @@ Problems:
   KSN-010: kubeflow/ml-pipeline-ui: running pods have no istio-proxy sidecar; restart: kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui (docs: docs/troubleshooting/codes.md#ksn-010)
 
 3 Applications: 1 Synced and Healthy, 1 in progress, 1 with a problem.
-Istio sidecars in kubeflow kubeflow-system: 1 Deployments without one.
+Istio sidecars in 3 namespaces: 1 Deployment without one.
 ```
 
 If ArgoCD runs in another namespace, set it: `ARGOCD_NS=gitops make status`.
@@ -253,8 +255,9 @@ Printed by `make status`. Seen in [#143](https://github.com/abhishekpcnair/keels
 **Cause.** The pods of a Deployment run without an `istio-proxy` container, in a namespace labelled `istio-injection=enabled`.
 The pod started before the Istio injection webhook (`istiod`) was ready, or before its namespace had the label.
 Istio adds the sidecar only when a pod is created, so the pod never gets one.
-The gateway then gets a `503` from it, because upstream requires mesh mTLS.
+Upstream's DestinationRules use Istio mTLS, so the gateway gets a `503` from such a pod, with `TLS_error WRONG_VERSION_NUMBER`.
 Pods that opt out with `sidecar.istio.io/inject: "false"` are not reported; upstream opts out a few on purpose.
+Namespaces without the `istio-injection=enabled` label are not checked. The label is not verified for profile namespaces.
 
 **Check.** List the containers of the pods in the namespace the message names:
 

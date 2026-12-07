@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # make status (#213): a read-only summary of the Keelson Applications on the current kube context.
-# Works on any cluster with ArgoCD and kubectl, not only Kind. It only reads: three `kubectl get`.
+# Works on any cluster with ArgoCD and kubectl, not only Kind. It only reads: at most three
+# `kubectl get` (Applications, namespaces, pods).
 #
 # It lists the Applications labelled app.kubernetes.io/part-of=keelson by sync wave, with sync
 # status, health and the phase of the last sync operation. For each Application with a known
@@ -22,7 +23,8 @@ HACK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HACK/lib/ksn.sh"
 ARGOCD_NS="${ARGOCD_NS:-argocd}"
 SELECTOR=app.kubernetes.io/part-of=keelson
-# The label upstream sets on kubeflow and kubeflow-system, and the profile controller on profile namespaces.
+# The label upstream 26.10.0 sets on kubeflow, kubeflow-system and knative-serving (namespace-injection.yaml).
+# Not verified for profile namespaces: the profile controller's source is not in the manifests.
 INJECTION=istio-injection=enabled
 
 for bin in kubectl python3; do
@@ -67,30 +69,40 @@ if (( total == 0 )); then
 fi
 
 # Pods without the Istio sidecar (#143). Never restarts anything; the fix is in codes.md.
-nosidecar=0 notchecked=""
+# read_failed <what>: the reason a read failed, from stderr, or a fixed text when stderr is empty.
+read_failed() {
+  local msg
+  msg="$(tr '\n' ' ' <"$err")"; msg="${msg% }"
+  printf '%s' "${msg:-kubectl get $1 failed with no message}"
+}
+# plural <n> <noun>: "1 noun" or "<n> nouns".
+plural() { if (( $1 == 1 )); then printf '1 %s' "$2"; else printf '%s %ss' "$1" "$2"; fi; }
+nosidecar=0 notchecked="" missing=""
+# shellcheck disable=SC2086 # $namespaces: one argument per namespace
 if ! namespaces="$(kubectl --request-timeout=20s get namespaces -l "$INJECTION" -o jsonpath='{.items[*].metadata.name}' 2>"$err")"; then
-  notchecked="$(tr '\n' ' ' <"$err")"
+  notchecked="$(read_failed namespaces)"
 elif [[ -z "$namespaces" ]]; then
   notchecked="no namespace is labelled $INJECTION"
-elif ! pods="$(kubectl --request-timeout=20s get pods -A -o json 2>"$err")"; then
-  notchecked="$(tr '\n' ' ' <"$err")"
-else
-  # shellcheck disable=SC2086 # one argument per namespace
-  missing="$(python3 "$HACK/sidecar_check.py" $namespaces <<<"$pods")" || exit 1
-  while IFS=$'\t' read -r ns deploy; do
-    [[ -n "$deploy" ]] || continue
-    (( printed )) || { echo; echo "Problems:"; printed=1; }
-    printf '  %s\n' "$(ksn KSN-010 "$ns/$deploy: running pods have no istio-proxy sidecar; restart: kubectl -n $ns rollout restart deployment/$deploy")"
-    nosidecar=$(( nosidecar + 1 ))
-  done <<<"$missing"
+elif ! pods="$(kubectl --request-timeout=20s get pods -A --field-selector=status.phase=Running -o json 2>"$err")"; then
+  notchecked="$(read_failed pods)"
+elif ! missing="$(python3 "$HACK/sidecar_check.py" $namespaces <<<"$pods" 2>"$err")"; then
+  notchecked="$(read_failed pods)"
+  missing=""
 fi
+while IFS=$'\t' read -r ns deploy; do
+  [[ -n "$deploy" ]] || continue
+  (( printed )) || { echo; echo "Problems:"; printed=1; }
+  printf '  %s\n' "$(ksn KSN-010 "$ns/$deploy: running pods have no istio-proxy sidecar; restart: kubectl -n $ns rollout restart deployment/$deploy")"
+  nosidecar=$(( nosidecar + 1 ))
+done <<<"$missing"
 
 echo
 echo "$total Applications: $ok Synced and Healthy, $progress in progress, $problem with a problem."
 if [[ -n "$notchecked" ]]; then
-  echo "pods not checked: ${notchecked% }"
+  echo "pods not checked: $notchecked"
 else
-  echo "Istio sidecars in $namespaces: $nosidecar Deployments without one."
+  read -ra nslist <<<"$namespaces"
+  echo "Istio sidecars in $(plural "${#nslist[@]}" namespace): $(plural "$nosidecar" Deployment) without one."
 fi
 if (( problem > 0 || nosidecar > 0 )); then exit 1; fi
 if (( progress > 0 )); then echo "Run 'make status' again in a minute."; exit 2; fi

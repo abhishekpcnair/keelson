@@ -11,7 +11,8 @@ cat > "$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 # stub: STUB_FIXTURE is the JSON to print; STUB_FAIL=1 fails the get like an unreachable cluster.
 # STUB_NAMESPACES: the namespaces with istio-injection=enabled; STUB_PODS: the pod list (#277);
-# STUB_PODS_FAIL=1 refuses the pod read like missing RBAC.
+# STUB_PODS_FAIL=1 refuses the pod read like missing RBAC; STUB_NS_FAIL=1 fails the namespace read
+# with no message on stderr.
 echo "$*" >>"$STUB_LOG"
 case "$*" in
   "config current-context") echo kind-test ;;
@@ -19,8 +20,9 @@ case "$*" in
     [[ "${STUB_FAIL:-0}" == 1 ]] && { echo "The connection to the server localhost:8080 was refused" >&2; exit 1; }
     cat "$STUB_FIXTURE" ;;
   "--request-timeout=20s get namespaces -l istio-injection=enabled -o jsonpath={.items[*].metadata.name}")
+    [[ "${STUB_NS_FAIL:-0}" == 1 ]] && exit 1
     printf '%s' "${STUB_NAMESPACES-kubeflow kubeflow-system}" ;;
-  "--request-timeout=20s get pods -A -o json")
+  "--request-timeout=20s get pods -A --field-selector=status.phase=Running -o json")
     [[ "${STUB_PODS_FAIL:-0}" == 1 ]] && { echo 'Error from server (Forbidden): pods is forbidden: User "dev" cannot list resource "pods"' >&2; exit 1; }
     cat "${STUB_PODS:-tests/status/pods-ok.json}" ;;
   *) echo "stub kubectl: unexpected args: $*" >&2; exit 2 ;;
@@ -39,7 +41,7 @@ check "all Synced and Healthy exits 0" '(( rc == 0 ))'
 check "summary counts" 'has "3 Applications: 3 Synced and Healthy, 0 in progress, 0 with a problem."'
 check "no problems section" '! has "Problems:"'
 check "names the namespace and context" 'has "Keelson Applications in namespace argocd (context kind-test)"'
-check "sidecars checked, none missing" 'has "Istio sidecars in kubeflow kubeflow-system: 0 Deployments without one."'
+check "sidecars checked, none missing" 'has "Istio sidecars in 2 namespaces: 0 Deployments without one."'
 
 run progress.json
 check "in progress only exits 2" '(( rc == 2 ))'
@@ -68,19 +70,26 @@ check "kubectl failure exits 1 and shows its error" '(( rc == 1 )) && has "canno
 STUB_PODS=tests/status/pods-missing.json run healthy.json
 check "missing sidecar exits 1" '(( rc == 1 ))'
 check "one line per Deployment with its namespace" 'has "kubeflow/ml-pipeline-ui: running pods have no istio-proxy sidecar; restart: kubectl -n kubeflow rollout restart deployment/ml-pipeline-ui" && has "kubeflow-system/katib-controller:" && has "#ksn-010)"'
-check "two sidecar lines, nothing else" '(( $(grep -c "#ksn-" <<<"$out") == 2 )) && has "Problems:" && has "2 Deployments without one."'
+check "two sidecar lines, nothing else" '(( $(grep -c "#ksn-" <<<"$out") == 2 )) && has "Problems:" && has "Istio sidecars in 2 namespaces: 2 Deployments without one."'
 check "never restarts" '! grep -q rollout "$STUB_LOG"'
 
 STUB_PODS=tests/status/pods-missing.json run mixed.json
 check "sidecar lines after Application problems" '(( rc == 1 )) && (( $(grep -c "#ksn-" <<<"$out") == 6 )) && (( $(grep -c "^Problems:" <<<"$out") == 1 ))'
 
 STUB_PODS=tests/status/pods-missing.json STUB_NAMESPACES=kubeflow run healthy.json
-check "only labelled namespaces count" '(( rc == 1 )) && has "kubeflow/ml-pipeline-ui:" && ! has "katib-controller"'
+check "only labelled namespaces count" '(( rc == 1 )) && has "kubeflow/ml-pipeline-ui:" && ! has "katib-controller" && has "Istio sidecars in 1 namespace: 1 Deployment without one."'
 
 STUB_PODS_FAIL=1 run healthy.json
 check "pod read refused: not checked, exit from Applications" '(( rc == 0 )) && has "pods not checked: Error from server (Forbidden): pods is forbidden"'
 STUB_PODS_FAIL=1 run progress.json
 check "pod read refused keeps exit 2" '(( rc == 2 )) && has "pods not checked:"'
+
+STUB_NS_FAIL=1 run healthy.json
+check "namespace read fails silently: not checked" '(( rc == 0 )) && has "pods not checked: kubectl get namespaces failed with no message" && ! has "Istio sidecars in" && ! grep -q "get pods" "$STUB_LOG"'
+
+printf '{"kind": "Status", "status": "Failure"}\n' >"$tmp/status.json"
+STUB_PODS="$tmp/status.json" run progress.json
+check "bad pod list: not checked, summary printed, exit from Applications" '(( rc == 2 )) && has "pods not checked: sidecar_check: stdin is not a pod list" && has "Applications:" && has "Run '\''make status'\'' again"'
 
 STUB_NAMESPACES="" run healthy.json
 check "no injected namespace: not checked" '(( rc == 0 )) && has "pods not checked: no namespace is labelled istio-injection=enabled" && ! grep -q "get pods" "$STUB_LOG"'
