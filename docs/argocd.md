@@ -133,6 +133,8 @@ and load your dump into the new server, delete the old volume:
 kubectl -n kubeflow delete pvc mysql-pv-claim
 ```
 
+Deleting a kept Namespace deletes everything in it; move or back up its PVCs first.
+
 Limits:
 
 - **The annotation must be live first.** ArgoCD reads it from the live object. After an upgrade from

@@ -41,4 +41,7 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 - Points 1 to 3 cover a third kind, `Namespace`. Pruning a Namespace deletes every object in it, so every PVC in it goes too, annotated or not.
 - `keep` accepts `namespaces`, and `argocd.pruneProtection.namespaces` (default `true`) switches it. At 26.10.0, 8 modules ship 9 Namespaces: `cert-manager`, `dex` (`auth`), `istio-namespace` (`istio-system`), `knative-serving`, `kserve`, `kubeflow-namespace` (`kubeflow`, `kubeflow-system`), `oauth2-proxy` and `workspaces` (`kubeflow-workspaces`).
 - A namespace that ArgoCD creates with `CreateNamespace=true` is not tracked, so ArgoCD never prunes or deletes it; nothing changes there. Points 4 and 5 stand: no `Delete=false` and no `IgnoreExtraneous`, so a cascade delete still deletes an upstream Namespace and the uninstall works as before.
+- Point 3 now has three values. With all three `false`, the render is the v0.4 render plus the #170 patch.
+- The consequence about an `appSpecOverride` patch that sets `argocd.argoproj.io/sync-options` on a CRD or PVC covers a Namespace too: include `Prune=false` in such a value.
+- In the #170 amendment, "both switches" now means all three.
 - The Namespace case is not yet verified end to end.
