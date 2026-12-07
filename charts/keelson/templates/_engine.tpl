@@ -222,7 +222,10 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
 A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, so they can
-set more sync-options on a kept object. They must keep Prune=false (make kustomize-check checks it).
+set more sync-options on a kept object. Contract: only `kustomize` modules read them (a `helm`
+module ignores them); each patch must contain Prune=false (make kustomize-check checks it); they
+are rendered whatever `argocd.pruneProtection` says. #170 is the only user (ADR 0011 amendment).
+A second translation that wants `afterKeep` needs an Advisor ruling first.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}

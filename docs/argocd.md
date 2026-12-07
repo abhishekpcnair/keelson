@@ -115,8 +115,10 @@ Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data
 The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD and PVC that a kustomize
 module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
 Pipelines. `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs` (both `true`) turn it off.
+The Model Registry PVC `metadata-postgres` keeps `Prune=false,Delete=false` when `pvcs` is `false` (#170).
 
-**An override can replace the annotation.** `appSpecOverride` patches come after the keep patch. If one
+**An override can replace the annotation.** The patch order is: translation patches, keep patches,
+`afterKeep` patches (#170), then `appSpecOverride` patches. If an override patch
 sets `argocd.argoproj.io/sync-options` on a CRD or PVC, include `Prune=false` in the value, for example
 `Replace=true,Prune=false`.
 
