@@ -6,7 +6,10 @@ Usage:
                       [--modules <dir>] [--ledger docs/verification.md] [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
-  R1  Every ArgoCD Application source points to an allowed repo. A third-party
+  R1  Every ArgoCD Application source points to an allowed repo: the upstream
+      repo under either name (UPSTREAM_REPOS: kubeflow/manifests or its new name,
+      kubeflow/community-distribution, #201), this chart's own OCI repo, a
+      CHART_REPOS repo or an --allow-repo URL. Exact match only. A third-party
       chart source (ADR 0005: any chart source except this chart's own `keelson`
       chart) must be a repo and chart listed in CHART_REPOS. A module file can't
       add one: a new chart needs a change here and a row in ADR 0005 point 4.
@@ -29,7 +32,7 @@ Checks:
       THIRD_PARTY_FORBIDDEN (extra containers, pull secrets, pod annotations
       and labels that could drop the Istio sidecar, RBAC, ingress, volumes).
       One narrow exception (#223): a patch matching a R5_PINNED_CONFIG row exactly
-      (kubeflow/manifests source, row path and target, one JSON6902 `replace` whose JSON
+      (UPSTREAM_REPOS source, row path and target, one JSON6902 `replace` whose JSON
       value is the row's, with an exact vX.Y.Z tag). R4 still runs on it. A new row needs
       its own issue and an Advisor approval (ADR 0007 amendment 2).
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
@@ -84,8 +87,11 @@ import sys
 import yaml
 
 FLOATING = {"", "head", "master", "main", "latest"}
-# kubeflow/manifests, and this chart's own OCI repo (release.yaml) for component Applications.
-DEFAULT_ALLOWED = ["https://github.com/kubeflow/manifests", "ghcr.io/abhishekpcnair/charts"]
+# The upstream repo under both names: kubeflow/community-distribution is kubeflow/manifests renamed (#201).
+# Exact match only (after rstrip("/")): no .git suffix, no other case. hack/upstream_watch.py reads this list.
+UPSTREAM_REPOS = ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution")
+# The upstream repo, and this chart's own OCI repo (release.yaml) for component Applications.
+DEFAULT_ALLOWED = [*UPSTREAM_REPOS, "ghcr.io/abhishekpcnair/charts"]
 # Third-party Helm chart sources (ADR 0005 point 4): repo -> chart names. Each repo is also allowed by R1.
 CHART_REPOS = {"ghcr.io/mlflow/charts": {"mlflow"}}
 # The chart name of this chart's own source (keelson.selfSource). Any other chart is third-party.
@@ -178,7 +184,7 @@ def pinned_config_exempt(source, entry) -> bool:
     """True if a {patch, target} entry matches a R5_PINNED_CONFIG row exactly (#223). Fails closed."""
     target, text = (entry or {}).get("target"), (entry or {}).get("patch")
     if set(entry or {}) != {"patch", "target"} or not isinstance(target, dict) or not isinstance(text, str) \
-            or (source.get("repoURL") or "").rstrip("/") != DEFAULT_ALLOWED[0] \
+            or (source.get("repoURL") or "").rstrip("/") not in UPSTREAM_REPOS \
             or set(target) - {"group", "version", "kind", "name"} or target.get("group", "") \
             or target.get("version", "v1") != "v1" or len(IMAGE_RE.findall(text)) != 1:
         return False

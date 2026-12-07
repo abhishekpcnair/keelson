@@ -111,6 +111,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import config_images  # noqa: E402
+import kustomize_run  # noqa: E402
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
@@ -446,7 +447,7 @@ def _build(tree: pathlib.Path, path: str, patches, namespace=None):
         if namespace:
             k["namespace"] = namespace
         kfile.write_text(yaml.safe_dump(k, sort_keys=False))
-        r = subprocess.run([KUSTOMIZE, "build", str(d)], capture_output=True, text=True)
+        r = kustomize_run.build(KUSTOMIZE, str(d))
         return r.returncode, r.stdout if r.returncode == 0 else r.stderr
     finally:
         kfile.write_text(original)
@@ -1057,18 +1058,18 @@ def main():
         check_version(a.cache / tag)
     except VersionError as e:
         sys.exit(f"kustomize_check: {e}")
-    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KIND_M2M_OVERLAY)], capture_output=True, text=True)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KIND_M2M_OVERLAY))
     if r.returncode:
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
-    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KFP_PATH)], capture_output=True, text=True)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KFP_PATH))
     if r.returncode:
         errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")
     else:
         errors += check_restated_kfp(a.chart, a.cache / tag, r.stdout)
         istio_path = yaml.safe_load((a.chart / "modules/istio.yaml").read_text())["source"]["path"]
-        ri = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / istio_path)], capture_output=True, text=True)
+        ri = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / istio_path))
         errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     plain, plain_built = plain_sources(a.rendered), 0

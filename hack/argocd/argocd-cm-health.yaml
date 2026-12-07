@@ -9,7 +9,8 @@
 # The argoproj.io_Application script is copied from the Argo CD documentation
 # (docs/operator-manual/health.md, "Argocd App", argoproj/argo-cd v3.6.2),
 # Copyright The Argo Authors, Apache-2.0. See NOTICE.
-# Keelson modified it: a running or terminating sync operation reports Progressing (#163).
+# Keelson modified it: a running or terminating sync operation reports Progressing (#163),
+# and the message names the child and its phase (#214).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,12 +23,22 @@ data:
   resource.customizations.health.argoproj.io_Application: |
     hs = {}
     hs.status = "Progressing"
-    hs.message = ""
+    -- Keelson change (#214): every message starts with the child's name and says which phase it is in.
+    local name = "Application"
+    if obj.metadata ~= nil and obj.metadata.name ~= nil then
+      name = obj.metadata.name
+    end
+    hs.message = name .. ": waiting for ArgoCD to report health"
     if obj.status ~= nil then
+      local health = "Unknown"
       if obj.status.health ~= nil then
         hs.status = obj.status.health.status
-        if obj.status.health.message ~= nil then
-          hs.message = obj.status.health.message
+        if obj.status.health.status ~= nil then
+          health = obj.status.health.status
+        end
+        hs.message = name .. ": " .. health
+        if obj.status.health.message ~= nil and obj.status.health.message ~= "" then
+          hs.message = hs.message .. ": " .. obj.status.health.message
         end
       end
       -- Keelson change (#163): a child whose sync operation is still running is not done yet, even when
@@ -36,8 +47,18 @@ data:
       local op = obj.status.operationState
       if op ~= nil and (op.phase == "Running" or op.phase == "Terminating") then
         hs.status = "Progressing"
-        hs.message = "Sync operation is still running"
-        if op.message ~= nil then
+        hs.message = name .. ": sync " .. op.phase .. " (resources " .. health .. ")"
+        if op.message ~= nil and op.message ~= "" then
+          hs.message = hs.message .. ": " .. op.message
+        end
+      elseif op ~= nil and (op.phase == "Failed" or op.phase == "Error") then
+        -- The status stays the child's health; the message says the last sync did not succeed (#214).
+        local state = health
+        if obj.status.health == nil then
+          state = "waiting for health"
+        end
+        hs.message = name .. ": " .. state .. ", last sync " .. op.phase
+        if op.message ~= nil and op.message ~= "" then
           hs.message = hs.message .. ": " .. op.message
         end
       end

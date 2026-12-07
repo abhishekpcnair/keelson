@@ -30,8 +30,8 @@ valuesObject instead; its images must be the chart's defaults (hack/helm_check.p
 
 Scope: `image:` fields in container specs of the built manifests, and the image options of
 a WorkspaceKind (`spec.podTemplate.options.imageConfig.values[].spec.image`). Images that a
-controller reads from its own ConfigMap or env at run time are listed only from
-hack/config_images.py (#180). hack/sbom.sh makes a full SBOM for each listed image (#61).
+module names only in its config, in a container's env or in its args (KServe, Knative, Katib,
+Pipelines, cert-manager) are listed from hack/config_images.py (#180, #222). hack/sbom.sh makes a full SBOM for each listed image (#61).
 
 Not listed, on purpose: the notebook images in upstream's `spawner_ui_config.yaml` (a
 ConfigMap of the notebooks-v1 Jupyter web app). Keelson does not offer notebooks-v1, so

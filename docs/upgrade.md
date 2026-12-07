@@ -126,6 +126,22 @@ Check them against the new release.
 - Behaviour change: ArgoCD no longer prunes the Namespaces that upstream ships, such as `kubeflow` and
   `istio-system` (`argocd.pruneProtection.namespaces`, #289).
 
+### Switch to the renamed upstream repo
+
+Upstream renamed `kubeflow/manifests` to `kubeflow/community-distribution` (#201). The default is still the old
+URL, which works through GitHub's redirect. To use the new URL now, set it in your values:
+
+```yaml
+upstream:
+  manifestsRepo: https://github.com/kubeflow/community-distribution
+  manifestsRef: "26.10.0"
+```
+
+- Both URLs are the same repository, so the tag gives the same files.
+- ArgoCD fetches from the new URL once; nothing is redeployed.
+- A later Keelson release makes the new URL the default.
+- Not yet verified end to end.
+
 ## After an upgrade
 
 1. Every Keelson Application is `Synced` and `Healthy`:
