@@ -121,6 +121,22 @@ Check them against the new release.
   scenario of v0.4.1, the only change in v0.4.2 is the chart version that Keelson components pull
   (`0.4.1` becomes `0.4.2`).
 
+### Switch to the renamed upstream repo
+
+Upstream renamed `kubeflow/manifests` to `kubeflow/community-distribution` (#201). The default is still the old
+URL, which works through GitHub's redirect. To use the new URL now, set it in your values:
+
+```yaml
+upstream:
+  manifestsRepo: https://github.com/kubeflow/community-distribution
+  manifestsRef: "26.10.0"
+```
+
+- Both URLs are the same repository, so the tag gives the same files.
+- ArgoCD fetches from the new URL once; nothing is redeployed.
+- A later Keelson release makes the new URL the default.
+- Not yet verified end to end.
+
 ## After an upgrade
 
 1. Every Keelson Application is `Synced` and `Healthy`:

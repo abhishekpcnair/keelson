@@ -1,5 +1,7 @@
 # Keelson values. See docs/design/0001-architecture.md §5.3 for the full planned API.
 upstream:
+  # kubeflow/manifests was renamed kubeflow/community-distribution; both URLs work (#201).
+  # The default moves to the new URL at the next upstream bump.
   manifestsRepo: https://github.com/kubeflow/manifests
   manifestsRef: "26.10.0"
 # Cluster type: generic | kind. Selects platform-specific upstream overlays.
