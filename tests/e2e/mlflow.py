@@ -39,7 +39,7 @@ caching off, so every task really runs its driver and launcher.
      the linked run does not pay for a cold scheduler; more than LINK_MARGIN_SECONDS slower than
      the unlinked run fails, as a coarse guard only.
   9. Unlinked (OTHER): the run and every task succeed, plugins_output.mlflow.state is
-     PLUGIN_FAILED with "endpoint must be set" (the warning the docs promise), and OTHER's MLflow
+     PLUGIN_FAILED, and the API server logs "endpoint must be set" for it (the warning the docs promise), and OTHER's MLflow
      has no KFP-Default.
  10. With the link on, a pod without a sidecar in OTHER still gets 403 from
      /mlflow/<OWN>/api/2.0/mlflow/experiments/search, the path the new policy opens (#220
@@ -323,10 +323,15 @@ def pipelines_link():
           f"8. coarse guard: the linked run is at most {LINK_MARGIN_SECONDS}s slower than the unlinked run "
           f"({linked_s:.0f}s vs {unlinked_s:.0f}s; slower means stop and report on #220, amendment 20)")
 
-    check(unlinked_plugin.get("state") == "PLUGIN_FAILED"
-          and "endpoint must be set" in unlinked_plugin.get("state_message", ""),
-          f"9. {UNLINKED} (not linked): plugins_output.mlflow is PLUGIN_FAILED with 'endpoint must be set' "
+    # KFP 2.18.0 writes "endpoint must be set" at create time, then the terminal sync replaces state_message
+    # with "MLflow terminal sync skipped: missing parent root_run_id" (handler.go:242-249). So the state comes
+    # from the API and the reason from the create-time log line of this run.
+    check(unlinked_plugin.get("state") == "PLUGIN_FAILED",
+          f"9. {UNLINKED} (not linked): plugins_output.mlflow is PLUGIN_FAILED "
           f"({unlinked_plugin.get('state')} {unlinked_plugin.get('state_message', '')[:200]})")
+    reason = [line for line in logs.splitlines()
+              if f'OnBeforeRunCreation failed for run "{unlinked_id}"' in line and "endpoint must be set" in line]
+    check(reason, f"9. {UNLINKED} (not linked): the API server logged 'endpoint must be set' for run {unlinked_id}")
     st, body = mlflow_call(UNLINKED, "GET", "experiments/get-by-name?experiment_name=KFP-Default")
     check(st == 404, f"9. {UNLINKED} (not linked): MLflow has no KFP-Default experiment ({st} {str(body)[:120]})")
 

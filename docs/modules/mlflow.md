@@ -135,7 +135,7 @@ How it works:
 - Keelson adds one Istio `Sidecar`, `keelson-ml-pipeline-mlflow`, in `kubeflow`, for the pods with `app: ml-pipeline`. Upstream's root `Sidecar` (`istio-system/default`) limits where every sidecar may send traffic, and profile namespaces are not on its list. Without a route to the MLflow Service, the API server's call leaves without mTLS, so it has no identity and the policy above denies it. The Keelson `Sidecar` has upstream's six hosts plus `<profile>/mlflow.<profile>.svc.cluster.local` for each linked profile, and nothing more. `make verify` fails when upstream's root `Sidecar` changes ([#220 ruling](https://github.com/abhishekpcnair/keelson/issues/220#issuecomment-7351259163)).
 - The API server restarts when the list of linked profiles changes.
 
-**Other profiles see a warning.** When any profile opts in, runs in every other profile show a failed MLflow plugin output ("endpoint must be set"). The runs themselves are not affected.
+**Other profiles see a warning.** When any profile opts in, runs in every other profile show a failed MLflow plugin output. At creation the API server logs "endpoint must be set"; once the run ends, the message shown reads "MLflow terminal sync skipped". The runs themselves are not affected.
 
 ## How it is wired
 
