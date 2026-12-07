@@ -88,6 +88,8 @@ A profile with its own MLflow server can record each pipeline run there, with `p
 
 When any profile opts in, runs in every other profile show a failed MLflow plugin output. The runs still run.
 
+While a profile is linked, Keelson also adds an Istio `Sidecar` for `ml-pipeline` in `kubeflow`, so the API server can reach that profile's MLflow ([MLflow: How it works](mlflow.md#link-pipelines-runs-experimental)).
+
 ## Needs
 `dashboard`, `cert-manager-kubeflow`, `istio`, `kubeflow-istio-resources`, `kubeflow-namespace` and `kubeflow-roles`. Rendering fails if one of them is off.
 

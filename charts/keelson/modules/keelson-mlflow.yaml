@@ -5,8 +5,8 @@ source:
   component: mlflow        # templates/components/mlflow.yaml: one VirtualService (and the #220 AuthorizationPolicy) per opted-in profile
   values: [profiles]       # values keys copied into helm.valuesObject
   namespacesFrom: profiles # each VirtualService (and the #220 AuthorizationPolicy) lives in its profile namespace
-# The module contract needs namespace and namespaces. Nothing is written into kubeflow:
-# the VirtualService (and the #220 AuthorizationPolicy) go into the profile namespaces (namespacesFrom).
+# The VirtualService and the #220 AuthorizationPolicy go into the profile namespaces (namespacesFrom).
+# Only the #220 Sidecar keelson-ml-pipeline-mlflow is written into kubeflow, when a profile has trackPipelines.
 namespace: kubeflow
 namespaces: [kubeflow]
 # After the MLflow instances (wave 50) and the Gateway kubeflow/kubeflow-gateway.

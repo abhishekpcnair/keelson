@@ -82,5 +82,38 @@ class KeepGuard(unittest.TestCase):
                 self.assertIn(f"modules/{module}.yaml: {want}", r.stderr)
 
 
+class MlflowSidecar(unittest.TestCase):
+    """#220 amendments 24, 26: the keelson-mlflow component renders Sidecar keelson-ml-pipeline-mlflow only with a
+    linked profile, and fails without the re-stated egress hosts."""
+
+    def render(self, values, restated=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            chart, f = pathlib.Path(tmp) / "keelson", pathlib.Path(tmp) / "values.yaml"
+            shutil.copytree(ROOT / "charts/keelson", chart)
+            if restated is not None:
+                (chart / "restated/istio-default-sidecar-egress.yaml").write_text(restated)
+            f.write_text(values)
+            return subprocess.run(["helm", "template", "keelson", str(chart), "-f", str(f)], capture_output=True, text=True)
+
+    def test_no_linked_profile_no_sidecar(self):
+        r = self.render("component: mlflow\nprofiles: [{name: a, owner: a@example.com, mlflow: {enabled: true}}]\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("kind: VirtualService", r.stdout)
+        self.assertNotIn("kind: Sidecar", r.stdout)
+
+    def test_hosts_in_profiles_order(self):
+        r = self.render("component: mlflow\nprofiles:\n" + "".join(
+            f"  - {{name: {p}, owner: a@example.com, mlflow: {{enabled: true, trackPipelines: true}}}}\n" for p in "ba"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('- "istio-system/*"\n        - "b/mlflow.b.svc.cluster.local"\n'
+                      '        - "a/mlflow.a.svc.cluster.local"\n', r.stdout)
+
+    def test_restated_hosts_empty_fails(self):
+        r = self.render("component: mlflow\nprofiles: [{name: a, owner: a@example.com, "
+                        "mlflow: {enabled: true, trackPipelines: true}}]\n", restated="# empty\n")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("restated/istio-default-sidecar-egress.yaml is missing", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
