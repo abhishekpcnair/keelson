@@ -136,6 +136,17 @@ sha256sum -c sbom-ref.sha256
 
 Every line should print `OK`. A re-run of the `sbom` job scans again and adds a new reference and file, so there can be more than one; the newest file is the one in `sbom.tar.gz`.
 
+Each release also attests its image list (`images.json`) to the chart digest. Check it and print the list (with the same identity flags). This is not yet verified on a tagged release:
+
+```sh
+cosign verify-attestation --type custom ghcr.io/abhishekpcnair/charts/keelson:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v' \
+  | jq -r '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate.Data | fromjson'
+```
+
+The output should equal the release's `images.json`. Releases up to the type change use `--type custom`; later releases will use their own type ([#229](https://github.com/abhishekpcnair/keelson/issues/229)).
+
 Releases carry SLSA v1 build provenance as follows:
 
 | Releases | Provenance |
