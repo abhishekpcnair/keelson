@@ -61,8 +61,9 @@ kserve_knative_watch_missing() { grep -qF "$KSERVE_NO_KSVC_WATCH" "$1"; }
 
 # kserve_watch_verdicts <dir>: one line per running, not Terminating, kserve-controller pod:
 # "<pod> missing|ok (...)", with the manager's startedAt and restartCount and the CRD's Established
-# time as a cross-check only (a pod's startTime is before its image pull). Saves each manager log in
-# <dir>. Returns 1 when there is no such pod or a log can't be read: that is not a pass.
+# time as a cross-check only (a pod's startTime is before its image pull). A missing pod also gets
+# "<pod> line: <the matched log line>". Saves each manager log in <dir>. Returns 1 when there is no
+# such pod or a log can't be read: that is not a pass.
 kserve_watch_verdicts() {
   local dir="$1" est pods p del started restarts v n=0
   local m='.status.containerStatuses[?(@.name=="manager")]'
@@ -73,24 +74,40 @@ kserve_watch_verdicts() {
     || return 1
   while IFS='|' read -r p del started restarts; do
     [[ -n "$p" && -z "$del" ]] || continue
-    kubectl -n kserve logs "pod/$p" -c manager --request-timeout=30s >"$dir/$p.log" 2>/dev/null || return 1
+    timeout 40 kubectl -n kserve logs "pod/$p" -c manager --request-timeout=30s >"$dir/$p.log" 2>/dev/null || return 1
     v=ok; kserve_knative_watch_missing "$dir/$p.log" && v=missing
     echo "$p $v (manager started ${started:-?}, restarts ${restarts:-?}; CRD services.serving.knative.dev Established ${est:-none})"
+    [[ "$v" == ok ]] || echo "$p line: $(grep -F -m1 "$KSERVE_NO_KSVC_WATCH" "$dir/$p.log" | cut -c 1-300)"
     n=$((n + 1))
   done <<<"$pods"
   (( n > 0 ))
+}
+
+# kserve_verdicts_ok <verdicts>: no pod in kserve_watch_verdicts' output is "missing".
+kserve_verdicts_ok() { ! grep -q '^[^ ]* missing ' <<<"$1"; }
+
+# kserve_watch_action <E2E_INSTALL>: what to do when a pod is missing the watch. Unset: fail-unset.
+# helm (no wave order): restart, once. root-app or anything else (the waves should prevent it): fail-root-app.
+kserve_watch_action() {
+  case "$1" in
+    "") echo fail-unset ;;
+    helm) echo restart ;;
+    *) echo fail-root-app ;;
+  esac
 }
 
 # kserve_isvc_diagnostics <ns> <dir>: best effort, at most 80 lines, when upstream's test failed (#265).
 kserve_isvc_diagnostics() {
   local ns="$1" dir="$2/diag"
   echo "::group::kserve InferenceService diagnostics (#265) at $(date -u +%FT%TZ)"
-  mkdir -p "$dir" && rm -f "$dir"/*.log
-  { kserve_watch_verdicts "$dir" || echo "no running pod, or a manager log could not be read"; } 2>&1 | head -n 4 | sed 's/^/verdict  /'
-  cat "$dir"/*.log 2>/dev/null | grep -E "won't watch|not available|isvc-sklearn" | tail -n 30 | cut -c 1-300 | sed 's/^/ctrl-log /'
-  kubectl -n "$ns" get events --sort-by=.lastTimestamp --request-timeout=10s 2>&1 | tail -n 20 | cut -c 1-250 | sed 's/^/event    /'
+  mkdir -p "$dir" 2>/dev/null && rm -f "$dir"/*.log
+  { kserve_watch_verdicts "$dir" || echo "no running pod, or a manager log could not be read"; } 2>&1 | head -n 6 | sed 's/^/verdict  /'
+  # Every "won't watch" line first, once each (stop condition 4 needs them), then the newest others.
+  cat "$dir"/*.log 2>/dev/null | grep -F "won't watch" | awk '!seen[$0]++' | head -n 6 | cut -c 1-300 | sed 's/^/ctrl-log /'
+  cat "$dir"/*.log 2>/dev/null | grep -E 'not available|isvc-sklearn' | grep -vF "won't watch" | tail -n 24 | cut -c 1-300 | sed 's/^/ctrl-log /'
+  kubectl -n "$ns" get events --no-headers --sort-by=.lastTimestamp --request-timeout=10s 2>&1 | tail -n 20 | cut -c 1-250 | sed 's/^/event    /'
   kubectl -n "$ns" get inferenceservices.serving.kserve.io,services.serving.knative.dev,revisions.serving.knative.dev,pods \
-    --request-timeout=10s 2>&1 | head -n 14 | cut -c 1-250 | sed 's/^/objects  /'
+    --request-timeout=10s 2>&1 | head -n 12 | cut -c 1-250 | sed 's/^/objects  /'
   kubectl -n knative-serving get pods -o wide --request-timeout=10s 2>&1 | head -n 10 | cut -c 1-250 | sed 's/^/knative  /'
   echo "::endgroup::"
 }

@@ -12,8 +12,8 @@
 # m2m-auth overlay likely gives upstream CI its 403, unverified, #172). The script stops there: tests
 # 6 and 7 do not run, and this row does not test cluster-local auth. Test 2b can race upstream's policy
 # poll; the wrapper prints race diagnostics (#265) and runs upstream's script once more, with a ::warning.
-# Before that, step 2b checks that the KServe controller watches Knative Services (#265); any other
-# failure prints an InferenceService diagnostics group.
+# Step 2b checks that the KServe controller watches Knative Services (#265), before the profile step.
+# Any failure the wrapper does not accept prints an InferenceService diagnostics group.
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -21,6 +21,8 @@
 # when it exists, as upstream CI uses 3.12.
 #
 # Environment: KEELSON_KSERVE_TIMEOUT (300s), the wait for each Deployment.
+# Upstream bump: re-check KSERVE_NO_KSVC_WATCH (the log line), the control-plane=kserve-controller-manager
+# selector and the manager container in lib/kserve_classify.sh against the new controller (#265).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
@@ -83,27 +85,28 @@ ok "$want ClusterServingRuntimes"
 # Service CRD once and caches a "not found" for the life of the process (KServe v0.21.0), then rejects
 # every Knative-mode InferenceService (event ServerlessModeRejected). A plain helm install has no wave
 # order, so the controller can start first. Like trainer.sh 0b (#143): restart once under helm only.
-WATCH_DIR="$E2E_CACHE/kserve-watch"
+WATCH_DIR="$E2E_CACHE/kserve-watch"   # before/ and after/ keep the logs of each check
+rm -rf "$WATCH_DIR"
 watch_ok() {
   local v
-  rm -rf "$WATCH_DIR"; mkdir -p "$WATCH_DIR"
-  v="$(kserve_watch_verdicts "$WATCH_DIR")" \
+  mkdir -p "$WATCH_DIR/$1"
+  v="$(kserve_watch_verdicts "$WATCH_DIR/$1")" \
     || fail "no running kserve-controller pod, or its manager log could not be read; that is not a pass"
   awk '{ print "  kserve-controller " $0 }' <<<"$v"
-  ! grep -q '^[^ ]* missing ' <<<"$v"
+  kserve_verdicts_ok "$v"
 }
-if ! watch_ok; then
-  [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
-  if [[ "$E2E_INSTALL" != helm ]]; then
-    fail "kserve-controller logged \"$KSERVE_NO_KSVC_WATCH\" although the sync waves order the install (knative-serving 30, kserve 40).
+if ! watch_ok before; then
+  case "$(kserve_watch_action "${E2E_INSTALL:-}")" in
+    fail-unset) fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)" ;;
+    fail-root-app) fail "kserve-controller logged \"$KSERVE_NO_KSVC_WATCH\" although the sync waves order the install (knative-serving 30, kserve 40).
   It rejects every Knative-mode InferenceService until it restarts. Restart it with:
-  kubectl -n kserve rollout restart deployment/kserve-controller-manager"
-  fi
+  kubectl -n kserve rollout restart deployment/kserve-controller-manager" ;;
+  esac
   echo "::warning::kserve.sh: kserve-controller started before Knative's Service CRD existed (helm install, no wave order); restarting it once (#265)"
   kubectl -n kserve rollout restart deployment/kserve-controller-manager >/dev/null || fail "could not restart kserve-controller-manager"
   kubectl -n kserve rollout status deployment/kserve-controller-manager --timeout=300s >/dev/null \
     || fail "deployment kserve/kserve-controller-manager did not roll out after the restart"
-  watch_ok || fail "kserve-controller still logs \"$KSERVE_NO_KSVC_WATCH\" after the restart; check that Knative's CRDs are installed"
+  watch_ok after || fail "kserve-controller still logs \"$KSERVE_NO_KSVC_WATCH\" after the restart; check that Knative's CRDs are installed"
 fi
 ok "kserve-controller watches Knative Services (no \"$KSERVE_NO_KSVC_WATCH\" line)"
 
