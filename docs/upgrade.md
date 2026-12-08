@@ -18,7 +18,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.2/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.0/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -28,7 +28,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.4.2"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.5.0"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -37,7 +37,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.2 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.0 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -123,6 +123,10 @@ Check them against the new release.
 
 ### v0.4.2 to v0.5.0
 
+- Behaviour change: ArgoCD no longer prunes the CRDs and PVCs that Keelson modules deploy
+  (`argocd.pruneProtection`, #166).
+- Re-apply `hack/argocd/argocd-cm-health.yaml` from `v0.5.0` (step 2 above): the `Application` health check now
+  names the child Application and its sync phase in its message (#214).
 - Behaviour change: ArgoCD no longer prunes the Namespaces that upstream ships, such as `kubeflow` and
   `istio-system` (`argocd.pruneProtection.namespaces`, #289).
 - Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,

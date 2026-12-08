@@ -105,7 +105,7 @@ kubectl -n istio-system port-forward svc/istio-ingressgateway 8080:80
 
 ## Link Pipelines runs (experimental)
 
-A profile can record each Kubeflow Pipelines run as a run in its own MLflow server. Keelson turns on upstream's KFP MLflow plugin for that profile. This is **experimental** and **not yet verified end to end**.
+A profile can record each Kubeflow Pipelines run as a run in its own MLflow server. Keelson turns on upstream's KFP MLflow plugin for that profile. This is **experimental**. The release e2e matrix checks it in both install modes.
 
 ```yaml
 profiles:

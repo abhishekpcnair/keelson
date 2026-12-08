@@ -86,7 +86,7 @@ These come on top of core and the dashboard. Use a Docker or VM size that fits a
 
 ## MLflow link
 
-A profile with its own MLflow server can record each pipeline run there, with `profiles[].mlflow.trackPipelines: true` (experimental, #220). See [MLflow: Link Pipelines runs](mlflow.md#link-pipelines-runs-experimental). This is **not yet verified end to end**.
+A profile with its own MLflow server can record each pipeline run there, with `profiles[].mlflow.trackPipelines: true` (experimental, #220). See [MLflow: Link Pipelines runs](mlflow.md#link-pipelines-runs-experimental).
 
 When any profile opts in, runs in every other profile show a failed MLflow plugin output. The runs still run.
 

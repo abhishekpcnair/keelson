@@ -684,7 +684,7 @@ spec:
           name: team-a
           owner: alice@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.2
+    targetRevision: 0.5.0
   syncPolicy:
     automated:
       prune: true
@@ -1088,7 +1088,7 @@ spec:
           name: team-a
           owner: alice@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.2
+    targetRevision: 0.5.0
   syncPolicy:
     automated:
       prune: true

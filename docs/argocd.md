@@ -72,7 +72,7 @@ spec:
   source:
     repoURL: https://github.com/abhishekpcnair/keelson
     path: charts/keelson
-    targetRevision: v0.4.2 # example: a Keelson release tag; never a branch
+    targetRevision: v0.5.0 # example: a Keelson release tag; never a branch
     helm:
       valuesObject:
         platform: kind             # only on Kind; leave it out on other clusters (default: generic)

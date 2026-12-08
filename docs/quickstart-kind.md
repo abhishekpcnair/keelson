@@ -350,7 +350,7 @@ The dashboard menu still shows the Pipelines entries, and they open an error pag
 [#216](https://github.com/abhishekpcnair/keelson/issues/216) (planned, opt-in) may hide menu entries of
 disabled modules.
 
-The lite profile is not yet verified end to end.
+The lite profile passes in the CI release matrix, by `helm install` and through the root Application. Its memory figure is not yet verified end to end.
 
 ## Clean up
 
