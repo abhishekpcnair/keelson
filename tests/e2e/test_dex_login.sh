@@ -89,8 +89,10 @@ sleeps() { if [[ -f "$tmp/sleep.args" ]]; then wc -l <"$tmp/sleep.args"; else ec
 
 dumps dex placeholder; run gateway_dex_kid_lines "${KIDS[@]}"
 expect "kid lines: two gateway pods, one absent: yes and no, false" '[[ $(rc) != 0 ]] && grep -q "^gateway gw-a has Dex kid .*: yes$" "$tmp/out" && grep -q "^gateway gw-b has Dex kid .*: no$" "$tmp/out" && grep -q "pilot-agent request GET config_dump" "$tmp/kubectl.args"'
+# "waited" is real SECONDS, and the stub execs can cross a second boundary (CI job 147240194036). The
+# sleep function adds 5 s, so no sleep and "waited" under 5 s together prove that nothing slept.
 dumps dex dex; run wait_gateway_dex_jwks
-expect "gate: present at the first poll, no sleep" '[[ $(rc) == 0 && $(sleeps) == 0 ]] && grep -q "first poll: kid present, 2 kid(s) from /dex/keys" "$tmp/out" && grep -q "kid present, first poll: kid present, waited 0s" "$tmp/out" && [[ $(grep -c "^gateway gw-.* yes$" "$tmp/out") == 2 ]]'
+expect "gate: present at the first poll, no sleep" '[[ $(rc) == 0 && $(sleeps) == 0 ]] && grep -q "first poll: kid present, 2 kid(s) from /dex/keys" "$tmp/out" && grep -Eq "kid present, first poll: kid present, waited [0-4]s$" "$tmp/out" && [[ $(grep -c "^gateway gw-.* yes$" "$tmp/out") == 2 ]]'
 dumps placeholder placeholder; run wait_gateway_dex_jwks
 # The stubs take real time too, so the deadline can come a poll or two early: up to 30 sleeps of 5 s.
 expect "gate: timeout at the 150 s deadline warns, prints the group and returns 0" '[[ $(rc) == 0 ]] && (( $(sleeps) >= 25 && $(sleeps) <= 30 )) && [[ $(sort -u "$tmp/sleep.args") == 5 ]] && grep -q "first poll: kid absent, 2 kid(s)" "$tmp/out" && grep -Eq "^::warning .*still kid absent after 15[0-9]s.*#265" "$tmp/out" && grep -q "^::group::Dex login diagnostics" "$tmp/out"'
