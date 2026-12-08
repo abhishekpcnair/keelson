@@ -2,6 +2,7 @@
 # Offline tests for tests/e2e/lib/kserve_classify.sh (#262, #265). Run by `make rules`; needs no cluster.
 # race-gateway-synthetic.log is synthetic (Istio's default access-log format): no raced run has printed one yet.
 # Its addresses are illustrative; port-forwarded requests come from 127.0.0.1 inside the gateway pod.
+# controller-start-synthetic.log is synthetic too: KServe v0.21.0's start lines in zap's JSON format.
 # Fixtures: stdout cut from v0.2 matrix jobs 142415297424 (test 5) and 142415045396 (race; HTML body lines dropped).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -84,5 +85,58 @@ STUB_LOG="$tmp/big.log" diag
 expect "diag: at most 15 lines with a 500-line log" '(( $(wc -l <"$tmp/diag") <= 15 )) && [[ $(grep -c "^gw-log" "$tmp/diag") == 3 ]]'
 (set -euo pipefail; STUB_FAIL=1 diag; echo returned >"$tmp/returned")
 expect "diag: failing stubs under set -euo pipefail return" '[[ -f "$tmp/returned" ]] && grep -q "^::endgroup::" "$tmp/diag"'
+
+# Knative watch check (#265): the exact line from controller.go, SetupWithManager (KServe v0.21.0).
+CTRL=tests/e2e/fixtures/kserve/controller-start-synthetic.log
+KSVC_LINE='{"level":"info","logger":"v1beta1Controllers.InferenceService","msg":"The InferenceService controller won'"'"'t watch serving.knative.dev/v1/Service resources because the CRD is not available."}'
+{ cat "$CTRL"; echo "$KSVC_LINE"; } >"$tmp/ctrl-ksvc"
+: >"$tmp/ctrl-empty"
+sed 's#keda.sh/v1/ScaledObject#networking.istio.io/v1beta1/VirtualService#' "$CTRL" >"$tmp/ctrl-vs"
+check "watch: the Knative Service line is found" kserve_knative_watch_missing yes "$tmp/ctrl-ksvc"
+check "watch: only the KEDA and OpenTelemetry lines are normal" kserve_knative_watch_missing no "$CTRL"
+check "watch: an empty log has no line" kserve_knative_watch_missing no "$tmp/ctrl-empty"
+check "watch: the VirtualService line is not the Knative one" kserve_knative_watch_missing no "$tmp/ctrl-vs"
+
+# Verdicts and diagnostics: kubectl stub only. Pod rows are name|deletionTimestamp|startedAt|restartCount.
+# A pod named m-* logs the Knative Service line; any other pod logs $STUB_LOG.
+cat >"$tmp/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_DIR/kubectl.args"
+[[ -n "${STUB_FAIL:-}" ]] && { echo "stub kubectl error" >&2; exit 1; }
+case "$*" in
+  *"get crd"*) echo 2026-12-07T23:31:20Z ;;
+  *"-l control-plane=kserve-controller-manager"*) printf '%s\n' "${STUB_PODS-new-1||2026-12-07T23:31:00Z|0}" ;;
+  *" logs pod/m-"*) cat "$STUB_DIR/big-ctrl" ;;
+  *" logs "*) [[ -z "${STUB_NOLOG:-}" ]] || exit 1; cat "$STUB_LOG" ;;
+  *) for i in $(seq 40); do echo "line $i"; done ;;
+esac
+STUB
+printf '%s\n' '#!/usr/bin/env bash' 'echo "timeout $*" >>"$STUB_DIR/timeout.args"; shift; exec "$@"' >"$tmp/bin/timeout"
+chmod +x "$tmp/bin/timeout"
+verdicts() { PATH="$tmp/bin:$PATH" kserve_watch_verdicts "$tmp/w" >"$tmp/v" 2>&1; }
+mkdir "$tmp/w"
+for _ in $(seq 40); do cat "$tmp/ctrl-ksvc"; echo '{"msg":"Reconciling isvc-sklearn: Knative Serving is not available"}'; done >"$tmp/big-ctrl"
+STUB_LOG="$tmp/ctrl-ksvc" STUB_PODS=$'new-1||2026-12-07T23:31:00Z|0\nold-1|2026-12-07T23:40:00Z|2026-12-07T23:30:00Z|1' verdicts
+expect "verdicts: missing with the matched line, Terminating pod skipped" '[[ $(head -n 1 "$tmp/v") == "new-1 missing (manager started 2026-12-07T23:31:00Z, restarts 0; CRD services.serving.knative.dev Established 2026-12-07T23:31:20Z)" ]] && [[ $(sed -n 2p "$tmp/v") == "new-1 line: $KSVC_LINE" ]] && [[ $(wc -l <"$tmp/v") == 2 ]]'
+expect "verdicts: the log is kept in the dir" 'grep -qF "$KSVC_LINE" "$tmp/w/new-1.log"'
+STUB_LOG="$CTRL" verdicts
+expect "verdicts: no line is ok" '[[ $(cat "$tmp/v") == "new-1 ok ("* ]] && [[ $(wc -l <"$tmp/v") == 1 ]] && kserve_verdicts_ok "$(cat "$tmp/v")"'
+STUB_LOG="$CTRL" STUB_PODS=$'new-1||t|0\nm-2||t|0' verdicts
+expect "verdicts: one pod ok and one missing is not ok" 'grep -q "^new-1 ok " "$tmp/v" && grep -q "^m-2 missing " "$tmp/v" && ! kserve_verdicts_ok "$(cat "$tmp/v")"'
+expect "verdicts: a log that can't be read fails" '! STUB_LOG="$CTRL" STUB_NOLOG=1 verdicts'
+expect "verdicts: no running pod fails" '! STUB_LOG="$CTRL" STUB_PODS="" verdicts'
+expect "verdicts: kubectl logs runs under timeout 40 with --request-timeout" 'grep -qx "timeout 40 kubectl -n kserve logs pod/new-1 -c manager --request-timeout=30s" "$tmp/timeout.args"'
+
+# The decision on a missing line: E2E_INSTALL unset, root-app (or anything else) fails, helm restarts.
+expect "action: E2E_INSTALL unset fails" '[[ $(kserve_watch_action "") == fail-unset ]]'
+expect "action: root-app fails" '[[ $(kserve_watch_action root-app) == fail-root-app ]]'
+expect "action: helm restarts once" '[[ $(kserve_watch_action helm) == restart ]]'
+
+idiag() { PATH="$tmp/bin:$PATH" kserve_isvc_diagnostics "$NS" "$tmp/w" >"$tmp/idiag" 2>&1 || true; }
+STUB_PODS="$(for i in $(seq 6); do echo "m-$i||t|0"; done)" idiag
+expect "idiag: 6 pods, every section full, at most 80 lines" '(( $(wc -l <"$tmp/idiag") <= 80 )) && grep -q "^verdict  m-1 missing" "$tmp/idiag" && [[ $(grep -c "^event" "$tmp/idiag") == 20 ]] && grep -q "^knative" "$tmp/idiag"'
+expect "idiag: the won't-watch lines (each once) are not pushed out by reconcile lines" '[[ $(grep -c "^ctrl-log .*won.t watch" "$tmp/idiag") == 3 ]] && grep -q "^ctrl-log .*won.t watch serving" "$tmp/idiag" && [[ $(grep -c "^ctrl-log .*Reconciling isvc-sklearn" "$tmp/idiag") == 24 ]]'
+(set -euo pipefail; STUB_FAIL=1 idiag; echo returned >"$tmp/returned2")
+expect "idiag: failing stubs under set -euo pipefail return" '[[ -f "$tmp/returned2" ]] && grep -q "^verdict  no running pod" "$tmp/idiag" && grep -q "^::endgroup::" "$tmp/idiag"'
 
 (( failures == 0 )) || { echo "$failures case(s) failed"; exit 1; }
