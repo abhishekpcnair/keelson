@@ -89,7 +89,7 @@ With a plain `helm install`, the KServe controller can start before Knative's CR
 kubectl -n kserve rollout restart deployment/kserve-controller-manager
 ```
 
-A root Application should avoid this, because the sync waves order it. A root Application without the `Application` health check ([ArgoCD setup](../argocd.md)) may hit it too. The smoke test checks for this line and restarts the controller after a `helm` install; that check and restart are not yet verified end to end.
+A root Application should avoid this, because the sync waves order it. A root Application without the `Application` health check ([ArgoCD setup](../argocd.md)) may hit it too. The smoke test checks for this line and restarts the controller after a `helm` install. CI has run the check, but no run has found the line yet, so the restart is not yet verified end to end.
 
 ## ART explainer tag
 
