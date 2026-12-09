@@ -15,6 +15,7 @@ dependsOn: [mlflow, kubeflow-istio-resources]
 # returns skip when no profile opts in: then there is no Application and dependsOn is not checked.
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/mlflow.md
 translations: [mlflowRoutes]
 smokeTest: none  # tests/e2e/mlflow.sh (the mlflow module's smoke test) goes through these routes
 upstreamHelmChart: none  # Keelson-owned; no upstream chart

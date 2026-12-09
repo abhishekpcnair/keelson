@@ -9,6 +9,7 @@ namespaces: [kubeflow-workspaces]
 dependsOn: [cert-manager-kubeflow, istio, kubeflow-istio-resources, kubeflow-roles, dashboard]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/workspaces.md
 translations: []
 keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustomize-check checks the list
 # Aggregated ClusterRoles: upstream ships `rules: []` and the RBAC controller fills .rules at runtime.

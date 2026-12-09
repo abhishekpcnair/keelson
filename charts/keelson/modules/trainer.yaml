@@ -8,6 +8,7 @@ namespaces: [kubeflow-system]           # the Namespace itself comes from kubefl
 dependsOn: [kubeflow-namespace, istio]   # istio: the injector sets the label that upstream's trainer-webhook NetworkPolicy selects
 defaultEnabled: false   # add-on modules are opt-in (ADR 0008)
 stability: experimental
+docs: docs/modules/trainer.md
 translations: []
 keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/trainer.sh

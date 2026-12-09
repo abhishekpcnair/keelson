@@ -385,6 +385,27 @@ syncPolicy:
 ignoreDifferences:
   {{- toYaml . | nindent 2 }}
 {{- end }}
+info:
+  {{- include "keelson.appInfo" . | nindent 2 }}
+{{- end -}}
+
+{{/*
+keelson.appInfo: (#214) spec.info rows as a YAML list: Docs (the module's `docs`), Troubleshooting and
+Stability. Links are `<Chart.Home>/blob/v<Chart.Version>/<path>`, the installed release. Fails without `docs`.
+Call with (dict "root" $ "module" $m).
+*/}}
+{{- define "keelson.appInfo" -}}
+{{- $m := .module -}}
+{{- if not (hasKey $m "docs") -}}
+{{- fail (printf "modules/%s.yaml: missing required field \"docs\" (a page under docs/, #214)" $m.name) -}}
+{{- end -}}
+{{- if not (and (kindIs "string" $m.docs) $m.docs) -}}{{- fail (printf "modules/%s.yaml: docs must be a string" $m.name) -}}{{- end -}}
+{{- if not (has $m.stability (list "experimental" "ga")) -}}{{- fail (printf "modules/%s.yaml: stability must be experimental or ga (#190)" $m.name) -}}{{- end -}}
+{{- $base := printf "%s/blob/v%s" (trimSuffix "/" .root.Chart.Home) .root.Chart.Version -}}
+{{- list
+  (dict "name" "Docs" "value" (printf "%s/%s" $base $m.docs))
+  (dict "name" "Troubleshooting" "value" (printf "%s/docs/troubleshooting/applications.md" $base))
+  (dict "name" "Stability" "value" (toString $m.stability)) | toYaml -}}
 {{- end -}}
 
 {{/*
@@ -517,6 +538,24 @@ Call with (dict "base" list "override" list "force" list). Returns YAML {items: 
 {{- toYaml (dict "items" $out) -}}
 {{- end -}}
 
+{{/*
+keelson.mergeInfo: (#214) merge spec.info rows by name, like keelson.mergeSyncOptions: an override row
+replaces the base row with the same name, or is added at the end. Example: [Docs=a, Stability=x] +
+[Docs=c, Owner=d] -> [Docs=c, Stability=x, Owner=d]. Call with (dict "base" list "override" list).
+Returns YAML {items: [...]}.
+*/}}
+{{- define "keelson.mergeInfo" -}}
+{{- $names := list -}}
+{{- $rows := dict -}}
+{{- range $i := concat (.base | default list) (.override | default list) -}}
+{{- if not (hasKey $rows $i.name) -}}{{- $names = append $names $i.name -}}{{- end -}}
+{{- $_ := set $rows $i.name (dict "name" $i.name "value" $i.value) -}}
+{{- end -}}
+{{- $out := list -}}
+{{- range $names -}}{{- $out = append $out (get $rows .) -}}{{- end -}}
+{{- toYaml (dict "items" $out) -}}
+{{- end -}}
+
 
 {{/*
 keelson.checkIgnoreDifference: one ignoreDifferences entry, from the registry or from an
@@ -555,6 +594,7 @@ keelson.checkOverride: appSpecOverride is an allow-list at every level, so new
 ArgoCD or Kustomize fields (sourceHydrator, kustomize.components, ...) are
 rejected by default and sources stay pinned (hard rule 3).
   spec:             syncPolicy, ignoreDifferences, info, revisionHistoryLimit, source
+  each info row:    name and value (non-empty strings); not Stability (#214)
   source:           path, kustomize
   source.kustomize: patches, commonLabels, commonAnnotations, namePrefix, nameSuffix, replicas
   each patch:       patch (string, required), target, options
@@ -576,6 +616,30 @@ Call with (dict "module" $name "override" $o "sourceType" $type).
 {{- end -}}
 {{- range $i, $d := .override.ignoreDifferences -}}
 {{- include "keelson.checkIgnoreDifference" (dict "where" (printf "%s.ignoreDifferences[%d]" $where $i) "entry" $d) -}}
+{{- end -}}
+{{- /* info (#214) merges by exact name (keelson.mergeInfo). Names are compared trimmed and lower-case, so a
+       look-alike of Docs or Troubleshooting, a second Stability or a duplicate fails instead of adding a row. */ -}}
+{{- $seen := dict -}}
+{{- if and (hasKey .override "info") (not (kindIs "slice" .override.info)) -}}
+{{- fail (printf "%s.info: must be a list" $where) -}}
+{{- end -}}
+{{- range $i, $r := .override.info -}}
+{{- $iw := printf "%s.info[%d]" $where $i -}}
+{{- if not (and (kindIs "map" $r) (kindIs "string" $r.name) $r.name (kindIs "string" $r.value) $r.value) -}}
+{{- fail (printf "%s: must have a non-empty name and value" $iw) -}}
+{{- end -}}
+{{- include "keelson.checkKeys" (dict "where" $iw "obj" $r "allowed" (list "name" "value")) -}}
+{{- $key := $r.name | trim | lower -}}
+{{- if eq $key "stability" -}}
+{{- fail (printf "%s: Stability comes from the module file and cannot be overridden" $iw) -}}
+{{- end -}}
+{{- range $g := list "Docs" "Troubleshooting" -}}
+{{- if and (eq $key (lower $g)) (ne $r.name $g) -}}
+{{- fail (printf "%s: name %q looks like the generated row %s; write it exactly to replace it" $iw $r.name $g) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $seen $key -}}{{- fail (printf "%s: name %q is used twice" $iw $r.name) -}}{{- end -}}
+{{- $_ := set $seen $key true -}}
 {{- end -}}
 {{- if and (hasKey .override "syncPolicy") (not (kindIs "map" .override.syncPolicy)) -}}
 {{- fail (printf "%s.syncPolicy: must be a map" $where) -}}

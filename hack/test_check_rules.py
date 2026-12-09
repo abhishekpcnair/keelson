@@ -16,7 +16,7 @@ import yaml  # noqa: E402
 
 from check_rules import (  # noqa: E402
     CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
-    check_kind_cache_repo, check_ledger, check_modules, check_resource, check_symlinks, check_templates,
+    check_kind_cache_repo, check_ledger, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
     check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
 )
 
@@ -510,12 +510,50 @@ class CheckModules(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreater(len(mods), 0)
 
+
     def test_no_real_module_is_ga_before_v1(self):
         # Roadmap policy "Graduation to GA": graduation is a v1.0 task, in a minor release, with an Advisor
         # approval. The v1.0 "Graduate modules to GA" issue edits or removes this test. Until then no module is ga.
         ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
         self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
+class CheckModuleDocs(unittest.TestCase):
+    """M2: every module file has `docs`, a repo-relative path under docs/ ending .md that exists (#214)."""
+
+    def run_m2(self, line, pages=("docs/modules/core.md",), repo=True):
+        errors = []
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "modules").mkdir()
+            for page in pages:
+                (root / page).parent.mkdir(parents=True, exist_ok=True)
+                (root / page).write_text("# page\n")
+            (root / "modules/m.yaml").write_text(f"name: m\nstability: experimental\n{line}\n")
+            mods = check_modules(root / "modules", errors, root=root)
+            check_module_docs(mods, errors, repo=root if repo else None, root=root)
+        return errors
+
+    def test_valid_passes(self):
+        self.assertEqual(self.run_m2("docs: docs/modules/core.md"), [])
+
+    def test_missing_fails(self):
+        self.assertEqual(self.run_m2(""), ["M2 modules/m.yaml: missing docs"])
+
+    def test_bad_paths_fail(self):
+        for page in ("/docs/modules/core.md", "docs/../README.md", "docs/modules/core.html", "README.md"):
+            with self.subTest(page=page):
+                want = f"M2 modules/m.yaml: docs must be a repo-relative path under docs/ ending in .md, got {page!r}"
+                self.assertEqual(self.run_m2(f"docs: {page}", pages=("README.md",)), [want])
+
+    def test_file_not_found_fails(self):
+        self.assertEqual(self.run_m2("docs: docs/modules/nope.md"), ["M2 modules/m.yaml: docs file not found: docs/modules/nope.md"])
+
+    def test_real_registry_passes(self):
+        errors = []
+        check_module_docs(check_modules(REPO / "charts/keelson/modules", errors), errors, repo=REPO)
+        self.assertEqual(errors, [])
 
 
 class KindCacheScope(unittest.TestCase):

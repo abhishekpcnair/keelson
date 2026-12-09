@@ -45,6 +45,9 @@ spec:
   {{- /* Override syncOptions merge into the engine defaults by key; they don't replace the list. */}}
   {{- $opts := include "keelson.mergeSyncOptions" (dict "base" $spec.syncPolicy.syncOptions "override" (dig "syncPolicy" "syncOptions" list $override) "force" $force) | fromYaml }}
   {{- $_ := set $merged.syncPolicy "syncOptions" $opts.items }}
+  {{- /* Override info rows merge into the generated rows by name (#214). */}}
+  {{- $info := include "keelson.mergeInfo" (dict "base" $spec.info "override" ($override.info | default list)) | fromYaml }}
+  {{- $_ := set $merged "info" $info.items }}
   {{- $merged | toYaml | nindent 2 }}
 {{- end }}
 {{- end }}

@@ -38,6 +38,12 @@ The default is `generic`.
   `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
 - The AppProject `argocd.project`. It allows only `upstream.manifestsRepo` plus `argocd.extraSourceRepos`,
   and only the namespaces that enabled modules write to.
+- Three `spec.info` rows, which the ArgoCD UI shows on the Application (#214): **Docs** (the module's page),
+  **Troubleshooting** ([An Application is not Healthy](../troubleshooting/applications.md)) and **Stability**.
+  The links point at the release tag of the installed chart, for example
+  `https://github.com/abhishekpcnair/keelson/blob/v<version>/docs/modules/pipelines.md`, so the page matches your version.
+  They work for released charts from v0.5.1 on. A chart from a git checkout or an e2e build links to a tag that may
+  not exist (e2e root-app installs show a prerelease version). The rows in the ArgoCD UI are not yet verified end to end.
 
 ## Fields other controllers own
 
@@ -120,7 +126,8 @@ stability: experimental
 
 Before v1.0, every module is `experimental`. The roadmap plans GA at v1.0, once each meets the graduation rule, for core, auth, the dashboard, profiles, Pipelines and Workspaces. KServe with Knative, Katib and Trainer become GA only if each one meets the rule. See the [v1.0 table](../roadmap.md#v10-definition).
 
-The level is for docs only. Keelson never renders it. `make rules` (rule M1) fails if a module file has no level or another value.
+Keelson renders the level as the **Stability** row of the module's Application (`spec.info`), so changing it changes the rendered Application.
+You can't override it. `make rules` (rule M1) fails if a module file has no level or another value.
 This table is generated from the module files (`make values-ref`). Default is the module's state when you don't set `modules.<name>.enabled`.
 Some Keelson components are on but render nothing until their values are set (`profiles`, `tls.issuer`, `profiles[].mlflow`).
 
@@ -189,6 +196,15 @@ syncOptions: [CreateNamespace=false, PruneLast=true]
 You can't remove a default option. Set the opposite value instead, for example `CreateNamespace=false`.
 `RespectIgnoreDifferences=true` stays on for modules with `ignoreDifferences`, from the module file or from your override.
 
+`info` in an override merges into the generated rows by `name`, the same way. A row with the same name replaces the
+generated one; a new name is added at the end. Each row needs a non-empty `name` and `value`. `Stability` can't be overridden.
+Names are compared trimmed and without case, so a look-alike such as `docs`, a second `stability` or a duplicate name fails.
+
+```yaml
+info: [{name: Docs, value: https://docs.example.com/kubeflow/dashboard}, {name: Owner, value: platform-team}]
+# result: Docs (yours), Troubleshooting, Stability, Owner
+```
+
 The override is an allow-list, so sources stay pinned and inside the AppProject:
 - At the top level you may set only `syncPolicy`, `ignoreDifferences`, `info`,
   `revisionHistoryLimit` and `source`.
@@ -221,6 +237,7 @@ smokeTest: tests/e2e/auth-redirect.sh
 2. Add `charts/keelson/modules/<name>.yaml` with every field from the contract (design §7).
    List every namespace the path writes to in `namespaces`. Use `make namespaces` to check.
    Set `stability: experimental`. A new module always starts as experimental.
+   Set `docs:` to the module's page under `docs/` (rule M2).
 3. Add or update a golden scenario, a smoke test, and a docs page (add it to `nav` in `mkdocs.yml`).
 4. Run `make values-ref` to update the stability tables.
 

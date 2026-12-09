@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info: must be a list
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: {}
