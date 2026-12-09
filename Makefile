@@ -91,6 +91,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_engine_guard.py
 	python3 -m unittest tests/e2e/test_dashboard_retry.py
 	python3 -m unittest tests/e2e/test_no_sidecar.py
+	python3 -m unittest tests/e2e/test_app_info.py
 	python3 -m unittest tests/e2e/test_workspace_state.py
 	python3 -m unittest hack/test_check_downloads.py
 	python3 -m unittest hack/test_app_status.py

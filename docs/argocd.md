@@ -48,6 +48,7 @@ An instance Application is named `<module>-<profile>`, so its message names the 
 The child's own message, or the sync operation's message, follows the phase after a colon, when there is one.
 Only the message changes; the status follows the table above.
 `make health-check` tests each form offline. The messages are not yet seen in the ArgoCD UI.
+Each Application's **Troubleshooting** row in the ArgoCD UI links to [An Application is not Healthy](troubleshooting/applications.md), which explains each form.
 
 Other Kubeflow resources get no check. ArgoCD's default is used: Healthy once applied.
 

@@ -8,6 +8,7 @@ namespaces: [kubeflow]
 dependsOn: [kubeflow-namespace, istio]
 defaultEnabled: false   # opt-in add-on
 stability: experimental
+docs: docs/modules/hub.md
 # hub: drops the demo init container, whose busybox image has no tag (hard rule 3, #162).
 translations: [hub]
 smokeTest: tests/e2e/model-catalog.sh

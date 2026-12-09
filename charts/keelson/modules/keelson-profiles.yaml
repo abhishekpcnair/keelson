@@ -13,6 +13,7 @@ namespaces: [kubeflow]
 dependsOn: [dashboard]
 defaultEnabled: true
 stability: experimental
+docs: docs/configuration/profiles.md
 translations: []
 smokeTest: tests/e2e/profiles.sh
 upstreamHelmChart: none  # Keelson-owned; no upstream chart

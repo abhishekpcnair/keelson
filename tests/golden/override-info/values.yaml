@@ -1,0 +1,15 @@
+# override-info: kind-core plus an appSpecOverride `info` on dashboard (#214).
+# Only the dashboard Application differs from kind-core: Docs points at the mirror,
+# Troubleshooting and Stability stay, and Owner is added at the end.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+advanced:
+  modules:
+    dashboard:
+      appSpecOverride:
+        info:
+          - name: Docs
+            value: https://docs.example.com/kubeflow/dashboard
+          - name: Owner
+            value: platform-team

@@ -9,6 +9,7 @@ namespaces: []
 dependsOn: [workspaces]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/workspaces.md
 translations: [workspaceKinds]
 smokeTest: none  # covered by tests/e2e/workspaces.sh
 upstreamHelmChart: applications/workspaces/helm

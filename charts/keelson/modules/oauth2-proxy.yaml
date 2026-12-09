@@ -9,6 +9,7 @@ namespaces: [oauth2-proxy, istio-system]
 dependsOn: [istio]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/core.md
 translations: [domain, auth]
 keep: [namespaces]   # ArgoCD never prunes these (#289); make kustomize-check checks the list
 smokeTest: tests/e2e/auth-redirect.sh

@@ -9,6 +9,7 @@ namespaces: [kubeflow]
 dependsOn: [cert-manager-kubeflow, istio, kubeflow-namespace, kubeflow-roles, kubeflow-istio-resources, oauth2-proxy]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/dashboard.md
 translations: [profileNamespaceLabels]
 keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 # cert-manager's cainjector fills the webhook caBundle (cert-manager.io/inject-ca-from);
