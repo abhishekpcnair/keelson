@@ -1,5 +1,117 @@
 # Changelog
 
+## v0.5.0
+
+2026-12-08. Production add-ons for upstream Kubeflow Community Distribution `26.10.0`: external databases for Katib and the Hub, prune protection, a Kind lite profile, an opt-in MLflow link from Pipelines, and SLSA Build L3 provenance. Read the behaviour changes in [Upgrade: v0.4.2 to v0.5.0](docs/upgrade.md#v042-to-v050) before you upgrade.
+
+What ran on this tree:
+
+- **Release e2e matrix**, 21 scopes, in CI on the release PR #296 at d2b01e8 ([run 47984778331](https://github.com/abhishekpcnair/keelson/actions/runs/47984778331)): profiles, tls, external MySQL, the upgrade from v0.4.2, knative, kserve, katib, Katib on external MySQL, trainer, mlflow, hub, Hub on external PostgreSQL and lite, by `helm install` and through the root Application where the matrix has both. Every job passed on its first attempt, so the `kserve:helm` re-run below was not used.
+- **The same matrix on 44e4247**, after #323 merged: all 21 scopes passed on their first attempt ([run 47996251966](https://github.com/abhishekpcnair/keelson/actions/runs/47996251966)). In `kserve:helm`, the new KServe watch check printed `ok` (no `won't watch` line, no restart).
+- **Merges after d2b01e8.** #323 (#265 part 2b) changes `tests/e2e`, its fixture and unit test, `changes/265.md`, `docs/modules/kserve.md` and `docs/verification.md`. #324 changes one unit test, `tests/e2e/test_dex_login.sh` (#265). Neither changes a chart file, module or golden output, and neither adds an image. Its own proof: 10 `kserve:helm` and 2 `kserve:root-app` runs on 71f1d75, all green ([ruling](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7506927475)).
+- **The `demo` CI job** and the release workflow's chart dry run passed on d2b01e8 ([run 47984778270](https://github.com/abhishekpcnair/keelson/actions/runs/47984778270), [run 47984778401](https://github.com/abhishekpcnair/keelson/actions/runs/47984778401)).
+
+SBOM: the `sbom` dry run passed on d2b01e8 in 40 minutes ([run 47984791387](https://github.com/abhishekpcnair/keelson/actions/runs/47984791387), job `sbom-dry-run`). The first pass attested 107 SBOMs in full and 1 by reference (`attested=107 referenced=1`). The second pass attested none: `sbom: attested=0 referenced=0 skipped=108 failed=0 not-tried=0`. #323 added no images, so the image list of this tree is the one that run scanned. The dry run uses a throwaway key and does not write to the public transparency log. The `sbom` job passed on the `v0.4.2` tag ([run 47841327749](https://github.com/abhishekpcnair/keelson/actions/runs/47841327749)), the first green tag run.
+
+### Features
+
+- `domain` also sets Knative's `config-domain` and KServe's `ingressDomain` (#164). Path-based InferenceService URLs on the Keelson domain are not yet verified end to end.
+- ArgoCD no longer prunes CRDs and PVCs that Keelson modules deploy (`argocd.pruneProtection`), a behaviour change (#166)
+- Katib can use the external MySQL server (`database.external.katib`, credentials from a `secretRef`) (#167)
+- Hub modules can use your own PostgreSQL server, with credentials from a `secretRef` (`hub.modelRegistry.database`, `hub.modelCatalog.database`) (#169)
+- the Model Registry keeps its database PVC `metadata-postgres` when `hub.modelRegistry.profile` changes or its Application is deleted (#170)
+- Kind lite profile without Pipelines for smaller machines: a golden scenario, the e2e scope `MODULES=lite` and a quickstart section (#205)
+- the ArgoCD Application health check names the child Application and its sync phase in its message. Re-apply `hack/argocd/argocd-cm-health.yaml` (#214)
+- opt-in link from Kubeflow Pipelines runs to the profile's MLflow server, `profiles[].mlflow.trackPipelines` (experimental); a linked profile adds an Istio Sidecar for `ml-pipeline` in `kubeflow`, scoped to that profile's MLflow host (#220)
+- `make verify` checks that the last release's golden values still render with the current chart (#240)
+- releases from 0.5.0 add SLSA provenance for the chart archive and OCI digest, made by `slsa-github-generator` in isolated jobs (Build L3, not yet verified on a tagged release); the README shows the `slsa-verifier` commands (#243)
+- `make kind-up KIND_CACHE=1` keeps pulled images in a local pull-through cache that survives `make kind-down`, for development only; `make kind-cache-down` deletes it (#251)
+- `make status` lists Deployments whose pods run without the Istio sidecar, with code KSN-010 and the restart command (#277)
+- ArgoCD no longer prunes the Namespaces that upstream ships in Keelson modules (`argocd.pruneProtection.namespaces`), a behaviour change (#289)
+
+### Fixes
+
+- the Model Registry REST API admits only users with access to its profile namespace; other signed-in users get `403`. This is a behaviour change: add a user as a contributor, or to one of the profile's groups, if they need access (#173)
+- the release image list and SBOMs cover the KServe images named only in config: `storage-initializer`, `agent`, `router` and the pinned ART explainer default (#180)
+- accept `github.com/kubeflow/community-distribution`, the renamed `kubeflow/manifests`, as `upstream.manifestsRepo` (#201)
+- the release image list and SBOMs cover images that Knative, Katib, Pipelines and cert-manager name only in config, env or args (#222)
+- KServe's ART explainer defaults to `kserve/art-explainer:v0.21.0` instead of the moving `latest` tag (#223)
+- e2e only (#265): the Dex login waits for the Dex rollout and for the gateway's config to hold a Dex key id (upstream's JWKS start-up window), runs once, and prints a diagnostics group on a `401` on the last hop after the login POST; kserve failures save the KServe and Knative controller logs; the kserve smoke test checks that the KServe controller watches Knative Services, restarts it once after a plain `helm install`, and prints an InferenceService diagnostics group on failure. The chart does not change; see Known issues
+- hack tools retry a kustomize build when a remote upstream resource fetch fails (#272)
+
+### Upstream
+
+- No upstream bump. Keelson still pins Kubeflow Community Distribution `26.10.0`.
+
+### Docs
+
+- ADR 0007 records the failed remote-sync gate; remote sync is deferred with no target release (#38)
+- AKS guide: Pipelines artifacts stay in the bundled SeaweedFS until #38; how to back them up (#42)
+- upstream bump drill: time per `/upstream-bump` step and what broke across one upstream release (#209)
+- ADR 0010 sets when a module moves to an upstream Kubeflow Helm chart; no module moves before v1.0 (#217)
+- the README shows how to verify the image-list attestation (#229)
+- the `/implement`, `/review` and `/release` commands and the reviewer follow the integration-branch workflow: issue branches are pushed without a PR, findings go on the issue, and only the milestone PR reaches `main` (#238)
+- design doc section 16 points at `docs/roadmap.md` and the release timeline in #273 (#239)
+- name the maintainer by GitHub handle in the development-factory Roles table (#241)
+- e2e image size report and `hack/image_sizes.py` (`make image-sizes`), to decide which Kubeflow images CI could cache (#252)
+- the Kind quickstart lists the opt-in modules that shipped, with links, and only what is still missing (#274)
+
+### Not yet verified
+
+These rows of the [verification ledger](docs/verification.md) are not `verified`. Each needs a run before its docs drop the note.
+
+- Profile viewers, `profiles[].viewers` (#9): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The quickstart install with a git source (#143): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make kind-up` diagnostics when a rollout fails (#145), and the stop on low inotify limits (#182): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The local pull-through image cache for Kind, dev only (#251): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- KServe Standard mode (#157): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Hub on external PostgreSQL through the root Application on this tree, and its TLS modes `require` and `verify-full` (#169): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Module page notes that no smoke test covers (#157, #159, #161, #173): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The move from deployKF (#160, #171): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- `helm upgrade`, the snapshot upload when the upgrade test fails, and the upgrade on AKS (#187, #191): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Uninstall (#187): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Backup and restore (#189): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- The `KSN` error codes of `make kind-up`, `make e2e` and `make status` (#212, #213): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Prune protection for CRDs, PVCs and the kept Model Registry PVC (#166), and for upstream Namespaces (#289): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The Dex login gates (#265 part 2): cause documented upstream, not reproduced: [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ART explainer tag of an InferenceService made before the upgrade (#223): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The KServe controller restart after a plain `helm install` (#265 part 2b): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- Route `Ready`, path routing and host-based URLs on `domain` (#164): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The upstream bump drill, step 7 (#209): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch from bundled Katib MySQL (#167): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The memory figure of the Kind lite profile (#205): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch to the renamed upstream repo (#201): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The `sbom` job's attestations on a tag, checked with `cosign verify-attestation` (#278): [Release workflow](docs/verification.md#release-workflow)
+
+The AKS, Scheduled workflows and After a tag tables are exempt; they run after a release. The SLSA Build L3 provenance (#243) and the image-list attestation (#229) are first checked on this tag.
+
+### Known issues
+
+**KServe after a plain `helm install`: InferenceServices may not start until the KServe controller restarts (#265).** The KServe controller (v0.21.0) looks for Knative's Service CRD once, when it starts. A plain `helm install` does not order the modules, so the controller can start first. It then rejects every Serverless InferenceService until its process restarts. The InferenceService stays `Unknown`, has no Knative Service, and should show a `ServerlessModeRejected` event. Fix: `kubectl -n kserve rollout restart deployment/kserve-controller-manager`. A root Application installs in sync-wave order and avoids this. A root Application without the `Application` health check may be exposed; that is not tested. The chart does not fix this.
+
+How sure we are: the cause is read from the KServe source, and it fits the failed CI runs (4 of about 18 helm-mode runs on 2026-12-07; none in root-app mode). It is not reproduced. The e2e test now checks for it and restarts the controller in helm mode, but 12 runs on 2026-12-08 did not hit it, so neither the event nor the fix has been seen on a cluster yet.
+
+Release matrix exception for this release only (#265 rulings [7498962718](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7498962718) and [7506927475](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7506927475), owner approval [7505229733](https://github.com/abhishekpcnair/keelson/issues/265#issuecomment-7505229733)): if the `release kserve:helm` job fails with exactly `RuntimeError: Timeout to start the InferenceService isvc-sklearn`, that job may be re-run once. The ledger then names both job ids, the failed one and the green one. A second failure stops the release. The release checklist does not change, and the exception ends with v0.5.0 or when #265 part 2b closes. The matrix runs above did not use it.
+
+- A member of a profile group gets `403` on Workspaces through the gateway (#260). [Ledger](docs/verification.md#kind-v01-scope).
+- The external object store `weed` proof gate failed, so remote sync for Pipelines artifacts is deferred with no target release (#38, ADR 0007). [Ledger](docs/verification.md#kind-v02-and-v03-modules).
+
+### Known limits
+
+- `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The dry run on d2b01e8 had one:
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:f488ac9f0da361ffac504a044dc5d9a96df3df69cec939214a343e415dde9aa0 sbom-ref-lmsysorg_sglang_v0.5.14.f488ac9f0da3.cdx.json
+```
+
+The tag run makes the SBOM again, so the sha256 on the release differs. The name is the same as in `v0.4.2`.
+
+### Not in this release
+
+- Artifact Hub listing (#204) and dashboard links for disabled modules (#216) did not merge before the cut.
+
 ## v0.4.2
 
 The launch release. The chart is the same as in v0.4.1: no key, default, template or Application changed. No values changes: for every golden scenario, the only change is the chart version.

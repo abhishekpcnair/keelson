@@ -1,0 +1,5 @@
+# expect: /hub/modelRegistry/database/external/sslMode
+# disable, require or verify-full only. prefer falls back to plain text without a word (#169).
+hub:
+  modelRegistry:
+    database: { mode: external, external: { host: pg.example.internal, database: model_registry, sslMode: prefer, secretRef: { name: registry-db } } }

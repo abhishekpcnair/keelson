@@ -26,6 +26,7 @@ The scripts never download tools and never use `sudo`.
 
 Plan for RAM. This install needs about 16 GB for Docker: Pipelines alone needs about 3.5 GiB of RAM and 35 GB of disk.
 CI runs it on a runner with 16 GB RAM and 4 CPUs.
+On a smaller machine, see [Smaller machines: the lite profile](#smaller-machines-the-lite-profile).
 On Linux, `make kind-up` stops when the inotify limits are below upstream's values (`fs.inotify.max_user_instances=2280`, `fs.inotify.max_user_watches=1255360`) and prints the `sysctl` commands. Below them, `istio-cni-node` crash-loops and the install never gets Healthy.
 
 On Kind, oauth2-proxy also runs `docker.io/bitnamisecure/kubectl:latest` (upstream's `cluster-jwks-proxy`). Upstream does not pin that tag, and the release SBOMs do not cover it.
@@ -300,6 +301,57 @@ This is not yet verified end to end.
 
 If a check fails, the script writes logs to `.cache/e2e/diagnostics/`.
 
+## Smaller machines: the lite profile
+
+The lite profile is for smaller machines, such as a laptop or WSL, where the VM gets half of the host's RAM
+by default. Memory is not yet measured, so this page does not yet say how much RAM it needs (see
+[Memory](#memory) below).
+
+It leaves out one module: Pipelines. `make demo` has no lite option yet, because its last step runs a pipeline.
+Use the manual path in [What `make demo` does](#what-make-demo-does) or `make e2e` below.
+[Run a sample pipeline](#run-a-sample-pipeline) does not apply.
+
+For the manual path, add `modules.pipelines.enabled: false` to the values in [Install Keelson](#install-keelson):
+
+```yaml
+      valuesObject:
+        platform: kind
+        modules:
+          pipelines:
+            enabled: false
+```
+
+Then follow the steps through [Start a workspace](#start-a-workspace). The wait shows 13 Applications, not 14.
+[Make a profile namespace](#make-a-profile-namespace) still makes the profile by hand.
+
+To run the checks in one command instead:
+
+```sh
+make e2e MODULES=lite
+```
+
+Run it on a new cluster, not after the manual path. If you already installed Keelson, run `make kind-down` and
+`make kind-up` first, and stop the port-forward on port 8080. See
+[Running `make e2e` after the manual path or `make demo`](#running-make-e2e-after-the-manual-path-or-make-demo).
+
+`make e2e MODULES=lite` does not install the values above. It installs
+[`tests/golden/kind-lite/values.yaml`](https://github.com/abhishekpcnair/keelson/blob/main/tests/golden/kind-lite/values.yaml): the same Pipelines setting, plus
+the profile `kubeflow-user-example-com` through the `profiles` value and an e2e label on profile namespaces.
+The CI release matrix on `integration/v0.5` runs that file too. After the smoke tests pass, it logs `kubectl top nodes` and the summed pod memory (`kubectl top pods -A --sum`).
+
+### Memory
+
+Not yet measured. This page will give the measured figures, with the date and the run, once there is a
+green `lite` run in CI and a run on an 8 to 12 GB WSL machine. Until then, there is no estimate here.
+
+### Known limit
+
+The dashboard menu still shows the Pipelines entries, and they open an error page. Ignore them.
+[#216](https://github.com/abhishekpcnair/keelson/issues/216) (planned, opt-in) may hide menu entries of
+disabled modules.
+
+The lite profile passes in the CI release matrix, by `helm install` and through the root Application. Its memory figure is not yet verified end to end.
+
 ## Clean up
 
 ```sh
@@ -310,8 +362,19 @@ This deletes the Kind cluster.
 
 ## What is not here yet
 
+The Kind install above leaves these modules off. They install nothing until you turn them on in your values file:
+
+- Knative and KServe: [Knative](modules/knative.md), [KServe](modules/kserve.md)
+- Katib: [Katib](modules/katib.md)
+- Trainer: [Trainer](modules/trainer.md)
+- MLflow: [MLflow](modules/mlflow.md) (each profile opts in)
+- Hub (Model Registry and Model Catalog): [Hub](modules/hub.md)
+
+These are not available:
+
 | Part | Status |
 |---|---|
-| KServe, Katib, Trainer, Model Registry | v0.2 and later ([design 0001, §3](design/0001-architecture.md#3-goals-and-non-goals)) |
-
-This page grows as each later module lands on `main`.
+| Spark | A candidate on demand, not scheduled ([roadmap](roadmap.md#candidates-on-demand), [#206](https://github.com/abhishekpcnair/keelson/issues/206)) |
+| A copy of artifacts to a remote object store | Deferred: a second proof gate waits for upstream `27.03` ([roadmap](roadmap.md#v04-proof-and-day-2-safety), [ADR 0007](adr/0007-external-object-store.md), [#38](https://github.com/abhishekpcnair/keelson/issues/38)) |
+| PostgreSQL for Pipelines | Waits for upstream ([design 0001, §3](design/0001-architecture.md#3-goals-and-non-goals), [#40](https://github.com/abhishekpcnair/keelson/issues/40)) |
+| Airflow, Keycloak, Authentik | Non-goals ([roadmap](roadmap.md#v10-definition)) |

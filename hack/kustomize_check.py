@@ -15,6 +15,11 @@ Dex drift guard: when a patch replaces the Dex config.yaml, every key except
 DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
 the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
 
+KServe ingress guard (#164): when a patch changes the `ingress` JSON of ConfigMap
+inferenceservice-config, it must keep upstream's key set and every value except
+KSERVE_INGRESS_MANAGED, so an upstream bump that changes a key fails here
+(update keelson.kserve.upstreamIngress).
+
 Dex issuer guard (#257): every connector redirectURI must be the Dex issuer + /callback, and
 the dex-jwt RequestAuthentication and oauth2-proxy must expect the issuer that Dex signs with.
 
@@ -25,12 +30,37 @@ jwtRules of RequestAuthentication m2m-token-issuer in upstream's m2m-dex-and-kin
 Also checks every restated upstream file (charts/keelson/restated/, see
 RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 
+KFP config guard (#220): restated/kfp-apiserver-config.yaml must equal kubeflow/pipelines
+config.json at the appVersion in pipeline-install-config (reference copy from `make upstream-cache`
+in .cache/upstream/<tag>/.kfp/<appVersion>/; missing or empty fails), minus the left-out
+keys. Each left-out key needs its replacement in the built overlay: OBJECTSTORECONFIG_* on
+ml-pipeline-api-server, and CACHE_IMAGE on cache-server from pipeline-install-config/cacheImage.
+ml-pipeline-api-server must have no command, no args and no mount at /config.
+
+Root Sidecar guard (#220): the build of the istio module's source.path has a Sidecar istio-system/default
+without a workloadSelector, whose spec is exactly {egress: [{hosts: <restated/istio-default-sidecar-egress.yaml>}]};
+no upstream Sidecar in kubeflow (istio and pipelines builds) has no workloadSelector, or selects a subset of
+the built Deployment ml-pipeline's pod labels; and in the pipelines build Deployment ml-pipeline exists, and only
+it has pod label app: ml-pipeline, with serviceAccountName ml-pipeline.
+
 External MySQL guard (#39): with database.mode external, the patched pipelines build must have
 no bundled MySQL object and no reference to upstream's mysql-secret.
 
 Hub catalog guard (#162): the unpatched model-catalog build has exactly one init container on
 Deployment/model-catalog-server, perf-data-init. The patched build has no init container and no
 --performance-metrics arg.
+
+Hub external database guard (#169): with hub.<module>.database.mode external, exactly the bundled
+PostgreSQL objects are gone, nothing names them, PGUSER and PGPASSWORD come from a secretKeyRef, and
+the registry DSN has no credentials and the sidecar port exclusion's port. The unpatched server's
+database wiring must be what the patch expects, so a bump that changes it fails here.
+
+KServe ART guard (#223): the unpatched kserve build's ConfigMap/inferenceservice-config `explainers`
+parses to exactly upstream's {art: {image: kserve/art-explainer, defaultImageVersion: latest}}. The
+patched build's is the same with the tag of the kserve-controller image in that build. Every other key
+is byte-identical except `ingress` (the KServe ingress guard, #164), and no key KServe reads (all but `_example`) still names art-explainer with latest.
+It fails closed: a missing ConfigMap, key or controller image is an error, and so is a run where no
+scenario built the kserve module with its patches.
 
 Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
 ClusterRoleBinding subject in the build is in that namespace.
@@ -39,6 +69,17 @@ Hub registry guard (#162): for model-registry, every VirtualService route host a
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
 
+Hub registry API guard (#173): in the final model-registry build, every rule of
+AuthorizationPolicy model-registry-service that can match the ingress gateway (no `from`; a principal
+that is the gateway's, `*` or in istio-system; namespace istio-system; notPrincipals or notNamespaces) has a
+request.headers[kubeflow-userid] condition, and its values all start with
+system:serviceaccount:<namespace>:. A missing policy is an error.
+
+Hub registry PVC guard (#170): the unpatched model-registry build has exactly one
+PersistentVolumeClaim, metadata-postgres. The final build has it with
+argocd.argoproj.io/sync-options Prune=false and Delete=false (compared as a set, not as a string).
+With hub.modelRegistry.database.mode external (#169) the PVC is deleted, and no patch targets it.
+
 Untagged image guard (hard rule 3): no image in any built Application lacks a tag or a digest.
 This covers every kustomize source: each distinct (path, targetRevision) that no check above
 builds unpatched is built once, deduplicated across all rendered scenarios.
@@ -46,6 +87,13 @@ builds unpatched is built once, deduplicated across all rendered scenarios.
 Unpublished image guard (#179): each module named in hack/unpublished_images.py is built (with
 its patches) and its entries are checked: the workload is present, is the only user of the image
 in that module, and cannot schedule. A bump that changes the image or the node affinity fails here.
+Config image guard (#180): the same builds run hack/config_images.py extract(). A bump that adds,
+moves or turns on an image named only in config fails here.
+
+Keep guard (#166, #289): on every built source, the module's registry `keep` names every kind
+(crds, pvcs, namespaces) of CRD, PVC or Namespace in the final build, and each kept kind is in the
+unpatched build (a translation may delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
+upstream sets no argocd.argoproj.io/sync-options on them.
 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
@@ -56,6 +104,7 @@ The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -67,12 +116,26 @@ import tempfile
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import config_images  # noqa: E402
+import kustomize_run  # noqa: E402
 import unpublished_images  # noqa: E402
 
 KUSTOMIZE = os.environ.get("KUSTOMIZE", "kustomize")
+PARSED = {}  # text -> parsed documents; each build output is checked several times (#166)
+
+
+def load_all(text: str):
+    """yaml.safe_load_all with libyaml when present, cached by text. Callers must not change the result."""
+    if text not in PARSED:
+        PARSED[text] = list(yaml.load_all(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+    return PARSED[text]
+
+
 KFILES = ("kustomization.yaml", "kustomization.yml", "Kustomization")
 DEX_MANAGED = {"connectors", "enablePasswordDB", "staticPasswords"}  # keys Keelson may change
+KSERVE_INGRESS_MANAGED = {"ingressDomain", "urlScheme"}  # keys Keelson may change (#164)
 UNPUBLISHED_MODULES = {e["module"] for e in unpublished_images.UNPUBLISHED.values()}
+GUARDED_MODULES = UNPUBLISHED_MODULES | set(config_images.CONFIG_IMAGES)
 
 # Modules that wrap an upstream path with extra objects and delete the rest:
 # after all patches, only these kinds may remain (#14). Catches new upstream objects at bump time.
@@ -85,7 +148,6 @@ TEMPLATE = SCHEMA.parent / "templates/_translate_workspaceKinds.tpl"
 
 
 def schema_kinds():
-    import json
     return set(json.loads(SCHEMA.read_text())["properties"]["workspaces"]["properties"]["kinds"]["items"]["enum"])
 
 
@@ -142,6 +204,146 @@ def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
     return errors
 
 
+# The KFP API server config.json (#220). Its upstream is kubeflow/pipelines, not kubeflow/manifests:
+# `make upstream-cache` puts a reference copy at .cache/upstream/<tag>/.kfp/<appVersion>/<KFP_CONFIG_JSON>.
+# The copy is for this check only; no template reads it.
+RESTATED_KFP = "restated/kfp-apiserver-config.yaml"
+KFP_CONFIG_JSON = "backend/src/apiserver/config/config.json"   # also in the Makefile
+KFP_PATH = "applications/pipeline/overlays"   # source.path in modules/pipelines.yaml
+KFP_API_DEPLOYMENT, KFP_API_CONTAINER = "ml-pipeline", "ml-pipeline-api-server"
+# Left-out key -> the environment variable that must be on ml-pipeline-api-server instead.
+KFP_LEFT_OUT_ENV = {"ObjectStoreConfig.AccessKey": "OBJECTSTORECONFIG_ACCESSKEY",
+                    "ObjectStoreConfig.SecretAccessKey": "OBJECTSTORECONFIG_SECRETACCESSKEY"}
+# Left-out key that the API server does not read: cache-server must set it from this ConfigMap key.
+KFP_LEFT_OUT_CACHE = ("CACHE_IMAGE", "cache-server", "pipeline-install-config", "cacheImage")
+
+
+def _flat(d, prefix=""):
+    out = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict) and v:
+            out.update(_flat(v, f"{prefix}{k}."))
+        else:
+            out[f"{prefix}{k}"] = v
+    return out
+
+
+def check_restated_kfp(chart: pathlib.Path, upstream: pathlib.Path, built: str):
+    """Errors for the re-stated KFP config.json against the reference copy and the built pipelines overlay."""
+    import json
+    docs = [d for d in yaml.safe_load_all(built) if isinstance(d, dict)]
+    obj = {(d.get("kind"), (d.get("metadata") or {}).get("name")): d for d in docs}
+    ver = ((obj.get(("ConfigMap", "pipeline-install-config")) or {}).get("data") or {}).get("appVersion")
+    if not ver:
+        return [f"{KFP_PATH}: ConfigMap pipeline-install-config has no appVersion at {upstream.name}"]
+    ref = upstream / ".kfp" / str(ver) / KFP_CONFIG_JSON
+    if not ref.is_file() or not ref.read_text().strip():
+        # make upstream-cache reads appVersion from the base install config, this check from the built overlay.
+        have = sorted(d.name for d in (upstream / ".kfp").glob("*") if d.is_dir())
+        return [f"{ref}: KFP reference config.json is missing or empty; run 'make upstream-cache' "
+                f"(the built overlay says appVersion {ver}; .kfp has: {', '.join(have) or 'nothing'}; if they differ "
+                f"after a rerun, an overlay patches appVersion and the Makefile must read it from the build)"]
+    ours, theirs = _flat(yaml.safe_load((chart / RESTATED_KFP).read_text())), _flat(json.loads(ref.read_text()))
+    errors, where = [], chart / RESTATED_KFP
+    for key in [*KFP_LEFT_OUT_ENV, KFP_LEFT_OUT_CACHE[0]]:
+        if key in ours:
+            errors.append(f"{where}: {key} must be left out")
+        if key not in theirs:
+            errors.append(f"{where}: left-out key {key} is no longer in upstream config.json {ver}; update the header")
+        theirs.pop(key, None)
+    if ours != theirs:
+        diff = sorted(k for k in ours.keys() | theirs.keys() if ours.get(k, ...) != theirs.get(k, ...))
+        errors.append(f"{where}: drift from kubeflow/pipelines config.json at {ver}: {diff}")
+    containers = {(n, c.get("name")): c for (k, n), d in obj.items() if k == "Deployment" for c in _containers(d)}
+    api = containers.get((KFP_API_DEPLOYMENT, KFP_API_CONTAINER))
+    if api is None:
+        return errors + [f"{KFP_PATH}: no container {KFP_API_CONTAINER} in Deployment {KFP_API_DEPLOYMENT}"]
+    if api.get("command") or api.get("args"):
+        errors.append(f"{KFP_PATH}: {KFP_API_CONTAINER} has command or args; a /config/config.json mount may be ignored")
+    for m in api.get("volumeMounts") or []:
+        if m.get("mountPath", "").rstrip("/") == "/config" or m.get("mountPath", "").startswith("/config/"):
+            errors.append(f"{KFP_PATH}: {KFP_API_CONTAINER} already mounts {m['mountPath']}")
+    # From a Secret only: a literal value would put the credential back in plain text.
+    env = {e.get("name") for e in api.get("env") or [] if "secretKeyRef" in (e.get("valueFrom") or {})}
+    for key, var in KFP_LEFT_OUT_ENV.items():
+        if var not in env:
+            errors.append(f"{where}: {key} is left out, but {KFP_API_CONTAINER} has no {var} from a Secret")
+    key, dep, cm, cm_key = KFP_LEFT_OUT_CACHE
+    want = {"configMapKeyRef": {"name": cm, "key": cm_key}}
+    if not any(e.get("name") == key and e.get("valueFrom") == want
+               for (n, _), c in containers.items() if n == dep for e in c.get("env") or []):
+        errors.append(f"{where}: {key} is left out, but Deployment {dep} does not set it from {cm}/{cm_key}")
+    return errors
+
+
+# Istio's root Sidecar (#220 amendments 24, 25): its egress hosts are re-stated for the Keelson Sidecar
+# keelson-ml-pipeline-mlflow (templates/_translate_mlflow.tpl), which replaces it for app: ml-pipeline.
+RESTATED_SIDECAR = "restated/istio-default-sidecar-egress.yaml"
+ML_PIPELINE = ("ml-pipeline", "ml-pipeline")   # (pod label app, serviceAccountName) of Deployment ml-pipeline
+
+
+def _pod_templates(d):
+    """(labels, pod spec) of each pod template in d: workloads, CronJob and bare Pods."""
+    spec = d.get("spec") or {}
+    tpl = ((spec.get("jobTemplate") or {}).get("spec") or spec).get("template")
+    if d.get("kind") == "Pod":
+        tpl = d
+    return [((tpl.get("metadata") or {}).get("labels") or {}, tpl.get("spec") or {})] if isinstance(tpl, dict) else []
+
+
+def _nsname(d):
+    m = d.get("metadata") or {}
+    return m.get("namespace"), m.get("name")
+
+
+def check_sidecar_egress(chart: pathlib.Path, istio_built: str, kfp_built: str, istio_path: str):
+    """Errors when the re-stated root Sidecar egress, or the ml-pipeline facts the Keelson Sidecar relies on, drift."""
+    f, errors = chart / RESTATED_SIDECAR, []
+    ours = (yaml.safe_load(f.read_text()) or {}).get("hosts") if f.is_file() else None
+    if not ours:
+        errors.append(f"{f}: missing or has no hosts")
+    istio, kfp = _docs(istio_built), _docs(kfp_built)
+    sidecars = [d for d in istio + kfp if d.get("kind") == "Sidecar"]
+    root = [d for d in sidecars if _nsname(d) == ("istio-system", "default")
+            and "workloadSelector" not in (d.get("spec") or {})]
+    if not root:
+        errors.append(f"{istio_path}: no Sidecar istio-system/default without a workloadSelector; the Keelson Sidecar "
+                      "keelson-ml-pipeline-mlflow may no longer be needed (#220)")
+    elif ours and root[0].get("spec") != {"egress": [{"hosts": ours}]}:
+        errors.append(f"{f}: drift from Sidecar istio-system/default in {istio_path}: spec is {root[0].get('spec')}")
+    api = [p for d in kfp if d.get("kind") == "Deployment" and _nsname(d)[1] == KFP_API_DEPLOYMENT
+           for p in _pod_templates(d)]
+    if not api:
+        errors.append(f"{KFP_PATH}: Deployment {KFP_API_DEPLOYMENT} not found (#220 Sidecar, policy)")
+    pod_labels = api[0][0].items() if api else {}.items()
+    # (c) Istio leaves two selector Sidecars on one workload undefined, so flag any that selects a non-empty subset
+    # of ml-pipeline's pod labels, as built. A Sidecar without a selector in kubeflow does not clash: Keelson's,
+    # with a selector, takes precedence for ml-pipeline. But it, not istio-system/default, would then be what
+    # ml-pipeline had before, so the re-stated hosts would be the wrong copy. Istio ignores the name, so flag any.
+    for d in sidecars:
+        ns, name = _nsname(d)
+        spec = d.get("spec") or {}
+        sel = (spec.get("workloadSelector") or {}).get("labels") or {}
+        if ns != "kubeflow" or name == "keelson-ml-pipeline-mlflow":
+            continue
+        if "workloadSelector" not in spec:
+            errors.append(f"upstream Sidecar kubeflow/{name} without a workloadSelector; restated hosts are from "
+                          "istio-system/default (#220)")
+        elif sel and sel.items() <= pod_labels:
+            errors.append(f"upstream Sidecar kubeflow/{name} selects Deployment {KFP_API_DEPLOYMENT} ({sel}); two "
+                          "Sidecars on one workload are undefined in Istio (#220)")
+    for d in kfp:
+        for labels, pod in _pod_templates(d):
+            if d.get("kind") == "Deployment" and _nsname(d)[1] == KFP_API_DEPLOYMENT:
+                if (labels.get("app"), pod.get("serviceAccountName")) != ML_PIPELINE:
+                    errors.append(f"{KFP_PATH}: Deployment {KFP_API_DEPLOYMENT} no longer has pod label app: "
+                                  f"{ML_PIPELINE[0]} and serviceAccountName {ML_PIPELINE[1]} (#220 Sidecar, policy)")
+            elif labels.get("app") == ML_PIPELINE[0]:
+                errors.append(f"{KFP_PATH}: {d.get('kind')}/{_nsname(d)[1]} also has pod label app: {ML_PIPELINE[0]}; "
+                              "the Keelson Sidecar would select it")
+    return errors
+
+
 PROFILES_TEMPLATE = SCHEMA.parent / "templates/_translate_profiles.tpl"
 KIND_M2M_OVERLAY = "common/oauth2-proxy/overlays/m2m-dex-and-kind"
 
@@ -190,7 +392,7 @@ def checked_apps(rendered: pathlib.Path):
                     print(f"NOTE {f.name}:{doc['metadata']['name']}: chart source {src.get('repoURL')}/{src['chart']} "
                           "skipped (make helm-check renders it)")
                 continue
-            if (patches or ignore or ns or doc["metadata"]["name"] in UNPUBLISHED_MODULES) and src.get("path"):
+            if (patches or ignore or ns or doc["metadata"]["name"] in GUARDED_MODULES) and src.get("path"):
                 yield f"{f.name}:{doc['metadata']['name']}", src, patches, ignore
 
 
@@ -211,17 +413,35 @@ def plain_sources(rendered: pathlib.Path):
     return out
 
 
+def unguarded(guarded):
+    """Errors for each guard table row whose module no scenario built, so the guards fail closed."""
+    tables = (("hack/unpublished_images.py", UNPUBLISHED_MODULES), ("hack/config_images.py", set(config_images.CONFIG_IMAGES)))
+    return [f"{f}: no scenario built module {m} with its patches, so its guard did not run"
+            for f, mods in tables for m in sorted(mods - guarded)]
+
+
 def check_unpublished(where, built: str, errors, guarded):
-    """Run the unpublished image guard on one module's build (with its patches)."""
+    """Run the unpublished and config image guards on one module's build (with its patches)."""
     module = where.split(":")[-1]
-    if module in UNPUBLISHED_MODULES:
+    if module in GUARDED_MODULES:
         guarded.add(module)
-        errors += [f"{where}: {e}" for e in unpublished_images.check({module: list(yaml.safe_load_all(built))})]
+        docs = list(load_all(built))
+        errors += [f"{where}: {e}" for e in unpublished_images.check({module: docs}) + config_images.extract(module, docs)[1]]
+
+
+BUILDS = {}  # (tree, path, patches as JSON, namespace) -> (rc, output): many scenarios share Applications
 
 
 def build(tree: pathlib.Path, path: str, patches, namespace=None):
     """kustomize build of path with patches appended. `namespace` sets the kustomization's
-    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace."""
+    namespace, as ArgoCD's `kustomize edit set namespace` does for source.kustomize.namespace. Cached (#166)."""
+    key = (str(tree), path, json.dumps(patches, sort_keys=True), namespace)
+    if key not in BUILDS:
+        BUILDS[key] = _build(tree, path, patches, namespace)
+    return BUILDS[key]
+
+
+def _build(tree: pathlib.Path, path: str, patches, namespace=None):
     d = tree / path
     kfile = next((d / k for k in KFILES if (d / k).exists()), None)
     if kfile is None:
@@ -233,14 +453,14 @@ def build(tree: pathlib.Path, path: str, patches, namespace=None):
         if namespace:
             k["namespace"] = namespace
         kfile.write_text(yaml.safe_dump(k, sort_keys=False))
-        r = subprocess.run([KUSTOMIZE, "build", str(d)], capture_output=True, text=True)
+        r = kustomize_run.build(KUSTOMIZE, str(d))
         return r.returncode, r.stdout if r.returncode == 0 else r.stderr
     finally:
         kfile.write_text(original)
 
 
 def dex_config(manifests: str):
-    for doc in yaml.safe_load_all(manifests):
+    for doc in load_all(manifests):
         if isinstance(doc, dict) and doc.get("kind") == "ConfigMap" and doc["metadata"].get("name") == "dex":
             return yaml.safe_load(doc["data"]["config.yaml"])
     return None
@@ -262,6 +482,40 @@ def check_dex_config(where, base: str, patched: str, errors):
             errors.append(f"{where}: Dex config key '{k}' differs from upstream (update keelson.dex.upstreamConfig)")
 
 
+def kserve_ingress(manifests: str):
+    """The raw `ingress` string of ConfigMap inferenceservice-config, or None."""
+    for doc in yaml.safe_load_all(manifests):
+        if isinstance(doc, dict) and doc.get("kind") == "ConfigMap" and \
+                (doc.get("metadata") or {}).get("name") == "inferenceservice-config":
+            return (doc.get("data") or {}).get("ingress")
+    return None
+
+
+def check_kserve_ingress(where, base: str, patched: str, errors):
+    """A patched KServe `ingress` keeps upstream's keys and all values except KSERVE_INGRESS_MANAGED.
+    True when the patches changed the value, so the guard ran (main fails if no scenario gets here)."""
+    raw_up, raw_ours = kserve_ingress(base), kserve_ingress(patched)
+    if raw_up is not None and raw_ours is None:
+        errors.append(f"{where}: KServe ingress key removed by the patches (update keelson.kserve.upstreamIngress)")
+    if raw_up is None or raw_ours is None or raw_up == raw_ours:
+        return False
+    try:
+        up, ours = json.loads(raw_up), json.loads(raw_ours)
+    except ValueError as e:
+        errors.append(f"{where}: KServe ingress value is not valid JSON ({e}) (update keelson.kserve.upstreamIngress)")
+        return True
+    if not isinstance(up, dict) or not isinstance(ours, dict):
+        errors.append(f"{where}: KServe ingress value is not a JSON object (update keelson.kserve.upstreamIngress)")
+        return True
+    if set(ours) != set(up):
+        errors.append(f"{where}: KServe ingress keys differ from upstream: extra {sorted(set(ours) - set(up))}, "
+                      f"missing {sorted(set(up) - set(ours))} (update keelson.kserve.upstreamIngress)")
+    for k in sorted((set(up) & set(ours)) - KSERVE_INGRESS_MANAGED):
+        if ours[k] != up[k]:
+            errors.append(f"{where}: KServe ingress key '{k}' differs from upstream (update keelson.kserve.upstreamIngress)")
+    return True
+
+
 def oauth2_proxy_issuers(built: str):
     """The Dex issuer and keys URL that an oauth2-proxy build expects, or None without dex-jwt.
 
@@ -269,7 +523,7 @@ def oauth2_proxy_issuers(built: str):
     else oidc_issuer_url in oauth2_proxy.cfg) and jwks (oidc_jwks_url in oauth2_proxy.cfg).
     """
     out, env = {}, None
-    for d in yaml.safe_load_all(built):
+    for d in load_all(built):
         if not isinstance(d, dict):
             continue
         name = (d.get("metadata") or {}).get("name", "")
@@ -315,7 +569,7 @@ def check_ignore_differences(where, built: str, entries, errors, path=None):
     returns silently. A `/rules` entry on a ClusterRole is for aggregated roles only,
     so each matched role must still have `aggregationRule`.
     """
-    docs = [d for d in yaml.safe_load_all(built) if isinstance(d, dict) and d.get("metadata")]
+    docs = [d for d in load_all(built) if isinstance(d, dict) and d.get("metadata")]
     where_in = f", which is not in {path}" if path else ", which is not in the built overlay"
     for i, e in enumerate(entries):
         group, kind, name, ns = e.get("group", ""), e.get("kind"), e.get("name"), e.get("namespace")
@@ -381,6 +635,52 @@ def check_external_db(where, base: str, patched: str, errors):
         errors.append(f"{where}: database.mode external leaves bundled MySQL objects: {left}")
 
 
+BUNDLED_KATIB_DB = {"Deployment/katib-mysql", "Service/katib-mysql", "PersistentVolumeClaim/katib-mysql",
+                    "Secret/katib-mysql-secrets"}
+KATIB_DB_ENV = {"DB_USER", "DB_PASSWORD", "KATIB_MYSQL_DB_HOST", "KATIB_MYSQL_DB_PORT", "KATIB_MYSQL_DB_DATABASE"}
+# Upstream's own external-database patch: its env names are the variables db-manager reads (#167).
+KATIB_EXTERNAL_DB_PATCH = "applications/katib/upstream/installs/katib-external-db/patches/db-manager.yaml"
+
+
+def katib_external_db(patches):
+    """True when the patches include the database.external.katib delete patch (#167)."""
+    return any("katib-mysql" in str((p.get("target") or {}).get("name", "")) and "$patch: delete" in p.get("patch", "")
+               for p in patches)
+
+
+def _db_manager_env(text: str):
+    """The env names of container katib-db-manager in Deployment katib-db-manager, or None."""
+    for d in _docs(text):
+        if _id(d) == "Deployment/katib-db-manager":
+            for c in _containers(d):
+                if c.get("name") == "katib-db-manager":
+                    return {e.get("name") for e in c.get("env") or []}
+    return None
+
+
+def check_katib_external_db(where, base: str, patched: str, upstream_patch: str, errors):
+    """database.external.katib guard (#167): exactly bundled Katib MySQL is gone, nothing reads it,
+    and db-manager sets the variables of upstream's installs/katib-external-db patch.
+
+    A new upstream DB variable, consumer or bundled object at a bump fails here."""
+    removed = _ids(base) - _ids(patched)
+    if removed != BUNDLED_KATIB_DB:
+        errors.append(f"{where}: database.external.katib must remove exactly {sorted(BUNDLED_KATIB_DB)}; "
+                      f"missing {sorted(BUNDLED_KATIB_DB - removed)}, unexpected {sorted(removed - BUNDLED_KATIB_DB)}")
+    for d in _docs(patched):
+        if "katib-mysql-secrets" in yaml.safe_dump(d):
+            errors.append(f"{where}: {_id(d)} still names katib-mysql-secrets")
+        for e in (e for c in _pod_containers(d) for e in c.get("env") or []):
+            if e.get("value") == "katib-mysql":
+                errors.append(f"{where}: {_id(d)} env {e.get('name')} still points at katib-mysql")
+    names, want = _db_manager_env(patched) or set(), _db_manager_env(upstream_patch)
+    if not KATIB_DB_ENV <= names:
+        errors.append(f"{where}: katib-db-manager lacks {sorted(KATIB_DB_ENV - names)}")
+    if want != names:
+        errors.append(f"{where}: upstream's {KATIB_EXTERNAL_DB_PATCH} sets {sorted(want or [])}, but "
+                      f"katib-db-manager has {sorted(names)} after the database.external.katib patches")
+
+
 def _containers(doc, key="containers"):
     spec = (((doc.get("spec") or {}).get("template") or {}).get("spec") or doc.get("spec") or {})
     return spec.get(key) or []
@@ -402,7 +702,7 @@ def _pod_containers(obj):
 def untagged_images(text: str):
     """Sorted 'Kind/name: image' for each container image with no tag and no digest."""
     out = set()
-    for d in yaml.safe_load_all(text):
+    for d in load_all(text):
         if not isinstance(d, dict):
             continue
         for c in _pod_containers(d.get("spec")):
@@ -445,6 +745,140 @@ def check_model_catalog(where, base: str, patched: str, errors):
         errors.append(f"{where}: Deployment/{CATALOG_DEPLOYMENT} still has {args} after the patches")
 
 
+# Hub external database guard (#169), per module: the server Deployment and container, the
+# bundled objects the delete patch removes, and the names no object may still contain.
+HUB_DB = {
+    "model-registry": {
+        "deployment": "model-registry-deployment", "container": "rest-container",
+        "bundled": {"Deployment/model-registry-db", "Service/model-registry-db", "PersistentVolumeClaim/metadata-postgres",
+                    "Secret/model-registry-db-secrets", "ConfigMap/model-registry-db-parameters"},
+        "left": ("model-registry-db-secrets", "model-registry-db-parameters", "$(POSTGRES_"),
+    },
+    "model-catalog": {
+        "deployment": CATALOG_DEPLOYMENT, "container": "catalog",
+        "bundled": {"StatefulSet/model-catalog-postgres", "Service/model-catalog-postgres", "Secret/model-catalog-postgres"},
+        "left": ("model-catalog-postgres",),
+    },
+}
+CATALOG_PG_ENV = ["PGHOST", "PGUSER", "PGPASSWORD"]  # the catalog server's PG* env at the tag
+REGISTRY_ENV_FROM = ["model-registry-configmap", "model-registry-db-secrets", "model-registry-db-parameters"]
+REGISTRY_DSN = "--embedmd-database-dsn="
+PORT_ANNOTATION = "traffic.sidecar.istio.io/excludeOutboundPorts"
+
+
+def hub_external_db(module, patches):
+    """True when the patches include the hub.<module>.database.mode external delete patch (#169)."""
+    return module in HUB_DB and any(
+        "$patch: delete" in p.get("patch", "") and
+        any(n.split("/")[1] in str((p.get("target") or {}).get("name", "")) for n in HUB_DB[module]["bundled"])
+        for p in patches)
+
+
+def _container(text: str, deployment: str, name: str):
+    d = _deployment(text, deployment)
+    return d, next((c for c in (_containers(d) if d else []) if c.get("name") == name), None)
+
+
+def check_hub_external_db(where, module, base: str, patched: str, errors):
+    """Hub external database guard (#169). See the module docstring."""
+    spec = HUB_DB[module]
+    dep, name = spec["deployment"], spec["container"]
+    _, b = _container(base, dep, name)
+    d, p = _container(patched, dep, name)
+    if b is None or p is None:
+        errors.append(f"{where}: no container {name} in Deployment/{dep} in the build")
+        return
+    if module == "model-registry":
+        env_from = [(e.get("configMapRef") or e.get("secretRef") or {}).get("name") for e in b.get("envFrom") or []]
+        args = b.get("args") or []
+        if env_from != REGISTRY_ENV_FROM or b.get("env") or len(args) != 5 or not str(args[4]).startswith(REGISTRY_DSN):
+            errors.append(f"{where}: upstream {dep} database wiring changed: envFrom {env_from}, env {b.get('env')}, "
+                          f"args {args}; expected envFrom {REGISTRY_ENV_FROM}, no env, the DSN at args[4] "
+                          f"(update keelson.translate.hub.registryDb)")
+    if module == "model-catalog":
+        pg_env = [e.get("name") for e in b.get("env") or [] if str(e.get("name")).startswith("PG")]
+        if pg_env != CATALOG_PG_ENV:
+            errors.append(f"{where}: upstream {dep} PG* env is {pg_env}, expected {CATALOG_PG_ENV} "
+                          f"(update keelson.translate.hub.catalogDb)")
+        # The patch is a strategic merge keyed by env name: it is only right for this base shape.
+        for e in b.get("env") or []:
+            var = e.get("name")
+            if var == "PGHOST" and set(e) != {"name", "value"}:
+                bad = e
+            elif var in ("PGUSER", "PGPASSWORD") and not (
+                    set(e) == {"name", "valueFrom"} and set(e["valueFrom"] or {}) == {"secretKeyRef"}
+                    and set(e["valueFrom"]["secretKeyRef"] or {}) == {"name", "key"}):
+                bad = e
+            else:
+                continue
+            errors.append(f"{where}: upstream {dep} env {var} has shape {bad}; expected PGHOST with only value, "
+                          f"PGUSER and PGPASSWORD with only valueFrom.secretKeyRef {{name, key}} "
+                          f"(update keelson.translate.hub.catalogDb)")
+    removed = _ids(base) - _ids(patched)
+    if removed != spec["bundled"]:
+        errors.append(f"{where}: database.mode external must remove exactly {sorted(spec['bundled'])}; "
+                      f"missing {sorted(spec['bundled'] - removed)}, unexpected {sorted(removed - spec['bundled'])}")
+    for doc in _docs(patched):
+        if found := [s for s in spec["left"] if s in yaml.safe_dump(doc)]:
+            errors.append(f"{where}: {_id(doc)} still names the bundled database ({', '.join(found)}) "
+                          f"after the database.mode external patches")
+    env = {e.get("name"): e for e in p.get("env") or []}
+    for var in ("PGUSER", "PGPASSWORD"):
+        if not ((env.get(var) or {}).get("valueFrom") or {}).get("secretKeyRef"):
+            errors.append(f"{where}: {dep} container {name} has no {var} from a secretKeyRef")
+    if module == "model-registry":
+        dsn = next((str(a)[len(REGISTRY_DSN):] for a in p.get("args") or [] if str(a).startswith(REGISTRY_DSN)), "")
+        m = re.match(r"^postgresql://([^/@]+):([0-9]+)/", dsn)
+        if "@" in dsn or not m:
+            errors.append(f"{where}: {dep} DSN {dsn!r} must be postgresql://<host>:<port>/... with no credentials")
+        ann = ((((d.get("spec") or {}).get("template") or {}).get("metadata") or {}).get("annotations") or {}).get(PORT_ANNOTATION)
+        if m and str(ann) != m.group(2):
+            errors.append(f"{where}: {dep} annotation {PORT_ANNOTATION} is {ann!r}, the DSN port is {m.group(2)}")
+
+
+KSERVE_CONFIG = "inferenceservice-config"
+KSERVE_CONTROLLER = ("kserve-controller-manager", "manager", "kserve/kserve-controller:")
+ART_UPSTREAM = {"art": {"image": "kserve/art-explainer", "defaultImageVersion": "latest"}}
+KSERVE_UNREAD_KEYS = {"_example"}  # upstream's commented sample; KServe does not read it
+KSERVE_GUARDED_ELSEWHERE = {"ingress"}  # the domain patch changes it; check_kserve_ingress guards it (#164)
+
+
+def check_kserve_art(where, base: str, patched: str, errors):
+    """KServe ART guard (#223): the patch pins explainers.art.defaultImageVersion to the controller tag."""
+    data, tags, explainers = {}, {}, {}
+    for name, text in (("unpatched", base), ("patched", patched)):
+        docs = _docs(text)
+        cm = next((d for d in docs if _id(d) == f"ConfigMap/{KSERVE_CONFIG}"), None)
+        data[name] = (cm or {}).get("data") or {}
+        dep = next((d for d in docs if _id(d) == f"Deployment/{KSERVE_CONTROLLER[0]}"), None)
+        tags[name] = next((c["image"][len(KSERVE_CONTROLLER[2]):] for c in (_containers(dep) if dep else [])
+                           if c.get("name") == KSERVE_CONTROLLER[1]
+                           and str(c.get("image")).startswith(KSERVE_CONTROLLER[2])), None)
+        if tags[name] is None:
+            errors.append(f"{where}: no {KSERVE_CONTROLLER[2]} image on Deployment/{KSERVE_CONTROLLER[0]} "
+                          f"container {KSERVE_CONTROLLER[1]} in the {name} build")
+        try:
+            explainers[name] = json.loads(data[name]["explainers"])
+        except (KeyError, ValueError) as e:
+            errors.append(f"{where}: no JSON explainers in ConfigMap/{KSERVE_CONFIG} in the {name} build ({e!r})")
+    if len(explainers) < 2 or None in tags.values():
+        return
+    if explainers["unpatched"] != ART_UPSTREAM:
+        errors.append(f"{where}: upstream explainers is {explainers['unpatched']}, expected {ART_UPSTREAM} "
+                      f"(update or remove keelson.translate.kserve)")
+    want = {"art": {**ART_UPSTREAM["art"], "defaultImageVersion": tags["patched"]}}
+    if explainers["patched"] != want or tags["unpatched"] != tags["patched"]:
+        errors.append(f"{where}: patched explainers is {explainers['patched']}, expected {want}: the ART tag "
+                      f"must equal the kserve-controller tag (update keelson.translate.kserve)")
+    b, p = data["unpatched"], data["patched"]
+    for key in sorted((set(b) | set(p)) - {"explainers"} - KSERVE_GUARDED_ELSEWHERE):
+        if b.get(key) != p.get(key):
+            errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} differs after the patches")
+    for key in sorted(set(p) - KSERVE_UNREAD_KEYS):
+        if "art-explainer" in str(p[key]) and "latest" in str(p[key]):
+            errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} still names art-explainer with latest")
+
+
 # Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
 # missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
 # "in namespace None". Add kinds when a new module uses kustomize.namespace.
@@ -455,7 +889,7 @@ REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 
 def _docs(text: str):
-    return [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+    return [d for d in load_all(text) if isinstance(d, dict)]
 
 
 def _id(d):
@@ -498,6 +932,75 @@ def check_model_registry(where, built: str, ns: str, errors):
                       f"(update keelson.translate.hub)")
 
 
+REGISTRY_POLICY = "model-registry-service"
+GATEWAY_PRINCIPAL = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+USERID = "request.headers[kubeflow-userid]"
+
+
+def admits_gateway(rule):
+    """True if an ALLOW rule can match the ingress gateway: no `from`, or a source with the gateway
+    principal, `*`, any istio-system principal, namespace istio-system, notPrincipals or notNamespaces."""
+    sources = [f.get("source") or {} for f in rule.get("from") or []]
+    if not sources:
+        return True
+    for src in sources:
+        if src.get("notPrincipals") or src.get("notNamespaces") or "istio-system" in (src.get("namespaces") or []):
+            return True
+        if any(p in (GATEWAY_PRINCIPAL, "*") or str(p).startswith("cluster.local/ns/istio-system/")
+               for p in src.get("principals") or []):
+            return True
+    return False
+
+
+def check_registry_api(where, built: str, ns: str, errors):
+    """Hub registry API guard (#173): every rule of the registry policy that admits the ingress
+    gateway also requires kubeflow-userid, and only ServiceAccounts of ns."""
+    pols = [d for d in _docs(built) if d.get("kind") == "AuthorizationPolicy"
+            and (d.get("metadata") or {}).get("name") == REGISTRY_POLICY]
+    if not pols:
+        errors.append(f"{where}: no AuthorizationPolicy/{REGISTRY_POLICY} in the build (update keelson.translate.hub, #173)")
+    for pol in pols:
+        for i, rule in enumerate((pol.get("spec") or {}).get("rules") or []):
+            if not admits_gateway(rule):
+                continue
+            users = [v for w in rule.get("when") or [] if w.get("key") == USERID for v in w.get("values") or []]
+            if not users or any(not str(v).startswith(f"system:serviceaccount:{ns}:") for v in users):
+                errors.append(f"{where}: AuthorizationPolicy/{REGISTRY_POLICY} rule {i} admits every gateway user "
+                              f"(update keelson.translate.hub, #173)")
+
+
+REGISTRY_PVC = "metadata-postgres"
+REGISTRY_PVC_OPTIONS = {"Prune=false", "Delete=false"}
+
+
+def _pvcs(text: str):
+    return {(d.get("metadata") or {}).get("name"): d for d in _docs(text) if d.get("kind") == "PersistentVolumeClaim"}
+
+
+def check_registry_pvc(where, base: str, patched: str, errors, patches=()):
+    """Hub registry PVC guard (#170): upstream's only PVC is metadata-postgres, and the patch keeps it.
+    With an external database (#169) the PVC is deleted, so no patch may target it by name."""
+    names = sorted(_pvcs(base), key=str)
+    if names != [REGISTRY_PVC]:
+        errors.append(f"{where}: upstream PersistentVolumeClaims are {names}, expected exactly "
+                      f"[{REGISTRY_PVC!r}] (update keelson.translate.hub.registryPvc)")
+    if hub_external_db("model-registry", patches):
+        if any((p.get("target") or {}).get("kind") == "PersistentVolumeClaim"
+               and (p.get("target") or {}).get("name") == REGISTRY_PVC for p in patches):
+            errors.append(f"{where}: the PVC patch for {REGISTRY_PVC} is rendered with an external database; "
+                          f"skip it in keelson.translate.hub (#170, #169)")
+        return
+    pvc = _pvcs(patched).get(REGISTRY_PVC)
+    if pvc is None:
+        errors.append(f"{where}: no PersistentVolumeClaim/{REGISTRY_PVC} in the build")
+        return
+    raw = ((pvc.get("metadata") or {}).get("annotations") or {}).get("argocd.argoproj.io/sync-options") or ""
+    opts = sorted({o.strip() for o in str(raw).split(",") if o.strip()})
+    if set(opts) != REGISTRY_PVC_OPTIONS:
+        errors.append(f"{where}: PersistentVolumeClaim/{REGISTRY_PVC} has sync-options {opts}, expected "
+                      f"{sorted(REGISTRY_PVC_OPTIONS)} (update keelson.translate.hub.registryPvc)")
+
+
 def check_final(where, src, built: str, errors):
     """Checks on the final build (patched, or unpatched when there are no patches)."""
     check_untagged_images(where, built, errors)
@@ -506,6 +1009,67 @@ def check_final(where, src, built: str, errors):
         check_namespace(where, built, ns, errors)
     if where.split(":")[-1] == "model-registry":
         check_model_registry(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+        check_registry_api(where, built, ns or REGISTRY_UPSTREAM_NS, errors)
+
+
+KEEP_KINDS = {"CustomResourceDefinition": "crds", "PersistentVolumeClaim": "pvcs", "Namespace": "namespaces"}  # #289
+SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
+
+
+def app_modules(rendered: pathlib.Path):
+    """'file:app' -> module name (label keelson.io/module, else the Application name)."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    return {f"{f.name}:{d['metadata']['name']}": (d["metadata"].get("labels") or {}).get("keelson.io/module")
+            or d["metadata"]["name"] for f in files for d in yaml.safe_load_all(f.read_text())
+            if isinstance(d, dict) and d.get("kind") == "Application"}
+
+
+def registry_keep(chart: pathlib.Path, module: str):
+    """The module's registry `keep` list as a set, or None when there is no modules/<module>.yaml."""
+    f = chart / "modules" / f"{module}.yaml"
+    return set((yaml.safe_load(f.read_text()) or {}).get("keep") or []) if f.is_file() else None
+
+
+def prune_disabled(d):
+    opts = ((d.get("metadata") or {}).get("annotations") or {}).get(SYNC_OPTIONS, "")
+    return "Prune=false" in [o.strip() for o in str(opts).split(",")]
+
+
+def keep_patched(patches):
+    """The keep kinds (crds, pvcs, namespaces) that the patches protect: a patch whose target kind is a keep
+    kind and that sets Prune=false in argocd.argoproj.io/sync-options."""
+    return {KEEP_KINDS[k] for p in patches if (k := (p.get("target") or {}).get("kind")) in KEEP_KINDS
+            and SYNC_OPTIONS in str(p.get("patch", "")) and "Prune=false" in str(p.get("patch", ""))}
+
+
+def check_keep(where, module, keep, base: str, final: str, patches, errors):
+    """Keep guard (#166); see the module docstring. keep is None for a module with no registry file."""
+    if keep is None:
+        return
+    f = f"modules/{module}.yaml"
+    found = {}
+    for d in _docs(final):
+        if d.get("kind") in KEEP_KINDS:
+            found.setdefault(KEEP_KINDS[d["kind"]], []).append(d)
+    for k, docs in sorted(found.items()):
+        if k not in keep:
+            for d in docs:
+                errors.append(f"{where}: module {module} ships {_id(d)}; add {k} to keep in {f} (#166)")
+    # Rule 4 reads the unpatched build: a translation may delete a kept object (#169 drops the
+    # metadata PVC with an external database), and keep still applies to the default build.
+    base_kinds = {KEEP_KINDS[d["kind"]] for d in _docs(base) if d.get("kind") in KEEP_KINDS}
+    for k in sorted(keep - base_kinds):
+        errors.append(f"{where}: {f} keeps {k}, but the build has none; remove it from keep (#166)")
+    for k in sorted(keep_patched(patches)):
+        for d in found.get(k, []):
+            if not prune_disabled(d):
+                errors.append(f"{where}: {_id(d)} has no Prune=false in {SYNC_OPTIONS} after all patches; "
+                              f"a later patch drops the keep annotation (#166)")
+    if keep:
+        for d in _docs(base):
+            if d.get("kind") in KEEP_KINDS and SYNC_OPTIONS in ((d.get("metadata") or {}).get("annotations") or {}):
+                errors.append(f"{where}: upstream sets {SYNC_OPTIONS} on {_id(d)}; the keep patch would "
+                              f"overwrite it, so decide how to merge them in {f} (#166)")
 
 
 def check_version(upstream: pathlib.Path):
@@ -525,21 +1089,40 @@ def main():
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
     a = ap.parse_args()
     errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
+    art_checked = ingress_checked = False
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
     errors += check_restated(a.chart, a.cache / tag)
     errors += check_upstream_refs(a.cache / tag)
+    kfp_path = yaml.safe_load((a.chart / "modules/pipelines.yaml").read_text())["source"]["path"]
+    if kfp_path != KFP_PATH:
+        errors.append(f"modules/pipelines.yaml: source.path is {kfp_path}, KFP_PATH is {KFP_PATH}; update hack/kustomize_check.py")
     try:
         check_version(a.cache / tag)
     except VersionError as e:
         sys.exit(f"kustomize_check: {e}")
-    r = subprocess.run([KUSTOMIZE, "build", str(a.cache / tag / KIND_M2M_OVERLAY)], capture_output=True, text=True)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KIND_M2M_OVERLAY))
     if r.returncode:
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KFP_PATH))
+    if r.returncode:
+        errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")
+    else:
+        errors += check_restated_kfp(a.chart, a.cache / tag, r.stdout)
+        istio_path = yaml.safe_load((a.chart / "modules/istio.yaml").read_text())["source"]["path"]
+        ri = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / istio_path))
+        errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
+                   else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     plain, plain_built = plain_sources(a.rendered), 0
+    modules = app_modules(a.rendered)
+
+    def keep_of(where):
+        m = modules.get(where, where.split(":")[-1])
+        return m, registry_keep(a.chart, m)
+
     with tempfile.TemporaryDirectory() as tmp:
 
         def tree_for(tag):
@@ -574,6 +1157,9 @@ def main():
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
                 check_final(where, src, base, errors)
+                if where.split(":")[-1] == "model-registry":
+                    check_registry_pvc(where, base, base, errors)  # fails closed: the PVC patch is missing
+                check_keep(where, *keep_of(where), base, base, patches, errors)
                 if not ns:
                     plain.pop((src["path"], str(src["targetRevision"])), None)
                 check_unpublished(where, base, errors, guarded)
@@ -595,6 +1181,7 @@ def main():
                     errors.append(f"{where}: only {sorted(allowed)} may remain after patches, found {left}")
             else:
                 check_dex_config(where, base, out, errors)
+                ingress_checked |= check_kserve_ingress(where, base, out, errors)
                 file = where.split(":")[0]
                 if (cfg := dex_config(out)) and cfg.get("issuer") != (dex_config(base) or {}).get("issuer"):
                     issuers.setdefault(file, {})["dex"] = cfg["issuer"]
@@ -602,10 +1189,23 @@ def main():
                     issuers.setdefault(file, {})["proxy"] = proxy
                 if where.split(":")[-1] == "pipelines" and external_db(patches):
                     check_external_db(where, base, out, errors)
+                if where.split(":")[-1] == "katib" and katib_external_db(patches):
+                    if (tree / KATIB_EXTERNAL_DB_PATCH).is_file():
+                        check_katib_external_db(where, base, out, (tree / KATIB_EXTERNAL_DB_PATCH).read_text(), errors)
+                    else:
+                        errors.append(f"{where}: upstream {KATIB_EXTERNAL_DB_PATCH} not found; re-check the Katib DB env list (#167)")
                 if where.split(":")[-1] == "model-catalog":
                     check_model_catalog(where, base, out, errors)
+                if where.split(":")[-1] == "model-registry":
+                    check_registry_pvc(where, base, out, errors, patches)
+                if hub_external_db(where.split(":")[-1], patches):
+                    check_hub_external_db(where, where.split(":")[-1], base, out, errors)
+                if where.split(":")[-1] == "kserve":
+                    check_kserve_art(where, base, out, errors)
+                    art_checked = True
             if rc == 0:
                 check_final(where, src, out, errors)
+                check_keep(where, *keep_of(where), base, out, patches, errors)
                 check_unpublished(where, out, errors, guarded)
             checked += 1
         # Untagged image guard for sources that no check above built unpatched.
@@ -615,9 +1215,14 @@ def main():
                 errors.append(f"{where}: build fails: {out.strip()}")
                 continue
             check_untagged_images(where, out, errors)
+            check_keep(where, *keep_of(where), out, out, [], errors)
             plain_built += 1
-    for module in sorted(UNPUBLISHED_MODULES - guarded):
-        errors.append(f"hack/unpublished_images.py: no scenario built module {module} with its patches, so its guard did not run")
+    if not art_checked:
+        errors.append(f"KServe ART guard (#223): no scenario built module kserve with its patches, "
+                      "so its guard did not run")
+    if not ingress_checked:
+        errors.append("KServe ingress guard (#164): no scenario changed the KServe ingress, so its guard did not run")
+    errors += unguarded(guarded)
     for file, i in sorted(issuers.items()):
         if "dex" in i:
             check_dex_issuers(file, i["dex"], i.get("proxy"), errors)

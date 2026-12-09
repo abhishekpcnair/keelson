@@ -7,13 +7,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import contextlib  # noqa: E402
 import io  # noqa: E402
 import os  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
+import yaml  # noqa: E402
+
 from check_rules import (  # noqa: E402
-    CHART_REPOS, THIRD_PARTY_FORBIDDEN, check_app, check_ledger, check_modules, check_resource, check_symlinks,
-    check_templates, check_workflows, patch_sets_image, tracked_markdown,
+    CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
+    check_kind_cache_repo, check_ledger, check_modules, check_resource, check_symlinks, check_templates,
+    check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
 )
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -157,6 +161,53 @@ class CheckWorkflows(unittest.TestCase):
     def test_remote_reusable_workflow_needs_sha(self):
         text = "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"
         self.assertEqual(len(self.run_w1(text)[0]), 1)
+
+    # The SLSA generator is the one exemption: its README says it MUST be called by tag (#243).
+    GEN = "slsa-framework/slsa-github-generator/.github/workflows/generator_{}_slsa3.yml"
+
+    def run_rel(self, text):
+        # The exemption holds only in release.yaml, the file whose tag check reads it.
+        return self.run_w1(text, "release.yaml")
+
+    def test_slsa_generators_pass_at_exact_tag(self):
+        text = (f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@v2.1.0 # v2.1.0\n"
+                f"  b:\n    uses: {self.GEN.format('container')}@v2.1.0\n")
+        self.assertEqual(self.run_rel(text), ([], 2))
+
+    def test_slsa_generator_in_other_workflow_fails(self):
+        # The tag check in release.yaml reads only that file, so other files get no exemption.
+        for name in ("ci.yaml", "other.yml"):
+            with self.subTest(name=name):
+                errors, _ = self.run_w1(f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@v2.1.0 # v2.1.0\n", name)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("not pinned", errors[0])
+
+    def test_slsa_generator_short_branch_or_prerelease_tag_fails(self):
+        for ref in ("v2", "v2.1", "main", "v2.1.0-rc.3", "v2.1.0.1", "2.1.0"):
+            with self.subTest(ref=ref):
+                errors, _ = self.run_rel(f"jobs:\n  a:\n    uses: {self.GEN.format('generic')}@{ref}\n")
+                self.assertEqual(len(errors), 1)
+                self.assertIn("not pinned", errors[0])
+
+    def test_slsa_generator_repo_other_files_by_tag_fail(self):
+        for path in ("slsa-framework/slsa-github-generator/.github/workflows/builder_go_slsa3.yml",
+                     "slsa-framework/slsa-github-generator/actions/generator/generic/create-base64-subjects-from-file",
+                     "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yaml"):
+            with self.subTest(path=path):
+                self.assertEqual(len(self.run_rel(f"jobs:\n  a:\n    uses: {path}@v2.1.0 # v2.1.0\n")[0]), 1)
+
+    def test_other_repo_with_generator_path_by_tag_fails(self):
+        for owner in ("evil", "xslsa-framework", "slsa-framework/x"):
+            with self.subTest(owner=owner):
+                ref = f"{owner}/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
+                self.assertEqual(len(self.run_rel(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n")[0]), 1)
+
+    def test_slsa_generator_by_sha_keeps_normal_w1(self):
+        ref = f"{self.GEN.format('generic')}@{SHA}"
+        self.assertEqual(self.run_rel(f"jobs:\n  a:\n    uses: {ref} # v2.1.0\n"), ([], 1))
+        errors, _ = self.run_rel(f"jobs:\n  a:\n    uses: {ref}\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("tag comment", errors[0])
 
     def test_local_action_and_reusable_workflow_pass(self):
         text = "jobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n  b:\n    steps:\n      - uses: ./.github/actions/y\n"
@@ -467,6 +518,66 @@ class CheckModules(unittest.TestCase):
                                  "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
 
 
+class KindCacheScope(unittest.TestCase):
+    """K1 (#251): the dev-only Kind image cache stays in its own hack/ files, the Makefile and its dev docs."""
+
+    def repo(self, d, files):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env["GIT_CEILING_DIRECTORIES"] = str(pathlib.Path(d).parent)
+        root = pathlib.Path(d)
+        for path, text in files.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text)
+        with mock.patch.dict(os.environ, env, clear=True):
+            import subprocess
+            subprocess.run(["git", "init", "-q", d], check=True)
+            subprocess.run(["git", "-C", d, "add", "-A"], check=True)
+            errors, out = [], io.StringIO()
+            with contextlib.redirect_stdout(out):
+                n = check_kind_cache_repo(root, errors)
+        return errors, n
+
+    def test_allowed_places_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            errors, n = self.repo(d, {
+                "hack/kind-up.sh": "KIND_CACHE=1\n", "hack/lib/kind_cache.sh": "keelson-cache-quay-io\n",
+                "Makefile": "KIND_CACHE=$(KIND_CACHE)\n", "tests/e2e/README.md": "make kind-up KIND_CACHE=1\n",
+                "changes/251.md": "feature: KIND_CACHE=1 (#251)\n", "CHANGELOG.md": "KIND_CACHE=1\n",
+                "README.md": "nothing here\n"})
+        self.assertEqual(errors, [])
+        self.assertEqual(n, 1)  # only README.md is read
+
+    def test_forbidden_places_fail(self):
+        bad = {
+            ".github/workflows/e2e.yaml": "env:\n  KIND_CACHE: '1'\n",
+            "charts/keelson/values.yaml": "x: keelson-cache-docker-io\n",
+            "charts/keelson/modules/core.yaml": "# KIND_CACHE\n",
+            "tests/golden/kind-core/values.yaml": "# io.keelson.kind-cache=251\n",
+            "tests/e2e/run.sh": "export KIND_CACHE=1\n",
+            "docs/quickstart-kind.md": "make kind-up KIND_CACHE=1\n",
+            "hackx/a.sh": "KIND_CACHE=1\n",
+            "hack/ci_e2e.sh": "export KIND_CACHE=1\n",
+            "hack/lib/image_cache.sh": "# keelson-cache-quay-io\n",
+        }
+        with tempfile.TemporaryDirectory() as d:
+            errors, _ = self.repo(d, bad)
+        self.assertEqual(sorted(e.split()[1] for e in errors), sorted(bad))
+        self.assertTrue(all(e.startswith("K1 ") for e in errors))
+
+    def test_rendered_output_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "ok.yaml").write_text("kind: ConfigMap\n")
+            (pathlib.Path(d) / "bad.yaml").write_text("data:\n  m: '# keelson-kind-cache'\n")
+            errors = []
+            check_kind_cache_rendered(pathlib.Path(d), errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("bad.yaml", errors[0])
+
+    def test_real_repo_passes(self):
+        errors = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            check_kind_cache_repo(REPO, errors)
+        self.assertEqual(errors, [])
 LEDGER_HEAD = ("| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |\n"
                "|---|---|---|---|---|---|---|---|\n")
 
@@ -564,6 +675,127 @@ class CheckLedger(unittest.TestCase):
                 errors = []
                 self.assertEqual(tracked_markdown(root, errors), ["docs/new.md"])
                 self.assertEqual(errors, [])
+ART_HEADER = """\
+# purpose: pin the ART explainer's default image tag; upstream's default is `latest` (hard rule 3)
+# upstream: none
+# remove-when: applications/kserve/kserve sets explainers.art.defaultImageVersion to a release tag
+"""
+
+
+def art_patch(op="replace", image="kserve/art-explainer", version="v0.21.0", extra="", header=ART_HEADER):
+    return header + (f"- op: {op}\n  path: /data/explainers\n  value: |-\n"
+                     f'    {{"art": {{"image" : "{image}", "defaultImageVersion": "{version}"{extra}}}}}\n')
+
+
+class PinnedConfigTest(unittest.TestCase):
+    """R5 exception for the pinned KServe ART explainer tag (#223): exactly one shape passes."""
+
+    TARGET = {"version": "v1", "kind": "ConfigMap", "name": "inferenceservice-config"}
+    STRATEGIC = ART_HEADER + ("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: inferenceservice-config}\ndata:\n"
+                              "  explainers: '{\"art\": {\"image\" : \"kserve/art-explainer\", \"defaultImageVersion\": \"v0.21.0\"}}'\n")
+    # name -> run_app kwargs; each must still fail R5.
+    FAILS = {
+        "latest": {"patch": art_patch(version="latest")},
+        "rc tag": {"patch": art_patch(version="v0.21.0-rc1")},
+        "digest": {"patch": art_patch(version="v0.21.0@sha256:" + "a" * 64)},
+        "trailing newline": {"patch": art_patch(version="v0.21.0\\n")},
+        "other repository": {"patch": art_patch(image="ghcr.io/x/art-explainer")},
+        "second image key": {"patch": art_patch(extra=', "sidecar": {"image": "kserve/art-explainer"}')},
+        "capitalised Image key (Go's decoder matches it)": {"patch": art_patch(extra=', "Image": "evil.io/x"')},
+        "duplicate image key": {"patch": art_patch(extra=', "image" : "kserve/art-explainer"')},
+        "other target name": {"target": {**TARGET, "name": "other-config"}},
+        "target with labelSelector": {"target": {**TARGET, "labelSelector": "a=b"}},
+        "other module path": {"path": "applications/kserve/kserve-ui"},
+        "wrong repoURL": {"repo": "https://example.com/fork"},
+        "strategic-merge patch": {"patch": STRATEGIC},
+        "two ops": {"patch": art_patch() + "- op: remove\n  path: /data/_example\n"},
+        "test op": {"patch": art_patch(op="test")},
+        "non-JSON value": {"patch": art_patch(extra=",,")},
+    }
+
+    def run_app(self, patch=None, target=None, path="applications/kserve/kserve",
+                repo="https://github.com/kubeflow/manifests", entry=None):
+        entry = entry or {"patch": patch or art_patch(), "target": target or self.TARGET}
+        src = {"repoURL": repo, "targetRevision": "26.10.0", "path": path, "kustomize": {"patches": [entry]}}
+        app = {"metadata": {"name": "kserve", "annotations": {"argocd.argoproj.io/sync-wave": "40"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, DEFAULT_ALLOWED + ["https://example.com/fork"], errors)
+        return errors
+
+    def test_exact_patch_is_exempt(self):
+        self.assertEqual(self.run_app(), [])
+
+    def test_rendered_golden_patch_is_exempt(self):
+        docs = yaml.safe_load_all((REPO / "tests/golden/kserve/expected.yaml").read_text())
+        src = next(d for d in docs if d and d["kind"] == "Application" and d["metadata"]["name"] == "kserve")["spec"]["source"]
+        self.assertTrue(pinned_config_exempt(src, src["kustomize"]["patches"][0]))
+
+    def test_other_shapes_still_fail_r5(self):
+        for name, kwargs in self.FAILS.items():
+            with self.subTest(name):
+                errors = self.run_app(**kwargs)
+                self.assertTrue(any(e.startswith("R5 ") and "inline patch sets an image" in e for e in errors), errors)
+
+    def test_header_still_checked(self):
+        errors = self.run_app(art_patch(header=""))
+        self.assertTrue(any(e.startswith("R4 ") for e in errors), errors)
+        self.assertFalse(any(e.startswith("R5 ") for e in errors), errors)
+
+    def test_new_upstream_url_is_exempt(self):
+        """#201: the renamed upstream repo keeps the exemption."""
+        self.assertEqual(self.run_app(repo="https://github.com/kubeflow/community-distribution"), [])
+        self.assertEqual(self.run_app(repo="https://github.com/kubeflow/community-distribution/"), [])
+
+    def test_kserve_render_with_new_url_passes(self):
+        """#201: the kserve golden values rendered with the new URL pass every rule check."""
+        if not shutil.which("helm"):
+            self.skipTest("helm not installed")
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "kserve.yaml"
+            r = subprocess.run(["helm", "template", "keelson", str(REPO / "charts/keelson"),
+                                "-f", str(REPO / "tests/golden/kserve/values.yaml"),
+                                "--set", "upstream.manifestsRepo=https://github.com/kubeflow/community-distribution"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("repoURL: https://github.com/kubeflow/community-distribution", r.stdout)
+            self.assertNotIn("https://github.com/kubeflow/manifests", r.stdout)
+            out.write_text(r.stdout)
+            r = subprocess.run([sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(out)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class TestUpstreamRepos(unittest.TestCase):
+    """R1 accepts kubeflow/manifests and its new name, kubeflow/community-distribution, exactly (#201)."""
+
+    OLD, NEW = "https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution"
+
+    def run_app(self, repo, rev="26.10.0"):
+        src = {"repoURL": repo, "targetRevision": rev, "path": "common/dex/base"}
+        app = {"metadata": {"name": "dex", "annotations": {"argocd.argoproj.io/sync-wave": "10"}},
+               "spec": {"source": src}}
+        errors = []
+        check_app("f", app, DEFAULT_ALLOWED + sorted(CHART_REPOS), errors)
+        return errors
+
+    def test_both_names_are_allowed(self):
+        self.assertEqual(UPSTREAM_REPOS, (self.OLD, self.NEW))
+        for repo in (self.OLD, self.NEW, self.NEW + "/"):
+            with self.subTest(repo):
+                self.assertEqual(self.run_app(repo), [])
+
+    def test_other_forms_fail_r1(self):
+        for repo in (self.NEW + ".git", "http://github.com/kubeflow/community-distribution",
+                     "https://github.com/Kubeflow/Community-Distribution", "https://github.com/evil/community-distribution",
+                     self.NEW + "-fork", "https://gitlab.com/kubeflow/community-distribution"):
+            with self.subTest(repo):
+                errors = self.run_app(repo)
+                self.assertTrue(any(e.startswith("R1 ") and "repo not allowed" in e for e in errors), errors)
+
+    def test_floating_ref_on_new_url_fails_r2(self):
+        errors = self.run_app(self.NEW, rev="master")
+        self.assertTrue(any(e.startswith("R2 ") and "floating targetRevision" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

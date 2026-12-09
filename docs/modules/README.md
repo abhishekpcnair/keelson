@@ -34,6 +34,7 @@ The default is `generic`.
   and third-party chart modules (`mlflow`) their pinned chart; see below.
 - A sync wave from the module file.
 - Automated sync with prune and self-heal, `ServerSideApply`, `CreateNamespace`, and retries with backoff.
+  Prune skips the CRDs, PVCs and Namespaces of kustomize modules (`Prune=false`, [What ArgoCD never prunes](../argocd.md#what-argocd-never-prunes)).
   `model-registry` gets `CreateNamespace=false`: it goes into a profile namespace, which the profile controller owns ([hub.md](hub.md)).
 - The AppProject `argocd.project`. It allows only `upstream.manifestsRepo` plus `argocd.extraSourceRepos`,
   and only the namespaces that enabled modules write to.

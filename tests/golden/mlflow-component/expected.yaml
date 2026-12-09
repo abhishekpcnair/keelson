@@ -1,5 +1,61 @@
 ---
 # Source: keelson/templates/components/mlflow.yaml
+# purpose: let the KFP API server create the parent MLflow run of each pipeline run in this profile (#220)
+# upstream: none
+# remove-when: upstream ships a per-profile MLflow policy for the KFP MLflow plugin
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: mlflow-kfp-api-server
+  namespace: kubeflow-user-example-com
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  # Only the MLflow pod of this profile: the labels of its Service selector in MLflow's chart 3.18.0.
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+      app.kubernetes.io/instance: mlflow-kubeflow-user-example-com
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/kubeflow/sa/ml-pipeline
+      to:
+        - operation:
+            paths:
+              - /mlflow/kubeflow-user-example-com/api/2.0/mlflow/*
+
+---
+# Source: keelson/templates/components/mlflow.yaml
+# purpose: give ml-pipeline an Envoy cluster for each linked profile's MLflow Service, so its call goes out with its mTLS identity (#220)
+# upstream: none
+# remove-when: upstream's egress list for ml-pipeline covers the profile's MLflow Service
+apiVersion: networking.istio.io/v1
+kind: Sidecar
+metadata:
+  name: keelson-ml-pipeline-mlflow
+  namespace: kubeflow
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-mlflow
+spec:
+  workloadSelector:
+    labels:
+      app: ml-pipeline
+  egress:
+    - hosts:
+        - "./*"
+        - "kubeflow/*"
+        - "kubeflow-system/*"
+        - "knative-serving/*"
+        - "knative-eventing/*"
+        - "istio-system/*"
+        - "kubeflow-user-example-com/mlflow.kubeflow-user-example-com.svc.cluster.local"
+
+---
+# Source: keelson/templates/components/mlflow.yaml
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
 metadata:

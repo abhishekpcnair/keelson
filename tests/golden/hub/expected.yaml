@@ -56,6 +56,35 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/cert-manager/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -126,6 +155,22 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
     path: common/istio/istio-crds/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -161,6 +206,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/istio/istio-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -196,6 +256,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/kubeflow-namespace/base
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -274,6 +349,35 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/dex/overlays/oauth2-proxy
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -309,6 +413,21 @@ spec:
     server: https://kubernetes.default.svc
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: common/oauth2-proxy/overlays/m2m-dex-and-kind
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -454,6 +573,22 @@ spec:
     name: poddefaults-webhook-kubeflow-poddefaults-edit
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
     path: applications/dashboard/overlays/istio
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -503,7 +638,7 @@ spec:
           name: ml-team
           owner: user@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.4.2
+    targetRevision: 0.5.0
   syncPolicy:
     automated:
       prune: true
@@ -547,6 +682,35 @@ spec:
     name: kubeflow-pipelines-view
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a PVC; pruning one deletes its data (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.pvcs
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: PersistentVolumeClaim
+          version: v1
     path: applications/pipeline/overlays
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -599,6 +763,35 @@ spec:
     name: kubeflow-workspaces-view
   project: keelson
   source:
+    kustomize:
+      patches:
+      - patch: |-
+          # purpose: ArgoCD never prunes a CRD; pruning one deletes every resource of its kind (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.crds
+          apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          version: v1
+      - patch: |-
+          # purpose: ArgoCD never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.namespaces
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: Namespace
+          version: v1
     path: applications/workspaces/overlays/istio
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0
@@ -873,6 +1066,55 @@ spec:
           kind: DestinationRule
           name: model-registry-ui
           version: v1alpha3
+      - patch: |-
+          # purpose: admit gateway calls to the registry API only for users of profile ml-team; owner, contributors and groups come from the profile's own policies (#173)
+          # upstream: none
+          # remove-when: upstream's model-registry-service AuthorizationPolicy checks kubeflow-userid against the profile
+          - op: test
+            path: /spec/rules/0
+            value:
+              from:
+                - source:
+                    principals:
+                      - cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account
+          - op: add
+            path: /spec/rules/0/when
+            value:
+              - key: request.headers[kubeflow-userid]
+                values:
+                  - "system:serviceaccount:ml-team:*"
+        target:
+          group: security.istio.io
+          kind: AuthorizationPolicy
+          name: model-registry-service
+          version: v1beta1
+      - patch: |-
+          # purpose: ArgoCD never prunes a PVC; pruning one deletes its data (#166)
+          # upstream: none
+          # remove-when: never; Keelson policy, turned off with argocd.pruneProtection.pvcs
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: keelson-prune-protection  # ignored: the target selects the objects
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false
+        target:
+          kind: PersistentVolumeClaim
+          version: v1
+      - patch: |-
+          # purpose: keep the Model Registry database when hub.modelRegistry.profile changes or the Application is deleted
+          # upstream: none
+          # remove-when: Keelson stops offering upstream's bundled PostgreSQL for the registry (#169), or upstream annotates this PVC
+          apiVersion: v1
+          kind: PersistentVolumeClaim
+          metadata:
+            name: metadata-postgres
+            annotations:
+              argocd.argoproj.io/sync-options: Prune=false,Delete=false
+        target:
+          kind: PersistentVolumeClaim
+          name: metadata-postgres
+          version: v1
     path: applications/hub/overlays/model-registry
     repoURL: https://github.com/kubeflow/manifests
     targetRevision: 26.10.0

@@ -6,7 +6,10 @@ Usage:
                       [--modules <dir>] [--ledger docs/verification.md] [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
-  R1  Every ArgoCD Application source points to an allowed repo. A third-party
+  R1  Every ArgoCD Application source points to an allowed repo: the upstream
+      repo under either name (UPSTREAM_REPOS: kubeflow/manifests or its new name,
+      kubeflow/community-distribution, #201), this chart's own OCI repo, a
+      CHART_REPOS repo or an --allow-repo URL. Exact match only. A third-party
       chart source (ADR 0005: any chart source except this chart's own `keelson`
       chart) must be a repo and chart listed in CHART_REPOS. A module file can't
       add one: a new chart needs a change here and a row in ADR 0005 point 4.
@@ -28,9 +31,19 @@ Checks:
       `image` key at all. A third-party valuesObject may also hold none of
       THIRD_PARTY_FORBIDDEN (extra containers, pull secrets, pod annotations
       and labels that could drop the Istio sidecar, RBAC, ingress, volumes).
+      One narrow exception (#223): a patch matching a R5_PINNED_CONFIG row exactly
+      (UPSTREAM_REPOS source, row path and target, one JSON6902 `replace` whose JSON
+      value is the row's, with an exact vX.Y.Z tag). R4 still runs on it. A new row needs
+      its own issue and an Advisor approval (ADR 0007 amendment 2).
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
+  K1  The opt-in Kind image cache (#251, KIND_CACHE=1) stays dev only. Its
+      names (KIND_CACHE_TOKENS) may appear only in KIND_CACHE_ALLOWED files of
+      the git index given by --repo (its own hack/ files, listed one by one
+      because CI runs other hack/ scripts; the Makefile, its dev docs and the
+      changelog), never in --rendered output. So the chart, modules, golden
+      tests and CI workflows can't turn it on, and a CI proof run never uses it.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
   M1  Every --modules *.yaml file has `stability` set to the string
@@ -52,10 +65,20 @@ Checks:
       SHA (hard rule 3, #197), with the tag as a `# vX.Y.Z` comment on the same
       line for Dependabot. Block and flow (`{ uses: ... }`) mappings are both
       checked. Local `./` actions and local reusable workflows are exempt; a
-      `docker://` image needs an `@sha256:` digest.
+      `docker://` image needs an `@sha256:` digest. One named exemption (#243):
+      the two SLSA provenance generators,
+      slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml
+      and generator_container_slsa3.yml, pass at an exact `@vX.Y.Z` tag and
+      nothing else. The upstream README says they "MUST be referenced by tag",
+      because slsa-verifier checks that tag in the builder ID; a SHA or a short
+      tag fails verification. Nothing else from that repo, and nothing from any
+      other repo, passes by tag. A tag can move, so release.yaml checks that the
+      tag still points at the expected commit before it pushes anything. That
+      check detects a moved tag; it cannot prevent GitHub from running it.
 Exit code 1 if any rule fails.
 """
 import argparse
+import json
 import pathlib
 import re
 import subprocess
@@ -64,8 +87,11 @@ import sys
 import yaml
 
 FLOATING = {"", "head", "master", "main", "latest"}
-# kubeflow/manifests, and this chart's own OCI repo (release.yaml) for component Applications.
-DEFAULT_ALLOWED = ["https://github.com/kubeflow/manifests", "ghcr.io/abhishekpcnair/charts"]
+# The upstream repo under both names: kubeflow/community-distribution is kubeflow/manifests renamed (#201).
+# Exact match only (after rstrip("/")): no .git suffix, no other case. hack/upstream_watch.py reads this list.
+UPSTREAM_REPOS = ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution")
+# The upstream repo, and this chart's own OCI repo (release.yaml) for component Applications.
+DEFAULT_ALLOWED = [*UPSTREAM_REPOS, "ghcr.io/abhishekpcnair/charts"]
 # Third-party Helm chart sources (ADR 0005 point 4): repo -> chart names. Each repo is also allowed by R1.
 CHART_REPOS = {"ghcr.io/mlflow/charts": {"mlflow"}}
 # The chart name of this chart's own source (keelson.selfSource). Any other chart is third-party.
@@ -80,6 +106,24 @@ EXACT_SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za
 HEADER_KEYS = ("# purpose:", "# upstream:", "# remove-when:")
 # Raw-text check. Same regex as keelson.checkPatchImage in _engine.tpl.
 IMAGE_RE = re.compile(r"""(^|[^A-Za-z0-9_])["']?image["']?\s*:|/image($|[^A-Za-z0-9_])""", re.M)
+# K1 (#251): the names of the dev-only Kind image cache, and the only tracked files that may hold them.
+KIND_CACHE_TOKENS = ("KIND_CACHE", "keelson-cache-", "keelson-kind-cache", "io.keelson.kind-cache")
+# Explicit hack/ files, not the directory: CI runs other hack/ scripts, which must never turn it on.
+# hack/kind-up.sh is the one CI-called script here; it only acts on KIND_CACHE=1, which CI never sets.
+KIND_CACHE_ALLOWED_DIRS = ("changes/",)
+KIND_CACHE_ALLOWED_FILES = (
+    "Makefile", "tests/e2e/README.md", "CHANGELOG.md",
+    "hack/lib/kind_cache.sh", "hack/kind-up.sh", "hack/kind-cache-down.sh", "hack/kind-cache-status.sh",
+    "hack/kind_cache.py", "hack/kind_cache_registries.txt", "hack/test_kind_cache.sh", "hack/test_kind_cache.py",
+    "hack/check_rules.py", "hack/test_check_rules.py",
+)
+# R5 exception (#223): (source path, target kind, target name, JSON6902 path) -> the JSON value
+# without its tag key, and the path of that key. The tag must match PINNED_TAG; nothing else may differ.
+R5_PINNED_CONFIG = {
+    ("applications/kserve/kserve", "ConfigMap", "inferenceservice-config", "/data/explainers"):
+        ({"art": {"image": "kserve/art-explainer"}}, ("art", "defaultImageVersion")),
+}
+PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
 
@@ -130,6 +174,34 @@ def patch_sets_image(text: str) -> bool:
     return False
 
 
+def _unique_pairs(pairs):
+    if len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def pinned_config_exempt(source, entry) -> bool:
+    """True if a {patch, target} entry matches a R5_PINNED_CONFIG row exactly (#223). Fails closed."""
+    target, text = (entry or {}).get("target"), (entry or {}).get("patch")
+    if set(entry or {}) != {"patch", "target"} or not isinstance(target, dict) or not isinstance(text, str) \
+            or (source.get("repoURL") or "").rstrip("/") not in UPSTREAM_REPOS \
+            or set(target) - {"group", "version", "kind", "name"} or target.get("group", "") \
+            or target.get("version", "v1") != "v1" or len(IMAGE_RE.findall(text)) != 1:
+        return False
+    try:
+        (op,) = yaml.safe_load(text)
+        row = R5_PINNED_CONFIG.get((source.get("path"), target.get("kind"), target.get("name"), op["path"]))
+        value = json.loads(op["value"], object_pairs_hook=_unique_pairs)
+        node = value
+        for k in row[1][:-1]:
+            node = node[k]
+        tag = node.pop(row[1][-1])
+    except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError):
+        return False
+    return set(op) == {"op", "path", "value"} and op["op"] == "replace" and value == row[0] \
+        and isinstance(tag, str) and bool(PINNED_TAG.fullmatch(tag))
+
+
 def check_app(f, app, allowed, errors):
     name = app.get("metadata", {}).get("name", "<unnamed>")
     where = f"{f}:{name}"
@@ -156,9 +228,13 @@ def check_app(f, app, allowed, errors):
             errors.append(f"R5 {where}: helm.valuesObject sets an image")
         if s.get("chart") and (s["chart"] != SELF_CHART or repo in CHART_REPOS):
             check_third_party_chart(where, repo, s["chart"], rev, values, errors)
-        for i, p in enumerate((s.get("kustomize") or {}).get("patches") or []):
+        kz = s.get("kustomize") or {}
+        for i, p in enumerate(kz.get("patches") or []):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
-        for k, v in walk(s.get("kustomize", {})):
+        # R5 skips only the patches that match a R5_PINNED_CONFIG row (#223). R4 ran on them above.
+        if isinstance(kz.get("patches"), list):
+            kz = {**kz, "patches": [p for p in kz["patches"] if not pinned_config_exempt(s, p)]}
+        for k, v in walk(kz):
             if k == "patch" and isinstance(v, str) and patch_sets_image(v):
                 errors.append(f"R5 {where}: inline patch sets an image")
             if k == "images":
@@ -216,6 +292,50 @@ def check_symlinks(repo: pathlib.Path, errors):
         meta, _, path = entry.partition("\t")
         if meta.split()[0] == "120000":
             errors.append(f"R6 {path}: tracked symlink")
+
+
+def kind_cache_token(text: str):
+    """The first K1 token in text, or None."""
+    return next((t for t in KIND_CACHE_TOKENS if t in text), None)
+
+
+def kind_cache_allowed(path: str) -> bool:
+    return path in KIND_CACHE_ALLOWED_FILES or path.startswith(KIND_CACHE_ALLOWED_DIRS)
+
+
+def check_kind_cache_repo(repo: pathlib.Path, errors):
+    """K1 on the tracked files of repo. Return the number of files read."""
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"],
+                             capture_output=True, text=True, check=True).stdout
+    except FileNotFoundError:
+        print("NOTE K1 skipped: git is not installed")
+        return 0
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"K1 {repo}: git ls-files failed: {e}")
+        return 0
+    n = 0
+    for path in filter(None, out.split("\0")):
+        f = repo / path
+        if kind_cache_allowed(path) or f.is_symlink() or not f.is_file():
+            continue
+        try:
+            text = f.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue  # binary files hold no settings
+        n += 1
+        tok = kind_cache_token(text)
+        if tok:
+            errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (KIND_CACHE_ALLOWED_FILES in hack/check_rules.py, #251)")
+    return n
+
+
+def check_kind_cache_rendered(path: pathlib.Path, errors):
+    """K1 on rendered output: no file may mention the Kind image cache."""
+    for f in (sorted(path.rglob("*.yaml")) if path.is_dir() else [path]):
+        tok = kind_cache_token(f.read_text())
+        if tok:
+            errors.append(f"K1 {f}: rendered output mentions '{tok}'; the Kind image cache is dev only (#251)")
 
 
 DOC_RE = re.compile(r"^\s*(keelson\.[A-Za-z0-9_.]+):")
@@ -373,6 +493,11 @@ USES_RE = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)uses:\s*["']?([^"'\s#,}]*)""")
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 PINNED_DOCKER = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 TAG_COMMENT = re.compile(r"#\s*v?\d")
+# The W1 exemption for the SLSA generators (#243): the whole uses: value, an exact vX.Y.Z tag.
+# Only in release.yaml, because its tag check reads only that file.
+SLSA_GENERATOR = re.compile(
+    r"slsa-framework/slsa-github-generator/\.github/workflows/"
+    r"generator_(?:generic|container)_slsa3\.yml@v[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def check_workflows(wdir: pathlib.Path, errors):
@@ -388,7 +513,8 @@ def check_workflows(wdir: pathlib.Path, errors):
             for m in USES_RE.finditer(line):
                 checked += 1
                 ref = m.group(1)
-                if ref.startswith("./") or PINNED_DOCKER.match(ref):
+                slsa = f.name == "release.yaml" and SLSA_GENERATOR.fullmatch(ref)
+                if ref.startswith("./") or PINNED_DOCKER.match(ref) or slsa:
                     continue
                 if not PINNED_ACTION.match(ref):
                     errors.append(f"W1 {f}:{n}: '{ref}' is not pinned to a full commit SHA (or docker digest)")
@@ -411,6 +537,7 @@ def main():
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
     errors, apps = [], 0
     if a.rendered and a.rendered.exists():
+        check_kind_cache_rendered(a.rendered, errors)
         for f, doc in load_docs(a.rendered):
             if doc.get("kind") == "Application" and str(doc.get("apiVersion", "")).startswith("argoproj.io/"):
                 apps += 1
@@ -421,6 +548,7 @@ def main():
         check_patches(a.patches, errors)
     if a.repo:
         check_symlinks(a.repo, errors)
+        print(f"check_rules: K1 checked {check_kind_cache_repo(a.repo, errors)} tracked file(s)")
     if a.templates:
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why

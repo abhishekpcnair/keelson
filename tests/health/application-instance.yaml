@@ -1,0 +1,11 @@
+# expected: Healthy
+# expected-message: model-registry-team-a: Healthy
+# An instance Application is named <module>-<profile>, so the message names the instance (#214).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: model-registry-team-a
+  namespace: argocd
+status:
+  health:
+    status: Healthy

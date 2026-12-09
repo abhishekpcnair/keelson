@@ -10,6 +10,7 @@ dependsOn: [cert-manager-kubeflow, istio, kubeflow-istio-resources, kubeflow-rol
 defaultEnabled: true
 stability: experimental
 translations: []
+keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustomize-check checks the list
 # Aggregated ClusterRoles: upstream ships `rules: []` and the RBAC controller fills .rules at runtime.
 # Listed by name, so drift on the other (plain) roles still shows.
 ignoreDifferences:

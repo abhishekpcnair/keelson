@@ -1,0 +1,9 @@
+# Test-only values for tests/e2e/hub-profile-move.sh (#170). The script appends these profiles to the
+# installed ones (Helm replaces whole lists) and adds the result on top of the installed values.
+# It adds the profile ml-team-2 and moves the Model Registry there.
+profiles:
+  - name: ml-team-2
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team-2

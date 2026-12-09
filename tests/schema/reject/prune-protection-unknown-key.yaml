@@ -1,0 +1,5 @@
+# argocd.pruneProtection takes only crds, pvcs and namespaces (#166, #289).
+# expect: additional properties 'secrets' not allowed
+argocd:
+  pruneProtection:
+    secrets: true

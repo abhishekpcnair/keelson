@@ -1,0 +1,1 @@
+Dex authentication test failed: HTTP status code '401' for POST against: http://localhost:8080/dex/auth/local/login?back=&state=k3v7q2mzsd4xb6yq5lwnh2c7r

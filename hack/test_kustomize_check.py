@@ -1,3 +1,4 @@
+import json
 import pathlib
 import sys
 import unittest
@@ -114,6 +115,160 @@ spec: {template: {spec: {containers: [{name: server, env: [{name: DBCONFIG_USER,
         delete = {"target": {"name": "^(mysql|mysql-pv-claim|mysql-secret|ml-pipeline-mysql)$"}, "patch": "$patch: delete\n"}
         self.assertTrue(kc.external_db([delete]))
         self.assertFalse(kc.external_db([{"target": {"name": "pipeline-install-config"}, "patch": "data: {}"}]))
+
+
+
+class HubExternalDb(unittest.TestCase):
+    DSN = "--embedmd-database-dsn=postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)?sslmode=disable"
+    SERVER = """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-registry-deployment}
+spec:
+  template:
+    metadata: {annotations: {traffic.sidecar.istio.io/excludeOutboundPorts: "%s"}}
+    spec: {containers: [{name: rest-container, args: [a, b, c, d, "%s"], env: %s, envFrom: %s}]}
+"""
+    BUNDLED = "\n---\n".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}"
+                              for k in sorted(kc.HUB_DB["model-registry"]["bundled"]))
+    ENV_FROM = ("[{configMapRef: {name: model-registry-configmap}}, {secretRef: {name: model-registry-db-secrets}}, "
+                "{configMapRef: {name: model-registry-db-parameters}}]")
+    ENV = ("[{name: PGUSER, valueFrom: {secretKeyRef: {name: registry-db, key: username}}}, "
+           "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: registry-db, key: password}}}]")
+    BASE = SERVER % ("5432", DSN, "[]", ENV_FROM) + "---\n" + BUNDLED
+    CLEAN = SERVER % ("6543", "--embedmd-database-dsn=postgresql://pg.example:6543/r?sslmode=require", ENV,
+                      "[{configMapRef: {name: model-registry-configmap}}]")
+
+    def run_check(self, base, patched):
+        kc.check_hub_external_db("hub:model-registry", "model-registry", base, patched, errors := [])
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.run_check(self.BASE, self.CLEAN), [])
+
+    def test_bundled_pvc_left_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN + "---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: metadata-postgres}\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("PersistentVolumeClaim/metadata-postgres", errors[0])
+
+    def test_annotation_port_other_than_dsn_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace('"6543"', '"5432"'))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("the DSN port is 6543", errors[0])
+
+    def test_credentials_in_dsn_fail(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace("pg.example", "u:p@pg.example"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("no credentials", errors[0])
+
+    def test_upstream_env_added_at_bump_fails(self):
+        base = self.SERVER % ("5432", self.DSN, "[{name: X, value: y}]", self.ENV_FROM) + "---\n" + self.BUNDLED
+        errors = self.run_check(base, self.CLEAN)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("database wiring changed", errors[0])
+
+    def test_only_with_the_delete_patch(self):
+        delete = {"target": {"name": "^(model-registry-db|metadata-postgres)$"}, "patch": "$patch: delete\n"}
+        self.assertTrue(kc.hub_external_db("model-registry", [delete]))
+        self.assertFalse(kc.hub_external_db("model-registry", [{"target": {"name": "model-registry"}, "patch": "- op: replace"}]))
+        self.assertFalse(kc.hub_external_db("pipelines", [delete]))
+
+
+class HubExternalCatalogDb(unittest.TestCase):
+    SERVER = """
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-catalog-server}
+spec: {template: {spec: {containers: [{name: catalog, env: [%s]}]}}}
+"""
+    BUNDLED = "\n---\n".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}"
+                              for k in sorted(kc.HUB_DB["model-catalog"]["bundled"]))
+    BASE = SERVER % ("{name: PGHOST, value: model-catalog-postgres}, "
+                     "{name: PGUSER, valueFrom: {secretKeyRef: {name: model-catalog-postgres, key: POSTGRES_USER}}}, "
+                     "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: model-catalog-postgres, key: POSTGRES_PASSWORD}}}") + "---\n" + BUNDLED
+    CLEAN = SERVER % ("{name: PGHOST, value: pg.example}, {name: PGUSER, valueFrom: {secretKeyRef: {name: catalog-db, key: username}}}, "
+                      "{name: PGPASSWORD, valueFrom: {secretKeyRef: {name: catalog-db, key: password}}}")
+
+    def run_check(self, base, patched):
+        kc.check_hub_external_db("hub:model-catalog", "model-catalog", base, patched, errors := [])
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.run_check(self.BASE, self.CLEAN), [])
+
+    def test_env_still_reading_bundled_secret_fails(self):
+        errors = self.run_check(self.BASE, self.CLEAN.replace("name: catalog-db, key: password", "name: model-catalog-postgres, key: x"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still names the bundled database", errors[0])
+
+    def test_new_upstream_pg_variable_fails(self):
+        errors = self.run_check(self.BASE.replace("{name: PGHOST,", "{name: PGSSLMODE, value: x}, {name: PGHOST,"), self.CLEAN)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("PG* env", errors[0])
+
+    def test_changed_upstream_env_shape_fails(self):
+        optional = self.BASE.replace("key: POSTGRES_USER}", "key: POSTGRES_USER, optional: true}")
+        from_ref = self.BASE.replace("{name: PGHOST, value: model-catalog-postgres}",
+                                     "{name: PGHOST, valueFrom: {configMapKeyRef: {name: c, key: h}}}")
+        for base, var in ((optional, "PGUSER"), (from_ref, "PGHOST")):
+            errors = self.run_check(base, self.CLEAN)
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn(f"env {var} has shape", errors[0])
+
+def _golden_patches(scenario, app):
+    path = pathlib.Path(__file__).resolve().parents[1] / "tests/golden" / scenario / "expected.yaml"
+    return next(d["spec"]["source"]["kustomize"]["patches"] for d in yaml.safe_load_all(path.read_text())
+                if d and d.get("kind") == "Application" and d["metadata"]["name"] == app)
+
+
+def _db_manager(env):
+    return ("apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: katib-db-manager}\n"
+            "spec: {template: {spec: {containers: [{name: katib-db-manager, env: [%s]}]}}}\n" % env)
+
+
+class KatibExternalDb(unittest.TestCase):
+    """database.external.katib (#167)."""
+    BASE = "".join(f"apiVersion: v1\nkind: {k.split('/')[0]}\nmetadata: {{name: {k.split('/')[1]}}}\n---\n"
+                   for k in sorted(kc.BUNDLED_KATIB_DB)) + _db_manager(
+        "{name: DB_NAME, value: mysql}, {name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: katib-mysql-secrets, key: p}}}")
+    CLEAN = _db_manager("{name: DB_NAME, value: mysql}, {name: DB_USER, valueFrom: {secretKeyRef: {name: katib-db, key: u}}}, "
+                        "{name: DB_PASSWORD, valueFrom: {secretKeyRef: {name: katib-db, key: p}}}, "
+                        "{name: KATIB_MYSQL_DB_HOST, value: db.example}, {name: KATIB_MYSQL_DB_PORT, value: '3306'}, "
+                        "{name: KATIB_MYSQL_DB_DATABASE, value: katib}")
+    UPSTREAM = _db_manager(", ".join(f"{{name: {n}}}" for n in sorted(kc.KATIB_DB_ENV | {"DB_NAME"})))
+
+    def check(self, patched, upstream=None):
+        errors = []
+        kc.check_katib_external_db("katib", self.BASE, patched, upstream or self.UPSTREAM, errors)
+        return errors
+
+    def test_clean_build_passes(self):
+        self.assertEqual(self.check(self.CLEAN), [])
+
+    def test_leftover_pvc_fails(self):
+        errors = self.check(self.CLEAN + "---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: katib-mysql}\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing ['PersistentVolumeClaim/katib-mysql']", errors[0])
+
+    def test_env_still_reading_upstream_secret_fails(self):
+        errors = self.check(self.CLEAN.replace("name: katib-db, key: p", "name: katib-mysql-secrets, key: p"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still names katib-mysql-secrets", errors[0])
+
+    def test_env_still_pointing_at_bundled_host_fails(self):
+        errors = self.check(self.CLEAN.replace("value: db.example", "value: katib-mysql"))
+        self.assertEqual(errors, ["katib: Deployment/katib-db-manager env KATIB_MYSQL_DB_HOST still points at katib-mysql"])
+
+    def test_new_upstream_variable_fails(self):
+        errors = self.check(self.CLEAN, self.UPSTREAM.replace("{name: DB_NAME}", "{name: DB_NAME}, {name: KATIB_MYSQL_DB_TLS}"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("KATIB_MYSQL_DB_TLS", errors[0])
+
+    def test_detectors_tell_the_modules_apart(self):
+        katib = _golden_patches("katib-external-mysql", "katib")
+        pipelines = _golden_patches("pipelines-external-mysql", "pipelines")
+        self.assertTrue(kc.katib_external_db(katib) and kc.external_db(pipelines))
+        self.assertFalse(kc.external_db(katib) or kc.katib_external_db(pipelines))
 
 
 M2M = """
@@ -274,6 +429,148 @@ class ModelRegistry(unittest.TestCase):
         self.assertEqual(self.run_check(registry(ns=ns), ns=ns), [])
 
 
+GATEWAY_SA = "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+
+
+PATCHED = ["system:serviceaccount:ml-team:*"]
+
+
+def registry_policy(users=None, extra=None):
+    """Upstream's AuthorizationPolicy/model-registry-service; users adds the #173 `when` to rule 0,
+    and extra is a third rule."""
+    rule0 = {"from": [{"source": {"principals": [GATEWAY_SA]}}]}
+    if users is not None:
+        rule0["when"] = [{"key": "request.headers[kubeflow-userid]", "values": users}]
+    rule1 = {"from": [{"source": {"namespaces": ["kubeflow"]}}],
+             "when": [{"key": "request.headers[authorization]", "values": ["*"]},
+                      {"key": "request.headers[kubeflow-userid]", "notValues": ["*"]}]}
+    rules = [rule0, rule1] + ([extra] if extra is not None else [])
+    return kc.yaml.safe_dump({"apiVersion": "security.istio.io/v1beta1", "kind": "AuthorizationPolicy",
+                              "metadata": {"name": "model-registry-service", "namespace": "ml-team"},
+                              "spec": {"action": "ALLOW", "rules": rules}})
+
+
+class RegistryApi(unittest.TestCase):
+    def run_check(self, built, ns="ml-team"):
+        errors = []
+        kc.check_registry_api("m.yaml:model-registry", built, ns, errors)
+        return errors
+
+    def test_patched_policy_passes(self):
+        self.assertEqual(self.run_check(registry_policy(["system:serviceaccount:ml-team:*"])), [])
+
+    def test_unpatched_upstream_rule_fails(self):
+        errors = self.run_check(registry_policy())
+        self.assertEqual(len(errors), 1)
+        self.assertIn("AuthorizationPolicy/model-registry-service rule 0 admits every gateway user "
+                      "(update keelson.translate.hub, #173)", errors[0])
+
+    def test_other_namespace_fails(self):
+        errors = self.run_check(registry_policy(["system:serviceaccount:ml-team:*", "system:serviceaccount:*"]))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("rule 0 admits every gateway user", errors[0])
+
+    def test_missing_policy_fails(self):
+        errors = self.run_check(registry())
+        self.assertEqual(errors, ["m.yaml:model-registry: no AuthorizationPolicy/model-registry-service in the build "
+                                  "(update keelson.translate.hub, #173)"])
+
+    def assert_rule2_fails(self, rule):
+        errors = self.run_check(registry_policy(PATCHED, extra=rule))
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("rule 2 admits every gateway user", errors[0])
+        rule = dict(rule, when=[{"key": "request.headers[kubeflow-userid]", "values": PATCHED}])
+        self.assertEqual(self.run_check(registry_policy(PATCHED, extra=rule)), [])
+
+    def test_rule_without_from_admits_the_gateway(self):
+        self.assert_rule2_fails({"to": [{"operation": {"methods": ["GET"]}}]})
+
+    def test_rule_with_empty_from_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": []})
+
+    def test_wildcard_principal_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"principals": ["*"]}}]})
+
+    def test_istio_system_principal_prefix_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"principals": ["cluster.local/ns/istio-system/sa/*"]}}]})
+
+    def test_istio_system_namespace_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"namespaces": ["istio-system"]}}]})
+
+    def test_not_principals_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"notPrincipals": ["cluster.local/ns/kubeflow/sa/x"]}}]})
+
+    def test_not_namespaces_admits_the_gateway(self):
+        self.assert_rule2_fails({"from": [{"source": {"notNamespaces": ["kubeflow"]}}]})
+
+    def test_non_gateway_rule_is_ignored(self):
+        rule = {"from": [{"source": {"principals": ["cluster.local/ns/kubeflow/sa/kserve-controller"],
+                                     "namespaces": ["kubeflow"]}}]}
+        self.assertEqual(self.run_check(registry_policy(PATCHED, extra=rule)), [])
+
+
+def pvcs(*claims):
+    """A build with a Service and the given PVCs, each (name, sync-options or None)."""
+    docs = [{"apiVersion": "v1", "kind": "Service", "metadata": {"name": "model-registry-service"}}]
+    for name, opts in claims:
+        meta = {"name": name}
+        if opts is not None:
+            meta["annotations"] = {"argocd.argoproj.io/sync-options": opts}
+        docs.append({"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": meta})
+    return kc.yaml.safe_dump_all(docs)
+
+
+class RegistryPvc(unittest.TestCase):
+    BASE = pvcs(("metadata-postgres", None))
+
+    def run_check(self, base, patched):
+        errors = []
+        kc.check_registry_pvc("m.yaml:model-registry", base, patched, errors)
+        return errors
+
+    def test_clean_patch_passes(self):
+        self.assertEqual(self.run_check(self.BASE, pvcs(("metadata-postgres", "Prune=false,Delete=false"))), [])
+
+    def test_option_order_and_spaces_do_not_matter(self):
+        self.assertEqual(self.run_check(self.BASE, pvcs(("metadata-postgres", "Delete=false, Prune=false"))), [])
+
+    def test_second_upstream_pvc_fails(self):
+        base = pvcs(("metadata-postgres", None), ("other", None))
+        errors = self.run_check(base, pvcs(("metadata-postgres", "Prune=false,Delete=false"), ("other", None)))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("expected exactly ['metadata-postgres']", errors[0])
+
+    def test_renamed_upstream_pvc_fails(self):
+        errors = self.run_check(pvcs(("registry-db", None)), pvcs(("registry-db", None)))
+        self.assertEqual(len(errors), 2)
+        self.assertIn("expected exactly ['metadata-postgres']", errors[0])
+        self.assertIn("no PersistentVolumeClaim/metadata-postgres", errors[1])
+
+    def test_missing_annotation_fails(self):
+        errors = self.run_check(self.BASE, self.BASE)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("sync-options []", errors[0])
+
+    def test_only_prune_false_fails(self):
+        errors = self.run_check(self.BASE, pvcs(("metadata-postgres", "Prune=false")))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("['Prune=false']", errors[0])
+
+    DELETE = {"target": {"name": "^(model-registry-db|metadata-postgres)$"}, "patch": "$patch: delete\n"}
+    PVC_PATCH = {"target": {"version": "v1", "kind": "PersistentVolumeClaim", "name": "metadata-postgres"}, "patch": ""}
+
+    def test_external_db_without_pvc_patch_passes(self):
+        errors = []
+        kc.check_registry_pvc("m.yaml:model-registry", self.BASE, pvcs(), errors, [self.DELETE])
+        self.assertEqual(errors, [])
+
+    def test_external_db_with_pvc_patch_fails(self):
+        errors = []
+        kc.check_registry_pvc("m.yaml:model-registry", self.BASE, pvcs(), errors, [self.PVC_PATCH, self.DELETE])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("rendered with an external database", errors[0])
+
+
 class CheckedApps(unittest.TestCase):
     def test_namespace_only_application_is_built(self):
         import tempfile
@@ -361,6 +658,57 @@ ENV = '[{name: OAUTH2_PROXY_OIDC_ISSUER_URL, value: "%s"}]' % PUBLIC
 KEYS = UP["issuer"] + "/keys"
 
 
+def isvc_cm(ingress):
+    raw = ingress if isinstance(ingress, str) else json.dumps(ingress)
+    return yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"},
+                           "data": {"ingress": raw}})
+
+
+KSERVE_UP = {"ingressGateway": "kubeflow/kubeflow-gateway", "ingressDomain": "example.com", "urlScheme": "http",
+             "pathTemplate": "/serving/{{ .Namespace }}/{{ .Name }}"}
+
+
+class KServeIngress(unittest.TestCase):
+    """#164: a patched KServe ingress keeps upstream's keys and values, except ingressDomain and urlScheme."""
+
+    def check(self, ingress, patched=None):
+        errors = []
+        self.ran = kc.check_kserve_ingress("m.yaml:kserve", isvc_cm(KSERVE_UP), patched or isvc_cm(ingress), errors)
+        return errors
+
+    def test_only_managed_keys_changed_passes(self):
+        self.assertEqual(self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", urlScheme="https")), [])
+        self.assertTrue(self.ran)
+
+    def test_extra_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", newKey=True))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("extra ['newKey']", errors[0])
+
+    def test_missing_key_fails(self):
+        cfg = dict(KSERVE_UP, ingressDomain="kubeflow.example.com")
+        del cfg["pathTemplate"]
+        errors = self.check(cfg)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("missing ['pathTemplate']", errors[0])
+
+    def test_removed_ingress_key_fails(self):
+        errors = self.check(None, isvc_cm(KSERVE_UP).replace("ingress:", "other:"))
+        self.assertEqual((len(errors), self.ran), (1, False))
+        self.assertIn("KServe ingress key removed", errors[0])
+
+    def test_changed_unmanaged_key_fails(self):
+        errors = self.check(dict(KSERVE_UP, ingressDomain="kubeflow.example.com", ingressGateway="kubeflow/other"))
+        self.assertEqual(len(errors), 1)
+        self.assertIn("'ingressGateway'", errors[0])
+
+    def test_not_json_or_not_object_is_an_error(self):
+        for bad in ("{not json", "[1, 2]"):
+            errors = self.check(bad)
+            self.assertEqual(len(errors), 1, bad)
+            self.assertIn("update keelson.kserve.upstreamIngress", errors[0])
+
+
 class OAuth2ProxyIssuers(unittest.TestCase):
     def issuers(self, jwt, env, jwks=KEYS):
         return kc.oauth2_proxy_issuers(OAUTH2_PROXY % (jwt, jwks, env))
@@ -429,6 +777,150 @@ spec:
         self.assertEqual(got, ["s.yaml:dex"])
         self.assertIn("NOTE s.yaml:mlflow-team-a: chart source ghcr.io/mlflow/charts/mlflow skipped", out.getvalue())
         self.assertNotIn("keelson-profiles", out.getvalue())
+
+
+def obj(kind="CustomResourceDefinition", name="profiles.kubeflow.org", opts=None, api="apiextensions.k8s.io/v1"):
+    ann = f", annotations: {{argocd.argoproj.io/sync-options: '{opts}'}}" if opts else ""
+    return f"apiVersion: {api}\nkind: {kind}\nmetadata: {{name: {name}{ann}}}\n---\n"
+
+
+PVC = obj("PersistentVolumeClaim", "mysql-pv-claim", api="v1")
+NS = obj("Namespace", "kubeflow", api="v1")
+KEEP_NS = {"target": {"version": "v1", "kind": "Namespace"},
+           "patch": "# purpose: x\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false\n"}
+KEEP_CRD = {"target": {"group": "apiextensions.k8s.io", "version": "v1", "kind": "CustomResourceDefinition"},
+            "patch": "# purpose: x\nmetadata:\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=false\n"}
+
+
+class Keep(unittest.TestCase):
+    """Keep guard (#166, #289)."""
+
+    def run_check(self, keep, base, final=None, patches=()):
+        errors = []
+        kc.check_keep("s.yaml:m", "m", keep, base, base if final is None else final, list(patches), errors)
+        return errors
+
+    def test_kind_without_keep_fails(self):
+        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1") + obj()),
+                         ["s.yaml:m: module m ships CustomResourceDefinition/profiles.kubeflow.org; "
+                          "add crds to keep in modules/m.yaml (#166)"])
+        self.assertIn("add pvcs to keep", self.run_check({"crds"}, obj() + PVC)[0])
+        self.assertIn("add namespaces to keep", self.run_check(set(), NS)[0])  # #289
+
+    def test_namespace_keep_patch_applied_passes(self):  # #289
+        self.assertEqual(self.run_check({"namespaces"}, NS, obj("Namespace", "kubeflow", opts="Prune=false", api="v1"), [KEEP_NS]), [])
+        errors = self.run_check({"namespaces"}, NS, NS, [KEEP_NS])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Namespace/kubeflow has no Prune=false", errors[0])
+
+    def test_no_crd_or_pvc_or_no_module_file_passes(self):
+        self.assertEqual(self.run_check(set(), obj("ConfigMap", "c", api="v1")) + self.run_check(None, obj()), [])
+
+    def test_kept_kind_missing_from_build_fails(self):
+        self.assertEqual(self.run_check({"crds", "pvcs"}, obj(), obj(opts="Prune=false"), [KEEP_CRD]),
+                         ["s.yaml:m: modules/m.yaml keeps pvcs, but the build has none; remove it from keep (#166)"])
+
+    def test_kept_kind_deleted_by_a_translation_passes(self):
+        # #169 deletes the bundled metadata PVC; keep reads the unpatched build.
+        self.assertEqual(self.run_check({"pvcs"}, PVC, obj("ConfigMap", "c", api="v1"), []), [])
+
+    def test_keep_patch_applied_or_switched_off_passes(self):
+        self.assertEqual(self.run_check({"crds"}, obj(), obj(opts="ServerSideApply=true, Prune=false"), [KEEP_CRD]), [])
+        self.assertEqual(self.run_check({"crds"}, obj()), [])
+
+    def test_later_patch_drops_annotation_fails(self):
+        drop = {"target": {"kind": "CustomResourceDefinition"}, "patch": "# purpose: y\n- op: remove\n"}
+        errors = self.run_check({"crds"}, obj(), obj(name="b.kubeflow.org") + obj(opts="Prune=false"), [KEEP_CRD, drop])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("CustomResourceDefinition/b.kubeflow.org has no Prune=false", errors[0])
+
+    def test_upstream_sync_options_fails_but_resource_policy_passes(self):
+        errors = self.run_check({"crds"}, obj(opts="Replace=true"), obj(opts="Prune=false"), [KEEP_CRD])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("upstream sets argocd.argoproj.io/sync-options on CustomResourceDefinition/", errors[0])
+        # cert-manager and Istio CRDs carry helm.sh/resource-policy: keep; only sync-options counts.
+        self.assertEqual(self.run_check({"crds"}, obj().replace("profiles.kubeflow.org", "c, annotations: {helm.sh/resource-policy: keep}")), [])
+
+    def test_registry_keep_and_app_modules(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            chart = pathlib.Path(tmp)
+            (chart / "modules").mkdir()
+            (chart / "modules/pipelines.yaml").write_text("name: pipelines\nkeep: [crds, pvcs]\n")
+            (chart / "modules/istio.yaml").write_text("name: istio\n")
+            self.assertEqual((kc.registry_keep(chart, "pipelines"), kc.registry_keep(chart, "istio")), ({"crds", "pvcs"}, set()))
+            self.assertIsNone(kc.registry_keep(chart, "nope"))
+            (chart / "r.yaml").write_text(kc.yaml.safe_dump_all([
+                {"kind": "Application", "metadata": {"name": "mlflow-a", "labels": {"keelson.io/module": "mlflow"}}},
+                {"kind": "Application", "metadata": {"name": "dex"}}]))
+            self.assertEqual(kc.app_modules(chart / "r.yaml"), {"r.yaml:mlflow-a": "mlflow", "r.yaml:dex": "dex"})
+
+
+class BuildCache(unittest.TestCase):
+    def test_same_build_runs_once(self):  # #166: scenarios share Applications
+        calls, real = [], kc._build
+        kc._build = lambda *a: calls.append(a) or (0, "out")
+        try:
+            for p, ns in (([{"patch": "x", "target": {"kind": "C"}}], None), ([{"target": {"kind": "C"}, "patch": "x"}], None),
+                          ([], None), ([], "ml-team")):
+                self.assertEqual(kc.build(pathlib.Path("/t"), "a", p, ns), (0, "out"))
+            self.assertEqual(len(calls), 3)
+        finally:
+            kc._build = real
+            kc.BUILDS.clear()
+def kserve_build(version="latest", controller="kserve/kserve-controller:v0.21.0", ingress="{}",
+                 image="kserve/art-explainer", explainers=None, configmap=True, extra=None):
+    """A minimal kserve build: the controller Deployment and ConfigMap/inferenceservice-config (#223)."""
+    data = {"ingress": ingress, "_example": "art-explainer latest",
+            "explainers": explainers or '{"art": {"image" : "%s", "defaultImageVersion": "%s"}}' % (image, version)}
+    data.update(extra or {})
+    if explainers is False:
+        del data["explainers"]
+    docs = [{"kind": "ConfigMap", "metadata": {"name": "inferenceservice-config"}, "data": data}] if configmap else []
+    if controller:
+        docs.append({"kind": "Deployment", "metadata": {"name": "kserve-controller-manager"},
+                     "spec": {"template": {"spec": {"containers": [{"name": "manager", "image": controller}]}}}})
+    return yaml.safe_dump_all(docs)
+
+
+class KserveArt(unittest.TestCase):
+    """KServe ART guard (#223). Each case: (unpatched kwargs, patched kwargs, expected error text)."""
+
+    V22 = "kserve/kserve-controller:v0.22.0"
+    CASES = {
+        "upstream explainers change": ({"version": "v0.22.0"}, {}, "upstream explainers is"),
+        "upstream adds an explainer": ({"explainers": '{"art": {"image": "kserve/art-explainer", '
+                                                      '"defaultImageVersion": "latest"}, "x": {}}'}, {}, "upstream explainers is"),
+        "tag is not the controller tag": ({}, {"version": "v0.20.0"}, "must equal the kserve-controller tag"),
+        "controller bump without a patch update": ({"controller": V22}, {"controller": V22},
+                                                   "must equal the kserve-controller tag"),
+        "other repository": ({}, {"image": "ghcr.io/x/art-explainer"}, "must equal the kserve-controller tag"),
+        "another key differs": ({}, {"extra": {"logger": "{1}"}}, "key logger differs"),
+        "latest left in a key KServe reads": ({"ingress": "kserve/art-explainer:latest"},
+                                              {"ingress": "kserve/art-explainer:latest"}, "key ingress still names"),
+        "controller image missing": ({}, {"controller": None}, "no kserve/kserve-controller: image"),
+        "ConfigMap missing": ({"configmap": False}, {}, "no JSON explainers"),
+        "explainers key missing": ({}, {"explainers": False}, "no JSON explainers"),
+        "explainers not JSON": ({}, {"explainers": "{nope"}, "no JSON explainers"),
+    }
+
+    def run_check(self, base, patched):
+        errors = []
+        kc.check_kserve_art("m.yaml:kserve", kserve_build(**base), kserve_build(**{"version": "v0.21.0", **patched}), errors)
+        return errors
+
+    def test_clean_patch_passes(self):
+        self.assertEqual(self.run_check({}, {}), [])
+
+    def test_ingress_change_is_left_to_the_ingress_guard(self):
+        self.assertEqual(self.run_check({}, {"ingress": '{"ingressDomain": "kubeflow.test"}'}), [])
+
+    def test_each_case_fails_once(self):
+        for name, (base, patched, want) in self.CASES.items():
+            with self.subTest(name):
+                errors = self.run_check(base, patched)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(want, errors[0])
 
 
 if __name__ == "__main__":

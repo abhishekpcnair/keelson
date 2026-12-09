@@ -18,7 +18,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.4.2/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.0/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -28,7 +28,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.4.2"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.5.0"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -37,7 +37,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.4.2 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.0 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -54,9 +54,14 @@ The root Application renders the new chart and updates the module Applications.
 - **Each module Application syncs on its own.** Every Application has `automated` sync with `prune: true`
   and `selfHeal: true`, and `ServerSideApply=true`. A failed sync retries 10 times, with a backoff from 10
   seconds up to 5 minutes, so about 30 minutes in all.
-- **Removed objects are deleted.** With `prune: true`, ArgoCD deletes an object that the new release no
-  longer renders. Keelson protects only `Profile`s from this (`Prune=false`). PersistentVolumeClaims have no
-  such protection: if a new upstream release drops a PVC, ArgoCD deletes it, with its data. Back up first.
+- **Removed objects are deleted, except Profiles, CRDs, PVCs and Namespaces.** With `prune: true`, ArgoCD deletes an
+  object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD,
+  PVC and Namespace of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
+  If a new upstream release (for example 27.03 in v0.6) drops or renames a CRD or a PVC, the old one stays.
+  Its Application shows it as requiring a prune and stays OutOfSync. Delete it by hand with `kubectl delete`
+  when you no longer need it. The `mlflow` PVC is not protected. Back up first.
+- **Let v0.5 sync once before you change a source path.** ArgoCD reads `Prune=false` from the live object.
+  Upgrade from v0.4 first, wait until every Application is Synced, then change `appSpecOverride.source.path`.
 - **New modules do not appear by themselves.** Add-on modules are opt-in
   ([ADR 0008](adr/0008-add-on-modules-are-opt-in.md)). A per-profile module, such as MLflow, renders nothing
   until a profile turns it on ([ADR 0009](adr/0009-per-profile-module-instances.md)).
@@ -115,6 +120,33 @@ Check them against the new release.
 - No new Applications and no values changes. Both releases pin upstream `26.10.0`. For every golden
   scenario of v0.4.1, the only change in v0.4.2 is the chart version that Keelson components pull
   (`0.4.1` becomes `0.4.2`).
+
+### v0.4.2 to v0.5.0
+
+- Behaviour change: ArgoCD no longer prunes the CRDs and PVCs that Keelson modules deploy
+  (`argocd.pruneProtection`, #166).
+- Re-apply `hack/argocd/argocd-cm-health.yaml` from `v0.5.0` (step 2 above): the `Application` health check now
+  names the child Application and its sync phase in its message (#214).
+- Behaviour change: ArgoCD no longer prunes the Namespaces that upstream ships, such as `kubeflow` and
+  `istio-system` (`argocd.pruneProtection.namespaces`, #289).
+- Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
+  viewers, groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
+
+### Switch to the renamed upstream repo
+
+Upstream renamed `kubeflow/manifests` to `kubeflow/community-distribution` (#201). The default is still the old
+URL, which works through GitHub's redirect. To use the new URL now, set it in your values:
+
+```yaml
+upstream:
+  manifestsRepo: https://github.com/kubeflow/community-distribution
+  manifestsRef: "26.10.0"
+```
+
+- Both URLs are the same repository, so the tag gives the same files.
+- ArgoCD fetches from the new URL once; nothing is redeployed.
+- A later Keelson release makes the new URL the default.
+- Not yet verified end to end.
 
 ## After an upgrade
 

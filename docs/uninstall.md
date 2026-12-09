@@ -19,11 +19,14 @@ Application deletes **only the Application**. Everything it deployed keeps runni
 | CRDs (`CustomResourceDefinition`s) | always: ArgoCD never deletes a CRD when it deletes an Application | you delete them (Steps, step 5) |
 | `Profile`s | you remove a profile from values (`Prune=false`) | you delete the `Profile` (Steps, step 3) |
 | A profile namespace and its PVCs | the `Profile` exists | the `Profile` is deleted |
-| PVCs of a module (Pipelines, Katib, MLflow, Model Registry) | the module's Application is deleted as is | the module's Application is deleted with the finalizer |
+| PVCs of a module (Pipelines, Katib, MLflow) | the module's Application is deleted as is | the module's Application is deleted with the finalizer |
+| PVC `metadata-postgres` of the Model Registry (`Delete=false`, [#170](modules/hub.md#changing-or-removing-the-profile)) | `model-registry` is deleted, with or without the finalizer | you delete it, or the `Profile` is deleted |
 | Namespaces that ArgoCD created (`CreateNamespace=true`) | always | you delete them (Steps, step 6) |
 
-`Prune=false` only stops a prune during a sync. Keelson does not set `Delete=false`, the ArgoCD option that
-keeps a resource when its Application is deleted.
+`Prune=false` only stops a prune during a sync. `Delete=false` is the ArgoCD option that keeps a resource when
+its Application is deleted. From v0.5, `Prune=false` also covers the CRDs, PVCs and Namespaces of kustomize modules
+([What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)). Keelson sets `Delete=false` only on the
+Model Registry PVC `metadata-postgres` (#170), so the steps below still delete the other module PVCs.
 
 ArgoCD skips CRDs on purpose: deleting a CRD also deletes every custom resource of that kind, in every
 namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` returns false for a CRD.

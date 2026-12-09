@@ -12,6 +12,8 @@ Status: the smoke test passes on Kind in both install modes ([verification ledge
 
 Images are upstream only: six `gcr.io/knative-releases/...@sha256` images, and `docker.io/istio/proxyv2:1.31.3` (the same image as the `istio` module).
 
+Knative also runs the `queue` sidecar image, named in `config-deployment` and the `queue-proxy` Image. The release image list and SBOMs include it (#222).
+
 ## Turn it on
 
 Turn on both modules:
@@ -41,9 +43,9 @@ All of these except `cluster-local-gateway` are on by default.
 ## Limits
 
 - **No JWT check on the local gateway.** Keelson installs `base`, as upstream's example does. It accepts requests without a JWT. In-cluster calls are still limited by the AuthorizationPolicies in each profile namespace. Upstream's `m2m-auth` overlay needs a JWKS proxy that Keelson does not install on every platform.
-- **Domain.** Knative's `config-domain` keeps upstream's `example.com`. External Knative URLs do not use the Keelson `domain` yet. Follow-up: [#164](https://github.com/abhishekpcnair/keelson/issues/164).
+- **Domain.** With `domain` set, Knative's `config-domain` uses it instead of upstream's `example.com` (#164). Knative Service URLs are `<name>.<namespace>.<domain>`. `kubeflow-gateway` does not serve these hosts yet, so external Knative Services are likely not Ready (likely, from source; not yet verified on a cluster). See the [gateway follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147). Knative Service URLs keep `http://` on a TLS install: Keelson does not change Knative's `default-external-scheme`. Without `domain`, upstream's `example.com` stays. See [Domain and TLS](../configuration/domain-and-tls.md#knative-and-kserve).
 - **Not offered:** Knative Eventing, and the post-install Jobs (`knative-serving-post-install-jobs`).
-- **Image list.** The release image list and the SBOM leave out opt-in modules. Follow-up: [#165](https://github.com/abhishekpcnair/keelson/issues/165).
+- **Image list.** The release image list and SBOMs cover the modules turned on in `hack/release-values.yaml` (#165).
 - Turning a module off leaves its resources running. See [README.md](README.md#turning-a-module-off-leaves-its-resources-running).
 
 ## Webhook rules

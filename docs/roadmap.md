@@ -15,7 +15,7 @@ Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issu
 | Kubeflow ships two base releases a year (`YY.03`, `YY.10`), before KubeCon Europe and North America, with optional patch releases | `README.md` at `26.10.0` | The next base release is `27.03`. No date is announced yet. `26.10.1` may come first |
 | Component versions are set by the distribution tag (at `26.10.0`: Pipelines 2.18.0, KServe v0.21.0, Katib v0.19.0, Trainer v2.4.0) | same | Keelson never bumps one component alone. Component plans reach us only through a tag |
 | Notebooks v1 is removed in `27.03` | `example/kustomization.yaml` at `26.10.0` | No work. Keelson never offered it (Q5) |
-| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. A switch needs an ADR |
+| Upstream Helm charts are drafts | `applications/*/helm` | No switch before v1.0. Re-check at each bump. Switch criteria: [ADR 0010](adr/0010-upstream-kubeflow-helm-charts.md) |
 | Kubernetes maintains its three newest minors | Kubernetes version skew policy | Test the version upstream CI uses, plus the AKS default |
 | ArgoCD patches its three newest minors | ArgoCD release process | Test the pinned minor now, and the two newest minors from v0.5 |
 
@@ -24,7 +24,7 @@ Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issu
 | Release | Theme | Target | `appVersion` |
 |---|---|---|---|
 | v0.4 | Proof and day-2 safety | 3 weeks after the `v0.3.0` tag (about January 2027) | 26.10.x |
-| v0.5 | Production add-ons | 3 weeks after v0.4 (about February 2027) | 26.10.x |
+| v0.5 | Production add-ons | 2026-12-15 at the latest ([#273](https://github.com/abhishekpcnair/keelson/issues/273)); release commit made 2026-12-08 | 26.10.x |
 | v0.6 | First upstream bump. Nothing else | Within 4 weeks of the `27.03.0` tag (expected spring 2027) | 27.03.x |
 | v1.0 | Stability promise | `1.0.0-rc.1` 2 weeks after v0.6; `1.0.0` 2 weeks after the last rc with no blocker | 27.03.x |
 
@@ -45,9 +45,9 @@ The `stability` field (#190) goes first: it may ship in v0.2, else it is the fir
 | CI: retries and checksums for tool downloads | #208 |
 | SLSA build provenance for the chart | #203 |
 | Deferred WSL and AKS checks; Kind bootstrap fixes | #185, #182, #184, #145, #181 |
-| Protect CRDs and PVCs from prune | #166, #170 |
+| Protect CRDs, PVCs and Namespaces from prune | #166, #170, #289 |
 | Knative domain translation | #164 |
-| Remote sync and the AKS production guide, if they miss v0.2 | #38, #42 |
+| Remote sync: deferred after its proof gate failed; a second gate runs on the SeaweedFS version of upstream `27.03` (ADR 0007) | #38 |
 | Upgrade test in CI; schema compatibility check (see Policies) | #191, #186 |
 | Upgrade guide and uninstall guide | #187 |
 
@@ -100,7 +100,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Ray, observability, multi-cluster, GPU intent | none yet |
 | EKS and GKE guides | none yet |
 | Spark Operator module (deferred, no milestone) | #206 |
-| M2M JWT on `cluster-local-gateway`; per-user Model Registry access | #172, #173 |
+| M2M JWT on `cluster-local-gateway` | #172 |
 | From the deployKF research: LDAP connector; `profiles[].resourceQuota` with a LimitRange; dashboard links; air-gapped and mirror guide; placement and resources intent ADR; bring-your-own Istio and cert-manager check; 200-profile scale test | none yet |
 | deployKF converter extensions and the package split. Frozen until a user files an issue with a real values file (S5) | #176 |
 

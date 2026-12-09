@@ -50,6 +50,9 @@ is off fails the render.
 {{- range $i, $d := $m.ignoreDifferences -}}
 {{- include "keelson.checkIgnoreDifference" (dict "where" (printf "%s.ignoreDifferences[%d]" $path $i) "entry" $d) -}}
 {{- end -}}
+{{- if hasKey $m "keep" -}}
+{{- include "keelson.checkKeep" (dict "path" $path "module" $m) -}}
+{{- end -}}
 {{- if eq $m.source.type "kustomize" -}}
 {{- if not $m.source.path -}}{{- fail (printf "%s: missing required field \"source.path\"" $path) -}}{{- end -}}
 {{- else if eq $m.source.type "keelson" -}}
@@ -113,6 +116,11 @@ is off fails the render.
 {{- end -}}
 {{- $on := dict -}}
 {{- range $out -}}{{- if .enabled -}}{{- $_ := set $on .name true -}}{{- end -}}{{- end -}}
+{{- /* Checked here, not in the translation: a disabled module runs no translation (#167). Like the
+       instances.enabledBy check above, an opt-in that needs a module. If more appear, make it a registry field. */ -}}
+{{- if and (dig "external" "katib" "enabled" false ($.Values.database | default dict)) (not (hasKey $on "katib")) -}}
+{{- fail "database.external.katib.enabled is true, but modules.katib.enabled is false. Turn the module on, or remove the opt-in (#167)" -}}
+{{- end -}}
 {{- /* Registry rule (all modules, enabled or not): a wave must be strictly above its dependencies' waves. */ -}}
 {{- range $m := $out -}}
 {{- range $d := $m.dependsOn -}}
@@ -213,12 +221,17 @@ helm.valuesObject). For an instance (ADR 0009), the helper also gets
 `instance`: the profiles[] item of that instance.
 A helper may return `namespace` (#162): the whole module moves there. Only for a `kustomize`
 module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers must agree.
+A helper may return `afterKeep` patches (#170): they go after the #166 keep patches, whatever
+`argocd.pruneProtection` says. Only `hub` on a `kustomize` module may (ADR 0011 amendment), or
+rendering fails. Each must contain Prune=false: kustomize-check checks it for metadata-postgres,
+and for kept kinds while the keep patch is on.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" -}}
 {{- $patches := list -}}
+{{- $after := list -}}
 {{- $values := dict -}}
 {{- $ctx := dict "root" .root "module" .module -}}
 {{- with .module.instance -}}
@@ -231,6 +244,8 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- end -}}
 {{- $out := include (printf "keelson.translate.%s" .) $ctx | fromYaml -}}
 {{- $patches = concat $patches ($out.patches | default list) -}}
+{{- $after = concat $after ($out.afterKeep | default list) -}}
+{{- if and $out.afterKeep (ne . "hub") -}}{{- fail (printf "module %s: translation %s returns afterKeep; only hub may, and a second user needs an Advisor ruling (#170)" $.module.name .) -}}{{- end -}}
 {{- $values = mustMergeOverwrite $values ($out.values | default dict) -}}
 {{- if $out.skip -}}{{- $skip = true -}}{{- end -}}
 {{- with $out.namespace -}}
@@ -242,7 +257,8 @@ module whose registry `namespaces` is exactly `[<namespace>]`, and all helpers m
 {{- $ns = . -}}
 {{- end -}}
 {{- end -}}
-{{- $res := dict "patches" $patches "values" $values "skip" $skip -}}
+{{- if and $after (ne .module.source.type "kustomize") -}}{{- fail (printf "module %s: afterKeep patches need source.type kustomize" .module.name) -}}{{- end -}}
+{{- $res := dict "patches" $patches "afterKeep" $after "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
 {{- $res | toYaml -}}
 {{- end -}}
@@ -322,7 +338,11 @@ source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
   path: {{ .module.resolvedPath }}
-  {{- $patches := include "keelson.translations" . | fromYaml | dig "patches" list }}
+  {{- /* Prune protection (#166) comes after the translation patches, then afterKeep (#170), then any appSpecOverride patch. */}}
+  {{- $tr := include "keelson.translations" . | fromYaml }}
+  {{- $patches := $tr.patches | default list }}
+  {{- $patches = concat $patches (include "keelson.keepPatches" . | fromYaml | dig "patches" list | default list) }}
+  {{- $patches = concat $patches ($tr.afterKeep | default list) }}
   {{- if or $patches .module.kustomizeNamespace }}
   kustomize:
     {{- with .module.kustomizeNamespace }}
@@ -367,6 +387,51 @@ ignoreDifferences:
 {{- end }}
 {{- end -}}
 
+{{/*
+keelson.keepPatches: (#166, #289) for each kind in the module's `keep` that argocd.pruneProtection
+turns on (crds, then pvcs, then namespaces), one patch that adds argocd.argoproj.io/sync-options: Prune=false
+to every object of that kind. A missing or null key counts as on; only false turns it off. Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
+*/}}
+{{- define "keelson.keepPatches" -}}
+{{- $kinds := dict
+  "crds" (dict "api" "apiextensions.k8s.io/v1" "target" (dict "group" "apiextensions.k8s.io" "version" "v1" "kind" "CustomResourceDefinition") "short" "a CRD" "why" "pruning one deletes every resource of its kind")
+  "pvcs" (dict "api" "v1" "target" (dict "version" "v1" "kind" "PersistentVolumeClaim") "short" "a PVC" "why" "pruning one deletes its data")
+  "namespaces" (dict "api" "v1" "target" (dict "version" "v1" "kind" "Namespace") "short" "a Namespace" "why" "pruning one deletes every object in it, PVCs included" "issue" "#289") -}}
+{{- $on := .root.Values.argocd.pruneProtection | default dict -}}
+{{- $keep := .module.keep | default list -}}
+{{- $patches := list -}}
+{{- range $k := list "crds" "pvcs" "namespaces" -}}
+{{- if and (has $k $keep) (ne (toString (get $on $k)) "false") -}}
+{{- $d := get $kinds $k -}}
+{{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (%s)
+# upstream: none
+# remove-when: never; Keelson policy, turned off with argocd.pruneProtection.%s
+apiVersion: %s
+kind: %s
+metadata:
+  name: keelson-prune-protection  # ignored: the target selects the objects
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why ($d.issue | default "#166") $k $d.api $d.target.kind -}}
+{{- $patches = append $patches (dict "target" $d.target "patch" $patch) -}}
+{{- end -}}
+{{- end -}}
+{{- dict "patches" $patches | toYaml -}}
+{{- end -}}
+
+{{/*
+keelson.checkKeep: a module's `keep` (#166, #289) lists crds, pvcs and/or namespaces, with no duplicates, on a
+`source.type: kustomize` module. `make kustomize-check` checks it against the build.
+Call with (dict "path" $path "module" $m).
+*/}}
+{{- define "keelson.checkKeep" -}}
+{{- $k := .module.keep -}}
+{{- if not (kindIs "slice" $k) -}}{{- fail (printf "%s: keep must be a list (crds, pvcs, namespaces)" .path) -}}{{- end -}}
+{{- if ne (toString .module.source.type) "kustomize" -}}
+{{- fail (printf "%s: keep is only for source.type kustomize (#166); a %s source cannot be patched" .path (toString .module.source.type)) -}}
+{{- end -}}
+{{- range $k -}}{{- if not (has (toString .) (list "crds" "pvcs" "namespaces")) -}}{{- fail (printf "%s: keep item %v is not crds, pvcs or namespaces" $.path .) -}}{{- end -}}{{- end -}}
+{{- if ne (len $k) (len (uniq $k)) -}}{{- fail (printf "%s: keep has a duplicate item" .path) -}}{{- end -}}
+{{- end -}}
 
 {{/*
 keelson.checkHelmSource: a `source.type: helm` module (ADR 0005). source.helm

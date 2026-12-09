@@ -9,5 +9,6 @@ dependsOn: []
 defaultEnabled: true
 stability: experimental
 translations: []
+keep: [namespaces]   # ArgoCD never prunes these (#289); make kustomize-check checks the list
 smokeTest: none  # Healthy is the check: no user-facing endpoint
 upstreamHelmChart: common/istio/helm

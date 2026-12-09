@@ -32,6 +32,23 @@ This adds two checks:
 
 On Kind, `make kind-up` applies the file for you.
 
+### Read the Application health message
+
+The `Application` check writes a message that starts with the child's name and its phase.
+An instance Application is named `<module>-<profile>`, so its message names the instance.
+
+| When | Message |
+|---|---|
+| ArgoCD has not reported health yet | `istio: waiting for ArgoCD to report health` |
+| Health is known | `istio: Degraded: Deployment istiod has 0 ready replicas` |
+| A sync is running or terminating | `keelson-profiles: sync Running (resources Healthy): Retrying attempt #1` |
+| The last sync failed | `pipelines: Degraded, last sync Failed: one or more objects failed to apply` |
+| The last sync failed before ArgoCD reported health | `istio: waiting for health, last sync Failed: one or more objects failed to apply` |
+
+The child's own message, or the sync operation's message, follows the phase after a colon, when there is one.
+Only the message changes; the status follows the table above.
+`make health-check` tests each form offline. The messages are not yet seen in the ArgoCD UI.
+
 Other Kubeflow resources get no check. ArgoCD's default is used: Healthy once applied.
 
 | Resource | Why there is no check |
@@ -55,7 +72,7 @@ spec:
   source:
     repoURL: https://github.com/abhishekpcnair/keelson
     path: charts/keelson
-    targetRevision: v0.4.2 # example: a Keelson release tag; never a branch
+    targetRevision: v0.5.0 # example: a Keelson release tag; never a branch
     helm:
       valuesObject:
         platform: kind             # only on Kind; leave it out on other clusters (default: generic)
@@ -105,6 +122,51 @@ A module's wave must be higher than the wave of every module in its `dependsOn`.
 ```
 module dex (wave -70) depends on istio (wave -70): its wave must be higher
 ```
+
+## What ArgoCD never prunes
+
+Every module Application syncs with `prune: true`: ArgoCD deletes an object that leaves the rendered
+source. Keelson stops this for CRDs, PVCs and Namespaces ([ADR 0011](adr/0011-argocd-never-prunes-crds-and-pvcs.md),
+#166, #289). Pruning a CRD deletes every resource of its kind. Pruning a PVC deletes its data. Pruning a
+Namespace deletes every object in it, PVCs included.
+
+The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD, PVC and Namespace that a
+kustomize module ships. The module file's `keep` list names the kinds, for example `keep: [crds, pvcs]` for
+Pipelines and `keep: [namespaces]` for `kubeflow-namespace`. `argocd.pruneProtection.crds`,
+`argocd.pruneProtection.pvcs` and `argocd.pruneProtection.namespaces` (all `true`) turn it off.
+The Model Registry PVC `metadata-postgres` keeps `Prune=false,Delete=false` when `pvcs` is `false` (#170).
+
+**An override can replace the annotation.** The patch order is: translation patches, keep patches,
+`afterKeep` patches (#170), then `appSpecOverride` patches. If an override patch
+sets `argocd.argoproj.io/sync-options` on a CRD, PVC or Namespace, include `Prune=false` in the value, for example
+`Replace=true,Prune=false`.
+
+**A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
+Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A manual
+`argocd app sync --prune` skips it too. Example: after you switch Pipelines to `database.mode: external`
+and load your dump into the new server, delete the old volume:
+
+```bash
+kubectl -n kubeflow delete pvc mysql-pv-claim
+```
+
+Deleting a kept Namespace deletes everything in it; move or back up its PVCs first.
+
+Limits:
+
+- **The annotation must be live first.** ArgoCD reads it from the live object. After an upgrade from
+  v0.4, let every Application sync once before you change `appSpecOverride.source.path`.
+- **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal may start a new
+  sync after each backoff. How often is not yet verified end to end.
+- **Not for Helm modules.** The `mlflow` chart has no value for PVC annotations (#290).
+- **Only Namespaces that upstream ships.** A namespace that ArgoCD creates (`CreateNamespace=true`) is not
+  tracked, so ArgoCD never prunes it anyway. `Prune=false` changes only the prune: deleting an Application
+  with the resources finalizer still deletes the Namespaces it ships ([Uninstall](uninstall.md)).
+- `Delete=false` is not set, except on the Model Registry PVC `metadata-postgres` (#170,
+  [Hub](modules/hub.md#changing-or-removing-the-profile)). Deleting an Application with the resources
+  finalizer still deletes its other PVCs ([Uninstall](uninstall.md)).
+
+This is not yet verified end to end.
 
 ## Single sign-on
 
