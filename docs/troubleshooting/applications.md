@@ -6,7 +6,8 @@ Its **Docs** row links the module's page, and **Stability** is [its level](../mo
 ## Read the health message
 
 With the Keelson health checks applied ([ArgoCD setup](../argocd.md#apply-the-health-checks)),
-a parent Application shows a message for each child. It starts with the child's name and its phase.
+a parent Application, such as the root Application of a root-app install, shows a message for each child.
+A child installed without a parent (plain `helm install`) shows ArgoCD's own health instead. It starts with the child's name and its phase.
 An instance Application is named `<module>-<profile>`.
 
 | When | Message |
@@ -24,19 +25,16 @@ The text after the phase comes from ArgoCD: the child's own message, or the sync
 
 ## Look deeper
 
-List every Keelson Application with its sync and health status:
+List every Keelson Application with its sync and health status, then show one Application's details:
 
 ```sh
 kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keelson
-```
-
-Show one Application's resources, conditions and last sync result:
-
-```sh
 kubectl -n argocd describe applications.argoproj.io pipelines
 ```
 
-`make status` shows the same list by sync wave, with an [error code](codes.md) for each known problem.
+`make status` shows the same list by sync wave, with an [error code](codes.md) for each known problem, for example
+[KSN-007](codes.md#ksn-007-the-last-sync-of-an-application-failed) (the last sync failed) and
+[KSN-008](codes.md#ksn-008-an-application-is-degraded) (an Application is Degraded).
 
 ## When it is an error code
 

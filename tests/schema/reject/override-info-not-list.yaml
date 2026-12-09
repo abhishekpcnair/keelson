@@ -1,5 +1,4 @@
 # expect: advanced.modules.dex.appSpecOverride.info: must be a list
-# info is a list of {name, value} entries (#214).
 advanced:
   modules:
     dex:

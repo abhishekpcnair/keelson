@@ -40,11 +40,10 @@ The default is `generic`.
   and only the namespaces that enabled modules write to.
 - Three `spec.info` rows, which the ArgoCD UI shows on the Application (#214): **Docs** (the module's page),
   **Troubleshooting** ([An Application is not Healthy](../troubleshooting/applications.md)) and **Stability**.
-  The links point at the release tag of the installed chart, so the page matches your version.
-  The rows in the ArgoCD UI are not yet verified end to end.
-
-  For example, the **Docs** row of `pipelines` in v0.5.0 is
-  `https://github.com/abhishekpcnair/keelson/blob/v0.5.0/docs/modules/pipelines.md`.
+  The links point at the release tag of the installed chart, for example
+  `https://github.com/abhishekpcnair/keelson/blob/v<version>/docs/modules/pipelines.md`, so the page matches your version.
+  They work for released charts from v0.5.1 on. A chart from a git checkout or an e2e build links to a tag that may
+  not exist (e2e root-app installs show a prerelease version). The rows in the ArgoCD UI are not yet verified end to end.
 
 ## Fields other controllers own
 
@@ -199,6 +198,7 @@ You can't remove a default option. Set the opposite value instead, for example `
 
 `info` in an override merges into the generated rows by `name`, the same way. A row with the same name replaces the
 generated one; a new name is added at the end. Each row needs a non-empty `name` and `value`. `Stability` can't be overridden.
+Names are compared trimmed and without case, so a look-alike such as `docs`, a second `stability` or a duplicate name fails.
 
 ```yaml
 info: [{name: Docs, value: https://docs.example.com/kubeflow/dashboard}, {name: Owner, value: platform-team}]

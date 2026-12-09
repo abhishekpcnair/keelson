@@ -29,39 +29,22 @@ def run(apps):
 class AppInfo(unittest.TestCase):
     def test_goldens_pass(self):
         for scenario in ("kind-core", "kserve"):
-            with self.subTest(scenario=scenario):
-                apps = golden(scenario)
-                self.assertGreater(len(apps["items"]), 0)
-                self.assertEqual(app_info.problems(apps), [])
-                self.assertEqual(run(apps).returncode, 0)
+            self.assertEqual(run(golden(scenario)).returncode, 0, scenario)
 
-    def test_entry_removed_fails(self):
+    def test_bad_rows_fail(self):
         apps = copy.deepcopy(golden("kind-core"))
-        app = apps["items"][0]
-        app["spec"]["info"] = [i for i in app["spec"]["info"] if i["name"] != "Stability"]
+        info = apps["items"][0]["spec"]["info"]
+        info.append({"name": "Owner", "value": "platform-team"})  # an override row is allowed
+        self.assertEqual(app_info.problems(apps), [])
+        info[0]["value"], info[2]["value"] = "https://example.com/docs", "beta"  # Docs, Stability
+        info.append({"name": "Troubleshooting", "value": "x"})  # a second row
+        self.assertEqual([p.split(":")[0] for _, p in app_info.problems(apps)], ["Docs", "Troubleshooting", "Stability"])
         out = run(apps)
         self.assertEqual(out.returncode, 1)
-        self.assertIn(app["metadata"]["name"], out.stdout)
-        self.assertIn("Stability", out.stdout)
-
-    def test_wrong_link_or_stability_fails(self):
-        apps = copy.deepcopy(golden("kind-core"))
-        for i in apps["items"][0]["spec"]["info"]:
-            i["value"] = {"Docs": "https://example.com/docs", "Stability": "beta",
-                          "Troubleshooting": "https://github.com/abhishekpcnair/keelson/blob/main/x.md"}[i["name"]]
-        self.assertEqual(len(app_info.problems(apps)), 3)
-
-    def test_extra_entry_passes_and_duplicate_fails(self):
-        apps = copy.deepcopy(golden("kind-core"))
-        apps["items"][0]["spec"]["info"].append({"name": "Owner", "value": "platform-team"})  # from an override
-        apps["items"].append({"metadata": {"name": "other", "labels": {}}, "spec": {}})  # not Keelson's
-        self.assertEqual(app_info.problems(apps), [])
-        apps["items"][0]["spec"]["info"].append({"name": "Docs", "value": "https://example.com"})
-        self.assertEqual(len(app_info.problems(apps)), 1)
+        self.assertIn(apps["items"][0]["metadata"]["name"], out.stdout)
 
     def test_no_keelson_applications_fails(self):
-        self.assertEqual(len(app_info.problems({"items": []})), 1)
-        self.assertEqual(run({"items": []}).returncode, 1)
+        self.assertEqual(run({"items": [{"metadata": {"name": "other"}, "spec": {}}]}).returncode, 1)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@
 Reads `kubectl get applications.argoproj.io -o json` on stdin. Each Application labelled
 app.kubernetes.io/part-of=keelson must have Docs, Troubleshooting and Stability, once each.
 Docs and Troubleshooting link to this repo at a release tag; Stability is experimental or ga.
-Other entries (from an appSpecOverride) are allowed. Prints a table and exits 1 on any problem.
+Other entries (from an appSpecOverride) are allowed. Docs or Troubleshooting rows that an override
+re-points elsewhere are out of scope: e2e scenarios set none. Prints a table and exits 1 on any problem.
 """
 import json
 import sys

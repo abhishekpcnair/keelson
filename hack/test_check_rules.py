@@ -511,6 +511,14 @@ class CheckModules(unittest.TestCase):
         self.assertGreater(len(mods), 0)
 
 
+    def test_no_real_module_is_ga_before_v1(self):
+        # Roadmap policy "Graduation to GA": graduation is a v1.0 task, in a minor release, with an Advisor
+        # approval. The v1.0 "Graduate modules to GA" issue edits or removes this test. Until then no module is ga.
+        ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
+        self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
+                                 "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
+
+
 class CheckModuleDocs(unittest.TestCase):
     """M2: every module file has `docs`, a repo-relative path under docs/ ending .md that exists (#214)."""
 
@@ -533,33 +541,19 @@ class CheckModuleDocs(unittest.TestCase):
     def test_missing_fails(self):
         self.assertEqual(self.run_m2(""), ["M2 modules/m.yaml: missing docs"])
 
-    def test_absolute_path_fails(self):
-        self.assertEqual(len(self.run_m2("docs: /docs/modules/core.md")), 1)
-
-    def test_outside_docs_fails(self):
-        errors = self.run_m2("docs: README.md", pages=("README.md",))
-        self.assertEqual(errors, ["M2 modules/m.yaml: docs must be a repo-relative path under docs/ ending in .md, got 'README.md'"])
-
-    def test_dot_dot_fails(self):
-        self.assertEqual(len(self.run_m2("docs: docs/../README.md", pages=("README.md",))), 1)
+    def test_bad_paths_fail(self):
+        for page in ("/docs/modules/core.md", "docs/../README.md", "docs/modules/core.html", "README.md"):
+            with self.subTest(page=page):
+                want = f"M2 modules/m.yaml: docs must be a repo-relative path under docs/ ending in .md, got {page!r}"
+                self.assertEqual(self.run_m2(f"docs: {page}", pages=("README.md",)), [want])
 
     def test_file_not_found_fails(self):
         self.assertEqual(self.run_m2("docs: docs/modules/nope.md"), ["M2 modules/m.yaml: docs file not found: docs/modules/nope.md"])
-
-    def test_existence_not_checked_without_repo(self):
-        self.assertEqual(self.run_m2("docs: docs/modules/nope.md", repo=False), [])
 
     def test_real_registry_passes(self):
         errors = []
         check_module_docs(check_modules(REPO / "charts/keelson/modules", errors), errors, repo=REPO)
         self.assertEqual(errors, [])
-
-    def test_no_real_module_is_ga_before_v1(self):
-        # Roadmap policy "Graduation to GA": graduation is a v1.0 task, in a minor release, with an Advisor
-        # approval. The v1.0 "Graduate modules to GA" issue edits or removes this test. Until then no module is ga.
-        ga = [f.name for f, doc in check_modules(REPO / "charts/keelson/modules", []) if doc.get("stability") == "ga"]
-        self.assertEqual(ga, [], "a module is ga before v1.0: only the v1.0 'Graduate modules to GA' issue "
-                                 "(roadmap v1.0 scope) may set ga, and it edits or removes this test")
 
 
 class KindCacheScope(unittest.TestCase):

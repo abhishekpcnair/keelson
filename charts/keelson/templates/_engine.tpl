@@ -396,9 +396,11 @@ Call with (dict "root" $ "module" $m).
 */}}
 {{- define "keelson.appInfo" -}}
 {{- $m := .module -}}
-{{- if not (and (kindIs "string" $m.docs) $m.docs) -}}
+{{- if not (hasKey $m "docs") -}}
 {{- fail (printf "modules/%s.yaml: missing required field \"docs\" (a page under docs/, #214)" $m.name) -}}
 {{- end -}}
+{{- if not (and (kindIs "string" $m.docs) $m.docs) -}}{{- fail (printf "modules/%s.yaml: docs must be a string" $m.name) -}}{{- end -}}
+{{- if not (has $m.stability (list "experimental" "ga")) -}}{{- fail (printf "modules/%s.yaml: stability must be experimental or ga (#190)" $m.name) -}}{{- end -}}
 {{- $base := printf "%s/blob/v%s" (trimSuffix "/" .root.Chart.Home) .root.Chart.Version -}}
 {{- list
   (dict "name" "Docs" "value" (printf "%s/%s" $base $m.docs))
@@ -615,7 +617,9 @@ Call with (dict "module" $name "override" $o "sourceType" $type).
 {{- range $i, $d := .override.ignoreDifferences -}}
 {{- include "keelson.checkIgnoreDifference" (dict "where" (printf "%s.ignoreDifferences[%d]" $where $i) "entry" $d) -}}
 {{- end -}}
-{{- /* info (#214) merges by name (keelson.mergeInfo); Stability always comes from the module file. */ -}}
+{{- /* info (#214) merges by exact name (keelson.mergeInfo). Names are compared trimmed and lower-case, so a
+       look-alike of Docs or Troubleshooting, a second Stability or a duplicate fails instead of adding a row. */ -}}
+{{- $seen := dict -}}
 {{- if and (hasKey .override "info") (not (kindIs "slice" .override.info)) -}}
 {{- fail (printf "%s.info: must be a list" $where) -}}
 {{- end -}}
@@ -625,9 +629,17 @@ Call with (dict "module" $name "override" $o "sourceType" $type).
 {{- fail (printf "%s: must have a non-empty name and value" $iw) -}}
 {{- end -}}
 {{- include "keelson.checkKeys" (dict "where" $iw "obj" $r "allowed" (list "name" "value")) -}}
-{{- if eq (lower $r.name) "stability" -}}
+{{- $key := $r.name | trim | lower -}}
+{{- if eq $key "stability" -}}
 {{- fail (printf "%s: Stability comes from the module file and cannot be overridden" $iw) -}}
 {{- end -}}
+{{- range $g := list "Docs" "Troubleshooting" -}}
+{{- if and (eq $key (lower $g)) (ne $r.name $g) -}}
+{{- fail (printf "%s: name %q looks like the generated row %s; write it exactly to replace it" $iw $r.name $g) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $seen $key -}}{{- fail (printf "%s: name %q is used twice" $iw $r.name) -}}{{- end -}}
+{{- $_ := set $seen $key true -}}
 {{- end -}}
 {{- if and (hasKey .override "syncPolicy") (not (kindIs "map" .override.syncPolicy)) -}}
 {{- fail (printf "%s.syncPolicy: must be a map" $where) -}}

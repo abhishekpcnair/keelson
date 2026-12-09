@@ -1,8 +1,6 @@
 # expect: advanced.modules.dex.appSpecOverride.info[0]: must have a non-empty name and value
-# An info entry without a value shows an empty row in ArgoCD (#214).
 advanced:
   modules:
     dex:
       appSpecOverride:
-        info:
-          - name: Owner
+        info: [{name: Owner}]

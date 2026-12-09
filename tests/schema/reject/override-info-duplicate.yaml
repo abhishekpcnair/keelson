@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info[1]: name "Owner" is used twice
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: [{name: Owner, value: a}, {name: Owner, value: b}]
