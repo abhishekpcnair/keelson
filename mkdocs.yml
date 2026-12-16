@@ -88,6 +88,7 @@ nav:
       - Error codes: troubleshooting/codes.md
       - Verification ledger: verification.md
       - Release checklist: release-checklist.md
+      - Artifact Hub listing: artifacthub.md
   - Reference:
       - Values: reference/values.md
       - Deprecations: deprecations.md

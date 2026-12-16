@@ -28,6 +28,8 @@ on:
       - hack/cosign_retry.sh
       - hack/sbom_attest.sh
       - charts/keelson/Chart.yaml
+      - charts/artifacthub-repo.yml
+      - hack/artifacthub_meta.py
 # No scopes at workflow level. Each job grants only what it needs (#197).
 permissions: {}
 jobs:
@@ -65,6 +67,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: pip install pyyaml
+      - name: Check the Artifact Hub metadata in Chart.yaml (#204)
+        run: python3 hack/artifacthub_meta.py --check
+      - name: Install oras (pinned, with checksum)
+        run: |
+          A=oras_1.3.0_linux_amd64.tar.gz
+          curl -fsSLO --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/oras-project/oras/releases/download/v1.3.0/$A"
+          echo "6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  $A" | sha256sum -c
+          tar xzf "$A" oras && sudo mv oras /usr/local/bin/
       - name: Install kustomize (pinned to upstream tests/kustomize_install.sh)
         run: |
           A=kustomize_v5.8.1_linux_amd64.tar.gz
@@ -231,6 +241,33 @@ jobs:
         run: |
           # The push step already fails on a bad digest, and the subjects step on a bad archive hash.
           echo "would attest: $(ls dist/keelson-*.tgz), and ${NAME}@${DIGEST}"
+      - name: Push the Artifact Hub metadata (#204)
+        # The same oras push in both paths; only the registry differs. A tag pushes only once
+        # charts/artifacthub-repo.yml has a repositoryID, which waits for registration (owner, after
+        # Q1). It uses the Docker credentials of the `cosign login` in the push step.
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            registry=localhost:5000; flags=(--plain-http)
+          elif grep -qE '^repositoryID:' charts/artifacthub-repo.yml; then
+            registry="ghcr.io/${OWNER,,}"; flags=()
+          else
+            echo "NOTE: no repositoryID yet, Artifact Hub metadata not pushed (#204)"; exit 0
+          fi
+          ref="${registry}/charts/keelson:artifacthub.io"
+          (cd charts && oras push "${flags[@]}" "$ref" \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml)
+          if [ "$DRY_RUN" = true ]; then
+            oras manifest fetch "${flags[@]}" "$ref" | tee /dev/stderr | jq -e '
+              .config.mediaType == "application/vnd.cncf.artifacthub.config.v1+yaml" and
+              .layers[0].mediaType == "application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml"'
+            # A semver pull still works beside the artifacthub.io tag, and the chart carries the annotations.
+            version=$(grep '^version:' charts/keelson/Chart.yaml | awk '{print $2}')
+            helm pull "oci://${registry}/charts/keelson" --version "$version" --plain-http -d pulled-again
+            helm show chart pulled-again/keelson-*.tgz | grep -E '^  artifacthub.io/|^icon:'
+          fi
       - name: GitHub release
         if: env.DRY_RUN == 'false'
         env: { GH_TOKEN: "${{ github.token }}" }

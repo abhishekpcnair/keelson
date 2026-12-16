@@ -547,6 +547,16 @@ class KindCacheScope(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(n, 1)  # only README.md is read
 
+    def test_chart_changelog_copy_is_not_read(self):
+        # #204: the generated artifacthub.io/changes copy of CHANGELOG.md may name it; the rest of Chart.yaml may not.
+        copy = "annotations:\n  artifacthub.io/changes: |\n    - kind: added\n      description: KIND_CACHE=1\n"
+        with tempfile.TemporaryDirectory() as d:
+            errors, _ = self.repo(d, {"charts/keelson/Chart.yaml": "name: keelson\n" + copy})
+        self.assertEqual(errors, [])
+        with tempfile.TemporaryDirectory() as d:
+            errors, _ = self.repo(d, {"charts/keelson/Chart.yaml": "name: keelson\nicon: KIND_CACHE\n" + copy})
+        self.assertEqual(len(errors), 1)
+
     def test_forbidden_places_fail(self):
         bad = {
             ".github/workflows/e2e.yaml": "env:\n  KIND_CACHE: '1'\n",
