@@ -510,7 +510,6 @@ class CheckModules(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreater(len(mods), 0)
 
-
     def test_no_real_module_is_ga_before_v1(self):
         # Roadmap policy "Graduation to GA": graduation is a v1.0 task, in a minor release, with an Advisor
         # approval. The v1.0 "Graduate modules to GA" issue edits or removes this test. Until then no module is ga.

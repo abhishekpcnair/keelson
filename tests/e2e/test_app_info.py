@@ -43,6 +43,13 @@ class AppInfo(unittest.TestCase):
         self.assertEqual(out.returncode, 1)
         self.assertIn(apps["items"][0]["metadata"]["name"], out.stdout)
 
+    def test_missing_row_fails(self):
+        apps = copy.deepcopy(golden("kind-core"))
+        info = apps["items"][0]["spec"]["info"]
+        name = info.pop(1)["name"]  # Troubleshooting
+        self.assertEqual([p.split(":")[0] for _, p in app_info.problems(apps)], [name])
+        self.assertEqual(run(apps).returncode, 1)
+
     def test_no_keelson_applications_fails(self):
         self.assertEqual(run({"items": [{"metadata": {"name": "other"}, "spec": {}}]}).returncode, 1)
 
