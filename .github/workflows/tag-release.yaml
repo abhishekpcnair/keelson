@@ -33,8 +33,10 @@ on:
         type: boolean
         default: true
 permissions: {}
+# One group per commit: GitHub keeps only one pending run per group, so a shared group could drop
+# the last event for a release commit.
 concurrency:
-  group: tag-release
+  group: tag-release-${{ inputs.sha || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 jobs:
   tag:
@@ -59,7 +61,8 @@ jobs:
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::want a full 40-character SHA, got '$SHA'"; exit 1; }
           git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
-          chart_version() { git show "$1:charts/keelson/Chart.yaml" | awk '/^version:/{print $2; exit}'; }
+          # Files go to disk first: under pipefail, `git show | grep -q` fails with SIGPIPE on a big file.
+          chart_version() { git show "$1:charts/keelson/Chart.yaml" > "$RUNNER_TEMP/chart.yaml" && awk '/^version:/{print $2; exit}' "$RUNNER_TEMP/chart.yaml"; }
           version=$(chart_version "$SHA")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
             || { echo "::error::Chart.yaml version '$version' is not SemVer"; exit 1; }
@@ -73,7 +76,8 @@ jobs:
           if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
             echo "${tag} exists: skip"; exit 0
           fi
-          if ! git show "${SHA}:CHANGELOG.md" | grep -Eq "^## v?${version//./\\.}([[:space:]]|$)"; then
+          git show "${SHA}:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
+          if ! grep -Eq "^## v?${version//./\\.}([[:space:]]|$)" "$RUNNER_TEMP/CHANGELOG.md"; then
             echo "::error::Chart.yaml says ${version}, but CHANGELOG.md has no '## ${tag}' section"
             exit 1
           fi

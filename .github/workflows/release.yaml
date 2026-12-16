@@ -79,9 +79,13 @@ jobs:
         if: env.DRY_RUN == 'false' && github.event_name == 'workflow_dispatch'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          if gh release view "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::${GITHUB_REF_NAME} is already released; nothing to do"; exit 1
-          fi
+          # Only a 404 means "not released yet". Any other answer (an API or auth error) stops the run.
+          code=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --silent -i 2>/dev/null | awk 'NR==1{print $2}' || true)
+          case "$code" in
+            404) echo "${GITHUB_REF_NAME} is not released yet" ;;
+            200) echo "::error::${GITHUB_REF_NAME} is already released; nothing to do"; exit 1 ;;
+            *) echo "::error::could not check for the release ${GITHUB_REF_NAME} (HTTP '${code}')"; exit 1 ;;
+          esac
       - name: Check tag matches Chart.yaml
         if: env.DRY_RUN == 'false'
         run: |
