@@ -105,7 +105,7 @@ Cadence:
 - Running Kind locally takes about 16 GB of RAM for a full install. Use `make e2e MODULES=core` to test a subset.
 
 ## Labels
-`type/feature` `type/bug` `type/upstream-bump` `type/docs` `type/chore` · `module/<name>` · `size/S|M|L` · `plan-approved` · `fast-lane` · `needs-adr` · `needs-e2e` · `e2e-release` · `good-first-issue`
+`type/feature` `type/bug` `type/upstream-bump` `type/docs` `type/chore` · `module/<name>` · `size/S|M|L` · `plan-approved` · `fast-lane` · `needs-adr` · `needs-e2e` · `e2e-release` · `good first issue`
 
 ## Definition of done
 - [ ] Linked issue with an approved plan
