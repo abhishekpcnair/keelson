@@ -17,13 +17,13 @@ advanced:
                   kind: PersistentVolumeClaim
                   metadata:
                     name: seaweedfs-pvc
-              - target: {group: apiextensions.k8s.io, version: v1, kind: CustomResourceDefinition, name: viewers.kubeflow.org}
+              - target: {group: apiextensions.k8s.io, version: v1, kind: CustomResourceDefinition, name: scheduledworkflows.kubeflow.org}
                 patch: |-
-                  # purpose: e2e only: take the viewers.kubeflow.org CRD out of the source, so ArgoCD would prune it (#166)
+                  # purpose: e2e only: take the scheduledworkflows.kubeflow.org CRD out of the source, so ArgoCD would prune it (#166)
                   # upstream: none
                   # remove-when: never; test fixture for tests/e2e/prune_protection.sh
                   $patch: delete
                   apiVersion: apiextensions.k8s.io/v1
                   kind: CustomResourceDefinition
                   metadata:
-                    name: viewers.kubeflow.org
+                    name: scheduledworkflows.kubeflow.org

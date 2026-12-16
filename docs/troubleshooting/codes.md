@@ -283,7 +283,7 @@ Printed by `tests/e2e/prune_protection.sh` (#166), step 1. Not yet seen in a rea
 **Check.**
 
 ```sh
-kubectl get crd viewers.kubeflow.org -o jsonpath='{.metadata.annotations}'
+kubectl get crd scheduledworkflows.kubeflow.org -o jsonpath='{.metadata.annotations}'
 kubectl -n argocd get applications.argoproj.io pipelines -o jsonpath='{.status.sync.status}'
 ```
 

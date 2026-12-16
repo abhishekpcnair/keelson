@@ -4,8 +4,8 @@
 #   1. Read-only: every CRD and PVC that a Keelson Application tracks has Prune=false live. The
 #      mlflow-<profile> Applications are skipped (a Helm chart; docs/argocd.md says why).
 #   2. It upgrades the release with tests/e2e/fixtures/prune-protection-override.yaml, which takes
-#      PersistentVolumeClaim seaweedfs-pvc and CustomResourceDefinition viewers.kubeflow.org out of the
-#      pipelines source. After the next sync operation of pipelines, both objects must still exist,
+#      PersistentVolumeClaim seaweedfs-pvc and CustomResourceDefinition scheduledworkflows.kubeflow.org
+#      out of the pipelines source. After the next sync operation of pipelines, both objects must still exist,
 #      the sync result must say "ignored (no prune)" for them, and the Application must mark them
 #      requiresPruning.
 #   3. It watches for more sync operations (self-heal retries, Advisor amendment 5) for up to
@@ -28,7 +28,7 @@ OBSERVE="${PRUNE_OBSERVE:-600}"
 APP=pipelines
 PVC_NS=kubeflow
 PVC=seaweedfs-pvc
-CRD=viewers.kubeflow.org
+CRD=scheduledworkflows.kubeflow.org
 
 for bin in kubectl helm; do command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"; done
 context="$(kubectl config current-context 2>/dev/null || true)"
@@ -63,7 +63,7 @@ diagnostics() {
   log "Writing diagnostics to $d"
   app_json >"$d/pipelines-application.json" 2>&1 || true
   kubectl -n "$PVC_NS" get pvc -o yaml >"$d/pvcs.yaml" 2>&1 || true
-  kubectl get crd "$CRD" -o yaml >"$d/crd.yaml" 2>&1 || true
+  kubectl get crd "$CRD" -o yaml --show-managed-fields >"$d/crd.yaml" 2>&1 || true
   helm history "$RELEASE" -n "$ARGOCD_NS" >"$d/helm-history.txt" 2>&1 || true
 }
 rolled_back=1
@@ -97,6 +97,13 @@ for a in json.load(sys.stdin)["items"]:
 [[ -z "$missing" ]] || fail "$(ksn KSN-011 "tracked CRDs or PVCs without Prune=false live:$missing")"
 has_prune_false -n "$PVC_NS" pvc "$PVC" || fail "$(ksn KSN-011 "PersistentVolumeClaim $PVC_NS/$PVC has no Prune=false live (is pipelines on?)")"
 has_prune_false crd "$CRD" || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD has no Prune=false live (is pipelines on?)")"
+# The test needs objects that pipelines tracks: an untracked object is never pruned, so it proves nothing.
+untracked="$(app_json | py -c '
+import json, sys
+r = {(x.get("kind"), x.get("name")) for x in json.load(sys.stdin)["status"].get("resources") or []}
+print(" ".join(f"{k}/{n}" for k, n in (("PersistentVolumeClaim", sys.argv[1]), ("CustomResourceDefinition", sys.argv[2])) if (k, n) not in r))
+' "$PVC" "$CRD")"
+[[ -z "$untracked" ]] || fail "$APP does not track $untracked before the upgrade (no argocd.argoproj.io/tracking-id for $APP); pick an object that it tracks"
 
 # 2. Take both objects out of the source. ArgoCD must keep them.
 log "2/4 Upgrading Keelson with the prune-protection override"
