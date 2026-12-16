@@ -2,8 +2,11 @@ name: release
 on:
   push:
     tags: ["v*.*.*"]
-  # Dry runs. A manual run, or a pull request that touches the release files, runs every
-  # step except the publishing ones against a throwaway local registry and a throwaway
+  # A manual run on a vX.Y.Z tag publishes, like a tag push. tag-release.yaml starts one,
+  # because a tag pushed with GITHUB_TOKEN starts no workflow (#328). The ref is the tag, so
+  # GITHUB_REF and the signing identity are the same as for a tag push.
+  # Dry runs. A manual run on a branch, or a pull request that touches the release files, runs
+  # every step except the publishing ones against a throwaway local registry and a throwaway
   # signing key. Nothing is pushed to ghcr.io, written to the public Rekor log, or released.
   workflow_dispatch:
     inputs:
@@ -28,9 +31,9 @@ on:
 # No scopes at workflow level. Each job grants only what it needs (#197).
 permissions: {}
 jobs:
-  # A tag push publishes.
+  # A tag publishes: a tag push, or a manual run on the tag (#328).
   publish:
-    if: github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/v')
     # Only this job gets attestations: write, for the L2 provenance (#203). The L3 provenance
     # jobs below get their own job-level scopes (#243).
     permissions:
@@ -47,8 +50,8 @@ jobs:
       hashes: ${{ steps.subjects.outputs.hashes }}
       version: ${{ steps.subjects.outputs.version }}
     env: &publish-env
-      # Only a tag push publishes.
-      DRY_RUN: ${{ github.event_name != 'push' }}
+      # Only a tag publishes.
+      DRY_RUN: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     services: &publish-services
       registry:   # the dry-run push target
         image: registry:2.8.3
@@ -225,10 +228,10 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
             --notes-file dist/notes.md "${flags[@]}"
 
-  # A pull request or a manual run is a dry run: the same steps (YAML aliases of the publish
+  # A pull request or a manual run on a branch is a dry run: the same steps (YAML aliases of the publish
   # job), with a read-only token (#197). The DRY_RUN steps run instead of the publishing ones.
   dry-run:
-    if: github.event_name != 'push'
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -238,14 +241,15 @@ jobs:
 
   # SLSA v1 provenance, Build L3 (#243), not yet verified on a tagged release. Two isolated jobs
   # from slsa-github-generator sign it: the release job's steps can't reach their signing
-  # identity. They run only on a tag push, because they always write to the public Rekor log.
+  # identity. They run only on a tag (a push, or a manual run on it), because they always write
+  # to the public Rekor log.
   # The generators MUST be called by an exact vX.Y.Z tag (their README; W1 exempts only these
   # two lines, and only in release.yaml). The publish job checks the tag's commit first. No
   # other job needs these jobs, so a generator failure does not block the sbom job or change
   # the release; the L2 attestations from publish stay.
   provenance-chart-archive:
     needs: publish
-    if: github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       actions: read     # the generator reads the workflow run
       id-token: write   # keyless signing in the generator's own job
@@ -261,7 +265,7 @@ jobs:
   # Attach the archive's provenance to the GitHub release. Only adds the file (#243).
   provenance-chart-archive-upload:
     needs: provenance-chart-archive
-    if: github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write   # gh release upload
     runs-on: ubuntu-latest
@@ -280,7 +284,7 @@ jobs:
 
   provenance-chart-oci:
     needs: publish
-    if: github.event_name == 'push'
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       actions: read     # the generator reads the workflow run
       id-token: write   # keyless signing in the generator's own job
@@ -294,10 +298,10 @@ jobs:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
 
   # Full SBOM for each upstream image, from 0.1.0 final (#61). Prereleases only get the image list.
-  # A final tag push attests and uploads.
+  # A final tag attests and uploads.
   sbom:
     needs: publish
-    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     permissions:
       contents: write   # gh release upload
       packages: write   # cosign attest to ghcr.io
@@ -424,7 +428,7 @@ jobs:
   # with a read-only token (#197). download-artifact uses the runtime token, not GITHUB_TOKEN.
   sbom-dry-run:
     needs: dry-run
-    if: github.event_name == 'workflow_dispatch' && inputs.sbom
+    if: github.event_name == 'workflow_dispatch' && inputs.sbom && !startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
     runs-on: ubuntu-latest

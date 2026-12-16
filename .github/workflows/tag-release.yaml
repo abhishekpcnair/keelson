@@ -1,0 +1,93 @@
+name: tag-release
+# Creates the release tag when a release commit on main has passed CI, then starts the release
+# workflow on that tag (#328). The owner's sign-off is the merge of the release PR. Agents can't
+# push tags from their sandbox, so this workflow does it.
+#
+# A commit is tagged when all of this is true:
+# - it is on main, and its push runs of ci and e2e (and docs, if it ran) passed;
+# - charts/keelson/Chart.yaml at that commit has a version whose tag v<version> does not exist;
+# - CHANGELOG.md at that commit has a `## v<version>` section (hack/release_notes.py needs it).
+# Every other commit is skipped. Between releases the version's tag exists, so nothing happens.
+#
+# A tag pushed with GITHUB_TOKEN starts no workflow, but a workflow_dispatch from GITHUB_TOKEN
+# does. So this job starts release.yaml on the tag. That run's GITHUB_REF is the tag, and it
+# publishes exactly as a tag push does.
+on:
+  # Each of these finishing re-checks the gate. The one that finishes last tags.
+  workflow_run:
+    workflows: [ci, e2e, docs]
+    types: [completed]
+    branches: [main]
+  # By hand: check the gate for the head of main.
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: tag-release
+  cancel-in-progress: false
+jobs:
+  tag:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    permissions:
+      contents: write   # push the tag
+      actions: write    # start release.yaml on the tag
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      # From env, not from expressions in the script text (#141).
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0   # all tags, and main, to check the commit is on it
+      - name: Check the gate and tag
+        id: tag
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not on main: skip"; exit 0; }
+          version=$(awk '/^version:/{print $2; exit}' charts/keelson/Chart.yaml)
+          tag="v${version}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "${tag} exists: not a release commit, skip"; exit 0
+          fi
+          if ! grep -Eq "^## v?${version//./\\.}([[:space:]]|$)" CHANGELOG.md; then
+            echo "::notice::Chart.yaml says ${version}, but CHANGELOG.md has no '## ${tag}' section: skip"
+            exit 0
+          fi
+          # The push runs of this commit. ci and e2e are required; docs runs only on docs changes.
+          runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${SHA}&event=push&per_page=100" \
+            --jq '.workflow_runs[] | select(.name=="ci" or .name=="e2e" or .name=="docs") | "\(.name) \(.status) \(.conclusion)"')
+          echo "$runs"
+          for wf in ci e2e; do
+            echo "$runs" | grep -q "^${wf} " || { echo "no ${wf} run for ${SHA} yet: skip"; exit 0; }
+          done
+          if echo "$runs" | grep -qv " completed "; then
+            echo "a run is still going: the last one to finish tags"; exit 0
+          fi
+          # A re-run that passed counts: only the newest run of each workflow is listed first.
+          for wf in ci e2e docs; do
+            last=$(echo "$runs" | grep "^${wf} " | head -1 || true)
+            [ -z "$last" ] && continue
+            case "$last" in
+              *" completed success") ;;
+              *) echo "::error::${wf} did not pass on ${SHA} (${last}): no tag"; exit 1 ;;
+            esac
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" "$SHA" -m "$tag"
+          if ! git push origin "refs/tags/${tag}"; then
+            # Another run of this job may have pushed it a moment ago.
+            git fetch -q origin "refs/tags/${tag}:refs/tags/${tag}" && [ "$(git rev-list -n1 "$tag")" = "$SHA" ] \
+              && { echo "${tag} was just pushed by another run: skip"; exit 0; }
+            echo "::error::could not push ${tag}"; exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Tagged ${SHA} as ${tag}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Start the release workflow on the tag
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          gh workflow run release.yaml --ref "$TAG" -R "$GITHUB_REPOSITORY"
+          echo "Started release.yaml on ${TAG}" >> "$GITHUB_STEP_SUMMARY"
