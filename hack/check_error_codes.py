@@ -40,6 +40,7 @@ USER_FACING = frozenset({
     "hack/kind-up.sh",
     "hack/status.sh",
     "tests/e2e/run.sh",
+    "tests/e2e/prune_protection.sh",
 })
 # Where to look for uses. tests/golden holds rendered YAML only.
 SCAN_DIRS = ("hack", "tests")

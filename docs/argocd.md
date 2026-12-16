@@ -157,8 +157,11 @@ Limits:
 
 - **The annotation must be live first.** ArgoCD reads it from the live object. After an upgrade from
   v0.4, let every Application sync once before you change `appSpecOverride.source.path`.
-- **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal may start a new
-  sync after each backoff. How often is not yet verified end to end.
+- **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal starts a new
+  sync after each backoff, for as long as the object is kept (the backoff caps at 300 s by default). In CI
+  the gap tripled from 3 s up to that cap, then stayed at one sync every 300 s
+  ([run 49905781512](https://github.com/abhishekpcnair/keelson/actions/runs/49905781512) and
+  [run 49915341293](https://github.com/abhishekpcnair/keelson/actions/runs/49915341293), ArgoCD v3.6.3).
 - **Not for Helm modules.** The `mlflow` chart has no value for PVC annotations (#290).
 - **Only Namespaces that upstream ships.** A namespace that ArgoCD creates (`CreateNamespace=true`) is not
   tracked, so ArgoCD never prunes it anyway. `Prune=false` changes only the prune: deleting an Application
