@@ -1,13 +1,15 @@
 name: tag-release
 # Creates the release tag when a release commit on main has passed CI, then starts the release
-# workflow on that tag (#328). The owner's sign-off is the merge of the release PR. Agents can't
-# push tags from their sandbox, so this workflow does it.
+# workflow on that tag (#328). Agents can't push tags from their sandbox, so this workflow does it
+# (owner decision: docs/decisions/2026-12-16-agents-merge-and-tag.md).
 #
-# A commit is tagged when all of this is true:
-# - it is on main, and its push runs of ci and e2e (and docs, if it ran) passed;
-# - charts/keelson/Chart.yaml at that commit has a version whose tag v<version> does not exist;
-# - CHANGELOG.md at that commit has a `## v<version>` section (hack/release_notes.py needs it).
-# Every other commit is skipped. Between releases the version's tag exists, so nothing happens.
+# A release commit is a commit on main whose charts/keelson/Chart.yaml version differs from its
+# first parent's: the merge of a release PR. It is tagged v<version> when all of this is true:
+# - the version is SemVer and the tag does not exist yet;
+# - CHANGELOG.md at that commit has a `## v<version>` section (hack/release_notes.py needs it);
+# - the commit's push runs of ci and e2e (and docs, if it ran) passed.
+# Only the release commit itself is ever tagged automatically. Later commits are skipped even
+# while the tag is missing, so a failed release commit is never replaced by a newer one.
 #
 # A tag pushed with GITHUB_TOKEN starts no workflow, but a workflow_dispatch from GITHUB_TOKEN
 # does. So this job starts release.yaml on the tag. That run's GITHUB_REF is the tag, and it
@@ -18,8 +20,18 @@ on:
     workflows: [ci, e2e, docs]
     types: [completed]
     branches: [main]
-  # By hand: check the gate for the head of main.
+  # By hand, for one commit: a retry after a re-run, or a release commit made before this workflow.
+  # The commit must still meet every check above except "differs from its first parent".
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Full SHA of the commit on main to tag"
+        type: string
+        required: true
+      dry_run:
+        description: "Check the gate and print what would happen; push no tag and start nothing"
+        type: boolean
+        default: true
 permissions: {}
 concurrency:
   group: tag-release
@@ -34,45 +46,60 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # From env, not from expressions in the script text (#141).
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SHA: ${{ inputs.sha || github.event.workflow_run.head_sha }}
+      MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 0   # all tags, and main, to check the commit is on it
+          fetch-depth: 0   # every tag, main, and the commit's parent
       - name: Check the gate and tag
         id: tag
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA is not on main: skip"; exit 0; }
-          version=$(awk '/^version:/{print $2; exit}' charts/keelson/Chart.yaml)
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::want a full 40-character SHA, got '$SHA'"; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+          chart_version() { git show "$1:charts/keelson/Chart.yaml" | awk '/^version:/{print $2; exit}'; }
+          version=$(chart_version "$SHA")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+            || { echo "::error::Chart.yaml version '$version' is not SemVer"; exit 1; }
           tag="v${version}"
+          if [ "$MANUAL" != true ]; then
+            parent=$(chart_version "${SHA}^1" || true)
+            if [ "$parent" = "$version" ]; then
+              echo "Chart.yaml version is ${version}, as in the parent: not a release commit, skip"; exit 0
+            fi
+          fi
           if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
-            echo "${tag} exists: not a release commit, skip"; exit 0
+            echo "${tag} exists: skip"; exit 0
           fi
-          if ! grep -Eq "^## v?${version//./\\.}([[:space:]]|$)" CHANGELOG.md; then
-            echo "::notice::Chart.yaml says ${version}, but CHANGELOG.md has no '## ${tag}' section: skip"
-            exit 0
+          if ! git show "${SHA}:CHANGELOG.md" | grep -Eq "^## v?${version//./\\.}([[:space:]]|$)"; then
+            echo "::error::Chart.yaml says ${version}, but CHANGELOG.md has no '## ${tag}' section"
+            exit 1
           fi
-          # The push runs of this commit. ci and e2e are required; docs runs only on docs changes.
+          # The push runs of this commit, newest first. ci and e2e are required; docs runs only on
+          # docs changes.
           runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${SHA}&event=push&per_page=100" \
             --jq '.workflow_runs[] | select(.name=="ci" or .name=="e2e" or .name=="docs") | "\(.name) \(.status) \(.conclusion)"')
           echo "$runs"
-          for wf in ci e2e; do
-            echo "$runs" | grep -q "^${wf} " || { echo "no ${wf} run for ${SHA} yet: skip"; exit 0; }
-          done
-          if echo "$runs" | grep -qv " completed "; then
-            echo "a run is still going: the last one to finish tags"; exit 0
-          fi
-          # A re-run that passed counts: only the newest run of each workflow is listed first.
           for wf in ci e2e docs; do
             last=$(echo "$runs" | grep "^${wf} " | head -1 || true)
-            [ -z "$last" ] && continue
+            if [ -z "$last" ]; then
+              [ "$wf" = docs ] && continue
+              echo "no ${wf} run for ${SHA} yet: skip"; exit 0
+            fi
             case "$last" in
               *" completed success") ;;
-              *) echo "::error::${wf} did not pass on ${SHA} (${last}): no tag"; exit 1 ;;
+              *" completed "*)
+                echo "::error::${wf} did not pass on ${SHA} (${last}). Re-run it; when it passes, this workflow tags the commit"
+                exit 1 ;;
+              *) echo "${wf} is still running: the last run to finish tags"; exit 0 ;;
             esac
           done
+          if [ "$DRY_RUN" = true ]; then
+            echo "Dry run: would tag ${SHA} as ${tag} and start release.yaml on it" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$tag" "$SHA" -m "$tag"

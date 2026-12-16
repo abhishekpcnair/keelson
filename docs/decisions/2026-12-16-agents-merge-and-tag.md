@@ -5,7 +5,7 @@ The owner gave this decision in a Claude Code session on 2026-12-16. An agent re
 ## What changed
 
 - **Merging.** An agent may merge any pull request into `main`, release pull requests included, once CI passes and the reviewer agent approves. A release pull request also needs the e2e release matrix and the `sbom` dry run from the [release checklist](../release-checklist.md) first.
-- **Tagging.** The [`tag-release`](https://github.com/abhishekpcnair/keelson/blob/main/.github/workflows/tag-release.yaml) workflow creates the release tag (#328). It tags a commit on `main` when Chart.yaml has a version without a tag, CHANGELOG.md has that version's section, and the commit's `ci` and `e2e` runs passed. It then starts the `release` workflow on the tag.
+- **Tagging.** The [`tag-release`](https://github.com/abhishekpcnair/keelson/blob/main/.github/workflows/tag-release.yaml) workflow creates the release tag (#328). It tags only a release commit on `main`: one whose Chart.yaml version differs from its parent's, whose version has no tag yet, whose CHANGELOG.md has that version's section, and whose `ci` and `e2e` runs passed. It then starts the `release` workflow on the tag.
 - **Plan approvals.** The owner approved the plans of #328, #322, #321, #327, #242, #236, #216, #172 and #204. An agent added the labels.
 - **Post-release checks.** Agents run the checks that can be scripted. The AKS manual checks stay open on #185 and are not a gate.
 

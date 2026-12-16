@@ -73,6 +73,15 @@ jobs:
           tar xzf "$A" && sudo mv kustomize /usr/local/bin/
       - run: make upstream-cache
       - run: make chart-cache   # third-party Helm charts (ADR 0005), for list_images.py
+      - name: Stop if this tag is already released
+        # A manual run on a released tag must not push and sign the chart again (#328). A re-run of
+        # a failed job keeps its first try's event, and the release is made last, so it still runs.
+        if: env.DRY_RUN == 'false' && github.event_name == 'workflow_dispatch'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::${GITHUB_REF_NAME} is already released; nothing to do"; exit 1
+          fi
       - name: Check tag matches Chart.yaml
         if: env.DRY_RUN == 'false'
         run: |

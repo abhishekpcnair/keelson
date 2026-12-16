@@ -81,9 +81,9 @@ Other checks:
 
 ## Tag (last step, after every "Before the tag" box)
 
-Merging the release pull request makes the tag (#328). The `tag-release` workflow waits for the merge commit's `ci` and `e2e` runs on `main`. When they pass, it tags the commit `v<version>`, from `charts/keelson/Chart.yaml`, and starts the `release` workflow on the tag. It skips a commit whose version already has a tag, or whose `CHANGELOG.md` has no `## v<version>` section.
+Merging the release pull request makes the tag (#328). The `tag-release` workflow waits for the merge commit's `ci` and `e2e` runs on `main`. When they pass, it tags the commit `v<version>`, from `charts/keelson/Chart.yaml`, and starts the `release` workflow on the tag. It tags only the release commit: the commit whose Chart.yaml version differs from its first parent's. It fails when `CHANGELOG.md` has no `## v<version>` section, or when `ci` or `e2e` failed on that commit.
 
-To check the gate again after a re-run, for example: `gh workflow run tag-release.yaml --ref main`. Then watch the `release` run on the tag.
+If `ci` or `e2e` failed on the release commit, re-run it. When it passes, the workflow tags the commit. To check the gate by hand, run `gh workflow run tag-release.yaml --ref main -f sha=<release-commit> -f dry_run=true`, then the same with `-f dry_run=false`. Watch the `release` run on the tag.
 
 A maintainer can still tag by hand. A tag push publishes too:
 

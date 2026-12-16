@@ -54,9 +54,9 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
 - An issue branch merges into its integration branch with `--no-ff` (see "Parallel work" below). The milestone PR then merges the integration branch into `main`.
 
 ### 7. Release: `/release <version>`
-- Collects the `changes/*.md` fragments into `CHANGELOG.md` and bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed). The maintainer tags `v<version>` after the merge.
+- Collects the `changes/*.md` fragments into `CHANGELOG.md` and bumps `Chart.yaml` (`version`, and `appVersion` if upstream changed). Merging the release PR makes the tag: the `tag-release` workflow tags the merge commit once its CI passes (#328).
 - `release.yaml` packages the chart, pushes it to GHCR as OCI, signs it with cosign, attests SLSA build provenance and creates the GitHub release.
-- **Gate (human):** the maintainer merges the release PR and creates a signed tag, with their own DCO sign-off on the merge (`docs/release-checklist.md`, "Human sign-off"; why: [How Keelson is built](how-keelson-is-built.md)).
+- **Gate:** the release PR merges only after every "Before the tag" box in `docs/release-checklist.md`. An agent may merge it, and the `tag-release` workflow tags it (owner decision, [2026-12-16](decisions/2026-12-16-agents-merge-and-tag.md); why: [How Keelson is built](how-keelson-is-built.md)).
 - **Gate (human):** the AKS manual checklist (`docs/release-checklist.md`) has been completed for minor releases.
 
 ### 8. Learn
