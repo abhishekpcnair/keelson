@@ -12,7 +12,7 @@
 #      kube.IsCRD), so a CRD that leaves the source is no longer the Application's, and ArgoCD never
 #      prunes it. Prune=false on CRDs is a second guard, for a CRD that does carry tracking (#334).
 #   3. It watches for more sync operations (self-heal retries, Advisor amendment 5) and prints the
-#      gap between them. By default it stops after two. With PRUNE_STEADY=1 (CI sets it), it keeps
+#      gap between them. By default it stops after two. With PRUNE_STEADY=1 (on demand; CI leaves it off), it keeps
 #      the PVC orphaned until the gap stops growing (two gaps within 10%), and prints that steady-state
 #      interval. PRUNE_OBSERVE caps the wait: 600 s by default, 960 s with PRUNE_STEADY=1.
 #   4. It rolls the Helm release back, waits until pipelines is Synced and Healthy, and checks that its
@@ -139,8 +139,9 @@ if "ignored (no prune)" not in msg:
 if not (tracked.get(pvc) or {}).get("requiresPruning"):
     out.append(f"{pvc[0]}/{pvc[1]}: status.resources does not mark it requiresPruning")
 # ArgoCD does not track a CRD, so it normally leaves no sync result. If it reports one, it must be a skipped prune.
-if crd in results and "ignored (no prune)" not in (results[crd].get("message") or ""):
-    out.append(f"{crd[0]}/{crd[1]}: sync result message is {results[crd].get('message')!r}")
+crd_msg = (results.get(crd) or {}).get("message")
+if crd in results and "ignored (no prune)" not in (crd_msg or ""):
+    out.append(f"{crd[0]}/{crd[1]}: sync result message is {crd_msg!r}")
 print("; ".join(out))
 ' "$PVC" "$CRD")"
 [[ -z "$problems" ]] || fail "$(ksn KSN-012 "$problems")"
