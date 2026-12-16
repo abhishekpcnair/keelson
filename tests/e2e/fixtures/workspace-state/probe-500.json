@@ -1,0 +1,6 @@
+{"items": [
+  {"kind": "Pod", "metadata": {"name": "ws-test-w775l-0"}, "status": {"phase": "Running", "initContainerStatuses": [{"name": "istio-init", "state": {"terminated": {"exitCode": 0}}}], "containerStatuses": [
+    {"name": "istio-proxy", "ready": true, "restartCount": 0, "state": {"running": {}}},
+    {"name": "main", "ready": false, "restartCount": 0, "state": {"running": {}}}
+  ]}}
+]}

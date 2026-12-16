@@ -1,0 +1,4 @@
+# expect: /database/external/katib/database
+# A hyphen: Katib puts the name into its connection string unquoted (#167).
+modules: {katib: {enabled: true}}
+database: {mode: external, external: {host: db.example, secretRef: {name: kfp-db}, katib: {enabled: true, database: katib-db}}}

@@ -30,7 +30,7 @@
 # TODO: kubeflow_tools.pipelines.mysqlDatabases.cacheDatabase is not set, so deployKF used its own default name. Set database.external.databases.cache to the real name
 # TODO: kubeflow_tools.pipelines.mysqlDatabases.metadataDatabase is not set, so deployKF used its own default name. Set database.external.databases.metadata to the real name
 # TODO: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
-# TODO: not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
+# TODO: not converted: kubeflow_tools.katib.mysql: set database.external.katib.enabled yourself; see docs/modules/katib.md#external-mysql (#167)
 # TODO: not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host minio.example.com, bucket kfp-bucket
 # TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.accessKey: inline credentials are never copied
 # TODO: not converted: kubeflow_tools.pipelines.objectStore.auth.secretKey: inline credentials are never copied

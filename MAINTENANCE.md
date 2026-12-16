@@ -48,7 +48,8 @@ sets the `keelson` package on ghcr.io to public (see the release checklist).
 Pushing the tag runs the `release` workflow. It packages the chart, signs it with keyless cosign
 (GitHub OIDC, no stored key), pushes it to `ghcr.io/abhishekpcnair/charts/keelson` and attaches
 the image list, and for minor and major releases the SBOM archive, to the GitHub release. The SBOM
-archive comes from a separate job, which can fail and need a re-run. No secret lives outside GitHub Actions.
+archive comes from a separate job, which can fail and need a re-run. That job attests each SBOM to the
+chart, or a signed reference for an SBOM over 16 MiB. No secret lives outside GitHub Actions.
 
 Limit today: only the repository owner has write access, and the chart package lives under the
 owner's GitHub account. Until a second person gets write access, nobody else can publish to that

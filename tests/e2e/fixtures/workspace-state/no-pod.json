@@ -1,0 +1,5 @@
+{"items": [
+  {"kind": "Pod", "metadata": {"name": "other-workspace-0"}, "status": {"phase": "Running", "containerStatuses": [
+    {"name": "main", "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
+  ]}}
+]}

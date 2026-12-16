@@ -1,0 +1,66 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "metadata": {
+    "resourceVersion": ""
+  },
+  "items": [
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "cert-manager",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "cert-manager"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "-100"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Synced",
+          "revision": "26.10.0"
+        },
+        "health": {
+          "status": "Healthy"
+        },
+        "operationState": {
+          "phase": "Succeeded",
+          "message": "successfully synced (all tasks run)"
+        }
+      }
+    },
+    {
+      "apiVersion": "argoproj.io/v1alpha1",
+      "kind": "Application",
+      "metadata": {
+        "name": "istio",
+        "namespace": "argocd",
+        "labels": {
+          "app.kubernetes.io/part-of": "keelson",
+          "keelson.io/module": "istio"
+        },
+        "annotations": {
+          "argocd.argoproj.io/sync-wave": "-80"
+        }
+      },
+      "spec": {
+        "project": "keelson"
+      },
+      "status": {
+        "sync": {
+          "status": "Synced"
+        },
+        "health": {
+          "status": "Progressing"
+        }
+      }
+    }
+  ]
+}

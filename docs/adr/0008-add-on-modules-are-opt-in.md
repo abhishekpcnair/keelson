@@ -43,5 +43,5 @@ modules:
 - An upgrade from v0.1 adds no Applications. Existing golden snapshots do not change.
 - Users write a few lines of values per add-on.
 - Upstream bumps: `make namespaces` builds every module file, enabled or not. `make kustomize-check` covers add-ons through their golden scenarios.
-- Known gap: the release image list (`hack/list_images.py`) and the SBOM render the default modules only, so they leave out add-on images. Follow-up: #165.
+- Closed by #165: the release image list and the SBOM render `hack/release-values.yaml`, which turns on every module.
 - Opt-in modules can keep upstream defaults that ignore Keelson intent until a translation exists, for example Knative `config-domain` (#164).

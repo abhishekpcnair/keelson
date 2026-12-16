@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E2E (#166): ArgoCD never prunes a CRD or a PVC that a Keelson module deployed (ADR 0010).
+# E2E (#166): ArgoCD never prunes a CRD or a PVC that a Keelson module deployed (ADR 0011).
 # Run it after `make e2e` (helm install mode) with the pipelines module on, on the same Kind cluster.
 #   1. Read-only: every CRD and PVC that a Keelson Application tracks has Prune=false live. The
 #      mlflow-<profile> Applications are skipped (a Helm chart; docs/argocd.md says why).
@@ -89,24 +89,24 @@ done < <(kubectl -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.
 import json, sys
 for a in json.load(sys.stdin)["items"]:
     if a["metadata"].get("labels", {}).get("keelson.io/module") == "mlflow":
-        continue  # a Helm chart source: not covered (ADR 0010 point 6)
+        continue  # a Helm chart source: not covered (ADR 0011 point 6)
     for r in a.get("status", {}).get("resources") or []:
         if r.get("kind") in ("CustomResourceDefinition", "PersistentVolumeClaim") and not r.get("requiresPruning"):
             print(a["metadata"]["name"], r["kind"], r.get("namespace") or "-", r["name"])
 ')
-[[ -z "$missing" ]] || fail "$(ksn KSN-010 "tracked CRDs or PVCs without Prune=false live:$missing")"
-has_prune_false -n "$PVC_NS" pvc "$PVC" || fail "$(ksn KSN-010 "PersistentVolumeClaim $PVC_NS/$PVC has no Prune=false live (is pipelines on?)")"
-has_prune_false crd "$CRD" || fail "$(ksn KSN-010 "CustomResourceDefinition $CRD has no Prune=false live (is pipelines on?)")"
+[[ -z "$missing" ]] || fail "$(ksn KSN-011 "tracked CRDs or PVCs without Prune=false live:$missing")"
+has_prune_false -n "$PVC_NS" pvc "$PVC" || fail "$(ksn KSN-011 "PersistentVolumeClaim $PVC_NS/$PVC has no Prune=false live (is pipelines on?)")"
+has_prune_false crd "$CRD" || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD has no Prune=false live (is pipelines on?)")"
 
 # 2. Take both objects out of the source. ArgoCD must keep them.
 log "2/4 Upgrading Keelson with the prune-protection override"
 before="$(op_started)"
 rolled_back=0
 helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" --reuse-values -f "$FIXTURE" >/dev/null
-first="$(wait_op_after "$before")" || fail "$(ksn KSN-011 "no sync operation of $APP ended within 600s after the upgrade")"
+first="$(wait_op_after "$before")" || fail "$(ksn KSN-012 "no sync operation of $APP ended within 600s after the upgrade")"
 log "  sync operation started at $first ended: $(op_phase)"
-kubectl -n "$PVC_NS" get pvc "$PVC" >/dev/null 2>&1 || fail "$(ksn KSN-011 "PersistentVolumeClaim $PVC_NS/$PVC was pruned")"
-kubectl get crd "$CRD" >/dev/null 2>&1 || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD was pruned")"
+kubectl -n "$PVC_NS" get pvc "$PVC" >/dev/null 2>&1 || fail "$(ksn KSN-012 "PersistentVolumeClaim $PVC_NS/$PVC was pruned")"
+kubectl get crd "$CRD" >/dev/null 2>&1 || fail "$(ksn KSN-012 "CustomResourceDefinition $CRD was pruned")"
 problems="$(app_json | py -c '
 import json, subprocess, sys
 app = json.load(sys.stdin)
@@ -122,11 +122,11 @@ for k in sorted(want):
         out.append(f"{k[0]}/{k[1]}: status.resources does not mark it requiresPruning")
 print("; ".join(out))
 ' "$PVC" "$CRD")"
-[[ -z "$problems" ]] || fail "$(ksn KSN-011 "$problems")"
+[[ -z "$problems" ]] || fail "$(ksn KSN-012 "$problems")"
 for args in "-n $PVC_NS pvc $PVC" "crd $CRD"; do
   # shellcheck disable=SC2086  # split on purpose
   ts="$(kubectl get $args -o jsonpath='{.metadata.deletionTimestamp}')"
-  [[ -z "$ts" ]] || fail "$(ksn KSN-011 "$args has deletionTimestamp $ts")"
+  [[ -z "$ts" ]] || fail "$(ksn KSN-012 "$args has deletionTimestamp $ts")"
 done
 log "  both objects kept: ignored (no prune), requiresPruning"
 
@@ -160,7 +160,7 @@ print("yes" if ok else "no")
   [[ "$state" == "Synced/Healthy" && "$tracked" == yes ]] && break
   sleep 5
 done
-[[ "$state" == "Synced/Healthy" ]] || fail "$(ksn KSN-011 "$APP is ${state:-unknown}, not Synced/Healthy, 600s after the rollback")"
-[[ "$tracked" == yes ]] || fail "$(ksn KSN-011 "$APP does not track $PVC and $CRD again after the rollback")"
+[[ "$state" == "Synced/Healthy" ]] || fail "$(ksn KSN-012 "$APP is ${state:-unknown}, not Synced/Healthy, 600s after the rollback")"
+[[ "$tracked" == yes ]] || fail "$(ksn KSN-012 "$APP does not track $PVC and $CRD again after the rollback")"
 
 log "prune-protection: OK"

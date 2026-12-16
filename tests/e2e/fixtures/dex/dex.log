@@ -1,0 +1,4 @@
+[pod/dex-6cfc8cfdfb-2vsln/dex] time=2026-12-07T14:13:47.669Z level=INFO msg="listening on" server=http address=0.0.0.0:5556
+[pod/dex-6cfc8cfdfb-929gn/dex] time=2026-12-07T14:14:12.202Z level=INFO msg="listening on" server=http address=0.0.0.0:5556
+[pod/dex-6cfc8cfdfb-929gn/dex] time=2026-12-07T14:14:47.338Z level=INFO msg="login successful" connector_id=local client_id=kubeflow-oidc-authservice username=user
+[pod/dex-6cfc8cfdfb-2vsln/dex] time=2026-12-07T14:14:50.001Z level=ERROR msg="failed to get auth request" err="not found"

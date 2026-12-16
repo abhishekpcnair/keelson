@@ -68,6 +68,100 @@ restart_without_sidecar() {
   [[ -z "$deploys" ]] || fail "still no istio-proxy sidecar in $ns after the restart: $deploys"
 }
 
+# dex_state: best effort, a few lines on deploy/dex, its ReplicaSets and pods (#265).
+dex_state() {
+  local rev='.metadata.annotations.deployment\.kubernetes\.io/revision'
+  echo "dex_state at $(date -u +%FT%TZ)"
+  kubectl -n auth get deploy/dex --request-timeout=10s 2>&1 -o jsonpath='deploy/dex generation={.metadata.generation} observed={.status.observedGeneration} revision={'"$rev"'} replicas spec={.spec.replicas} updated={.status.updatedReplicas} ready={.status.readyReplicas} available={.status.availableReplicas}{"\n"}' || true
+  kubectl -n auth get replicasets -l app=dex --request-timeout=10s 2>&1 \
+    -o custom-columns="REPLICASET:.metadata.name,REVISION:$rev,DESIRED:.spec.replicas,READY:.status.readyReplicas" || true
+  kubectl -n auth get pods -l app=dex --request-timeout=10s 2>&1 \
+    -o custom-columns='POD:.metadata.name,CREATED:.metadata.creationTimestamp,DELETED:.metadata.deletionTimestamp,READY:.status.conditions[?(@.type=="Ready")].status' || true
+}
+
+# wait_dex_settled: kubectl rollout status deploy/dex (120 s). A precondition of upstream's
+# dex_login_test.py, whose parallel check needs 2 Ready Dex pods; not the #265 fix. Fails with dex_state.
+wait_dex_settled() {
+  if ! kubectl -n auth rollout status deploy/dex --timeout=120s; then
+    dex_state; fail "deploy/dex did not finish its rollout in 120s"
+  fi
+}
+
+# gateway_dex_kid_lines <kid...>: "gateway <pod> has Dex kid <kids>: yes|no" per istio-ingressgateway
+# pod, from its Envoy config_dump (dex_kid_in). True when there is a pod and every pod has every kid.
+# `timeout 30`: --request-timeout does not bound an exec stream (as in db-mysql.sh). A failed exec is "no".
+gateway_dex_kid_lines() {
+  local pod dump kids n=0 missing=0
+  kids="$(IFS=,; echo "${*:-none}")"
+  dump="$(mktemp)"
+  for pod in $(kubectl -n istio-system get pods -l app=istio-ingressgateway --request-timeout=10s -o name 2>/dev/null || true); do
+    n=$((n + 1))
+    timeout 30 kubectl -n istio-system exec "$pod" -c istio-proxy -- pilot-agent request GET config_dump >"$dump" 2>/dev/null || : >"$dump"
+    if dex_kid_in "$dump" "$@"; then
+      echo "gateway ${pod#pod/} has Dex kid $kids: yes"
+    else
+      echo "gateway ${pod#pod/} has Dex kid $kids: no"; missing=1
+    fi
+  done
+  rm -f "$dump"
+  (( n > 0 && missing == 0 ))
+}
+
+# gateway_dex_kids: the kids of GET $GATEWAY_BASE/dex/keys (outside both auth policies), one per line.
+gateway_dex_kids() {
+  curl -s --max-time 10 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/dex/keys" 2>/dev/null | dex_kids
+}
+
+# wait_gateway_dex_jwks: the #265 gate (the window: see tests/e2e/lib/dex_login.sh). After
+# port_forward_gateway, every 5 s for up to 150 s, until every gateway pod holds every Dex kid. It logs
+# the first poll (no kids from /dex/keys, kid absent or kid present, with the kid count and the pod
+# lines) and the seconds waited. On timeout: a ::warning:: and the diagnostics group, then it returns
+# 0, because the login is the assertion and the inline-JWKS check is from memory.
+wait_gateway_dex_jwks() {
+  local start=$SECONDS deadline=$((SECONDS + 150)) first='' state lines
+  local -a kids
+  while (( SECONDS < deadline )); do
+    mapfile -t kids < <(gateway_dex_kids)
+    lines=''
+    if (( ${#kids[@]} == 0 )); then state='no kids from /dex/keys'
+    elif lines="$(gateway_dex_kid_lines "${kids[@]}")"; then state='kid present'
+    else state='kid absent'; fi
+    if [[ -z "$first" ]]; then
+      first="$state"
+      log "gateway JWKS (#265): first poll: $state, ${#kids[@]} kid(s) from /dex/keys"
+      if [[ -n "$lines" ]]; then printf '%s\n' "$lines"; fi
+    fi
+    if [[ "$state" == 'kid present' ]]; then
+      log "gateway JWKS (#265): kid present, first poll: $first, waited $((SECONDS - start))s"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "::warning title=Dex kid not in the gateway config (#265)::gateway JWKS (#265): first poll: $first, still $state after $((SECONDS - start))s; running the login anyway. See #265."
+  dex_login_diagnostics
+}
+
+# dex_login_diagnostics: best effort, one log group (#265; what each part tells: tests/e2e/lib/dex_login.sh).
+# Section budgets total 90 lines with 3 gateway pods; cap_lines keeps the group within 100.
+dex_login_diagnostics() {
+  local -a kids
+  echo "::group::Dex login diagnostics (#265) at $(date -u +%FT%TZ)"
+  {
+    echo "-- gateway access log, 401/403/5xx, last 120s"
+    { kubectl -n istio-system logs -l app=istio-ingressgateway --prefix --since=120s --tail=-1 --request-timeout=10s 2>&1 | gw_denied_lines | tail -n 30; } || true
+    mapfile -t kids < <(gateway_dex_kids)
+    gateway_dex_kid_lines ${kids[@]+"${kids[@]}"} || true
+    dex_state
+    echo "-- dex, login successful and level=ERROR, last 120s"
+    { kubectl -n auth logs -l app=dex --prefix --since=120s --tail=-1 --request-timeout=10s 2>&1 | dex_login_lines | tail -n 10; } || true
+    echo "-- istiod, jwks|jwt|public key"
+    { kubectl -n istio-system logs -l app=istiod --tail=-1 --request-timeout=10s 2>&1 | istiod_jwt_lines | tail -n 15; } || true
+    echo "-- oauth2-proxy, last 120s"
+    { kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --prefix --since=120s --tail=20 --request-timeout=10s 2>&1 | tail -n 20; } || true
+  } | cap_lines 98
+  echo "::endgroup::"
+}
+
 # gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
 # The values come from release keelson (helm mode) or, with no release, from the root Application
 # keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither
@@ -167,4 +261,45 @@ port_forward_gateway() {
     sleep 2
   done
   fail "gateway did not answer at $GATEWAY_BASE (localhost:$GATEWAY_PORT) after 60s"
+}
+
+# gateway_keep_hint: print the URL that reaches the kept forward of KEEP=1 (#244), from the GATEWAY_*
+# values that gateway_values set. With no `domain`, one line with http://localhost:$GATEWAY_PORT.
+# With `domain`, the Gateway serves only that domain, so it also prints a hosts-file line for a
+# browser and a curl line that needs no hosts change. It never edits a hosts file.
+gateway_keep_hint() {
+  local domain curl_line arg
+  if [[ "$GATEWAY_LOCALHOST" == 1 ]]; then
+    log "KEEP=1: forwarding the gateway port $GATEWAY_TARGET_PORT to $GATEWAY_BASE (Ctrl-C to stop)"
+    return 0
+  fi
+  domain="${GATEWAY_BASE#*://}"
+  domain="${domain%:*}"
+  # Quoted with %q, so a copy and paste runs as printed.
+  curl_line=curl
+  for arg in ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"; do
+    curl_line+=" $(printf '%q' "$arg")"
+  done
+  log "KEEP=1: forwarding the gateway port $GATEWAY_TARGET_PORT to localhost:$GATEWAY_PORT (Ctrl-C to stop)"
+  log "Open $GATEWAY_BASE/ . The Gateway serves only $domain, so http://localhost:$GATEWAY_PORT gets no route."
+  log 'For a browser, add this line to /etc/hosts (on WSL with a Windows browser, to C:\Windows\System32\drivers\etc\hosts):'
+  log "  127.0.0.1 $domain"
+  if [[ "$GATEWAY_TLS" == 1 ]]; then
+    log "If the certificate is not from a public CA (tls.issuer selfsigned), the browser warns once."
+  fi
+  log "Without a hosts entry: $curl_line"
+}
+
+# keep_gateway_forward: for KEEP=1 (#244). Forward the gateway port the install serves (443 or 80,
+# as gateway_values decides) to localhost:$GATEWAY_PORT in the foreground, after printing the URL
+# to open. It fails before the hint when there is no gateway Service. It ends in exec, so it never
+# returns; the caller clears its EXIT cleanups first, so they don't stop the kept forward.
+keep_gateway_forward() {
+  local svc
+  gateway_values
+  svc="$(kubectl get svc -n istio-system -l app=istio-ingressgateway -o jsonpath='{.items[0].metadata.name}')" \
+    || fail "no istio-ingressgateway Service in istio-system"
+  [[ -n "$svc" ]] || fail "no istio-ingressgateway Service in istio-system"
+  gateway_keep_hint
+  exec kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:$GATEWAY_TARGET_PORT"
 }

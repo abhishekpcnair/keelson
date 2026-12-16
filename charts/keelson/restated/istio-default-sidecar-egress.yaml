@@ -1,0 +1,14 @@
+# purpose: upstream's root Sidecar egress hosts, re-stated for the Sidecar keelson-ml-pipeline-mlflow (#220)
+# upstream: none
+# remove-when: upstream's egress list for ml-pipeline covers the profile's MLflow Service
+# source: common/istio/istio-install/base/sidecar-prune-egress.yaml, Sidecar istio-system/default,
+#   spec.egress[0].hosts, at upstream.manifestsRef. Same hosts, same order.
+# make verify (kustomize-check) fails if that Sidecar is gone, has a workloadSelector, or its spec is
+# not exactly one egress entry with these hosts.
+hosts:
+  - "./*"
+  - "kubeflow/*"
+  - "kubeflow-system/*"
+  - "knative-serving/*"
+  - "knative-eventing/*"
+  - "istio-system/*"

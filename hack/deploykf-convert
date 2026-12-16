@@ -603,7 +603,7 @@ def convert_katib(src, rep):
         path = f"{KATIB}.{k}"
         if src.has(path):
             src.use(path)
-            rep.not_converted(path, f"Keelson's Katib module uses upstream's bundled database (#{KATIB_DB_ISSUE})")
+            rep.not_converted(path, f"set database.external.katib.enabled yourself; see docs/modules/katib.md#external-mysql (#{KATIB_DB_ISSUE})")
 
 
 def convert_object_store(src, rep):

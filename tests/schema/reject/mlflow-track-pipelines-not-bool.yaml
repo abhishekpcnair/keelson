@@ -1,0 +1,8 @@
+# profiles[].mlflow.trackPipelines is a boolean (#220).
+# expect: /profiles/0/mlflow/trackPipelines
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      trackPipelines: "yes"

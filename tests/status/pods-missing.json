@@ -1,0 +1,12 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "ml-pipeline-6d5f8b9c4d-abcde", "namespace": "kubeflow", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "ml-pipeline-6d5f8b9c4d", "controller": true}]}, "spec": {"containers": [{"name": "ml-pipeline-api-server"}, {"name": "istio-proxy"}]}, "status": {"phase": "Running"}},
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "trainer-controller-manager-7c9d-abcde", "namespace": "kubeflow-system", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "trainer-controller-manager-7c9d", "controller": true}]}, "spec": {"containers": [{"name": "manager"}], "initContainers": [{"name": "istio-proxy"}]}, "status": {"phase": "Running"}},
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "metadata-envoy-deployment-5f6b7-abcde", "namespace": "kubeflow", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "metadata-envoy-deployment-5f6b7", "controller": true}], "labels": {"sidecar.istio.io/inject": "false"}}, "spec": {"containers": [{"name": "container"}]}, "status": {"phase": "Running"}},
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "coredns-5d78c9869d-abcde", "namespace": "kube-system", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "coredns-5d78c9869d", "controller": true}]}, "spec": {"containers": [{"name": "coredns"}]}, "status": {"phase": "Running"}},
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "ml-pipeline-ui-7f7c744bc7-abcde", "namespace": "kubeflow", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "ml-pipeline-ui-7f7c744bc7", "controller": true}]}, "spec": {"containers": [{"name": "ml-pipeline-ui"}]}, "status": {"phase": "Running"}},
+    {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "katib-controller-6b8f9-abcde", "namespace": "kubeflow-system", "ownerReferences": [{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "katib-controller-6b8f9", "controller": true}]}, "spec": {"containers": [{"name": "katib-controller"}]}, "status": {"phase": "Running"}}
+  ]
+}

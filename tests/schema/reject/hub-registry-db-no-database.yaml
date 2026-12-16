@@ -1,0 +1,8 @@
+# expect: hub.modelRegistry.database.external.database is required
+# mode external needs the database name; the server makes its tables in it (#169).
+profiles: [{ name: ml-team, owner: user@example.com }]
+modules: { model-registry: { enabled: true } }
+hub:
+  modelRegistry:
+    profile: ml-team
+    database: { mode: external, external: { host: pg.example.internal, secretRef: { name: registry-db } } }

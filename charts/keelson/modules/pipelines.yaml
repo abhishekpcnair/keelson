@@ -9,8 +9,8 @@ dependsOn: [dashboard, cert-manager-kubeflow, istio, kubeflow-istio-resources, k
 defaultEnabled: true
 stability: experimental
 # The VirtualService binds to kubeflow-gateway, so `domain`/TLS (#5) apply with no patch here.
-# database.mode external (#39). Object storage: #38.
-translations: [database]
+# database.mode external (#39). Object storage: #38. profiles[].mlflow.trackPipelines (#220).
+translations: [database, pipelinesMlflow]
 keep: [crds, pvcs]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
 smokeTest: tests/e2e/pipelines.sh
 upstreamHelmChart: applications/pipeline/helm   # Draft; ADR 0002

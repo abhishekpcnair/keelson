@@ -1,0 +1,4 @@
+2026-12-07T14:13:40.100000Z	info	ads	Push debounce stable[42] 3 for config ServiceEntry
+2026-12-07T14:13:41.200000Z	error	model	Failed to fetch public key from "http://dex.auth.svc.cluster.local:5556/dex/keys": Get "http://dex.auth.svc.cluster.local:5556/dex/keys": dial tcp 10.96.0.20:5556: connect: connection refused
+2026-12-07T14:13:41.200100Z	warn	model	Failed to GetPublicKey for "http://dex.auth.svc.cluster.local:5556/dex": use a fake JWKS
+2026-12-07T14:14:41.300000Z	info	model	Refreshed JWKS for "http://dex.auth.svc.cluster.local:5556/dex/keys"

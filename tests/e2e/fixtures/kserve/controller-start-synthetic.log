@@ -1,0 +1,5 @@
+{"level":"info","ts":"2026-12-07T23:31:02Z","logger":"setup","msg":"Setting up v1beta1 controller"}
+{"level":"info","ts":"2026-12-07T23:31:02Z","logger":"v1beta1Controllers.InferenceService","msg":"The InferenceService controller won't watch keda.sh/v1/ScaledObject resources because the CRD is not available."}
+{"level":"info","ts":"2026-12-07T23:31:02Z","logger":"v1beta1Controllers.InferenceService","msg":"The InferenceService controller won't watch opentelemetry-collector resources because the CRD is not available."}
+{"level":"info","ts":"2026-12-07T23:31:02Z","logger":"setup","msg":"Setting up v1beta1 TrainedModel controller"}
+{"level":"info","ts":"2026-12-07T23:31:03Z","logger":"setup","msg":"starting manager"}

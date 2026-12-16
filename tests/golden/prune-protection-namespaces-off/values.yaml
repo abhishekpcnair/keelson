@@ -1,0 +1,8 @@
+# prune-protection-namespaces-off: kind-core with Namespace prune protection off (#289).
+# Expect: no Application has a Namespace patch; the CRD and PVC patches stay.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+argocd:
+  pruneProtection:
+    namespaces: false

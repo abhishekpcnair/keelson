@@ -1,0 +1,14 @@
+# expected: Degraded
+# expected-message: pipelines: Degraded, last sync Failed: one or more objects failed to apply
+# A child whose last sync failed keeps its own health; the message says the sync failed (#214).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pipelines
+  namespace: argocd
+status:
+  health:
+    status: Degraded
+  operationState:
+    phase: Failed
+    message: one or more objects failed to apply

@@ -1,0 +1,14 @@
+# expected: Healthy
+# expected-message: pipelines: Healthy, last sync Error: rpc error: code = Unknown
+# A sync that ended in Error keeps the child's health; the message says the last sync did not succeed (#214).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pipelines
+  namespace: argocd
+status:
+  health:
+    status: Healthy
+  operationState:
+    phase: Error
+    message: "rpc error: code = Unknown"

@@ -1,0 +1,2 @@
+Dex single authentication validation passed
+Dex authentication test failed: Parallel authentication session failures: session=3 error=HTTP status code '401' for POST against: http://localhost:8080/dex/auth/local/login?back=&state=p8w2x5kq3n7rj4tz6mlc9vbha

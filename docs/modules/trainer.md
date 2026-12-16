@@ -4,7 +4,7 @@ The `trainer` module installs upstream Kubeflow Trainer v2.4.0 for distributed t
 uses `applications/trainer/overlays` from `kubeflow/manifests` at the pinned tag. It is off by
 default: add-on modules are opt-in ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
-Not yet verified end to end.
+The smoke test passes on Kind in both install modes ([verification ledger](../verification.md)).
 
 ## What it installs
 

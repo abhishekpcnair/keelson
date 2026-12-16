@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offline test for `tests/e2e/db-mysql.sh check` (#234) with a stub kubectl.
+# Offline test for `tests/e2e/db-mysql.sh check` (#234) and its mode parser (#167), with a stub kubectl.
 # Run: tests/e2e/test_db_mysql_check.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -15,6 +15,7 @@ cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
 case "$args" in
+  *"get deployment katib-db-manager -o json"*) echo "$KATIB_SPEC" ;;
   *"-n kubeflow get "*) exit 1 ;;
   *"mysqladmin"*"--protocol=TCP"*"ping"*)
     n=$(( $(cat "$STUB_DIR/pings" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$STUB_DIR/pings"
@@ -60,5 +61,13 @@ PINGS_FAIL=0 DBS='mlpipeline\ncachedb\n' check
 (( rc == 1 )) || fail "a missing database should fail, got $rc"
 grep -q 'database kfp_metadata is missing' <<<"$out" || fail "no missing-database error: $out"
 grep -q 'STUB-DESCRIBE' <<<"$out" || fail "evidence missing on a missing database: $out"
+
+# Mode parser (#167): an unknown mode fails; check-katib fails on another db-manager host.
+rc=0; out=$(tests/e2e/db-mysql.sh bogus 2>&1) || rc=$?
+(( rc != 0 )) && grep -q "unknown mode 'bogus'" <<<"$out" || fail "an unknown mode should fail: $out"
+KATIB_SPEC='{"spec":{"template":{"spec":{"containers":[{"name":"katib-db-manager","env":[{"name":"KATIB_MYSQL_DB_HOST","value":"other.example"}]}]}}}}'
+export KATIB_SPEC
+rc=0; out=$(tests/e2e/db-mysql.sh check-katib 2>&1) || rc=$?
+(( rc != 0 )) && grep -q "KATIB_MYSQL_DB_HOST is 'other.example'" <<<"$out" || fail "a mismatched host should fail: $out"
 
 echo "test_db_mysql_check: PASS"

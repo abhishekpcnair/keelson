@@ -1,0 +1,6 @@
+{"items": [
+  {"kind": "Pod", "metadata": {"name": "ws-test-w775l-0"}, "spec": {"containers": [{"name": "main", "image": "ghcr.io/kubeflow/kubeflow/notebook-servers/jupyter-scipy:v1.10.0"}, {"name": "istio-proxy", "image": "docker.io/istio/proxyv2:1.28.0"}]}, "status": {"phase": "Running", "initContainerStatuses": [{"name": "istio-init", "state": {"terminated": {"exitCode": 0}}}], "containerStatuses": [
+    {"name": "istio-proxy", "ready": true, "restartCount": 0, "state": {"running": {}}},
+    {"name": "main", "ready": true, "restartCount": 0, "state": {"running": {}}}
+  ]}}
+]}

@@ -11,8 +11,8 @@ not converted: deploykf_core.deploykf_auth.dex.staticPasswords: static user admi
 todo: the owner of every profile is user@example.com (from --owner), with admin access to the profile
 todo: create Secret kfp-mysql in namespace kubeflow on the new cluster, with the MySQL user name and password
 todo: copy the Pipelines databases into new databases (mysqldump) before you install Keelson. Never share them between installs (docs/guides/from-deploykf.md)
-not converted: kubeflow_tools.katib.mysql: Keelson's Katib module uses upstream's bundled database (#167)
-not converted: kubeflow_tools.katib.mysqlDatabase: Keelson's Katib module uses upstream's bundled database (#167)
+not converted: kubeflow_tools.katib.mysql: set database.external.katib.enabled yourself; see docs/modules/katib.md#external-mysql (#167)
+not converted: kubeflow_tools.katib.mysqlDatabase: set database.external.katib.enabled yourself; see docs/modules/katib.md#external-mysql (#167)
 not convertible yet (#38): kubeflow_tools.pipelines.objectStore: host s3.example.com, bucket kfp-artifacts, Secret kfp-object-store
 todo: Keelson keeps Pipelines artifacts in its bundled SeaweedFS until #38
 not read: kubeflow_tools.notebooks

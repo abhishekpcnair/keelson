@@ -31,7 +31,7 @@
 # for a namespace left Terminating by an earlier run before it creates it again.
 # Tokens are never printed.
 # Environment: TRAINER_PULL_TIMEOUT (1200 seconds), TRAINER_CA_TIMEOUT (180 seconds).
-# Upstream bump: re-check SDK_PINS, TRAINER_SELECTOR, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md, step 5d).
+# Upstream bump: re-check SDK_PINS, TRAINER_SELECTOR, WEBHOOK_CONFIGS and WEBHOOK_COUNT (.claude/commands/upstream-bump.md, step 5e).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

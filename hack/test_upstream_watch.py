@@ -179,5 +179,28 @@ class ChartsOutput(unittest.TestCase):
                           (root / "charts.md").read_text())
 
 
+class CheckRepo(unittest.TestCase):
+    """upstream.manifestsRepo must be one of check_rules.UPSTREAM_REPOS (#201)."""
+
+    def test_both_upstream_names_pass(self):
+        for repo in ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution",
+                     "https://github.com/kubeflow/community-distribution/"):
+            with self.subTest(repo):
+                upstream_watch.check_repo(repo)
+
+    def test_other_repo_exits_before_ls_remote(self):
+        with tempfile.TemporaryDirectory() as d:
+            values = pathlib.Path(d) / "values.yaml"
+            values.write_text("upstream:\n  manifestsRepo: https://github.com/example/manifests\n"
+                              "  manifestsRef: '26.10.0'\n")
+            with mock.patch.object(sys, "argv", ["upstream_watch.py", "--values", str(values)]), \
+                    mock.patch.object(upstream_watch, "latest_tag") as latest, \
+                    self.assertRaises(SystemExit) as cm:
+                upstream_watch.main()
+        latest.assert_not_called()
+        self.assertIn("https://github.com/example/manifests", str(cm.exception.code))
+        self.assertIn("not an upstream repo", str(cm.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

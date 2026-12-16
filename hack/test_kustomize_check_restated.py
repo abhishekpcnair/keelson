@@ -1,8 +1,11 @@
 """Unit tests for the restated-file and upstream-name guards in hack/kustomize_check.py. Run: python3 -m unittest hack/test_kustomize_check_restated.py"""
+import json
 import pathlib
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import kustomize_check  # noqa: E402
@@ -47,6 +50,204 @@ class CheckRestated(unittest.TestCase):
         (self.upstream / THEIRS).unlink()
         self.assertIn("missing", self.check(UPSTREAM)[0])
 
+
+KFP_UPSTREAM = {"DBConfig": {"DBName": "mlpipeline", "ExtraParams": {}},
+                "ObjectStoreConfig": {"AccessKey": "minio", "SecretAccessKey": "minio123", "BucketName": "mlpipeline"},
+                "CacheEnabled": "true", "CACHE_IMAGE": "example.invalid/alpine:1@sha256:0"}
+KFP_OURS = 'DBConfig: {DBName: mlpipeline, ExtraParams: {}}\nObjectStoreConfig: {BucketName: mlpipeline}\nCacheEnabled: "true"\n'
+
+
+def kfp_built(app_version="2.18.0", api_env=("OBJECTSTORECONFIG_ACCESSKEY", "OBJECTSTORECONFIG_SECRETACCESSKEY"),
+              cache_ref=("pipeline-install-config", "cacheImage"), api_extra=None, api_literal=()):
+    api = {"name": "ml-pipeline-api-server",
+           "env": [{"name": n, "value": "minio"} if n in api_literal else
+                   {"name": n, "valueFrom": {"secretKeyRef": {"name": "s", "key": "k"}}} for n in api_env],
+           **(api_extra or {})}
+    cache_env = [{"name": "CACHE_IMAGE", "valueFrom": {"configMapKeyRef": {"name": cache_ref[0], "key": cache_ref[1]}}}]
+    data = {"appVersion": app_version} if app_version else {}
+    docs = [{"kind": "ConfigMap", "metadata": {"name": "pipeline-install-config"}, "data": data},
+            {"kind": "Deployment", "metadata": {"name": "ml-pipeline"}, "spec": {"template": {"spec": {"containers": [api]}}}},
+            {"kind": "Deployment", "metadata": {"name": "cache-server"},
+             "spec": {"template": {"spec": {"containers": [{"name": "server", "env": cache_env}]}}}}]
+    return yaml.safe_dump_all(docs)
+
+
+class CheckRestatedKfp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        self.chart, self.upstream = root / "chart", root / "26.10.0"
+        (self.chart / "restated").mkdir(parents=True)
+        self.ref = self.upstream / ".kfp/2.18.0" / kustomize_check.KFP_CONFIG_JSON
+        self.ref.parent.mkdir(parents=True)
+        self.ref.write_text(json.dumps(KFP_UPSTREAM))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, ours=KFP_OURS, **built):
+        (self.chart / kustomize_check.RESTATED_KFP).write_text(ours)
+        return kustomize_check.check_restated_kfp(self.chart, self.upstream, kfp_built(**built))
+
+    def test_equal_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_left_out_keys_differ_passes(self):
+        self.ref.write_text(json.dumps({**KFP_UPSTREAM, "CACHE_IMAGE": "other",
+                                        "ObjectStoreConfig": {"AccessKey": "a", "SecretAccessKey": "b", "BucketName": "mlpipeline"}}))
+        self.assertEqual(self.check(), [])
+
+    def test_key_added_upstream_fails(self):
+        self.ref.write_text(json.dumps({**KFP_UPSTREAM, "NewKey": "x"}))
+        self.assertIn("drift", self.check()[0])
+
+    def test_changed_value_fails(self):
+        self.assertIn("drift", self.check(KFP_OURS.replace('"true"', '"false"'))[0])
+
+    def test_left_out_key_in_ours_fails(self):
+        self.assertIn("must be left out", self.check(KFP_OURS + "CACHE_IMAGE: x\n")[0])
+
+    def test_left_out_key_gone_upstream_fails(self):
+        self.ref.write_text(json.dumps({k: v for k, v in KFP_UPSTREAM.items() if k != "CACHE_IMAGE"}))
+        self.assertIn("no longer in upstream", self.check()[0])
+
+    def test_app_version_missing_fails(self):
+        self.assertIn("no appVersion", self.check(app_version=None)[0])
+
+    def test_reference_missing_fails(self):
+        self.ref.unlink()
+        self.assertIn("missing or empty", self.check()[0])
+
+    def test_reference_empty_fails(self):
+        self.ref.write_text("\n")
+        self.assertIn("missing or empty", self.check()[0])
+
+    def test_reference_for_other_app_version_fails(self):
+        self.assertIn("missing or empty", self.check(app_version="2.19.0")[0])
+
+    def test_object_store_env_missing_fails(self):
+        self.assertIn("no OBJECTSTORECONFIG_SECRETACCESSKEY from a Secret",
+                      self.check(api_env=("OBJECTSTORECONFIG_ACCESSKEY",))[0])
+
+    def test_object_store_env_as_literal_value_fails(self):
+        self.assertIn("no OBJECTSTORECONFIG_ACCESSKEY from a Secret",
+                      self.check(api_literal=("OBJECTSTORECONFIG_ACCESSKEY",))[0])
+
+    def test_reference_for_other_app_version_names_both(self):
+        msg = self.check(app_version="2.19.0")[0]
+        self.assertIn("2.19.0", msg)
+        self.assertIn(".kfp has: 2.18.0", msg)
+
+    def test_cache_image_not_from_configmap_fails(self):
+        self.assertIn("does not set it from pipeline-install-config/cacheImage",
+                      self.check(cache_ref=("pipeline-install-config", "other"))[0])
+
+    def test_api_server_args_fails(self):
+        self.assertIn("command or args", self.check(api_extra={"args": ["--config=/etc"]})[0])
+
+    def test_api_server_config_mount_fails(self):
+        self.assertIn("already mounts /config",
+                      self.check(api_extra={"volumeMounts": [{"name": "c", "mountPath": "/config"}]})[0])
+
+
+HOSTS = ["./*", "kubeflow/*", "istio-system/*"]
+
+
+def sidecar(name, ns, spec):
+    return {"apiVersion": "networking.istio.io/v1", "kind": "Sidecar", "metadata": {"name": name, "namespace": ns},
+            "spec": spec}
+
+
+def deployment(name, labels, sa):
+    return {"kind": "Deployment", "metadata": {"name": name, "namespace": "kubeflow"},
+            "spec": {"template": {"metadata": {"labels": labels}, "spec": {"serviceAccountName": sa}}}}
+
+
+ML_PIPELINE_LABELS = {"app": "ml-pipeline", "app.kubernetes.io/component": "ml-pipeline",
+                      "app.kubernetes.io/name": "kubeflow-pipelines", "application-crd-id": "kubeflow-pipelines"}
+
+
+class CheckSidecarEgress(unittest.TestCase):
+    """#220 amendment 25: the root Sidecar guard, (a) to (d)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.chart = pathlib.Path(self.tmp.name)
+        (self.chart / "restated").mkdir()
+        (self.chart / kustomize_check.RESTATED_SIDECAR).write_text("# purpose: x\nhosts:\n" + "".join(
+            f'  - "{h}"\n' for h in HOSTS))
+        self.root = sidecar("default", "istio-system", {"egress": [{"hosts": list(HOSTS)}]})
+        self.ui = sidecar("ml-pipeline-ui-exception", "kubeflow",
+                          {"workloadSelector": {"labels": {"app": "ml-pipeline-ui"}}, "egress": [{"hosts": ["*/*"]}]})
+        self.kfp = [deployment("ml-pipeline", ML_PIPELINE_LABELS, "ml-pipeline"),
+                    deployment("ml-pipeline-ui", {"app": "ml-pipeline-ui"}, "ml-pipeline-ui")]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, istio=None, kfp=None):
+        istio = [self.root, self.ui] if istio is None else istio
+        return kustomize_check.check_sidecar_egress(self.chart, yaml.safe_dump_all(istio),
+                                                    yaml.safe_dump_all(self.kfp if kfp is None else kfp), "istio/path")
+
+    def test_upstream_shape_passes(self):
+        self.assertEqual(self.check(), [])
+
+    def test_restated_missing_fails(self):
+        (self.chart / kustomize_check.RESTATED_SIDECAR).unlink()
+        self.assertIn("missing or has no hosts", self.check()[0])
+
+    def test_a_root_default_gone_fails(self):
+        self.assertIn("may no longer be needed", self.check(istio=[self.ui])[0])
+
+    def test_a_root_default_with_selector_fails(self):
+        self.root["spec"]["workloadSelector"] = {"labels": {"app": "x"}}
+        self.assertIn("may no longer be needed", self.check()[0])
+
+    def test_b_changed_host_fails(self):
+        self.root["spec"]["egress"][0]["hosts"][1] = "kubeflow-other/*"
+        self.assertIn("drift", self.check()[0])
+
+    def test_b_second_egress_entry_fails(self):
+        self.root["spec"]["egress"].append({"hosts": ["x/*"]})
+        self.assertIn("drift", self.check()[0])
+
+    def test_b_other_spec_field_fails(self):
+        self.root["spec"]["outboundTrafficPolicy"] = {"mode": "REGISTRY_ONLY"}
+        self.assertIn("drift", self.check()[0])
+
+    def test_c_upstream_sidecar_selects_ml_pipeline_fails(self):
+        extra = sidecar("ml-pipeline-exception", "kubeflow",
+                        {"workloadSelector": {"labels": {"app": "ml-pipeline"}}, "egress": [{"hosts": ["*/*"]}]})
+        self.assertIn("selects Deployment ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+
+    def test_c_upstream_sidecar_selects_other_ml_pipeline_label_fails(self):
+        extra = sidecar("x", "kubeflow", {"workloadSelector": {"labels": {"app.kubernetes.io/component": "ml-pipeline"}}})
+        self.assertIn("selects Deployment ml-pipeline", self.check(kfp=self.kfp + [extra])[0])
+
+    def test_c_upstream_sidecar_selects_unrelated_label_passes(self):
+        extra = sidecar("x", "kubeflow", {"workloadSelector": {"labels": {"app.kubernetes.io/name": "kubeflow-pipelines",
+                                                                          "app": "ml-pipeline-ui"}}})
+        self.assertEqual(self.check(kfp=self.kfp + [extra]), [])
+
+    def test_c_namespace_wide_sidecar_in_kubeflow_fails(self):
+        extra = sidecar("default", "kubeflow", {"egress": [{"hosts": ["./*"]}]})
+        self.assertIn("without a workloadSelector", self.check(istio=[self.root, self.ui, extra])[0])
+
+    def test_d_deployment_missing_fails(self):
+        self.assertIn("Deployment ml-pipeline not found", self.check(kfp=self.kfp[1:])[0])
+
+    def test_d_label_changed_fails(self):
+        self.kfp[0] = deployment("ml-pipeline", {"app": "ml-pipeline-api"}, "ml-pipeline")
+        self.assertIn("Deployment ml-pipeline", self.check()[0])
+
+    def test_d_service_account_changed_fails(self):
+        self.kfp[0] = deployment("ml-pipeline", {"app": "ml-pipeline"}, "kfp-api")
+        self.assertIn("Deployment ml-pipeline", self.check()[0])
+
+    def test_d_other_pod_template_with_label_fails(self):
+        self.assertIn("Deployment/other also has pod label app: ml-pipeline",
+                      self.check(kfp=self.kfp + [deployment("other", {"app": "ml-pipeline"}, "x")])[0])
 
 
 class CheckUpstreamRefs(unittest.TestCase):

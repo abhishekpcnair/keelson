@@ -1,0 +1,12 @@
+# pipelines-mlflow-domain: one profile links its Pipelines runs to its MLflow server (#220),
+# with a domain and a self-signed certificate. The KFP MLflow plugin config also gets the
+# links back to the KFP and MLflow UIs (https://<domain>).
+domain: kubeflow.example.com
+tls:
+  issuer: selfsigned
+profiles:
+  - name: team-a
+    owner: alice@example.com
+    mlflow:
+      enabled: true
+      trackPipelines: true

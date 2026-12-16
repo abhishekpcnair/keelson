@@ -10,7 +10,9 @@
 #   common/user-namespace/base                           the test Profile, when the Profile CRD exists
 #
 # Environment: KEELSON_ARGOCD_NAMESPACE (argocd), KEELSON_WORKSPACE_TIMEOUT (900s),
-#              KEELSON_WORKSPACE_ERROR_GRACE (180s), KEELSON_SYNC_TIMEOUT (300s),
+#              KEELSON_WORKSPACE_ERROR_GRACE (180s, for an Error that is not a Pod still starting),
+#              KEELSON_WORKSPACE_PULL_ERROR_GRACE (300s of ErrImagePull or ImagePullBackOff, #276),
+#              KEELSON_SYNC_TIMEOUT (300s),
 #              KEELSON_WORKSPACE_API_WAIT (300s), KEELSON_WORKSPACE_API_ATTEMPTS (6, 10s apart).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -20,11 +22,13 @@ PROFILE="kubeflow-user-example-com"
 ARGOCD_NS="${KEELSON_ARGOCD_NAMESPACE:-argocd}"
 WS_TIMEOUT="${KEELSON_WORKSPACE_TIMEOUT:-900}"
 ERR_GRACE="${KEELSON_WORKSPACE_ERROR_GRACE:-180}"
+PULL_ERR_GRACE="${KEELSON_WORKSPACE_PULL_ERROR_GRACE:-300}"
 SYNC_TIMEOUT="${KEELSON_SYNC_TIMEOUT:-300}"
 API_WAIT="${KEELSON_WORKSPACE_API_WAIT:-300}"
 API_ATTEMPTS="${KEELSON_WORKSPACE_API_ATTEMPTS:-6}"
 FIXTURE="$UP/tests/workspace.test.kubeflow-user-example-com.yaml"
 WEBHOOK="workspaces-validating-webhook-configuration"
+STATE_PY="$ROOT/tests/e2e/lib/workspace_state.py"
 
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # port_forward_gateway
@@ -33,6 +37,7 @@ ok()   { echo "ok   $*"; }
 fail() { echo "FAIL $*"; exit 1; }
 [[ "$API_WAIT" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_API_WAIT must be a positive integer"
 [[ "$API_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_API_ATTEMPTS must be a positive integer"
+[[ "$PULL_ERR_GRACE" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_PULL_ERROR_GRACE must be a positive integer"
 [[ -f "$FIXTURE" ]] || fail "$FIXTURE not found; run 'make upstream-cache'"
 
 app() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o "jsonpath=$2"; }
@@ -55,6 +60,21 @@ dump_ws_diag() {
     kubectl -n "$PROFILE" logs "$pod" --all-containers --tail=25 2>&1 | sed 's/^/  /' || true
   fi
   echo "--- end diagnostics"
+}
+
+# One poll of step 3: "<verdict>\t<reason>" from $state and the Workspace Pod (lib/workspace_state.py, #276).
+# If kubectl or the script fails, the state decides alone, as before #276: Error runs the ERR_GRACE clock.
+ws_verdict() {
+  local pods out=""
+  if pods="$(kubectl -n "$PROFILE" get pods -o json 2>/dev/null)"; then
+    out="$(py "$STATE_PY" verdict test "$state" <<<"$pods" 2>/dev/null)" || out=""
+  fi
+  if [[ -n "$out" ]]; then printf '%s\n' "$out"; return 0; fi
+  case "$state" in
+    Running) printf 'running\tWorkspace state Running\n' ;;
+    Error|Unknown) printf 'error\tWorkspace state %s (pod state not read)\n' "$state" ;;
+    *) printf 'pending\tWorkspace state %s (pod state not read)\n' "${state:-<none>}" ;;
+  esac
 }
 
 # On a workspaces API failure, print the backend's side: the kubeflow-workspaces pods and events.
@@ -95,27 +115,46 @@ kubectl get workspacekind jupyterlab >/dev/null 2>&1 && ok "WorkspaceKind jupyte
 # shellcheck disable=SC2016  # expanded at exit, on purpose
 on_exit 'kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1'
 kubectl apply -f "$FIXTURE" >/dev/null
-# The controller sets state Error on any Warning event of the Workspace Pod. A normal start has one:
-# the readiness probe fails (HTTP 500) until the server is up. So Error is final only if it lasts
-# longer than ERR_GRACE seconds (the state flips back to Running when the probe passes).
-start=$(date +%s); state=""; last="-"; err_since=0
+# The controller sets state Error on any Warning event of the Pod, also while the image pulls or the
+# readiness probe fails (HTTP 500). So each poll reads the Pod too (ws_verdict, #276): still starting is
+# Pending, a crash fails at once, a pull error after PULL_ERR_GRACE, any other Error after ERR_GRACE.
+start=$(date +%s); state=""; last="-"; err_since=0; pull_since=0; verdict=""; reason=""; clock="the ${WS_TIMEOUT}s timeout"
 while (( $(date +%s) - start < WS_TIMEOUT )); do
   state="$(kubectl -n "$PROFILE" get workspace test -o jsonpath='{.status.state}' 2>/dev/null || true)"
+  IFS=$'\t' read -r verdict reason <<<"$(ws_verdict)"
   now=$(date +%s)
-  if [[ "$state" != "$last" ]]; then log "Workspace test state: ${state:-<none>} (after $(( now - start ))s)"; last="$state"; fi
+  if [[ "$state $verdict $reason" != "$last" ]]; then
+    shown="${state:-<none>} ($verdict: $reason)"
+    [[ "$state $verdict" != "Error starting" ]] || shown="Error (counted as Pending: $reason)"
+    log "Workspace test state: $shown (after $(( now - start ))s)"
+    last="$state $verdict $reason"
+  fi
   [[ "$state" == Running ]] && break
-  if [[ "$state" == Error ]]; then
+  if [[ "$verdict" == crash ]]; then clock="a crash (no grace)"; break; fi
+  if [[ "$verdict" == pull-error ]]; then
+    (( pull_since == 0 )) && pull_since=$now
+    if (( now - pull_since >= PULL_ERR_GRACE )); then clock="the ${PULL_ERR_GRACE}s pull-error grace"; break; fi
+  else
+    pull_since=0
+  fi
+  if [[ "$verdict" == error ]]; then
     (( err_since == 0 )) && err_since=$now
-    (( now - err_since >= ERR_GRACE )) && break
+    if (( now - err_since >= ERR_GRACE )); then clock="the ${ERR_GRACE}s Error grace"; break; fi
   else
     err_since=0
   fi
   sleep 10
 done
 elapsed=$(( $(date +%s) - start ))
-[[ "$state" == Running ]] || dump_ws_diag
-[[ "$state" == Running ]] && ok "Workspace test is Running after ${elapsed}s" \
-  || fail "Workspace test state '${state:-<none>}' after ${elapsed}s (timeout ${WS_TIMEOUT}s, Error grace ${ERR_GRACE}s): $(kubectl -n "$PROFILE" get workspace test -o jsonpath='{.status.stateMessage}' 2>/dev/null)"
+if [[ "$state" != Running ]]; then
+  dump_ws_diag
+  fail "Workspace test state '${state:-<none>}' after ${elapsed}s, last verdict $verdict ($reason), ended by $clock: $(kubectl -n "$PROFILE" get workspace test -o jsonpath='{.status.stateMessage}' 2>/dev/null)"
+fi
+pulled="$(kubectl -n "$PROFILE" get pods,events -o json 2>/dev/null | py "$STATE_PY" pull-time test 2>/dev/null)" || pulled=""
+ok "Workspace test is Running after ${elapsed}s (time to Running)"
+log "workspace image: ${pulled:-pull time not found}"
+[[ -z "${GITHUB_STEP_SUMMARY:-}" ]] || printf -- '- Workspace test: Running after %ss; image: %s\n' "$elapsed" \
+  "${pulled:-pull time not found}" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
 # 4. API authorization: 200 for default-editor, 403 otherwise. Upstream's workspaces_test.sh calls
 # localhost:8080. With `domain` set (the tls scope) the Gateway serves only that domain, so

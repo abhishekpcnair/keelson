@@ -25,6 +25,7 @@ Keelson allows `source.type: helm` for **upstream charts that are not Kubeflow c
 1. **Scope.**
    - A Kubeflow component is a workload that `kubeflow/manifests` ships, including its Helm charts. It uses Kustomize (ADR 0002 stays for it).
    - A chart for a component that `kubeflow/manifests` also ships stays on Kustomize. Reason: the Kubeflow release tests that version.
+   - A Kubeflow module moves to an upstream Kubeflow chart only under [ADR 0010](0010-upstream-kubeflow-helm-charts.md) (C1 to C7).
    - A non-Kubeflow upstream chart is a chart that an upstream project publishes, for software that `kubeflow/manifests` does not ship. The first one was planned to be Kyverno (#67). Kyverno is not used (see Amendments).
 2. **Module fields.** A `helm` module uses the contract in design §7:
    ```yaml

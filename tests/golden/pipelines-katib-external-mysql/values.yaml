@@ -1,0 +1,14 @@
+# pipelines-katib-external-mysql: Pipelines and Katib on one external MySQL server (#167), render
+# only. Katib falls back to database.external.secretRef, with its own database name.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  katib: {enabled: true}
+database:
+  mode: external
+  external:
+    host: mysql.example.internal
+    port: 3307
+    secretRef: {name: kubeflow-db, usernameKey: user}
+    katib: {enabled: true, database: katib_trials}

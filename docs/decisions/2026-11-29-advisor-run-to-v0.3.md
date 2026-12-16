@@ -97,6 +97,8 @@ Condition: the four e2e command lines in PR #155 stay on the hand-off list and g
 
 **Decision: yes. The session may cut and merge the release commit (CHANGELOG, chart `0.1.0`). The owner tags.**
 
+Amendment (#202): superseded for later releases. The maintainer merges the release PR and tags, each with their own sign-off (`docs/release-checklist.md`). The v0.1.0 release PR (#175) merged before this rule.
+
 Must be true first:
 1. Items 1 (or #38 moved to v0.2 by its gate), 2, 3, 4, #143, #145 part 1 and #148 are merged; #42 part 3 is merged or moved with #38.
 2. `make verify` is green on the head; milestone v0.1.0 has no open issue.

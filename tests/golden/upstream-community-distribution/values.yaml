@@ -1,0 +1,3 @@
+# upstream-community-distribution: chart defaults, with the upstream repo under its new name (#201).
+upstream:
+  manifestsRepo: https://github.com/kubeflow/community-distribution

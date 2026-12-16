@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Detect a newer kubeflow/manifests release than the one Keelson pins.
+"""Detect a newer release of the upstream Kubeflow Community Distribution (kubeflow/manifests,
+renamed kubeflow/community-distribution) than the one Keelson pins.
+
+upstream.manifestsRepo must be in check_rules.UPSTREAM_REPOS (#201): the old or the new repo name.
 
 Prints the newest release tag and exits 0. With --github-output, also writes
 `current`, `latest` and `newer=true|false` to $GITHUB_OUTPUT for the workflow.
@@ -30,6 +33,9 @@ import urllib.request
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from check_rules import UPSTREAM_REPOS  # noqa: E402
+
 TAG_RE = re.compile(r"^(\d{2})\.(\d{2})(?:\.(\d+))?$")
 SEMVER_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 # Variable in the pins file -> upstream repo.
@@ -42,6 +48,13 @@ TOOL_PINS = {
 def parse(tag):
     m = TAG_RE.match(tag)
     return tuple(int(x or 0) for x in m.groups()) if m else None
+
+
+def check_repo(repo):
+    """Exit unless repo is the upstream repo under one of its names (#201). Same match as R1."""
+    if repo.rstrip("/") not in UPSTREAM_REPOS:
+        sys.exit(f"upstream_watch: upstream.manifestsRepo is {repo}, not an upstream repo: "
+                 f"use one of {', '.join(UPSTREAM_REPOS)}")
 
 
 def remote_tags(repo):
@@ -210,6 +223,7 @@ def main():
     values = yaml.safe_load(pathlib.Path(a.values).read_text())
     repo = values["upstream"]["manifestsRepo"]
     current = str(values["upstream"]["manifestsRef"])
+    check_repo(repo)
     latest = latest_tag(repo)
     newer = parse(latest) > parse(current)
     print(f"current={current} latest={latest} newer={str(newer).lower()}")
