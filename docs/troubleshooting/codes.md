@@ -291,7 +291,7 @@ kubectl -n argocd get applications.argoproj.io pipelines -o jsonpath='{.status.s
 
 ## KSN-012: ArgoCD pruned a kept object, or did not report it
 
-Printed by `tests/e2e/prune_protection.sh` (#166), steps 2 and 4. Not yet seen in a real run.
+Printed by `tests/e2e/prune_protection.sh` (#166), steps 2 and 4. Seen in the first two CI runs of PR #329: an earlier version of the test expected `ignored (no prune)` for the CRD `viewers.kubeflow.org`, but ArgoCD never tracks a CRD, so it reported none (#334). The test now only checks that the CRD still exists.
 
 **Cause.** After a CRD or PVC with `Prune=false` left the `pipelines` source, ArgoCD deleted it. Or, for the PVC, its sync result did not say `ignored (no prune)`, or the Application did not mark it `requiresPruning`. The CRD gets no such check: ArgoCD never puts its tracking annotation on a CRD, so a CRD that leaves the source is no longer the Application's. In step 4, `pipelines` did not get back to Synced and Healthy after the rollback.
 

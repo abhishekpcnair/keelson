@@ -156,8 +156,12 @@ jobs:
         run: tests/e2e/tls_selfsigned.sh
       # ArgoCD keeps a CRD and a PVC that leave the pipelines source (Prune=false, #166). It upgrades and
       # rolls back the Helm release, so it runs only on pull requests, as the last step that changes it.
+      # PRUNE_STEADY measures the steady-state self-heal interval (Advisor amendment 5): it adds at most
+      # 16 minutes, and stops as soon as the gap between syncs stops growing.
       - if: github.event_name == 'pull_request'
         run: tests/e2e/prune_protection.sh
+        env:
+          PRUNE_STEADY: "1"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

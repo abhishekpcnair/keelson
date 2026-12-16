@@ -10,9 +10,11 @@
 #      the Application must mark it requiresPruning. The CRD gets no such check: ArgoCD v3.6.3 never
 #      puts its tracking annotation on a CRD (reposerver/repository/repository.go skips
 #      kube.IsCRD), so a CRD that leaves the source is no longer the Application's, and ArgoCD never
-#      prunes it. Prune=false on CRDs is a second guard, for a CRD that does carry tracking.
-#   3. It watches for more sync operations (self-heal retries, Advisor amendment 5) for up to
-#      PRUNE_OBSERVE seconds (default 600), and prints the interval between them.
+#      prunes it. Prune=false on CRDs is a second guard, for a CRD that does carry tracking (#334).
+#   3. It watches for more sync operations (self-heal retries, Advisor amendment 5) and prints the
+#      gap between them. By default it stops after two. With PRUNE_STEADY=1 (CI sets it), it keeps
+#      the PVC orphaned until the gap stops growing (two gaps within 10%), and prints that steady-state
+#      interval. PRUNE_OBSERVE caps the wait: 600 s by default, 960 s with PRUNE_STEADY=1.
 #   4. It rolls the Helm release back, waits until pipelines is Synced and Healthy, and checks that its
 #      status lists both objects again.
 # It refuses to run unless the kube context is kind-*. On failure it prints a KSN- code, writes
@@ -27,7 +29,8 @@ ARGOCD_NS="${ARGOCD_NS:-argocd}"
 RELEASE=keelson
 CHART="$E2E_ROOT/charts/keelson"
 FIXTURE="$E2E_ROOT/tests/e2e/fixtures/prune-protection-override.yaml"
-OBSERVE="${PRUNE_OBSERVE:-600}"
+STEADY="${PRUNE_STEADY:-0}"
+if [[ "$STEADY" == 1 ]]; then OBSERVE="${PRUNE_OBSERVE:-960}"; else OBSERVE="${PRUNE_OBSERVE:-600}"; fi
 APP=pipelines
 PVC_NS=kubeflow
 PVC=seaweedfs-pvc
@@ -44,15 +47,27 @@ op_started() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o js
 op_phase() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o jsonpath='{.status.operationState.phase}' 2>/dev/null || true; }
 sync_health() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null || true; }
 has_prune_false() {  # <kubectl get args...>: true when the live object has Prune=false in sync-options
-  kubectl get "$@" -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/sync-options}' 2>/dev/null \
-    | tr ',' '\n' | sed 's/^ *//;s/ *$//' | grep -qx 'Prune=false'
+  grep -qx 'Prune=false' < <(kubectl get "$@" -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/sync-options}' 2>/dev/null \
+    | tr ',' '\n' | sed 's/^ *//;s/ *$//')
 }
-# wait_op_after <startedAt>: wait up to 600s for a sync operation that started after <startedAt> to end.
+epoch() { date -u -d "$1" +%s; }
+# synced_fixture: true when the last sync operation used the fixture's seaweedfs-pvc delete patch.
+synced_fixture() {
+  # shellcheck disable=SC2016  # $patch is YAML text, not a shell variable
+  app_json | py -c '
+import json, sys
+src = json.load(sys.stdin)["status"].get("operationState", {}).get("syncResult", {}).get("source") or {}
+ps = (src.get("kustomize") or {}).get("patches") or []
+sys.exit(0 if any("$patch: delete" in (p.get("patch") or "") and sys.argv[1] in (p.get("patch") or "") for p in ps) else 1)
+' "$PVC"
+}
+# wait_op_after <epoch>: wait up to 600s for a sync operation that started at or after <epoch> (taken
+# before the upgrade) to end, on the fixture's source. An older sync, or one on the old spec, is ignored.
 wait_op_after() {
-  local before="$1" started phase
+  local since="$1" started phase
   for _ in $(seq 1 120); do
     started="$(op_started)"; phase="$(op_phase)"
-    if [[ -n "$started" && "$started" != "$before" && "$phase" =~ ^(Succeeded|Failed|Error)$ ]]; then
+    if [[ -n "$started" && "$phase" =~ ^(Succeeded|Failed|Error)$ ]] && (( $(epoch "$started") >= since )) && synced_fixture; then
       printf '%s\n' "$started"; return 0
     fi
     sleep 5
@@ -103,10 +118,10 @@ has_prune_false crd "$CRD" || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD
 
 # 2. Take both objects out of the source. ArgoCD must keep them.
 log "2/4 Upgrading Keelson with the prune-protection override"
-before="$(op_started)"
+since="$(date -u +%s)"
 rolled_back=0
 helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" --reuse-values -f "$FIXTURE" >/dev/null
-first="$(wait_op_after "$before")" || fail "$(ksn KSN-012 "no sync operation of $APP ended within 600s after the upgrade")"
+first="$(wait_op_after "$since")" || fail "$(ksn KSN-012 "no sync operation of $APP ended within 600s after the upgrade")"
 log "  sync operation started at $first ended: $(op_phase)"
 kubectl -n "$PVC_NS" get pvc "$PVC" >/dev/null 2>&1 || fail "$(ksn KSN-012 "PersistentVolumeClaim $PVC_NS/$PVC was pruned")"
 kubectl get crd "$CRD" >/dev/null 2>&1 || fail "$(ksn KSN-012 "CustomResourceDefinition $CRD was pruned")"
@@ -136,20 +151,36 @@ for args in "-n $PVC_NS pvc $PVC" "crd $CRD"; do
 done
 log "  both objects kept: the PVC ignored (no prune) and requiresPruning; the CRD untracked, as ArgoCD never tracks a CRD"
 
-# 3. Self-heal retries (Advisor amendment 5, not yet verified): watch for two more sync operations.
-log "3/4 Watching for more sync operations of $APP for up to ${OBSERVE}s"
-last="$first"; seen=0; t0="$(date +%s)"
-while (( seen < 2 && $(date +%s) - t0 < OBSERVE )); do
+# 3. Self-heal retries (Advisor amendment 5): the gap between sync operations while the PVC is an orphan.
+if [[ "$STEADY" == 1 ]]; then
+  log "3/4 Measuring the steady-state gap between sync operations of $APP, for up to ${OBSERVE}s"
+else
+  log "3/4 Watching for two more sync operations of $APP, for up to ${OBSERVE}s"
+fi
+last="$first"; gaps=(); steady=""; t0="$(date +%s)"
+while (( $(date +%s) - t0 < OBSERVE )); do
   now="$(op_started)"
   if [[ -n "$now" && "$now" != "$last" ]]; then
-    seen=$((seen + 1))
-    gap=$(( $(date -d "$now" +%s) - $(date -d "$last" +%s) ))
-    log "  sync operation $seen started at $now, ${gap}s after the one before"
+    gap=$(( $(epoch "$now") - $(epoch "$last") ))
+    gaps+=("$gap")
+    log "  sync operation ${#gaps[@]} started at $now, ${gap}s after the one before"
     last="$now"
+    if (( ${#gaps[@]} >= 2 )); then
+      [[ "$STEADY" == 1 ]] || break
+      prev="${gaps[-2]}"
+      if (( gap * 10 <= prev * 11 )); then steady="$gap"; break; fi  # the gap stopped growing
+    fi
   fi
   sleep 5
 done
-log "  sync-loop: $seen more sync operation(s) in $(( $(date +%s) - t0 ))s (report under 300s between syncs to the Advisor)"
+quiet=$(( $(date -u +%s) - $(epoch "$last") ))
+log "  sync-loop: gaps (s): ${gaps[*]:-none}; ${#gaps[@]} more sync operation(s) in $(( $(date +%s) - t0 ))s; ${quiet}s since the last one"
+if [[ -n "$steady" ]]; then
+  if (( steady >= 300 )); then verdict="at or above 300s"; else verdict="below 300s: report it to the Advisor (amendment 5)"; fi
+  log "  sync-loop: steady state: a new sync every ${steady}s ($verdict)"
+elif [[ "$STEADY" == 1 ]]; then
+  log "  sync-loop: no steady state within ${OBSERVE}s (the gap was still growing, or the syncs stopped)"
+fi
 
 # 4. Roll back. pipelines lists both objects again, and is Synced and Healthy.
 log "4/4 Rolling release $RELEASE back to revision $revision"
