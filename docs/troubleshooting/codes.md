@@ -283,7 +283,7 @@ Printed by `tests/e2e/prune_protection.sh` (#166), step 1. Not yet seen in a rea
 **Check.**
 
 ```sh
-kubectl get crd scheduledworkflows.kubeflow.org -o jsonpath='{.metadata.annotations}'
+kubectl get crd viewers.kubeflow.org -o jsonpath='{.metadata.annotations}'
 kubectl -n argocd get applications.argoproj.io pipelines -o jsonpath='{.status.sync.status}'
 ```
 
@@ -293,7 +293,7 @@ kubectl -n argocd get applications.argoproj.io pipelines -o jsonpath='{.status.s
 
 Printed by `tests/e2e/prune_protection.sh` (#166), steps 2 and 4. Not yet seen in a real run.
 
-**Cause.** After a CRD or PVC with `Prune=false` left the `pipelines` source, ArgoCD deleted it, or its sync result did not say `ignored (no prune)`, or the Application did not mark it `requiresPruning`. In step 4, `pipelines` did not get back to Synced and Healthy after the rollback.
+**Cause.** After a CRD or PVC with `Prune=false` left the `pipelines` source, ArgoCD deleted it. Or, for the PVC, its sync result did not say `ignored (no prune)`, or the Application did not mark it `requiresPruning`. The CRD gets no such check: ArgoCD never puts its tracking annotation on a CRD, so a CRD that leaves the source is no longer the Application's. In step 4, `pipelines` did not get back to Synced and Healthy after the rollback.
 
 **Check.** Read `.cache/e2e/diagnostics/prune-protection/pipelines-application.json`: `.status.operationState.syncResult.resources` and `.status.resources`.
 

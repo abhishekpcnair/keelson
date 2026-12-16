@@ -4,14 +4,17 @@
 #   1. Read-only: every CRD and PVC that a Keelson Application tracks has Prune=false live. The
 #      mlflow-<profile> Applications are skipped (a Helm chart; docs/argocd.md says why).
 #   2. It upgrades the release with tests/e2e/fixtures/prune-protection-override.yaml, which takes
-#      PersistentVolumeClaim seaweedfs-pvc and CustomResourceDefinition scheduledworkflows.kubeflow.org
-#      out of the pipelines source. After the next sync operation of pipelines, both objects must still exist,
-#      the sync result must say "ignored (no prune)" for them, and the Application must mark them
-#      requiresPruning.
+#      PersistentVolumeClaim seaweedfs-pvc and CustomResourceDefinition viewers.kubeflow.org
+#      out of the pipelines source. After the next sync operation of pipelines, both objects must still
+#      exist with no deletionTimestamp. For the PVC, the sync result must say "ignored (no prune)" and
+#      the Application must mark it requiresPruning. The CRD gets no such check: ArgoCD v3.6.3 never
+#      puts its tracking annotation on a CRD (reposerver/repository/repository.go skips
+#      kube.IsCRD), so a CRD that leaves the source is no longer the Application's, and ArgoCD never
+#      prunes it. Prune=false on CRDs is a second guard, for a CRD that does carry tracking.
 #   3. It watches for more sync operations (self-heal retries, Advisor amendment 5) for up to
 #      PRUNE_OBSERVE seconds (default 600), and prints the interval between them.
-#   4. It rolls the Helm release back, waits until pipelines is Synced and Healthy, and checks that it
-#      tracks both objects again.
+#   4. It rolls the Helm release back, waits until pipelines is Synced and Healthy, and checks that its
+#      status lists both objects again.
 # It refuses to run unless the kube context is kind-*. On failure it prints a KSN- code, writes
 # diagnostics to .cache/e2e/diagnostics/prune-protection/, and rolls the release back.
 set -euo pipefail
@@ -28,7 +31,7 @@ OBSERVE="${PRUNE_OBSERVE:-600}"
 APP=pipelines
 PVC_NS=kubeflow
 PVC=seaweedfs-pvc
-CRD=scheduledworkflows.kubeflow.org
+CRD=viewers.kubeflow.org
 
 for bin in kubectl helm; do command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"; done
 context="$(kubectl config current-context 2>/dev/null || true)"
@@ -97,13 +100,6 @@ for a in json.load(sys.stdin)["items"]:
 [[ -z "$missing" ]] || fail "$(ksn KSN-011 "tracked CRDs or PVCs without Prune=false live:$missing")"
 has_prune_false -n "$PVC_NS" pvc "$PVC" || fail "$(ksn KSN-011 "PersistentVolumeClaim $PVC_NS/$PVC has no Prune=false live (is pipelines on?)")"
 has_prune_false crd "$CRD" || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD has no Prune=false live (is pipelines on?)")"
-# The test needs objects that pipelines tracks: an untracked object is never pruned, so it proves nothing.
-untracked="$(app_json | py -c '
-import json, sys
-r = {(x.get("kind"), x.get("name")) for x in json.load(sys.stdin)["status"].get("resources") or []}
-print(" ".join(f"{k}/{n}" for k, n in (("PersistentVolumeClaim", sys.argv[1]), ("CustomResourceDefinition", sys.argv[2])) if (k, n) not in r))
-' "$PVC" "$CRD")"
-[[ -z "$untracked" ]] || fail "$APP does not track $untracked before the upgrade (no argocd.argoproj.io/tracking-id for $APP); pick an object that it tracks"
 
 # 2. Take both objects out of the source. ArgoCD must keep them.
 log "2/4 Upgrading Keelson with the prune-protection override"
@@ -115,18 +111,21 @@ log "  sync operation started at $first ended: $(op_phase)"
 kubectl -n "$PVC_NS" get pvc "$PVC" >/dev/null 2>&1 || fail "$(ksn KSN-012 "PersistentVolumeClaim $PVC_NS/$PVC was pruned")"
 kubectl get crd "$CRD" >/dev/null 2>&1 || fail "$(ksn KSN-012 "CustomResourceDefinition $CRD was pruned")"
 problems="$(app_json | py -c '
-import json, subprocess, sys
+import json, sys
 app = json.load(sys.stdin)
-want = {("PersistentVolumeClaim", sys.argv[1]), ("CustomResourceDefinition", sys.argv[2])}
+pvc = ("PersistentVolumeClaim", sys.argv[1])
+crd = ("CustomResourceDefinition", sys.argv[2])
 out = []
 results = {(r.get("kind"), r.get("name")): r for r in app["status"].get("operationState", {}).get("syncResult", {}).get("resources") or []}
 tracked = {(r.get("kind"), r.get("name")): r for r in app["status"].get("resources") or []}
-for k in sorted(want):
-    msg = (results.get(k) or {}).get("message", "")
-    if "ignored (no prune)" not in msg:
-        out.append(f"{k[0]}/{k[1]}: sync result message is {msg!r}, not ignored (no prune)")
-    if not (tracked.get(k) or {}).get("requiresPruning"):
-        out.append(f"{k[0]}/{k[1]}: status.resources does not mark it requiresPruning")
+msg = (results.get(pvc) or {}).get("message", "")
+if "ignored (no prune)" not in msg:
+    out.append(f"{pvc[0]}/{pvc[1]}: sync result message is {msg!r}, not ignored (no prune)")
+if not (tracked.get(pvc) or {}).get("requiresPruning"):
+    out.append(f"{pvc[0]}/{pvc[1]}: status.resources does not mark it requiresPruning")
+# ArgoCD does not track a CRD, so it normally leaves no sync result. If it reports one, it must be a skipped prune.
+if crd in results and "ignored (no prune)" not in (results[crd].get("message") or ""):
+    out.append(f"{crd[0]}/{crd[1]}: sync result message is {results[crd].get('message')!r}")
 print("; ".join(out))
 ' "$PVC" "$CRD")"
 [[ -z "$problems" ]] || fail "$(ksn KSN-012 "$problems")"
@@ -135,7 +134,7 @@ for args in "-n $PVC_NS pvc $PVC" "crd $CRD"; do
   ts="$(kubectl get $args -o jsonpath='{.metadata.deletionTimestamp}')"
   [[ -z "$ts" ]] || fail "$(ksn KSN-012 "$args has deletionTimestamp $ts")"
 done
-log "  both objects kept: ignored (no prune), requiresPruning"
+log "  both objects kept: the PVC ignored (no prune) and requiresPruning; the CRD untracked, as ArgoCD never tracks a CRD"
 
 # 3. Self-heal retries (Advisor amendment 5, not yet verified): watch for two more sync operations.
 log "3/4 Watching for more sync operations of $APP for up to ${OBSERVE}s"
@@ -152,7 +151,7 @@ while (( seen < 2 && $(date +%s) - t0 < OBSERVE )); do
 done
 log "  sync-loop: $seen more sync operation(s) in $(( $(date +%s) - t0 ))s (report under 300s between syncs to the Advisor)"
 
-# 4. Roll back. pipelines tracks both objects again, and is Synced and Healthy.
+# 4. Roll back. pipelines lists both objects again, and is Synced and Healthy.
 log "4/4 Rolling release $RELEASE back to revision $revision"
 rollback || fail "helm rollback to revision $revision failed"
 state=""
