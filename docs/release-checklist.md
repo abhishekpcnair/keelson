@@ -18,15 +18,13 @@ The AKS, Scheduled workflows and After a tag tables are exempt: they run after a
 
 History: the first text of this rule asked for every row of the Kind tables and the Release workflow table to be `verified`. `v0.1.0`, `v0.2.0` and `v0.3.0` (2026-12-01) shipped as stable tags with rows still `pending-owner-run`, so they did not meet that text. Each had green CI e2e and laptop runs on its release tree (#249), and `v0.2.0` and `v0.3.0` had a green release matrix. The tags stay as they are. The rule above replaces the first text from `v0.4.0` on (Advisor decision on #194, 2026-12-01). Only the owner can make an exception.
 
-## Human sign-off (every release)
+## Sign-off (every release)
 
-Agents draft the release PR, but only a human maintainer releases (see [How Keelson is built](how-keelson-is-built.md)). An agent's `Signed-off-by` line does not count here.
+Since 2026-12-16 an agent may merge the release PR, and the `tag-release` workflow tags it (owner decision, [2026-12-16](decisions/2026-12-16-agents-merge-and-tag.md)). The owner's standing decision is the sign-off. An agent merges the release PR only after every "Before the tag" box below.
 
-- [ ] Squash-merge the release PR yourself. In GitHub's merge dialog, add your own `Signed-off-by:` line to the commit message (the same identity as `git commit -s` on your machine)
-- [ ] Check the merge commit: `git log -1 --format=%B <merge-commit>` shows your `Signed-off-by` line
-- [ ] For v0.1.0 only: the release PR (#175) merged before this rule, with an agent's sign-off. Skip the two boxes above. Your signed tag is your sign-off for this release
+A maintainer who merges the release PR themselves can still add their own `Signed-off-by:` line in GitHub's merge dialog.
 
-Create the tag last, after every "Before the tag" box below (see "Tag (last step)").
+Merge the release PR last, after every "Before the tag" box below: the merge makes the tag (see "Tag (last step)").
 
 ## Prereleases (alpha, beta)
 
@@ -83,7 +81,11 @@ Other checks:
 
 ## Tag (last step, after every "Before the tag" box)
 
-Pushing the tag publishes the release. Create it yourself as a signed tag (GPG or SSH signing, set up once with `git config user.signingkey`), and check it before you push it:
+Merging the release pull request makes the tag (#328). The `tag-release` workflow waits for the merge commit's `ci` and `e2e` runs on `main`. When they pass, it tags the commit `v<version>`, from `charts/keelson/Chart.yaml`, and starts the `release` workflow on the tag. It tags only the release commit: the commit whose Chart.yaml version differs from its first parent's. It fails when `CHANGELOG.md` has no `## v<version>` section, or when `ci` or `e2e` failed on that commit.
+
+If `ci` or `e2e` failed on the release commit, re-run it. When it passes, the workflow tags the commit. To check the gate by hand, run `gh workflow run tag-release.yaml --ref main -f sha=<release-commit> -f dry_run=true`, then the same with `-f dry_run=false`. A manual run skips the "differs from its first parent" check, so pass the release commit itself. Watch the `release` run on the tag.
+
+A maintainer can still tag by hand. A tag push publishes too:
 
 ```sh
 git fetch origin
@@ -91,5 +93,3 @@ git tag -s v<version> <merge-commit> -m "Release v<version>"
 git tag -v v<version>   # shows a good signature from your key
 git push origin v<version>
 ```
-
-Neither the sign-off check nor the tag check is automated.

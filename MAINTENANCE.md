@@ -45,7 +45,7 @@ A release does not need the maintainer's laptop. It needs only:
 One time only, after the first push of a new package: someone with admin rights on the package
 sets the `keelson` package on ghcr.io to public (see the release checklist).
 
-Pushing the tag runs the `release` workflow. It packages the chart, signs it with keyless cosign
+The `tag-release` workflow tags a merged release commit once its CI passes, and starts the `release` workflow on the tag (#328). A tag pushed by hand runs it too. It packages the chart, signs it with keyless cosign
 (GitHub OIDC, no stored key), pushes it to `ghcr.io/abhishekpcnair/charts/keelson` and attaches
 the image list, and for minor and major releases the SBOM archive, to the GitHub release. The SBOM
 archive comes from a separate job, which can fail and need a re-run. That job attests each SBOM to the
