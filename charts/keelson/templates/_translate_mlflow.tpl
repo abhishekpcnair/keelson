@@ -166,7 +166,7 @@ metadata:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: keelson-mlflow
 spec:
-  # Only the MLflow pod of this profile: the labels of its Service selector in MLflow's chart 3.18.0.
+  # Only the MLflow pod of this profile: the labels of its Service selector in MLflow's chart 3.18.1.
   selector:
     matchLabels:
       app.kubernetes.io/name: mlflow

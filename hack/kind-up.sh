@@ -21,10 +21,10 @@
 #                    Unset: on (off when CI=true), and a missing cache or PyYAML only warns.
 set -euo pipefail
 
-ARGOCD_VERSION="v3.6.3"
+ARGOCD_VERSION="v3.6.4"
 # sha256 of manifests/install.yaml at ARGOCD_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://raw.githubusercontent.com/argoproj/argo-cd/<version>/manifests/install.yaml | sha256sum
-ARGOCD_INSTALL_SHA256="22b404352546b3bd000cd8354de793e8ca748fc8f3b2798cefe397dc4cafef27"
+ARGOCD_INSTALL_SHA256="e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d"
 METRICS_SERVER_VERSION="v0.9.1"
 # sha256 of the components.yaml release asset at METRICS_SERVER_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://github.com/kubernetes-sigs/metrics-server/releases/download/<version>/components.yaml | sha256sum
