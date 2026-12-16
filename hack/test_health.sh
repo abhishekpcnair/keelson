@@ -3,13 +3,13 @@
 # Each fixture's first line is `# expected: <Healthy|Progressing|Degraded|Suspended|Missing|Unknown>`.
 # An optional second line `# expected-message: <text>` must match the MESSAGE line exactly (#214).
 # Expected messages must be single-line; `# expected-message:` on any other line fails the fixture.
-# Needs the argocd CLI v3.6.3, the ARGOCD_VERSION pin in hack/kind-up.sh (ARGOCD env var, else `argocd` on PATH,
+# Needs the argocd CLI v3.6.4, the ARGOCD_VERSION pin in hack/kind-up.sh (ARGOCD env var, else `argocd` on PATH,
 # else .cache/bin/argocd). See CONTRIBUTING.md.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CM="$ROOT/hack/argocd/argocd-cm-health.yaml"
 ARGOCD="${ARGOCD:-$(command -v argocd || echo "$ROOT/.cache/bin/argocd")}"
-[[ -x "$ARGOCD" ]] || { echo "argocd CLI v3.6.3 not found; see CONTRIBUTING.md"; exit 1; }
+[[ -x "$ARGOCD" ]] || { echo "argocd CLI v3.6.4 not found; see CONTRIBUTING.md"; exit 1; }
 
 err="$(mktemp)"; out="$(mktemp)"
 trap 'rm -f "$err" "$out"' EXIT
