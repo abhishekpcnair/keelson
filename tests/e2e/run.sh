@@ -49,7 +49,7 @@ case "$MODULES" in
   # lite (#205): profiles with Pipelines off, for smaller machines. Logs memory use after the smoke tests.
   lite) SCENARIO="$E2E_ROOT/tests/golden/kind-lite/values.yaml" ;;
   # mlflow (#161): two profiles with an MLflow server each. ArgoCD pulls the MLflow chart from
-  # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.0-full (large): set E2E_TIMEOUT=45m.
+  # ghcr.io and the nodes pull ghcr.io/mlflow/mlflow:v3.18.1-full (large): set E2E_TIMEOUT=45m.
   mlflow) SCENARIO="$E2E_ROOT/tests/golden/mlflow-profiles/values.yaml" ;;
   external-mysql) SCENARIO="$E2E_ROOT/tests/golden/pipelines-external-mysql/values.yaml" ;;
   # katib-external-db (#167): the katib scenario with katib-db-manager on the external MySQL server.

@@ -1154,7 +1154,7 @@ spec:
           enabled: true
           size: 10Gi
     repoURL: ghcr.io/mlflow/charts
-    targetRevision: 3.18.0
+    targetRevision: 3.18.1
   syncPolicy:
     automated:
       prune: true
