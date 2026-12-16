@@ -169,7 +169,7 @@ upstream:
      -o custom-columns=NAME:.metadata.name,REVISION:.spec.source.targetRevision
    ```
 
-   Upstream modules show the upstream tag (`26.10.0`). MLflow shows its chart version (`3.18.0`).
+   Upstream modules show the upstream tag (`26.10.0`). MLflow shows its chart version (`3.18.1`).
    Keelson components show the new chart version.
 
 3. Log in to the dashboard and open a workspace and a pipeline run in a profile.

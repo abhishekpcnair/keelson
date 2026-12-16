@@ -90,7 +90,7 @@ A few modules install software that `kubeflow/manifests` does not ship, from tha
 
 | Module | Chart | Applications |
 |---|---|---|
-| `mlflow` | `ghcr.io/mlflow/charts/mlflow` `3.18.0` | one `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009, [mlflow.md](mlflow.md)) |
+| `mlflow` | `ghcr.io/mlflow/charts/mlflow` `3.18.1` | one `mlflow-<profile>` per profile with `mlflow.enabled` (ADR 0009, [mlflow.md](mlflow.md)) |
 
 - `appSpecOverride.source` is rejected for a chart module.
 - A per-profile module gets no `CreateNamespace`: the profile controller owns the namespace.

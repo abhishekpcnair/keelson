@@ -1,8 +1,8 @@
 # MLflow
 
-Each profile can have its own MLflow tracking server. Keelson installs it from the MLflow project's own Helm chart, `oci://ghcr.io/mlflow/charts/mlflow` version `3.18.0`, with its default image `ghcr.io/mlflow/mlflow:v3.18.0-full` (ADR 0005). Each server is one ArgoCD Application, `mlflow-<profile>`, in the profile's namespace (ADR 0009).
+Each profile can have its own MLflow tracking server. Keelson installs it from the MLflow project's own Helm chart, `oci://ghcr.io/mlflow/charts/mlflow` version `3.18.1`, with its default image `ghcr.io/mlflow/mlflow:v3.18.1-full` (ADR 0005). Each server is one ArgoCD Application, `mlflow-<profile>`, in the profile's namespace (ADR 0009).
 
-The e2e test (`make e2e MODULES=mlflow`) passes on Kind in both install modes ([verification ledger](../verification.md)). The chart was checked against a package built from MLflow's `v3.18.0` source tag. `make chart-cache helm-check` checks the published chart archive; it passed on the owner's machine ([#249 comment](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7314357406)).
+The e2e test (`make e2e MODULES=mlflow`) passes on Kind in both install modes ([verification ledger](../verification.md)). Chart 3.18.0 was checked against a package built from MLflow's `v3.18.0` source tag, and `make chart-cache helm-check` passed on the owner's machine ([#249 comment](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7314357406)). Chart 3.18.1 has the same templates and values as 3.18.0; only `version` and `appVersion` change (#327). `make chart-cache helm-check` checks the published chart archive.
 
 ## Turn it on for a profile
 
