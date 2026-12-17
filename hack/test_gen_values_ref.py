@@ -165,9 +165,7 @@ class Repo(unittest.TestCase):
 
 
 class MaxItems(unittest.TestCase):
-    """#216: maxItems in a property and in an if/then rule."""
-
-    def test_allowed_and_fact(self):
+    def test_allowed_and_fact(self):   # #216: maxItems in a property and in an if/then rule
         self.assertEqual(g.allowed({"type": "array", "maxItems": 20}), "max 20 items")
         acc = {}
         g.facts({}, {"properties": {"a": {"maxItems": 0}, "b": {"maxItems": 1}}}, "", acc)

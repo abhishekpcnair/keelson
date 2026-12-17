@@ -4,14 +4,10 @@ dashboard-config; restated/dashboard-links.yaml keeps a copy of it.
 */}}
 
 {{/*
-keelson.translate.dashboardLinks: `dashboard` values -> one JSON 6902 patch that replaces
-data.links of ConfigMap dashboard-config with upstream's menu (the re-stated copy), minus the
-entries of modules that are off (hideDisabledModules) and plus the user's externalLinks.
-A module is on when keelson.modules enables it, so the engine renders its Application
-(model-registry also needs hub.modelRegistry.profile). keelson.modules runs translations only
-for keelson components, never this one, so there is no recursion.
-No patch when nothing is asked, or when the result equals upstream's menu: the default render
-stays upstream's byte for byte. toPrettyJson sorts keys; the dashboard parses the JSON.
+keelson.translate.dashboardLinks: `dashboard` values -> one patch that replaces data.links of
+ConfigMap dashboard-config: the re-stated menu, minus the entries of modules that keelson.modules
+leaves off (hideDisabledModules), plus externalLinks. keelson.modules runs no kustomize module's
+translation, so this does not recurse. No patch when the result is upstream's menu.
 Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 */}}
 {{- define "keelson.translate.dashboardLinks" -}}
@@ -64,9 +60,8 @@ Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
 {{- end -}}
 
 {{/*
-keelson.dashboard.visible: the menu entries in .items whose link starts with none of the
-prefixes in .off. A section keeps its visible items, and is dropped when none is left.
-Returns a YAML list; use with fromYamlArray.
+keelson.dashboard.visible: the entries in .items whose link has no prefix in .off; a section
+keeps its visible items, or goes when none is left. Use with fromYamlArray.
 */}}
 {{- define "keelson.dashboard.visible" -}}
 {{- $out := list -}}

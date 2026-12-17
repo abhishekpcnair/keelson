@@ -649,14 +649,9 @@
       "properties": {
         "hideDisabledModules": { "type": "boolean", "default": false, "description": "Drop the menu and quick links of modules that are off: Workspaces, Katib, KServe Endpoints, Model Registry and Pipelines. Documentation links stay." },
         "externalLinks": {
-          "type": "array",
-          "maxItems": 20,
-          "default": [],
-          "description": "Extra menu links. They open in a new tab.",
+          "type": "array", "maxItems": 20, "default": [], "description": "Extra menu links. They open in a new tab.",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["text", "link"],
+            "type": "object", "additionalProperties": false, "required": ["text", "link"],
             "properties": {
               "text": { "type": "string", "minLength": 1, "maxLength": 64, "description": "The menu text." },
               "link": { "type": "string", "maxLength": 2048, "pattern": "^https?://[^/@\\s]+(/\\S*)?$", "description": "An http(s) URL, with no user or password in it. {ns} is replaced with the selected namespace." },

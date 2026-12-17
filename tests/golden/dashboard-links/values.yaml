@@ -1,6 +1,5 @@
-# dashboard-links (#216): two external links in the central dashboard menu, nothing hidden.
-# The dashboard Application gets one patch that replaces data.links of ConfigMap dashboard-config:
-# upstream's menu (keys sorted) with externalLinks holding the two items.
+# dashboard-links (#216): two external links, nothing hidden. One patch replaces data.links of
+# ConfigMap dashboard-config: upstream's menu (keys sorted) with externalLinks holding the two items.
 platform: kind
 dashboard:
   externalLinks:

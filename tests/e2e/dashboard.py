@@ -19,10 +19,9 @@ Checks:
   3. Every PodDefault webhook has a non-empty caBundle, and still has one after a forced
      sync of the `dashboard` Application (a sync re-applies the upstream caBundle: "", so this
      is what proves RespectIgnoreDifferences works); the Application stays Synced.
-  4. GET /api/dashboard-links equals data.links of the live ConfigMap kubeflow/dashboard-config, and
-     that equals the menu Keelson rendered: the value of the dashboard Application's patch on
-     /data/links when it has one, else restated/dashboard-links.yaml (upstream's). Parsed JSON, never
-     bytes: the patch's JSON has sorted keys (#216, ruling point 5).
+  4. GET /api/dashboard-links equals data.links of the live ConfigMap kubeflow/dashboard-config, which
+     equals the dashboard Application's /data/links patch, else restated/dashboard-links.yaml. Parsed
+     JSON, never bytes (#216, ruling point 5).
 """
 import importlib.util
 import json

@@ -42,10 +42,7 @@ Two ClusterRoles, `poddefaults-webhook-kubeflow-poddefaults-admin` and `-edit`, 
 
 ## Menu links
 
-By default the dashboard uses upstream's menu, unchanged. It links Workspaces, Katib, KServe
-Endpoints, Model Registry and Pipelines, whether or not their module is on.
-
-The `dashboard` block changes the menu (#216). Both keys are off by default:
+By default the dashboard uses upstream's menu, unchanged. The `dashboard` block changes it (#216):
 
 ```yaml
 dashboard:
@@ -55,25 +52,17 @@ dashboard:
       link: https://argocd.example.com
 ```
 
-- `hideDisabledModules: true` hides the menu and quick links of Workspaces, Katib, KServe Endpoints,
-  Model Registry and Pipelines when that module is off. A module counts as on when Keelson renders
-  its Application (Model Registry also needs `hub.modelRegistry.profile`). The Kubeflow
-  documentation links stay.
-- `externalLinks` adds up to 20 links. Each has `text`, an `http(s)` `link` and an optional `icon`
-  (an iron-icon name such as `assignment`). `{ns}` in a link becomes the selected namespace. A URL
-  with a user or password in it is rejected.
-- Keelson does not know your ArgoCD URL, so there is no default link. More ideas for links: an ArgoCD
-  view filtered to Keelson (`https://argocd.example.com/applications?labels=app.kubernetes.io%2Fpart-of%3Dkeelson`),
-  or the Keelson docs.
-- The block needs the `dashboard` module. With the module off, any non-default value fails the schema.
+- `hideDisabledModules` hides the Workspaces, Katib, KServe Endpoints, Model Registry and Pipelines
+  links when Keelson renders no Application for that module. Documentation links stay.
+- `externalLinks` takes up to 20 links: `text`, an `http(s)` `link` (no user or password; `{ns}`
+  becomes the selected namespace) and an optional iron-icon name in `icon`. Keelson does not know
+  your ArgoCD URL, so there is no default link.
+- The block needs the `dashboard` module on.
 
-How it works: upstream's menu is one JSON string in ConfigMap `dashboard-config`, so a patch must
-replace all of it. Keelson keeps a copy of upstream's menu (`charts/keelson/restated/dashboard-links.yaml`,
-ADR 0004) and replaces the string only when you opt in. `make verify` fails when upstream changes its menu.
-
-Not yet verified end to end: that the dashboard shows the changed menu and opens external links in a
-new tab. The `dashboard-links` e2e scope (`make e2e MODULES=dashboard-links`) checks that the dashboard
-serves the patched menu.
+The menu is one JSON string in ConfigMap `dashboard-config`, so Keelson keeps a copy of upstream's
+(`restated/dashboard-links.yaml`, ADR 0004) and replaces the string only when you opt in.
+`make verify` fails when upstream changes its menu. Not yet verified end to end: run
+`make e2e MODULES=dashboard-links`.
 
 ## Users and namespaces
 
