@@ -1,4 +1,4 @@
-"""Unit tests for the restated-file and upstream-name guards in hack/kustomize_check.py. Run: python3 -m unittest hack/test_kustomize_check_restated.py"""
+"""Unit tests for the restated-file, upstream-name and dashboard menu guards in hack/kustomize_check.py. Run: python3 -m unittest hack/test_kustomize_check_restated.py"""
 import json
 import pathlib
 import sys
@@ -49,6 +49,13 @@ class CheckRestated(unittest.TestCase):
     def test_upstream_file_missing_fails(self):
         (self.upstream / THEIRS).unlink()
         self.assertIn("missing", self.check(UPSTREAM)[0])
+
+    def test_nested_list_drift_names_path(self):
+        # #216: the drift message used set(items()), which raised on list values.
+        (self.upstream / THEIRS).write_text("a: [{x: 1}, {x: 2}]\n")
+        msg = self.check("a: [{x: 1}, {x: 3}]\n")[0]
+        self.assertIn("drift", msg)
+        self.assertIn("a[1].x", msg)
 
 
 KFP_UPSTREAM = {"DBConfig": {"DBName": "mlpipeline", "ExtraParams": {}},
@@ -275,6 +282,70 @@ class CheckUpstreamRefs(unittest.TestCase):
     def test_directory_missing_fails(self):
         kustomize_check.UPSTREAM_REFS = {("gone", "ClusterIssuer", "issuer-a"): "templates/x.yaml"}
         self.assertIn("not in gone", kustomize_check.check_upstream_refs(self.upstream)[0])
+
+
+DASH_LINKS = {"menuLinks": [{"type": "item", "link": "/workspaces/", "text": "Workspaces"},
+                            {"type": "item", "link": "/katib/", "text": "Katib"},
+                            {"type": "section", "items": [{"type": "item", "link": "/pipeline/#/runs", "text": "Runs"}]}],
+              "externalLinks": [], "documentationItems": [{"link": "https://www.kubeflow.org/", "text": "Kubeflow"}],
+              "quickLinks": [{"link": "/workspaces/", "text": "Open Workspaces"}]}
+OWNERS = {"/workspaces/": "workspaces", "/katib/": "katib", "/pipeline/": "pipelines"}
+
+
+class CheckDashboardMenu(unittest.TestCase):
+    """#216: the re-stated dashboard `links` guard and the menu owner guard."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.chart = pathlib.Path(self.tmp.name)
+        for d in ("restated", "templates", "modules"):
+            (self.chart / d).mkdir()
+        for m in OWNERS.values():
+            (self.chart / f"modules/{m}.yaml").write_text(f"name: {m}\n")
+        text = json.dumps(DASH_LINKS, indent=2, sort_keys=True)   # other key order and indent than the build
+        (self.chart / kustomize_check.RESTATED_DASHBOARD).write_text(
+            "# purpose: x\nlinks: |-\n" + "".join(f"  {line}\n" for line in text.splitlines()))
+        self.owners(OWNERS)
+        self.links = json.loads(json.dumps(DASH_LINKS))   # the build's copy; tests change it
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def owners(self, owners):
+        (self.chart / kustomize_check.DASHBOARD_TEMPLATE).write_text('{{- define "keelson.dashboard.menuOwners" -}}\n'
+            + "".join(f"{p}: {m}\n" for p, m in owners.items()) + "{{- end -}}\n")
+
+    def check(self, name="dashboard-config", key="links"):
+        cm = {"kind": "ConfigMap", "metadata": {"name": name}, "data": {key: json.dumps(self.links, indent=4)}}
+        return kustomize_check.check_dashboard_menu(self.chart, yaml.safe_dump_all([cm]), "dash/path")
+
+    def test_upstream_shape_passes_ignoring_key_order(self):
+        self.assertEqual(self.check(), [])
+
+    def test_changed_menu_entry_fails(self):
+        self.links["menuLinks"][1]["text"] = "Katib UI"
+        self.assertIn("drift from data.links of ConfigMap dashboard-config in dash/path: ['menuLinks[1].text']",
+                      self.check()[0])
+
+    def test_configmap_or_key_missing_fails(self):
+        self.assertIn("found 0 ConfigMap(s)", self.check(name="other")[0])
+        self.assertIn("with data key links", self.check(key="other")[0])
+
+    def test_restated_missing_fails(self):
+        (self.chart / kustomize_check.RESTATED_DASHBOARD).unlink()
+        self.assertIn("missing", self.check()[0])
+
+    def test_link_without_owner_fails(self):
+        self.links["menuLinks"][2]["items"].append({"type": "item", "link": "/trainer/", "text": "Trainer"})
+        self.assertIn("/trainer/ in dash/path has no prefix", self.check()[-1])
+
+    def test_owner_names_unknown_module_fails(self):
+        self.owners({**OWNERS, "/katib/": "katib-ui"})
+        self.assertIn("names module katib-ui, which is not in modules/", self.check()[0])
+
+    def test_unused_owner_prefix_fails(self):
+        self.owners({**OWNERS, "/model-registry/": "workspaces"})
+        self.assertIn("/model-registry/ matches no upstream menu link", self.check()[0])
 
 
 if __name__ == "__main__":

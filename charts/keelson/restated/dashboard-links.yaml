@@ -1,0 +1,124 @@
+# purpose: upstream's central dashboard menu, re-stated so Keelson can add external links and hide entries (#216)
+# upstream: none (the menu is one JSON string in ConfigMap dashboard-config; a patch must replace all of it)
+# remove-when: upstream lets components add or hide their own dashboard menu entries
+# source: data.links of ConfigMap dashboard-config in the build of applications/dashboard/overlays/istio
+#   at upstream.manifestsRef (26.10.0: set by that overlay's patches/configmap.yaml)
+# Must equal that built value, compared as parsed JSON. make verify (kustomize-check) fails on drift.
+# Unused until the dashboard translation (#216, second PR); the default render never uses it (ADR 0004).
+links: |-
+  {
+      "menuLinks": [
+          {
+              "icon": "book",
+              "link": "/workspaces/",
+              "text": "Workspaces",
+              "type": "item"
+          },
+          {
+              "icon": "settings",
+              "link": "/workspaces/workspacekinds/",
+              "text": "WorkspaceKinds",
+              "type": "item"
+          },
+          {
+              "icon": "kubeflow:katib",
+              "link": "/katib/",
+              "text": "Katib Experiments",
+              "type": "item"
+          },
+          {
+              "type": "item",
+              "link": "/kserve-endpoints/",
+              "text": "KServe Endpoints",
+              "icon": "kubeflow:models"
+          },
+          {
+              "icon": "assignment",
+              "link": "/model-registry/",
+              "text": "Model Registry",
+              "type": "item"
+          },
+          {
+              "icon": "kubeflow:pipeline-centered",
+              "items": [
+                  {
+                      "link": "/pipeline/#/pipelines",
+                      "text": "Pipelines",
+                      "type": "item"
+                  },
+                  {
+                      "link": "/pipeline/#/experiments",
+                      "text": "Experiments",
+                      "type": "item"
+                  },
+                  {
+                      "link": "/pipeline/#/runs",
+                      "text": "Runs",
+                      "type": "item"
+                  },
+                  {
+                      "link": "/pipeline/#/recurringruns",
+                      "text": "Recurring Runs",
+                      "type": "item"
+                  },
+                  {
+                      "link": "/pipeline/#/artifacts",
+                      "text": "Artifacts",
+                      "type": "item"
+                  },
+                  {
+                      "link": "/pipeline/#/executions",
+                      "text": "Executions",
+                      "type": "item"
+                  }
+              ],
+              "text": "Pipelines",
+              "type": "section"
+          }
+      ],
+      "externalLinks": [],
+      "documentationItems": [
+          {
+              "desc": "The Kubeflow website",
+              "link": "https://www.kubeflow.org/",
+              "text": "Kubeflow Website"
+          },
+          {
+              "desc": "Documentation for Kubeflow Pipelines",
+              "link": "https://www.kubeflow.org/docs/components/pipelines/",
+              "text": "Kubeflow Pipelines Documentation"
+          },
+          {
+              "desc": "Documentation for Kubeflow Notebooks",
+              "link": "https://www.kubeflow.org/docs/components/notebooks/",
+              "text": "Kubeflow Notebooks Documentation"
+          },
+          {
+              "desc": "Documentation for Kubeflow Trainer",
+              "link": "https://www.kubeflow.org/docs/components/training/",
+              "text": "Kubeflow Trainer Documentation"
+          },
+          {
+              "desc": "Documentation for Katib",
+              "link": "https://www.kubeflow.org/docs/components/katib/",
+              "text": "Katib Documentation"
+          }
+      ],
+      "quickLinks": [
+          {
+              "desc": "Kubeflow Notebooks",
+              "link": "/workspaces/",
+              "text": "Open Workspaces"
+          },
+          {
+              "desc": "Kubeflow Pipelines",
+              "link": "/pipeline/#/pipelines",
+              "text": "Upload a Pipeline"
+          },
+          {
+              "desc": "Pipelines",
+              "link": "/pipeline/#/runs",
+              "text": "View Pipeline Runs"
+          }
+      ]
+  }
