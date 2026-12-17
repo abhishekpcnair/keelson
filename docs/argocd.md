@@ -142,9 +142,13 @@ The Model Registry PVC `metadata-postgres` keeps `Prune=false,Delete=false` when
 sets `argocd.argoproj.io/sync-options` on a CRD, PVC or Namespace, include `Prune=false` in the value, for example
 `Replace=true,Prune=false`.
 
-**A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
+**A kept PVC or Namespace needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
 Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A manual
-`argocd app sync --prune` skips it too. Example: after you switch Pipelines to `database.mode: external`
+`argocd app sync --prune` skips it too. A CRD is different: ArgoCD never puts its tracking annotation on a
+CRD, so a CRD that leaves the source just drops out of its Application. It is kept all the same. From
+ArgoCD's code it gets no `ignored (no prune)` message and causes no OutOfSync; the e2e test checks only
+that it is kept. `Prune=false` guards it if a later ArgoCD version starts tracking CRDs
+([ADR 0011, amendment #334](adr/0011-argocd-never-prunes-crds-and-pvcs.md#amendment-2026-12-17-334-how-crds-are-kept-today)). Example: after you switch Pipelines to `database.mode: external`
 and load your dump into the new server, delete the old volume:
 
 ```bash
@@ -157,7 +161,7 @@ Limits:
 
 - **The annotation must be live first.** ArgoCD reads it from the live object. After an upgrade from
   v0.4, let every Application sync once before you change `appSpecOverride.source.path`.
-- **Self-heal retries.** An Application with a kept object stays OutOfSync, so self-heal starts a new
+- **Self-heal retries.** An Application with a kept PVC or Namespace stays OutOfSync, so self-heal starts a new
   sync after each backoff, for as long as the object is kept (the backoff caps at 300 s by default). In CI
   the gap tripled from 3 s up to that cap, then stayed at one sync every 300 s
   ([run 49905781512](https://github.com/abhishekpcnair/keelson/actions/runs/49905781512) and
