@@ -373,7 +373,7 @@
         "serviceAccountIssuers": {
           "type": "array",
           "uniqueItems": true,
-          "description": "Kubernetes service-account token issuers that profile namespaces with groups accept, so m2m tokens don't get 401. Empty on platform kind means the two Kind issuers. Required on platform generic when a profile has groups (checked at render time). See docs/configuration/profiles.md.",
+          "description": "Kubernetes service-account token issuers that profile namespaces with groups accept, so m2m tokens don't get 401. Empty on platform kind means the two Kind issuers. Required on platform generic when a profile has groups (checked at render time). With clusterLocalGateway.requireJwt, also the issuers that cluster-local-gateway accepts. See docs/configuration/profiles.md.",
           "items": {
             "type": "object",
             "required": ["issuer"],
@@ -382,6 +382,14 @@
               "issuer": { "type": "string", "format": "uri", "pattern": "^https?://[^\\s]+$", "description": "The iss claim of the cluster's service-account tokens (kubectl get --raw /.well-known/openid-configuration)." },
               "jwksUri": { "type": "string", "format": "uri", "pattern": "^https?://[^\\s]+$", "description": "Where istiod fetches the signing keys, without authentication. Omit it to use the jwks_uri from the issuer's OIDC discovery, which istiod must also reach without authentication." }
             }
+          }
+        },
+        "clusterLocalGateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The JWT check at the cluster-local-gateway module (#172). See docs/modules/kserve.md.",
+          "properties": {
+            "requireJwt": { "type": "boolean", "default": false, "description": "true installs upstream's overlays/m2m-auth: in-cluster callers through cluster-local-gateway need a valid service-account JWT, or get 403. Needs modules.cluster-local-gateway. On platform generic, also set serviceAccountIssuers. On platform kind with no serviceAccountIssuers, also needs module oauth2-proxy." }
           }
         },
         "dex": {

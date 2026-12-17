@@ -1,0 +1,14 @@
+# kserve-jwt: the kserve scenario plus the JWT check at cluster-local-gateway (#172).
+# make e2e MODULES=kserve-jwt installs this file. Upstream kserve_test.sh tests 1 to 7 must pass.
+platform: kind
+# The same labels as kind-core; tests/e2e/pss.sh checks the label on the profile namespace.
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}
+auth:
+  clusterLocalGateway:
+    requireJwt: true

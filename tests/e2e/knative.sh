@@ -10,11 +10,14 @@
 # cluster-local-gateway m2m-auth overlay. Keelson installs base, as upstream's example does, and base
 # does not check JWTs. So this wrapper accepts exactly one failure: the 403 check that got 200.
 # By then the script has already routed the fixture body with a token, so routing is proven.
+# With auth.clusterLocalGateway.requireJwt (#172) the gateway has m2m-auth: then nothing is accepted.
 #
 # Environment: KEELSON_KNATIVE_TIMEOUT (seconds, number only; default 300), the wait for each Deployment.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir
+# shellcheck source=tests/e2e/lib/kserve_classify.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # clg_jwt_on
 
 UP="$(upstream_dir)"
 PROFILE="kubeflow-user-example-com"
@@ -74,6 +77,9 @@ if (( rc == 0 )); then
   exit 0
 fi
 # A non-zero exit passes only for the 403 check that got 200 (base gateway, no JWT check).
+jwt=0; clg_jwt_on || jwt=$?
+(( jwt != 2 )) || fail "could not read RequestAuthentication istio-system/cluster-local-gateway-jwt"
+(( jwt != 0 )) || fail "upstream knative_serving_helm_smoke_test.sh failed (exit $rc) with the JWT check on (#172); see the stderr lines above"
 if grep -q '^Expected the fixture body' "$ERR"; then
   fail "the Knative route did not return the fixture body (upstream script exit $rc)"
 fi

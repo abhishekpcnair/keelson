@@ -16,6 +16,16 @@ kserve_test5_on_base() {
     && ! grep -Eq '^Test [67]' "$out"
 }
 
+# clg_jwt_on: the JWT check at cluster-local-gateway is installed (#172, auth.clusterLocalGateway.requireJwt):
+# RequestAuthentication istio-system/cluster-local-gateway-jwt exists. Returns 0 (on), 1 (off) or 2 (kubectl
+# failed: neither, so a caller can fail instead of falling back to the test 5 acceptance).
+clg_jwt_on() {
+  local out
+  out="$(kubectl -n istio-system get requestauthentications.security.istio.io cluster-local-gateway-jwt \
+    --ignore-not-found -o name --request-timeout=10s 2>/dev/null)" || return 2
+  [[ -n "$out" ]]
+}
+
 # kserve_propagation_race <stdout>: upstream's policy poll stopped on a 404 (no host route yet), and
 # test 2b then got 403 because the AuthorizationPolicy was not yet in force.
 kserve_propagation_race() {

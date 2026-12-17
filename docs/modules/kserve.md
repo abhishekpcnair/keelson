@@ -62,7 +62,25 @@ spec:
 
 What this allows depends on the gateway:
 - **`kubeflow-gateway`** (requests from outside the cluster) checks the JWT. A request without a valid token gets 403 or a login redirect.
-- **`cluster-local-gateway`** (requests from inside the cluster) runs upstream's `base` and does **not** check the JWT. Once you add this policy, any in-cluster caller can reach the model through the local gateway without a token. Follow-up: [#172](https://github.com/abhishekpcnair/keelson/issues/172).
+- **`cluster-local-gateway`** (requests from inside the cluster) runs upstream's `base` by default and does **not** check the JWT. Once you add this policy, any in-cluster caller can reach the model through the local gateway without a token. To close this, see [Require a JWT at the local gateway](#require-a-jwt-at-the-local-gateway).
+
+## Require a JWT at the local gateway
+
+Turn on upstream's `m2m-auth` overlay for `cluster-local-gateway` (#172):
+
+```yaml
+auth:
+  clusterLocalGateway:
+    requireJwt: true
+```
+
+In-cluster callers through `cluster-local-gateway` must then send `Authorization: Bearer <service-account token>`, for example from `kubectl -n <namespace> create token <service-account>`. A request without a valid token gets 403. Upstream leaves the health and metrics paths open on every host: `/healthz`, `/ready`, `/wait-for-drain`, `/metrics`, `/stats/prometheus`, `*/healthz` and `*/ready`.
+
+Limits:
+- **Any valid token passes.** Upstream's overlay checks that the token is valid, not which namespace it comes from. A service-account token from any namespace passes the gateway. Access between namespaces is still decided by the AuthorizationPolicies in each profile namespace.
+- **Off by default.** Turning it on breaks in-cluster callers that send no token, for example a KServe transformer or an InferenceGraph that calls a predictor through the local gateway. Not tested.
+- **Kind.** Upstream's overlay accepts Kind's service-account issuers. It fetches the keys from `cluster-jwks-proxy`, which the `oauth2-proxy` module installs on `platform: kind`. Keep that module on.
+- **Other platforms.** On `platform: generic`, set `auth.serviceAccountIssuers` to your cluster's issuer ([Profiles](../configuration/profiles.md)). Keelson then replaces upstream's two Kind issuers with yours, in one headed patch. Not yet verified end to end.
 
 ## URLs
 
@@ -121,7 +139,7 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 
 ## Smoke test
 
-`tests/e2e/kserve.sh` (`make e2e MODULES=kserve`) covers both modules:
+`tests/e2e/kserve.sh` (`make e2e MODULES=kserve`, or `MODULES=kserve-jwt` with the JWT check on) covers both modules:
 1. Waits for the KServe Deployments, the models web app, the Knative Deployments and `cluster-local-gateway`.
 2. Checks that all 15 ClusterServingRuntimes exist. This shows that the sync retry applied them.
 3. Checks that the KServe controller log has no `won't watch serving.knative.dev/v1/Service` line (see [First install](#first-install)). After a `helm` install it prints a `::warning`, restarts the controller once and checks again. After a root-app install the line is a failure.
@@ -130,6 +148,6 @@ The `kserve` module ignores `/rules` on one ClusterRole, `kubeflow-kserve-admin`
 
 Upstream tests 1 to 4 must pass: a prediction through the KServe SDK, host-based routing with and without a token, the models web app API, and the Knative token check at `kubeflow-gateway`. Test 2a (path-based) with a token accepts 404, and Keelson gets 404 there, so path-based routing is not shown to work (#263). The `ok` line prints the 2a code.
 
-Upstream's test 5 expects 403 from `cluster-local-gateway` without a token. It reaches a Gateway port with no routes, so on `base` it gets 404 with and without a token and checks nothing about auth. The wrapper accepts exactly that failure and prints a `note` line. The upstream script stops there, so tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the smoke test does not cover cluster-local auth (#172, #262). Any other failure fails the test.
+Upstream's test 5 expects 403 from `cluster-local-gateway` without a token. It reaches a Gateway port with no routes, so on `base` it gets 404 with and without a token and checks nothing about auth. The wrapper accepts exactly that failure and prints a `note` line. The upstream script stops there, so tests 6 (namespace isolation) and 7 (Standard mode) do not run, and the `kserve` row does not cover cluster-local auth (#262). The `kserve-jwt` row turns on [the JWT check](#require-a-jwt-at-the-local-gateway). It accepts no failure: upstream's tests 1 to 7 must pass (#172). Any other failure fails the test.
 
 Upstream's policy poll can stop on a 404 before the policy is in force, and test 2b then gets 403. On exactly that signature the wrapper deletes the fixtures and runs upstream's script once more. It prints a `::warning`, and the `ok` line says `attempt 2 of 2`. A second race fails. Any failure that the wrapper does not accept prints a `kserve InferenceService diagnostics (#265)` group to the job log: the controller check per pod, the controller log lines about `isvc-sklearn` or a missing CRD, and the events, InferenceServices, Knative Services, Revisions and pods in the test profile, plus the `knative-serving` pods. The wrapper deletes the test fixtures on every exit.

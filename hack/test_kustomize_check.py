@@ -298,6 +298,40 @@ class KindServiceAccountIssuers(unittest.TestCase):
         self.assertIn("no RequestAuthentication", kc.check_kind_sa_issuers([("https://a", "http://j/a")], "kind: ConfigMap\nmetadata: {name: x}\n")[0])
 
 
+RULE = {"forwardOriginalToken": True, "outputClaimToHeaders": [{"header": "kubeflow-userid", "claim": "sub"}],
+        "fromHeaders": [{"name": "Authorization", "prefix": "Bearer "}]}
+
+
+def clg(rule=RULE):
+    rules = [dict(rule, issuer=i, jwksUri=j) for i, j in (("https://a", "http://j/a"), ("https://b", "http://j/b"))]
+    return yaml.safe_dump({"apiVersion": "security.istio.io/v1", "kind": "RequestAuthentication",
+                           "metadata": {"name": "cluster-local-gateway-jwt", "namespace": "istio-system"},
+                           "spec": {"jwtRules": rules}})
+
+
+class LocalGatewayJwt(unittest.TestCase):
+    """#172: the jwtRules patch restates upstream's rule fields; a change upstream fails."""
+    KIND = [("https://a", "http://j/a"), ("https://b", "http://j/b")]
+
+    def test_template_rule_matches_the_chart(self):
+        self.assertEqual(kc.clg_jwt_rule(kc.CLG_TEMPLATE.read_text()), RULE)
+
+    def test_equal_passes(self):
+        self.assertEqual(kc.check_clg_jwt(RULE, self.KIND, clg()), [])
+
+    def test_changed_rule_fails(self):
+        errors = kc.check_clg_jwt(RULE, self.KIND, clg(dict(RULE, forwardOriginalToken=False)))
+        self.assertEqual(len(errors), 2)
+        self.assertIn("jwtRules[0]", errors[0])
+
+    def test_changed_issuer_fails(self):
+        self.assertIn("differ from keelson.profiles.kindServiceAccountIssuers",
+                      kc.check_clg_jwt(RULE, self.KIND[:1], clg())[0])
+
+    def test_missing_request_authentication_fails(self):
+        self.assertIn("no RequestAuthentication", kc.check_clg_jwt(RULE, self.KIND, M2M)[0])
+
+
 def catalog(init=("perf-data-init",), args=("--listen=0.0.0.0:8080",), image="ghcr.io/kubeflow/hub/server:v0.3.18"):
     spec = {"containers": [{"name": "catalog", "image": image, "args": list(args)}]}
     if init:

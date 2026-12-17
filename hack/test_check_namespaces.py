@@ -61,6 +61,15 @@ class CheckModule(unittest.TestCase):
         self.assertEqual(
             check_namespaces.check_module(self.mod("x", ["x", "kind-only"], base, kind), self.root / "up"), ([], []))
 
+    def test_option_path_is_built(self):
+        base = self.path("base", "kind: Service\nmetadata: {name: s, namespace: x}\n")
+        opt = self.path("opt", "kind: Service\nmetadata: {name: s, namespace: elsewhere}\n")
+        m = self.mod("x", ["x"], base)
+        m["source"]["optionPaths"] = [opt]
+        fails, _ = check_namespaces.check_module(m, self.root / "up")
+        self.assertEqual(len(fails), 1)
+        self.assertIn("opt writes to ['elsewhere']", fails[0])
+
     def test_non_kustomize_skipped(self):
         m = {"name": "m", "namespace": "x", "source": {"type": "helm", "path": "nowhere"}}
         self.assertEqual(check_namespaces.check_module(m, self.root / "up"), ([], []))

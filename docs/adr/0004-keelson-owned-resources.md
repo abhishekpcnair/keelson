@@ -97,3 +97,7 @@ The mechanism is implemented with its first consumer (#9), or in an engine PR ju
     - (d) the file has the rule 4 header and names its upstream source.
   - The uses today: profile namespace labels (#11), the KFP API server `config.json` (#220), Istio's root `Sidecar` egress hosts (#220) and the central dashboard menu `links` (#216).
   - This narrows ADR 0001 rule 1 ("wrap, don't copy") for configuration data only. Workloads still come only from upstream.
+- **2026-12-17, #172:** a translation may pick the upstream path of a `kustomize` module.
+  - A module may list `source.optionPaths`: other upstream paths in the same pinned tag. A translation may return `path`, and the Application's `source.path` is then that path instead of `source.path` or the `platformPaths` entry. Example: `auth.clusterLocalGateway.requireJwt` picks `common/istio/cluster-local-gateway/overlays/m2m-auth`.
+  - The engine fails the render when a translation returns `path` for a module that is not `kustomize`, returns a path that is not in `source.optionPaths`, or when two translations of one module return `path`. A `keelson` or `helm` module may not have `source.optionPaths`.
+  - It is the value-driven twin of `platformPaths`, so it needs no new ADR (Advisor ruling on #172). `make namespaces` builds every `optionPaths` entry, and `make kustomize-check` builds the path each golden scenario renders.

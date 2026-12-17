@@ -1,0 +1,5 @@
+# expect: at '/auth/clusterLocalGateway/requireJwt': got string, want boolean
+# requireJwt is a boolean (#172); a quoted "true" is a typo.
+auth:
+  clusterLocalGateway:
+    requireJwt: "true"

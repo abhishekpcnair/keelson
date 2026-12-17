@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|katib|trainer|dashboard-links|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|dashboard-links|all> [extra helm args...]
 #
 # docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
 # or waits, check that page too.
@@ -64,6 +64,8 @@ case "$MODULES" in
   knative) SCENARIO="$E2E_ROOT/tests/golden/knative/values.yaml" ;;
   # kserve: the knative scenario plus the opt-in kserve and kserve-ui modules (#157, ADR 0008).
   kserve) SCENARIO="$E2E_ROOT/tests/golden/kserve/values.yaml" ;;
+  # kserve-jwt (#172): kserve plus the JWT check at cluster-local-gateway; upstream tests 1 to 7 must pass.
+  kserve-jwt) SCENARIO="$E2E_ROOT/tests/golden/kserve-jwt/values.yaml" ;;
   # katib: core plus the opt-in katib module, pipelines and workspaces off (one add-on per Kind run, #158).
   katib) SCENARIO="$E2E_ROOT/tests/golden/katib/values.yaml" ;;
   # trainer: kind-core plus the opt-in trainer module (#159).
@@ -74,7 +76,7 @@ case "$MODULES" in
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, katib, trainer, dashboard-links or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, kserve-jwt, katib, trainer, dashboard-links or all)" ;;
 esac
 
 to_seconds() {
@@ -169,7 +171,7 @@ collect_diagnostics() {
     kd -n "${PROFILE:-ml-team}" logs deploy/model-registry-deployment --all-containers --tail=500 >"$DIAG/model-registry.log" 2>&1 || true
     kd -n kubeflow logs deploy/model-catalog-server --all-containers --tail=500 >"$DIAG/model-catalog.log" 2>&1 || true
   fi
-  if [[ "$MODULES" == kserve ]]; then   # an InferenceService the KServe controller never reconciled (#265)
+  if [[ "$MODULES" == kserve || "$MODULES" == kserve-jwt ]]; then   # an InferenceService the KServe controller never reconciled (#265)
     kd -n kserve logs deploy/kserve-controller-manager -c manager --tail=500 >"$DIAG/kserve-controller.log" 2>&1 || true
     kd -n kserve logs deploy/kserve-controller-manager -c manager --previous --tail=500 >"$DIAG/kserve-controller-previous.log" 2>&1 || true
     kd get inferenceservices.serving.kserve.io -A -o yaml >"$DIAG/inferenceservices.yaml" 2>&1 || true
