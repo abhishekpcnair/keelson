@@ -49,7 +49,7 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 
 ### Amendment 2026-12-17 (#334): how CRDs are kept today
 - The decision stands, but the reason it gives for CRDs is wrong. ArgoCD never adds its tracking annotation to a CRD: the repo server skips CRDs (`!kube.IsCRD` in `reposerver/repository/repository.go`, ArgoCD v3.6.3). So a CRD is not tracked by its Application, as with a namespace made by `CreateNamespace=true`.
-- A CRD that leaves the source therefore just drops out of its Application. ArgoCD never prunes it, and never shows it as `ignored (no prune)` or as requiring a prune. The Application does not go OutOfSync for it. The #166 e2e test (`tests/e2e/prune_protection.sh`, PR #329) checks only this: the CRD still exists and is not being deleted.
+- A CRD that leaves the source therefore just drops out of its Application. (While it is in the source, ArgoCD still lists it in the Application's `status.resources`.) ArgoCD never prunes it, and never shows it as `ignored (no prune)` or as requiring a prune. The Application does not go OutOfSync for it. The #166 e2e test (`tests/e2e/prune_protection.sh`, PR #329) checks only this: the CRD still exists and is not being deleted.
 - `Prune=false` on CRDs stays (points 1 to 3). Today it changes nothing. If a later ArgoCD version starts to track CRDs, it becomes the real guard, and the CRD then behaves like a kept PVC.
-- The consequences about a kept orphan (manual delete, OutOfSync, self-heal retries) apply to PVCs and Namespaces only. An orphaned CRD needs no action for ArgoCD; delete it by hand only when you no longer need its resources.
+- Point 5 and the consequences about a kept orphan (manual delete, OutOfSync, self-heal retries) apply to PVCs and Namespaces only. An orphaned CRD needs no action for ArgoCD; delete it by hand only when you no longer need its resources.
 - Re-check this on every ArgoCD bump: run `tests/e2e/prune_protection.sh`.
