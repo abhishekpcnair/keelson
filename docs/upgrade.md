@@ -58,7 +58,8 @@ The root Application renders the new chart and updates the module Applications.
   object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD,
   PVC and Namespace of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
   If a new upstream release (for example 27.03 in v0.6) drops or renames a CRD or a PVC, the old one stays.
-  Its Application shows it as requiring a prune and stays OutOfSync. Delete it by hand with `kubectl delete`
+  A PVC's Application shows it as requiring a prune and stays OutOfSync. A CRD just drops out of its
+  Application, because ArgoCD never tracks CRDs. Delete either by hand with `kubectl delete`
   when you no longer need it. The `mlflow` PVC is not protected. Back up first.
 - **Let v0.5 sync once before you change a source path.** ArgoCD reads `Prune=false` from the live object.
   Upgrade from v0.4 first, wait until every Application is Synced, then change `appSpecOverride.source.path`.

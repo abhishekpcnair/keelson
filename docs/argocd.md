@@ -142,8 +142,11 @@ The Model Registry PVC `metadata-postgres` keeps `Prune=false,Delete=false` when
 sets `argocd.argoproj.io/sync-options` on a CRD, PVC or Namespace, include `Prune=false` in the value, for example
 `Replace=true,Prune=false`.
 
-**A kept object needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
-Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A manual
+**A kept PVC or Namespace needs a manual delete.** ArgoCD skips it with the message `ignored (no prune)`. The
+Application shows it as requiring a prune, and stays OutOfSync, until you delete it. A CRD is different:
+ArgoCD never tracks CRDs, so a CRD that leaves the source just drops out of its Application, with no
+message and no OutOfSync. It is kept all the same. `Prune=false` guards it if a later ArgoCD version starts
+tracking CRDs ([ADR 0011, amendment #334](adr/0011-argocd-never-prunes-crds-and-pvcs.md#amendment-2026-12-17-334-how-crds-are-kept-today)). A manual
 `argocd app sync --prune` skips it too. Example: after you switch Pipelines to `database.mode: external`
 and load your dump into the new server, delete the old volume:
 

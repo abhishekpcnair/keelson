@@ -5,6 +5,7 @@
 - Decided by the Advisor under the owner's delegation (plan approval on issue #166, amendment 1).
 - Amended 2026-12-07 (#170): one exception to point 4, and a patch slot after the keep patches. See Amendments.
 - Amended 2026-12-07 (#289): Namespaces are covered too. See Amendments.
+- Amended 2026-12-17 (#334): why CRDs are kept today. See Amendments.
 
 ## Context
 Every module Application syncs with `prune: true`. When an object leaves the rendered source, ArgoCD deletes it. For most objects that is what we want. For two kinds it loses data:
@@ -45,3 +46,10 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 - The consequence about an `appSpecOverride` patch that sets `argocd.argoproj.io/sync-options` on a CRD or PVC covers a Namespace too: include `Prune=false` in such a value.
 - In the #170 amendment, "both switches" now means all three.
 - The Namespace case is not yet verified end to end.
+
+### Amendment 2026-12-17 (#334): how CRDs are kept today
+- The decision stands, but the reason it gives for CRDs is wrong. ArgoCD never adds its tracking annotation to a CRD: the repo server skips CRDs (`!kube.IsCRD` in `reposerver/repository/repository.go`, ArgoCD v3.6.3). So a CRD is not tracked by its Application, as with a namespace made by `CreateNamespace=true`.
+- A CRD that leaves the source therefore just drops out of its Application. ArgoCD never prunes it, and never shows it as `ignored (no prune)` or as requiring a prune. The Application does not go OutOfSync for it. The #166 e2e test (`tests/e2e/prune_protection.sh`, PR #329) checks only this: the CRD still exists and is not being deleted.
+- `Prune=false` on CRDs stays (points 1 to 3). Today it changes nothing. If a later ArgoCD version starts to track CRDs, it becomes the real guard, and the CRD then behaves like a kept PVC.
+- The consequences about a kept orphan (manual delete, OutOfSync, self-heal retries) apply to PVCs and Namespaces only. An orphaned CRD needs no action for ArgoCD; delete it by hand only when you no longer need its resources.
+- Re-check this on every ArgoCD bump: run `tests/e2e/prune_protection.sh`.
