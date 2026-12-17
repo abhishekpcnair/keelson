@@ -75,6 +75,8 @@ def snapshot(docs, runs=()):
                 item["home"] = (((o.get("spec") or {}).get("podTemplate") or {}).get("volumes") or {}).get("home", "")
             out.append(item)
     for namespace, doc in runs:
+        if doc.get("next_page_token"):  # one page of 100; a fresh Kind cluster has a few runs
+            raise ValueError(f"namespace {namespace} has more KFP runs than one page; page through them")
         for r in doc.get("runs") or []:
             if not r.get("run_id"):
                 raise ValueError(f"a run in namespace {namespace} has no run_id: {sorted(r)}")
@@ -175,6 +177,10 @@ def main(argv=None):
         print(tag)
         return 0
     if a.cmd == "snapshot":
+        bad = [r for r in a.runs if "=" not in r]
+        if bad:
+            print(f"upgrade_check: --runs {bad[0]} is not <namespace>=<file>", file=sys.stderr)
+            return 1
         try:
             runs = [(ns, json.load(open(f))) for ns, _, f in (r.partition("=") for r in a.runs)]
             print(json.dumps(snapshot([json.load(open(f)) for f in a.files], runs), indent=1))

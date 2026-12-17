@@ -150,6 +150,8 @@ seed() {
   # shellcheck disable=SC2016  # expanded at exit, on purpose
   on_exit 'rm -rf "$E2E_UPGRADE_DIR/seed.tmp"'
   if kd -n "$ns" get applications.argoproj.io pipelines >/dev/null 2>&1; then
+    # This commit's KFP_VERSION with the old tag's pipeline_v2_test.py: fine while both tags pin the
+    # same upstream release. At the first upstream bump (v0.6.0), read it from the old tag instead.
     kfp="$(sed -n 's/^KFP_VERSION="\([0-9.]*\)".*/\1/p' "$E2E_ROOT/tests/e2e/pipelines.sh")"
     [[ -n "$kfp" ]] || fail "seed: no KFP_VERSION in tests/e2e/pipelines.sh"
     wait_secs 180 "ServiceAccount default-editor in $PROFILE" kd -n "$PROFILE" get serviceaccount default-editor

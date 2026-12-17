@@ -224,6 +224,13 @@ class Main(unittest.TestCase):
         rc, _, err = self.main("snapshot", self.write({"items": []}), "--runs", "ns=" + self.write({"runs": [{}]}))
         self.assertEqual(rc, 1)
         self.assertIn("run_id", err)
+        rc, _, err = self.main("snapshot", self.write({"items": []}), "--runs",
+                               "ns=" + self.write({"runs": [], "next_page_token": "t"}))
+        self.assertEqual(rc, 1)
+        self.assertIn("page", err)
+        rc, _, err = self.main("snapshot", self.write({"items": []}), "--runs", runs)
+        self.assertEqual(rc, 1)
+        self.assertIn("<namespace>=<file>", err)
 
 
 if __name__ == "__main__":
