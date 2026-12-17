@@ -1,4 +1,4 @@
-"""Unit tests for hack/upgrade_check.py (#191). Run: python3 -m unittest hack/test_upgrade_check.py"""
+"""Unit tests for hack/upgrade_check.py (#191, #236). Run: python3 -m unittest hack/test_upgrade_check.py"""
 import contextlib
 import io
 import json
@@ -35,9 +35,9 @@ Removed Application `outside-notes`: not under Notes per release.
 """
 
 
-def obj(kind, name, uid, ns="", deleting=None, owners=()):
+def obj(kind, name, uid, ns="", deleting=None, owners=(), **fields):
     return {"kind": kind, "namespace": ns, "name": name, "uid": uid, "deletionTimestamp": deleting,
-            "ownerReferences": list(owners)}
+            "ownerReferences": list(owners), **fields}
 
 
 class FromTag(unittest.TestCase):
@@ -71,7 +71,22 @@ class Snapshot(unittest.TestCase):
         got = u.snapshot([{"kind": "List", "items": [pvc]}, crd, {"kind": "ProfileList", "items": []}])
         self.assertEqual(got, [obj("CustomResourceDefinition", "profiles.kubeflow.org", "u2"),
                                obj("PersistentVolumeClaim", "data", "u1", "kubeflow",
-                                   "2026-01-01T00:00:00Z", ["StatefulSet/db"])])
+                                   "2026-01-01T00:00:00Z", ["StatefulSet/db"], volumeName="", phase="")])
+
+    def test_pvc_workspace_and_runs(self):   # #236
+        pvc = {"kind": "PersistentVolumeClaim", "metadata": {"name": "home", "namespace": "ns", "uid": "u1"},
+               "spec": {"volumeName": "pv-1"}, "status": {"phase": "Bound"}}
+        ws = {"kind": "Workspace", "metadata": {"name": "test", "namespace": "ns", "uid": "u2"},
+              "spec": {"podTemplate": {"volumes": {"home": "home"}}}}
+        runs = {"runs": [{"run_id": "r1", "display_name": "v2-test-run", "state": "SUCCEEDED"}], "total_size": 1}
+        got = u.snapshot([{"items": [pvc, ws]}], [("ns", runs), ("empty", {})])
+        self.assertEqual(got, [obj("PersistentVolumeClaim", "home", "u1", "ns", volumeName="pv-1", phase="Bound"),
+                               obj("PipelineRun", "r1", "r1", "ns", state="SUCCEEDED", displayName="v2-test-run"),
+                               obj("Workspace", "test", "u2", "ns", home="home")])
+
+    def test_run_without_id(self):
+        with self.assertRaises(ValueError):
+            u.snapshot([], [("ns", {"runs": [{"id": "r1", "state": "SUCCEEDED"}]})])
 
 
 class Notes(unittest.TestCase):
@@ -82,9 +97,41 @@ class Notes(unittest.TestCase):
 
 
 class Compare(unittest.TestCase):
-    def run_compare(self, before, after, notes=NOTES, frm="v0.1.0"):
-        fails, infos, _ = u.compare(before, after, frm, notes)
+    def run_compare(self, before, after, notes=NOTES, frm="v0.1.0", require=()):
+        fails, infos, _ = u.compare(before, after, frm, notes, require)
         return fails, infos
+
+    def test_seeded_kinds_are_kept(self):   # #236
+        self.assertLessEqual({"Workspace", "PipelineRun"}, set(u.KEPT))
+
+    def test_changed_fields_fail(self):   # #236
+        for before, after, field in [
+                (obj("PersistentVolumeClaim", "home", "1", "ns", volumeName="pv-1"),
+                 obj("PersistentVolumeClaim", "home", "1", "ns", volumeName="pv-2"), "volumeName"),
+                (obj("Workspace", "test", "1", "ns", home="home"),
+                 obj("Workspace", "test", "1", "ns", home="other"), "home"),
+                (obj("PipelineRun", "r1", "r1", "ns", state="SUCCEEDED"),
+                 obj("PipelineRun", "r1", "r1", "ns", state="FAILED"), "state")]:
+            with self.subTest(field=field):
+                fails, _ = self.run_compare([before], [after])
+                self.assertEqual(fails, [f"{before['kind']} ns/{before['name']}: {field} changed from "
+                                         f"{before[field]} to {after[field]}"])
+
+    def test_unset_or_unfinished_field_is_not_a_failure(self):
+        fails, infos = self.run_compare(
+            [obj("PersistentVolumeClaim", "home", "1", "ns", volumeName=""),
+             obj("PipelineRun", "r1", "r1", "ns", state="RUNNING")],
+            [obj("PersistentVolumeClaim", "home", "1", "ns", volumeName="pv-1"),
+             obj("PipelineRun", "r1", "r1", "ns", state="SUCCEEDED")])
+        self.assertEqual(fails, [])
+        self.assertEqual(infos, ["PipelineRun ns/r1: state changed from RUNNING to SUCCEEDED"])
+
+    def test_require(self):
+        run = obj("PipelineRun", "r1", "r1", "ns", state="SUCCEEDED")
+        fails, _ = self.run_compare([run], [run], require=["PipelineRun/ns/r1"])
+        self.assertEqual(fails, [])
+        fails, _ = self.run_compare([], [], require=["Workspace/ns/test"])
+        self.assertEqual(fails, ["Workspace ns/test: required, but not in before.json (not seeded)"])
 
     def test_unchanged_passes(self):
         objs = [obj(k, "x", k) for k in u.KEPT + ("Application",)]
@@ -162,6 +209,21 @@ class Main(unittest.TestCase):
         rc, out, _ = self.main("compare", before, before, "--from", "v0.1.0")
         self.assertEqual(rc, 0)
         self.assertIn("PASS", out)
+        rc, out, _ = self.main("compare", before, before, "--from", "v0.1.0", "--require", "Workspace/ns/test")
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL Workspace ns/test: required", out)
+        rc, _, err = self.main("compare", before, before, "--from", "v0.1.0", "--require", "Workspace/test")
+        self.assertEqual(rc, 1)
+        self.assertIn("not <kind>/<namespace>/<name>", err)
+
+    def test_snapshot_runs(self):
+        runs = self.write({"runs": [{"run_id": "r1", "state": "SUCCEEDED"}]})
+        rc, out, _ = self.main("snapshot", self.write({"items": []}), "--runs", f"ns={runs}")
+        self.assertEqual(rc, 0)
+        self.assertEqual([o["name"] for o in json.loads(out)], ["r1"])
+        rc, _, err = self.main("snapshot", self.write({"items": []}), "--runs", "ns=" + self.write({"runs": [{}]}))
+        self.assertEqual(rc, 1)
+        self.assertIn("run_id", err)
 
 
 if __name__ == "__main__":

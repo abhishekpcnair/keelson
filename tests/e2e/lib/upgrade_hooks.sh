@@ -2,17 +2,43 @@
 # Steps of tests/e2e/upgrade.sh (#191). run.sh runs the first two as hooks. Not yet verified end to end.
 #   settle           E2E_BEFORE_WAIT: before the Synced and Healthy wait, wait until ArgoCD works on
 #                    the new chart, so the wait can't pass on the old release's status
-#   compare          E2E_BEFORE_SMOKE: write after.json and compare it with before.json
-#   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON
+#   compare          E2E_BEFORE_SMOKE: write after.json and compare it with before.json; each object
+#                    seed.json names must be in before.json (--require)
+#   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON; with seed.json,
+#                    also the Workspaces and the KFP runs of the namespaces it names
+#   seed             on the old release (#236): a pipeline run with upstream's pipeline_v2_test.py and
+#                    upstream's test Workspace with its PVC, from E2E_SEED_UPSTREAM; writes seed.json
 # Environment: ARGOCD_NS, E2E_CHART_VERSION, E2E_REG_REPO (from run.sh), E2E_INSTALL,
-# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM (from upgrade.sh), E2E_SETTLE_TIMEOUT (default 20m, whole minutes,
-# one budget for all of settle).
+# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM, E2E_SEED_UPSTREAM (the old tag's upstream cache; from upgrade.sh),
+# E2E_SETTLE_TIMEOUT (default 20m, whole minutes, one budget for all of settle).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 ns="${ARGOCD_NS:-argocd}"
 kd() { kubectl --request-timeout=20s "$@"; }
 apps() { kd -n "$ns" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson "$@"; }
+seed_file="${E2E_UPGRADE_DIR:-}/seed.json"
+PROFILE=kubeflow-user-example-com   # the namespace of upstream's test Workspace and pipelines.sh's run
+
+# seed_list [prefix]: the "kind/namespace/name" entries of seed.json that start with prefix.
+seed_list() {
+  [[ -f "$seed_file" ]] || return 0
+  py -c 'import json, sys
+print("\n".join(r for r in json.load(open(sys.argv[1]))["require"] if r.startswith(sys.argv[2])))' "$seed_file" "${1:-}"
+}
+# read_runs <namespace> <file>: the KFP runs list of <namespace>, through the gateway with a
+# default-editor token. The API can still answer 503 right after Healthy: retry for up to 300s.
+read_runs() {
+  local code token deadline=$((SECONDS + 300))
+  token="$(kd -n "$1" create token default-editor)" || fail "no default-editor token in $1"
+  while :; do
+    code="$(curl -s -o "$2" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code}' \
+      -H "Authorization: Bearer $token" "$GATEWAY_BASE/pipeline/apis/v2beta1/runs?namespace=$1&page_size=100")" || true
+    [[ "$code" != 200 ]] || return 0
+    (( SECONDS < deadline )) || fail "GET the KFP runs of $1 at $GATEWAY_BASE -> ${code:-no answer} after 300s"
+    sleep 10
+  done
+}
 
 # read_retry <file> <what> <command...>: up to 3 tries, 5s apart, so a short API server failure
 # does not end the test or record a wrong snapshot.
@@ -36,7 +62,16 @@ snapshot() {
     echo '{"items":[]}' >"$d/2.json"
   fi
   read_retry "$d/3.json" "the Keelson Applications" apps -o json
-  py "$E2E_ROOT/hack/upgrade_check.py" snapshot "$d"/*.json >"$1"
+  local run_ns; local -a runs=()
+  if [[ -n "$(seed_list Workspace/)" ]]; then
+    read_retry "$d/4.json" "the Workspaces" kd get workspaces.kubeflow.org -A -o json
+  fi
+  for run_ns in $(seed_list PipelineRun/ | cut -d/ -f2 | sort -u); do
+    (( ${#runs[@]} )) || port_forward_gateway
+    read_runs "$run_ns" "$d/runs-$run_ns.kfp"
+    runs+=(--runs "$run_ns=$d/runs-$run_ns.kfp")
+  done
+  py "$E2E_ROOT/hack/upgrade_check.py" snapshot "$d"/*.json ${runs[@]+"${runs[@]}"} >"$1"
   rm -rf "$d"
 }
 
@@ -83,14 +118,74 @@ settle() {
 }
 
 compare() {
+  local r; local -a require=()
   snapshot "$E2E_UPGRADE_DIR/after.json"
+  for r in $(seed_list); do require+=(--require "$r"); done
   py "$E2E_ROOT/hack/upgrade_check.py" compare "$E2E_UPGRADE_DIR/before.json" "$E2E_UPGRADE_DIR/after.json" \
-    --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md"
+    --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md" ${require[@]+"${require[@]}"}
+}
+
+# wait_secs <seconds> <what> <command...>: rerun the command every 5s until it succeeds, or fail.
+wait_secs() {
+  local limit="$1" what="$2" deadline=$((SECONDS + $1))
+  shift 2
+  until "$@" >/dev/null 2>&1; do
+    (( SECONDS < deadline )) || fail "seed: no $what after ${limit}s"
+    sleep 5
+  done
+}
+fixture_gone() {   # the old smoke test deletes its Workspace and PVC with --wait=false
+  local out
+  out="$(kd -n "$PROFILE" get workspaces.kubeflow.org/test persistentvolumeclaim/workspace-home-pvc \
+    --ignore-not-found -o name)" && [[ -z "$out" ]]
+}
+pvc_bound() { [[ "$(kd -n "$PROFILE" get pvc workspace-home-pvc -o jsonpath='{.status.phase}')" == Bound ]]; }
+
+# seed: the old tag's upstream test content (its CRDs), this commit's code. Exactly what seed.json
+# names must still be there after the upgrade.
+seed() {
+  local up="${E2E_SEED_UPSTREAM:?E2E_SEED_UPSTREAM is not set}" d="$E2E_UPGRADE_DIR/seed.tmp" ids id kfp
+  local -a require=()
+  rm -rf "$d" && mkdir -p "$d"
+  # shellcheck disable=SC2016  # expanded at exit, on purpose
+  on_exit 'rm -rf "$E2E_UPGRADE_DIR/seed.tmp"'
+  if kd -n "$ns" get applications.argoproj.io pipelines >/dev/null 2>&1; then
+    kfp="$(sed -n 's/^KFP_VERSION="\([0-9.]*\)".*/\1/p' "$E2E_ROOT/tests/e2e/pipelines.sh")"
+    [[ -n "$kfp" ]] || fail "seed: no KFP_VERSION in tests/e2e/pipelines.sh"
+    wait_secs 180 "ServiceAccount default-editor in $PROFILE" kd -n "$PROFILE" get serviceaccount default-editor
+    port_forward_gateway
+    (( GATEWAY_LOCALHOST )) && [[ "$GATEWAY_PORT" == 8080 ]] \
+      || fail "seed: upstream's pipeline_v2_test.py calls http://localhost:8080, the gateway is at $GATEWAY_BASE"
+    python3 -m venv "$d/venv"
+    "$d/venv/bin/pip" install --quiet "kfp==$kfp" "kfp-kubernetes==$kfp" || fail "seed: could not install kfp $kfp"
+    read_runs "$PROFILE" "$d/runs-before.json"
+    log "seed: a v2 pipeline run in $PROFILE (upstream's pipeline_v2_test.py run_pipeline, kfp $kfp)"
+    "$d/venv/bin/python" "$up/tests/pipeline_v2_test.py" run_pipeline \
+      "$(kd -n "$PROFILE" create token default-editor)" "$PROFILE" || fail "seed: upstream's run_pipeline failed"
+    read_runs "$PROFILE" "$d/runs-after.json"
+    ids="$(py -c 'import json, sys
+ids = [{r["run_id"] for r in json.load(open(f)).get("runs") or []} for f in sys.argv[1:]]
+print(" ".join(sorted(ids[1] - ids[0])))' "$d/runs-before.json" "$d/runs-after.json")" || fail "seed: no run_id in the KFP runs list"
+    [[ -n "$ids" ]] || fail "seed: run_pipeline passed, but the KFP runs list of $PROFILE has no new run"
+    for id in $ids; do require+=("PipelineRun/$PROFILE/$id"); done
+    log "seed: pipeline run $ids"
+  fi
+  if kd get crd workspaces.kubeflow.org >/dev/null 2>&1; then
+    [[ -f "$up/tests/workspace.test.kubeflow-user-example-com.yaml" ]] || fail "seed: no test Workspace in $up/tests"
+    wait_secs 300 "deletion of the old smoke test's Workspace test and PVC workspace-home-pvc" fixture_gone
+    kd apply -f "$up/tests/workspace.test.kubeflow-user-example-com.yaml" >/dev/null || fail "seed: could not apply the test Workspace"
+    wait_secs 600 "Bound PVC workspace-home-pvc in $PROFILE" pvc_bound
+    require+=("Workspace/$PROFILE/test" "PersistentVolumeClaim/$PROFILE/workspace-home-pvc")
+    log "seed: Workspace test with the Bound PVC workspace-home-pvc in $PROFILE"
+  fi
+  (( ${#require[@]} )) || fail "seed: nothing to seed (no pipelines Application, no Workspace CRD)"
+  py -c 'import json, sys; json.dump({"require": sys.argv[1:]}, sys.stdout, indent=1)' "${require[@]}" >"$seed_file"
 }
 
 case "${1:-}" in
   settle) settle ;;
   compare) compare ;;
   snapshot) snapshot "${2:?usage: upgrade_hooks.sh snapshot <file>}" ;;
-  *) fail "usage: upgrade_hooks.sh settle|compare|snapshot <file>" ;;
+  seed) seed ;;
+  *) fail "usage: upgrade_hooks.sh settle|compare|seed|snapshot <file>" ;;
 esac

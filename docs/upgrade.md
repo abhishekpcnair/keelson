@@ -5,6 +5,8 @@ version, the chart's `appVersion`.
 
 The release matrix runs an automated upgrade test on Kind (`make e2e-upgrade`, #191): it installs the
 previous release tag, upgrades to the new chart with the same values, and reruns the smoke tests.
+It also checks that a pipeline run and a workspace made before the upgrade are still there after it,
+with the same state and volume (#236, not yet verified end to end).
 An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
 ([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
 **not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""Helpers for the e2e upgrade test, tests/e2e/upgrade.sh (#191).
+"""Helpers for the e2e upgrade test, tests/e2e/upgrade.sh (#191, #236).
 
   from-tag --chart-version V
       Read `git tag --list` on stdin. Print the newest final vX.Y.Z tag whose version is not
       above V. A prerelease tag is used only when you name it (E2E_UPGRADE_FROM).
-  snapshot FILE...
+  snapshot FILE... [--runs NAMESPACE=FILE]...
       Read kubectl `-o json` output (a List or one object) from each FILE. Print one compact JSON
-      list: kind, namespace, name, uid, deletionTimestamp and ownerReferences of each object.
-  compare BEFORE AFTER --from TAG [--notes docs/upgrade.md]
-      Fail on a CRD, PVC or Profile that is gone or has a new UID (a lost volume or lost custom
-      resources), and on an Application that is gone without a note in docs/upgrade.md.
+      list: kind, namespace, name, uid, deletionTimestamp and ownerReferences of each object, plus
+      volumeName and phase of a PVC and the home volume of a Workspace. --runs reads a KFP v2beta1
+      runs list of NAMESPACE: each run is a PipelineRun named by its run_id, with its state.
+  compare BEFORE AFTER --from TAG [--notes docs/upgrade.md] [--require KIND/NAMESPACE/NAME]...
+      Fail on a CRD, PVC, Profile, Workspace or PipelineRun that is gone or has a new UID (a lost
+      volume, run or custom resources), on a PVC with a new volumeName, a Workspace with a new home
+      volume or a finished run with a new state (#236), on a --require object missing from BEFORE,
+      and on an Application that is gone without a note in docs/upgrade.md.
       A PVC that was already being deleted before the upgrade is information. New objects are
       information. Prints one line per finding, then a summary table.
 
@@ -24,7 +28,11 @@ import os
 import re
 import sys
 
-KEPT = ("CustomResourceDefinition", "PersistentVolumeClaim", "Profile")   # gone or new UID: fail
+# Gone or new UID: fail.
+KEPT = ("CustomResourceDefinition", "PersistentVolumeClaim", "Profile", "Workspace", "PipelineRun")
+# Set before and changed after: fail (#236).
+CHECKED = {"PersistentVolumeClaim": "volumeName", "Workspace": "home", "PipelineRun": "state"}
+UNFINISHED = ("", "RUNTIME_STATE_UNSPECIFIED", "PENDING", "RUNNING", "CANCELING")   # a KFP run still going
 VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$")
 
 
@@ -46,19 +54,33 @@ def from_tag(tags, chart_version):
     return max(final, key=version_key) if final else None
 
 
-def snapshot(docs):
+def snapshot(docs, runs=()):
+    """docs: kubectl JSON documents. runs: (namespace, KFP v2beta1 runs list) pairs."""
     out = []
     for doc in docs:
         for o in doc["items"] if "items" in doc else [doc]:
             md = o.get("metadata", {})
-            out.append({
+            item = {
                 "kind": o.get("kind", ""),
                 "namespace": md.get("namespace", ""),
                 "name": md.get("name", ""),
                 "uid": md.get("uid", ""),
                 "deletionTimestamp": md.get("deletionTimestamp"),
                 "ownerReferences": [f"{r.get('kind')}/{r.get('name')}" for r in md.get("ownerReferences", [])],
-            })
+            }
+            if item["kind"] == "PersistentVolumeClaim":
+                item.update(volumeName=(o.get("spec") or {}).get("volumeName", ""),
+                            phase=(o.get("status") or {}).get("phase", ""))
+            elif item["kind"] == "Workspace":
+                item["home"] = (((o.get("spec") or {}).get("podTemplate") or {}).get("volumes") or {}).get("home", "")
+            out.append(item)
+    for namespace, doc in runs:
+        for r in doc.get("runs") or []:
+            if not r.get("run_id"):
+                raise ValueError(f"a run in namespace {namespace} has no run_id: {sorted(r)}")
+            out.append({"kind": "PipelineRun", "namespace": namespace, "name": r["run_id"], "uid": r["run_id"],
+                        "deletionTimestamp": None, "ownerReferences": [], "state": r.get("state", ""),
+                        "displayName": r.get("display_name", "")})
     return sorted(out, key=lambda o: (o["kind"], o["namespace"], o["name"]))
 
 
@@ -79,18 +101,28 @@ def noted_removals(text, from_version):
     return names
 
 
-def compare(before, after, from_version, notes_text):
-    """Returns (failures, infos, table rows). notes_text None means the notes file was not found."""
+def compare(before, after, from_version, notes_text, require=()):
+    """Returns (failures, infos, table rows). notes_text None means the notes file was not found.
+    require: "kind/namespace/name" of objects that must be in before (#236)."""
     key = lambda o: (o["kind"], o["namespace"], o["name"])  # noqa: E731
     old, new = {key(o): o for o in before}, {key(o): o for o in after}
     noted = noted_removals(notes_text, from_version) if notes_text is not None else set()
     fails, infos, counts = [], [], {}
+    for r in require:
+        kind, namespace, name = r.split("/", 2)
+        if (kind, namespace, name) not in old:
+            ref = f"{kind} {namespace + '/' if namespace else ''}{name}"
+            fails.append(f"{ref}: required, but not in before.json (not seeded)")
     for k, o in sorted(old.items()):
         ref = f"{o['kind']} {o['namespace'] + '/' if o['namespace'] else ''}{o['name']}"
         row = counts.setdefault(o["kind"], [0, 0, 0, 0, 0])
         row[0] += 1
         n = new.get(k)
         problem = "gone" if n is None else ("re-created (new UID)" if n["uid"] != o["uid"] else None)
+        field = CHECKED.get(o["kind"])
+        if problem is None and field and o.get(field) and n.get(field) != o[field]:
+            line = f"{ref}: {field} changed from {o[field]} to {n.get(field) or '<none>'}"
+            (infos if o["kind"] == "PipelineRun" and o[field] in UNFINISHED else fails).append(line)
         if problem is None:
             continue
         row[2 if n is None else 3] += 1
@@ -119,12 +151,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("from-tag").add_argument("--chart-version", required=True)
-    sub.add_parser("snapshot").add_argument("files", nargs="+")
+    s = sub.add_parser("snapshot")
+    s.add_argument("files", nargs="+")
+    s.add_argument("--runs", action="append", default=[], metavar="NAMESPACE=FILE")
     c = sub.add_parser("compare")
     c.add_argument("before")
     c.add_argument("after")
     c.add_argument("--from", dest="from_tag", required=True)
     c.add_argument("--notes", default="docs/upgrade.md")
+    c.add_argument("--require", action="append", default=[], metavar="KIND/NAMESPACE/NAME")
     a = p.parse_args(argv)
 
     if a.cmd == "from-tag":
@@ -140,14 +175,23 @@ def main(argv=None):
         print(tag)
         return 0
     if a.cmd == "snapshot":
-        print(json.dumps(snapshot([json.load(open(f)) for f in a.files]), indent=1))
+        try:
+            runs = [(ns, json.load(open(f))) for ns, _, f in (r.partition("=") for r in a.runs)]
+            print(json.dumps(snapshot([json.load(open(f)) for f in a.files], runs), indent=1))
+        except ValueError as e:
+            print(f"upgrade_check: {e}", file=sys.stderr)
+            return 1
         return 0
+    bad = [r for r in a.require if r.count("/") != 2]
+    if bad:
+        print(f"upgrade_check: --require {bad[0]} is not <kind>/<namespace>/<name>", file=sys.stderr)
+        return 1
 
     before, after = (json.load(open(f)) for f in (a.before, a.after))
     notes = open(a.notes).read() if os.path.isfile(a.notes) else None
     if notes is None:
         print(f"note: {a.notes} not found, so no removal notes apply")
-    fails, infos, rows = compare(before, after, a.from_tag, notes)
+    fails, infos, rows = compare(before, after, a.from_tag, notes, a.require)
     for line in fails:
         print(f"FAIL {line}")
     for line in infos:
