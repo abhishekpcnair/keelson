@@ -23,7 +23,7 @@ Script and `make` times were measured. Times for reading steps are the agent's e
 |---|---|---|---|
 | 1 | `make upstream-cache` for the old and new tag | yes | 3 s per tag |
 | 2 | Scout: component table, `example/kustomization.yaml` diff, module paths, Helm chart status | manual (an agent reads files) | 5 min |
-| 3 | Set `upstream.manifestsRef` and `Chart.yaml` `appVersion` | manual, 3 lines | 1 min |
+| 3 | Set `upstream.manifestsRef` and `Chart.yaml` `appVersion`, then `python3 hack/artifacthub_meta.py --write` (#204) | manual, 3 lines and one command | 1 min |
 | 4 | Every module `source.path` exists at the new tag | manual; scripted in the drill (script in #282) | 1 s |
 | 5 | Kind script: node image pin, `KIND_VERSION`, cluster config | manual (read and diff) | 5 min |
 | 5a | Resources named in `ignoreDifferences` still exist | manual; scripted in the drill (script in #282) | 25 to 40 s |

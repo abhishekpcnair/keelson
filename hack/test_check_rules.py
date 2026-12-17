@@ -593,6 +593,12 @@ class KindCacheScope(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             errors, _ = self.repo(d, {"charts/keelson/Chart.yaml": "name: keelson\nicon: KIND_CACHE\n" + copy})
         self.assertEqual(len(errors), 1)
+        with tempfile.TemporaryDirectory() as d:  # a comment is still checked
+            errors, _ = self.repo(d, {"charts/keelson/Chart.yaml": "name: keelson\n# KIND_CACHE=1\n" + copy})
+        self.assertEqual(len(errors), 1)
+        with tempfile.TemporaryDirectory() as d:  # so is a key after the annotation
+            errors, _ = self.repo(d, {"charts/keelson/Chart.yaml": "name: keelson\n" + copy + "  x: KIND_CACHE\n"})
+        self.assertEqual(len(errors), 1)
 
     def test_forbidden_places_fail(self):
         bad = {

@@ -241,10 +241,20 @@ jobs:
         run: |
           # The push step already fails on a bad digest, and the subjects step on a bad archive hash.
           echo "would attest: $(ls dist/keelson-*.tgz), and ${NAME}@${DIGEST}"
+      - name: GitHub release
+        if: env.DRY_RUN == 'false'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          flags=()
+          # A version with a '-' suffix (for example 0.1.0-alpha.1) is a prerelease.
+          case "${GITHUB_REF_NAME}" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
+            --notes-file dist/notes.md "${flags[@]}"
       - name: Push the Artifact Hub metadata (#204)
         # The same oras push in both paths; only the registry differs. A tag pushes only once
         # charts/artifacthub-repo.yml has a repositoryID, which waits for registration (owner, after
-        # Q1). It uses the Docker credentials of the `cosign login` in the push step.
+        # Q1). It uses the Docker credentials of the `cosign login` in the push step. It runs after
+        # the GitHub release, so a failed push can't leave a tag without a release.
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -269,15 +279,6 @@ jobs:
             helm pull "oci://${registry}/charts/keelson" --version "$version" --plain-http -d pulled-again
             helm show chart pulled-again/keelson-*.tgz | grep -E '^  artifacthub.io/|^icon:'
           fi
-      - name: GitHub release
-        if: env.DRY_RUN == 'false'
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          flags=()
-          # A version with a '-' suffix (for example 0.1.0-alpha.1) is a prerelease.
-          case "${GITHUB_REF_NAME}" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "${GITHUB_REF_NAME}" dist/keelson-*.tgz dist/images.txt dist/images.json \
-            --notes-file dist/notes.md "${flags[@]}"
 
   # A pull request or a manual run on a branch is a dry run: the same steps (YAML aliases of the publish
   # job), with a read-only token (#197). The DRY_RUN steps run instead of the publishing ones.

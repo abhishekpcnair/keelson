@@ -310,15 +310,24 @@ CHANGELOG_COPY = ("charts/keelson/Chart.yaml", "artifacthub.io/changes")
 
 
 def without_changelog_copy(path: str, text: str) -> str:
-    """Chart.yaml without its artifacthub.io/changes annotation (a copy of CHANGELOG.md)."""
+    """Chart.yaml without the lines of its artifacthub.io/changes annotation (a copy of CHANGELOG.md).
+
+    Only those lines go: every other line, comments included, is still checked.
+    """
     if path != CHANGELOG_COPY[0]:
         return text
-    try:
-        meta = yaml.safe_load(text) or {}
-    except yaml.YAMLError:
-        return text
-    (meta.get("annotations") or {}).pop(CHANGELOG_COPY[1], None)
-    return yaml.safe_dump(meta)
+    out, indent = [], None
+    for line in text.splitlines(keepends=True):
+        if indent is not None:
+            if not line.strip() or len(line) - len(line.lstrip(" ")) > indent:
+                continue
+            indent = None
+        m = re.match(r"^( *)" + re.escape(CHANGELOG_COPY[1]) + r":", line)
+        if m:
+            indent = len(m.group(1))
+            continue
+        out.append(line)
+    return "".join(out)
 
 
 def kind_cache_allowed(path: str) -> bool:
