@@ -49,8 +49,12 @@ Checks:
   M1  Every --modules *.yaml file has `stability` set to the string
       `experimental` or `ga` (#190). Fails on a missing field, any other value
       (`GA`, `beta`, `true`, empty, a list) and a folder with no *.yaml file.
-      The engine never reads the field. hack/gen_values_ref.py calls the same
-      check before it writes the module stability table.
+      The engine renders it as the Stability row of the Application's spec.info
+      (#214). hack/gen_values_ref.py calls the same check before it writes the
+      module stability table.
+  M2  Every --modules *.yaml file has `docs`: a repo-relative path under docs/
+      ending in .md (no `..`), which the engine links as the Docs row of the
+      Application's spec.info (#214). With --repo, the file must exist.
   V1  With --ledger (needs --repo): every Markdown file in git (tracked, or new and not ignored) that says
       "not yet verified" is named, as a `path`, in the Docs column of a row of
       the verification ledger (docs/verification.md, #194). The ledger itself,
@@ -408,6 +412,21 @@ def check_modules(mdir: pathlib.Path, errors, root: pathlib.Path = None):
     return out
 
 
+def check_module_docs(mods, errors, repo: pathlib.Path = None, root: pathlib.Path = None):
+    """Check M2 on [(file, parsed module)] from check_modules. With repo, the page must exist there."""
+    for f, doc in mods:
+        where = f.relative_to(root) if root else f
+        if "docs" not in doc:
+            errors.append(f"M2 {where}: missing docs")
+            continue
+        page = doc["docs"]
+        parts = pathlib.PurePosixPath(page).parts if isinstance(page, str) else ()
+        if len(parts) < 2 or parts[0] != "docs" or ".." in parts or not page.endswith(".md"):
+            errors.append(f"M2 {where}: docs must be a repo-relative path under docs/ ending in .md, got {page!r}")
+        elif repo and not (repo / page).is_file():
+            errors.append(f"M2 {where}: docs file not found: {page}")
+
+
 NOTE_RE = re.compile(r"not\s+yet\s+verified", re.I)
 LEDGER_SKIP = ("docs/decisions/", "changes/", "CHANGELOG.md")
 STATUSES = {"verified", "pending-owner-run", "failing"}
@@ -555,8 +574,9 @@ def main():
             print(f"check_rules: T1 checked {n} doc comment(s) in {m} file(s)")
     if a.modules:
         mods = check_modules(a.modules, errors)
+        check_module_docs(mods, errors, repo=a.repo)
         if mods:
-            print(f"check_rules: M1 checked {len(mods)} module file(s)")
+            print(f"check_rules: M1 and M2 checked {len(mods)} module file(s)")
     if a.ledger:
         if not a.repo:
             ap.error("--ledger needs --repo")

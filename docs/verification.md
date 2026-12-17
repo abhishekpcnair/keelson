@@ -111,6 +111,14 @@ These features are on the `integration/v0.5` branch.
 | Kind lite profile: memory figure on an 8 to 12 GB machine (#205) | `docs/quickstart-kind.md` | The owner's WSL `docker stats` run with `MODULES=lite` | helm | | | | `pending-owner-run` |
 | Switch an install to the renamed upstream repo, `upstream.manifestsRepo: https://github.com/kubeflow/community-distribution`: every Application shows the new repo, `Synced` and `Healthy`, and no workload Pod restarts (#201) | `docs/upgrade.md` | `make kind-up && tests/e2e/run.sh core --set upstream.manifestsRepo=https://github.com/kubeflow/community-distribution`; then on a fresh `make e2e MODULES=core` install, `helm -n argocd upgrade keelson charts/keelson --reuse-values --set upstream.manifestsRepo=https://github.com/kubeflow/community-distribution` (commands on #201; optional, after v0.5.0) | helm | | | | `pending-owner-run` |
 
+### Kind (v0.5.1 scope)
+
+These features are on `main` and ship in `v0.5.1`.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| `spec.info` rows on every Application: ArgoCD accepts and keeps Docs, Troubleshooting and Stability (#214) | `docs/modules/README.md` | `tests/e2e/lib/app_info.py`, run by `tests/e2e/run.sh` after the wait (CI: the `kind` job and every scope of the release matrix); then, once, open `pipelines` in the ArgoCD UI and see the three Info rows. Following the links works from the `v0.5.1` tag on (an e2e install shows its own, often prerelease, version). Record it on #214 | helm, root-app | | | | `pending-owner-run` |
+
 ### Release workflow
 
 The `sbom` job runs after the tag is pushed, so a failure on a tag is found after that release. It is fixed by a re-run of the job, and it blocks the next stable tag only if the dry run fails too.

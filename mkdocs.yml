@@ -86,6 +86,7 @@ nav:
       - Uninstall: uninstall.md
       - Backup and restore: operations/backup-restore.md
       - Error codes: troubleshooting/codes.md
+      - An Application is not Healthy: troubleshooting/applications.md
       - Verification ledger: verification.md
       - Release checklist: release-checklist.md
   - Reference:

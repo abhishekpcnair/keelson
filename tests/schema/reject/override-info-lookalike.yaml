@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info[1]: name "docs" looks like the generated row Docs; write it exactly to replace it
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: [{name: Owner, value: platform-team}, {name: docs, value: https://docs.example.com}]

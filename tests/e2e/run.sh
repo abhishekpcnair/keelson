@@ -274,6 +274,9 @@ print(len(items), " ".join(not_ready))
   sleep 30
 done
 log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s"
+# Every Application shows its Docs, Troubleshooting and Stability rows in ArgoCD (#214).
+kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json \
+  | py "$E2E_ROOT/tests/e2e/lib/app_info.py" || fail "spec.info check failed"
 if [[ "$E2E_INSTALL" == root-app && "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
   assert_wave_order
 fi

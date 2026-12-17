@@ -14,6 +14,7 @@ namespaces: [istio-system]
 dependsOn: [cert-manager-kubeflow, istio-namespace]
 defaultEnabled: true
 stability: experimental
+docs: docs/configuration/domain-and-tls.md
 # The domain translation returns skip unless tls.issuer is selfsigned or letsencrypt:
 # then there is no Application and dependsOn is not checked.
 translations: [domain]
