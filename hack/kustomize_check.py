@@ -95,6 +95,12 @@ Keep guard (#166, #289): on every built source, the module's registry `keep` nam
 unpatched build (a translation may delete a kept object); a keep-patched kind has Prune=false on every object after all patches; and
 upstream sets no argocd.argoproj.io/sync-options on them.
 
+Dashboard menu guards (#216): restated/dashboard-links.yaml must equal, as parsed JSON, data.links of
+ConfigMap dashboard-config in the unpatched build of the dashboard module's source.path. Every relative
+menu link (section items included) and quick link in that value starts with a prefix in
+keelson.dashboard.menuOwners (templates/_translate_dashboard.tpl), every prefix is used, and every
+module it names has a file in modules/. A bump that adds, moves or drops a menu entry fails here.
+
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
@@ -188,6 +194,16 @@ def check_upstream_refs(upstream: pathlib.Path):
     return errors
 
 
+def _diff(a, b, path=""):
+    """Paths (a.b[2].c) where two parsed YAML/JSON values differ; works for nested dicts and lists."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [p for k in sorted(a.keys() | b.keys(), key=str)
+                for p in _diff(a.get(k, ...), b.get(k, ...), f"{path}.{k}" if path else str(k))]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [p for i, (x, y) in enumerate(zip(a, b)) for p in _diff(x, y, f"{path}[{i}]")]
+    return [] if a == b else [path or "(root)"]
+
+
 def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
     """Errors for each restated file that differs from upstream at the pinned tag."""
     errors = []
@@ -199,7 +215,7 @@ def check_restated(chart: pathlib.Path, upstream: pathlib.Path):
         a = yaml.safe_load((chart / ours).read_text())
         b = yaml.safe_load(want.read_text())
         if a != b:
-            diff = sorted(set((a or {}).items()) ^ set((b or {}).items()))
+            diff = _diff(a, b)
             errors.append(f"{chart / ours}: drift from upstream {theirs} at {upstream.name}: {diff}")
     return errors
 
@@ -342,6 +358,42 @@ def check_sidecar_egress(chart: pathlib.Path, istio_built: str, kfp_built: str, 
                 errors.append(f"{KFP_PATH}: {d.get('kind')}/{_nsname(d)[1]} also has pod label app: {ML_PIPELINE[0]}; "
                               "the Keelson Sidecar would select it")
     return errors
+
+
+# Central dashboard menu (#216): upstream's `links` JSON, re-stated, and the module that serves each relative link.
+RESTATED_DASHBOARD = "restated/dashboard-links.yaml"
+DASHBOARD_TEMPLATE = "templates/_translate_dashboard.tpl"
+
+
+def relative_menu_links(links):
+    """Relative links of menu entries (section items included) and quick links in a parsed `links` value."""
+    items = [i for e in links.get("menuLinks") or []
+             for i in ((e.get("items") or []) if e.get("type") == "section" else [e])]
+    return [e["link"] for e in items + (links.get("quickLinks") or []) if str(e.get("link", "")).startswith("/")]
+
+
+def check_dashboard_menu(chart: pathlib.Path, built: str, path: str):
+    """Errors when the re-stated menu drifts from the build's (parsed JSON), or a menu owner is missing or wrong."""
+    cms = [d for d in _docs(built) if d.get("kind") == "ConfigMap" and _nsname(d)[1] == "dashboard-config"]
+    raw = (cms[0].get("data") or {}).get("links") if len(cms) == 1 else None
+    if raw is None:
+        return [f"{path}: want one ConfigMap dashboard-config with data key links, found {len(cms)} ConfigMap(s) (#216)"]
+    f, where, theirs = chart / RESTATED_DASHBOARD, chart / DASHBOARD_TEMPLATE, json.loads(raw)
+    try:
+        ours = json.loads((yaml.safe_load(f.read_text()) or {})["links"])
+    except (OSError, KeyError, TypeError, ValueError) as e:
+        return [f"{f}: missing, or has no `links` JSON: {e!r}"]
+    diff = _diff(ours, theirs)
+    errors = [f"{f}: drift from data.links of ConfigMap dashboard-config in {path}: {diff}"] if diff else []
+    m = re.search(r'define "keelson\.dashboard\.menuOwners" -}}\n(.*?)\{\{- end', where.read_text(), re.S)
+    owners, rel = (yaml.safe_load(m.group(1)) or {}) if m else {}, relative_menu_links(theirs)
+    errors += [f"{where}: no keelson.dashboard.menuOwners map"] if not owners else []
+    errors += [f"{where}: upstream menu link {x} in {path} has no prefix in keelson.dashboard.menuOwners"
+               for x in rel if not any(x.startswith(p) for p in owners)]
+    errors += [f"{where}: menuOwners prefix {p} matches no upstream menu link in {path}"
+               for p in owners if not any(x.startswith(p) for x in rel)]
+    return errors + [f"{where}: menuOwners prefix {p} names module {mod}, which is not in modules/"
+                     for p, mod in owners.items() if not (chart / "modules" / f"{mod}.yaml").is_file()]
 
 
 PROFILES_TEMPLATE = SCHEMA.parent / "templates/_translate_profiles.tpl"
@@ -1116,6 +1168,12 @@ def main():
         ri = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / istio_path))
         errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
+    dash_path = yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text())["source"]["path"]
+    rd = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / dash_path))
+    if rd.returncode:
+        errors.append(f"{dash_path}: build fails: {rd.stderr.strip()}")
+    else:
+        errors += check_dashboard_menu(a.chart, rd.stdout, dash_path)
     plain, plain_built = plain_sources(a.rendered), 0
     modules = app_modules(a.rendered)
 

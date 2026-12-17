@@ -88,3 +88,12 @@ The mechanism is implemented with its first consumer (#9), or in an engine PR ju
 - **2026-11-27, #23:** two engine rules for components whose values are never empty.
   - Point 6: a component may also be skipped by its translation. `tls` always has an `issuer`, so the "empty values" rule never skips `keelson-tls`. The domain translation returns `skip` unless `tls.issuer` is `selfsigned` or `letsencrypt`. A skipped component is not enabled, and its `dependsOn` is not checked.
   - Point 5: a parent-only key (for example `domain`) that a component lists in its `source.values` is allowed in that component's render. The engine copies it there itself, so it doesn't mean "this is a parent release".
+- **2026-12-17, #216:** re-stated upstream data.
+  - Keelson may keep a copy of an upstream **configuration value** in `charts/keelson/restated/`. Never a manifest, never a workload.
+  - It may do so only when all four hold:
+    - (a) a patch cannot change part of the value (for example, the value is one JSON string);
+    - (b) a user opts in, and the default render does not use the copy;
+    - (c) `make kustomize-check` compares the copy with the unpatched upstream build or file at the pinned tag, and fails on drift;
+    - (d) the file has the rule 4 header and names its upstream source.
+  - The uses today: profile namespace labels (#11), the KFP API server `config.json` (#220), Istio's root `Sidecar` egress hosts (#220) and the central dashboard menu `links` (#216).
+  - This narrows ADR 0001 rule 1 ("wrap, don't copy") for configuration data only. Workloads still come only from upstream.
