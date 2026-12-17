@@ -8,7 +8,7 @@ error: KSN-001: inotify limits are too low (instances=128, watches=524288): ... 
 
 Find the code on this page. Each code has a cause, a way to check it, and a fix.
 
-Today these scripts print codes: `make kind-up`, the wait in `make e2e` (`tests/e2e/run.sh`) and `make status`.
+Today these scripts print codes: `make kind-up`, the wait in `make e2e` (`tests/e2e/run.sh`), `make status` and `tests/e2e/prune_protection.sh`.
 Smoke tests do not print codes. Their messages name the check that failed.
 
 A code never changes its meaning. Codes are never reused or renumbered. A code that is no longer printed stays on this page, marked retired.
@@ -273,6 +273,31 @@ kubectl -n <namespace> rollout restart deployment/<name>
 ```
 
 `make status` only reads; it never runs this command for you.
+
+## KSN-011: a CRD or PVC has no Prune=false live
+
+Printed by `tests/e2e/prune_protection.sh` (#166), step 1. Not yet seen in a real run.
+
+**Cause.** A CRD or PVC that a Keelson Application tracks has no `Prune=false` in `argocd.argoproj.io/sync-options` on the live object. ArgoCD would prune it. Common reasons: `argocd.pruneProtection` is off, the module file's `keep` list misses the kind, or the Application has not synced since the upgrade to v0.5.
+
+**Check.**
+
+```sh
+kubectl get crd viewers.kubeflow.org -o jsonpath='{.metadata.annotations}'
+kubectl -n argocd get applications.argoproj.io pipelines -o jsonpath='{.status.sync.status}'
+```
+
+**Fix.** Turn `argocd.pruneProtection` on, let the Application sync, then rerun the script. If the kind is missing from `keep`, `make kustomize-check` names the module.
+
+## KSN-012: ArgoCD pruned a kept object, or did not report it
+
+Printed by `tests/e2e/prune_protection.sh` (#166), steps 2 and 4. Seen in the first two CI runs of PR #329: an earlier version of the test expected `ignored (no prune)` for the CRD `viewers.kubeflow.org`, but ArgoCD never tracks a CRD, so it reported none (#334). The test now only checks that the CRD still exists.
+
+**Cause.** After a CRD or PVC with `Prune=false` left the `pipelines` source, ArgoCD deleted it. Or, for the PVC, its sync result did not say `ignored (no prune)`, or the Application did not mark it `requiresPruning`. The CRD gets no such check: ArgoCD never puts its tracking annotation on a CRD, so a CRD that leaves the source is no longer the Application's. In step 4, `pipelines` did not get back to Synced and Healthy after the rollback.
+
+**Check.** Read `.cache/e2e/diagnostics/prune-protection/pipelines-application.json`: `.status.operationState.syncResult.resources` and `.status.resources`.
+
+**Fix.** Report it on #166 with the diagnostics. Do not turn `argocd.pruneProtection` off to make the test pass.
 
 ## Add a code
 

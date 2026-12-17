@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info[0].url: not allowed
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: [{name: Owner, value: platform-team, url: https://example.com}]

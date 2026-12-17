@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info[0]: must have a non-empty name and value
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: [{name: Owner}]

@@ -1,0 +1,29 @@
+# tests/e2e/prune_protection.sh (#166): take one PVC and one CRD out of the pipelines source, so that
+# ArgoCD would prune them. Prune=false must keep both. The script rolls the release back afterwards.
+advanced:
+  modules:
+    pipelines:
+      appSpecOverride:
+        source:
+          kustomize:
+            patches:
+              - target: {version: v1, kind: PersistentVolumeClaim, name: seaweedfs-pvc}
+                patch: |-
+                  # purpose: e2e only: take seaweedfs-pvc out of the source, so ArgoCD would prune it (#166)
+                  # upstream: none
+                  # remove-when: never; test fixture for tests/e2e/prune_protection.sh
+                  $patch: delete
+                  apiVersion: v1
+                  kind: PersistentVolumeClaim
+                  metadata:
+                    name: seaweedfs-pvc
+              - target: {group: apiextensions.k8s.io, version: v1, kind: CustomResourceDefinition, name: viewers.kubeflow.org}
+                patch: |-
+                  # purpose: e2e only: take the viewers.kubeflow.org CRD out of the source, so ArgoCD would prune it (#166)
+                  # upstream: none
+                  # remove-when: never; test fixture for tests/e2e/prune_protection.sh
+                  $patch: delete
+                  apiVersion: apiextensions.k8s.io/v1
+                  kind: CustomResourceDefinition
+                  metadata:
+                    name: viewers.kubeflow.org

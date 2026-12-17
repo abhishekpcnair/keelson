@@ -1,0 +1,6 @@
+# expect: advanced.modules.dex.appSpecOverride.info[0]: Stability comes from the module file and cannot be overridden
+advanced:
+  modules:
+    dex:
+      appSpecOverride:
+        info: [{name: Stability, value: ga}]

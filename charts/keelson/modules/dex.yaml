@@ -8,6 +8,7 @@ namespaces: [auth]
 dependsOn: [istio]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/core.md
 translations: [auth]
 keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustomize-check checks the list
 smokeTest: tests/e2e/auth-redirect.sh

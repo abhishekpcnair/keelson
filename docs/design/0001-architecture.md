@@ -183,7 +183,8 @@ namespace: kubeflow               # Application destination namespace (not with 
 namespaces: [kubeflow]            # every namespace the path writes to (AppProject allowlist)
 dependsOn: [dashboard, istio]
 defaultEnabled: true
-stability: experimental           # experimental | ga (roadmap graduation rule); docs only, never rendered
+stability: experimental           # experimental | ga (roadmap graduation rule); rendered in spec.info (#214)
+docs: docs/modules/pipelines.md   # the module's user page, linked from spec.info (#214, rule M2)
 translations: [domain, storage, database]   # which translation helpers apply
 smokeTest: tests/e2e/pipelines.sh
 # ignoreDifferences: [...]       # optional; fields another controller owns (adds RespectIgnoreDifferences=true)

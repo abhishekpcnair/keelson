@@ -8,6 +8,7 @@ namespaces: [cert-manager]
 dependsOn: [cert-manager]
 defaultEnabled: true
 stability: experimental
+docs: docs/modules/core.md
 translations: []
 smokeTest: none  # Healthy is the check: no user-facing endpoint
 upstreamHelmChart: common/cert-manager/helm

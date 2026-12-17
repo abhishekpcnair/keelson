@@ -14,6 +14,7 @@ dependsOn: [istio, cert-manager-kubeflow, kubeflow-istio-resources, cluster-loca
 # Add-on module: opt-in (ADR 0008).
 defaultEnabled: false
 stability: experimental
+docs: docs/modules/knative.md
 translations: [domain]
 keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustomize-check checks the list
 # The Knative webhook computes admission rules at runtime. Upstream's draft chart leaves out these two
