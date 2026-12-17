@@ -164,5 +164,15 @@ class Repo(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class MaxItems(unittest.TestCase):
+    """#216: maxItems in a property and in an if/then rule."""
+
+    def test_allowed_and_fact(self):
+        self.assertEqual(g.allowed({"type": "array", "maxItems": 20}), "max 20 items")
+        acc = {}
+        g.facts({}, {"properties": {"a": {"maxItems": 0}, "b": {"maxItems": 1}}}, "", acc)
+        self.assertEqual(acc, {"a": ["is empty"], "b": ["has at most 1 item"]})
+
+
 if __name__ == "__main__":
     unittest.main()

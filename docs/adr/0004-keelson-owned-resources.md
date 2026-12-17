@@ -93,7 +93,7 @@ The mechanism is implemented with its first consumer (#9), or in an engine PR ju
   - It may do so only when all four hold:
     - (a) a patch cannot change part of the value (for example, the value is one JSON string);
     - (b) a user opts in, and the default render does not use the copy;
-    - (c) `make kustomize-check` compares the copy with the unpatched upstream build or file at the pinned tag, and fails on drift;
+    - (c) `make kustomize-check` compares the copy with the unpatched upstream build or file at the pinned tag, and fails on drift. The copy must be equal apart from the keys it leaves out on purpose (the KFP API server copy lists them in its header);
     - (d) the file has the rule 4 header and names its upstream source.
   - The uses today: profile namespace labels (#11), the KFP API server `config.json` (#220), Istio's root `Sidecar` egress hosts (#220) and the central dashboard menu `links` (#216).
   - This narrows ADR 0001 rule 1 ("wrap, don't copy") for configuration data only. Workloads still come only from upstream.

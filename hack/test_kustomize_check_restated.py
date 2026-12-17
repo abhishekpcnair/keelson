@@ -330,6 +330,9 @@ class CheckDashboardMenu(unittest.TestCase):
     def test_configmap_or_key_missing_fails(self):
         self.assertIn("found 0 ConfigMap(s)", self.check(name="other")[0])
         self.assertIn("with data key links", self.check(key="other")[0])
+        cm = {"kind": "ConfigMap", "metadata": {"name": "dashboard-config"}, "data": {"links": json.dumps(self.links)}}
+        self.assertIn("found 2 ConfigMap(s)",
+                      kustomize_check.check_dashboard_menu(self.chart, yaml.safe_dump_all([cm, cm]), "dash/path")[0])
 
     def test_restated_missing_fails(self):
         (self.chart / kustomize_check.RESTATED_DASHBOARD).unlink()
@@ -338,6 +341,12 @@ class CheckDashboardMenu(unittest.TestCase):
     def test_link_without_owner_fails(self):
         self.links["menuLinks"][2]["items"].append({"type": "item", "link": "/trainer/", "text": "Trainer"})
         self.assertIn("/trainer/ in dash/path has no prefix", self.check()[-1])
+
+    def test_link_without_leading_slash_needs_owner(self):
+        self.links["quickLinks"].append({"link": "katib/", "text": "Katib"})
+        self.links["quickLinks"].append({"link": "https://example.com/katib/", "text": "Absolute"})
+        self.assertIn("katib/ in dash/path has no prefix", self.check()[-1])
+        self.assertEqual(len([e for e in self.check() if "has no prefix" in e]), 1)
 
     def test_owner_names_unknown_module_fails(self):
         self.owners({**OWNERS, "/katib/": "katib-ui"})

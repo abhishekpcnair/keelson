@@ -1,0 +1,9 @@
+# dashboard-menu (#216): hideDisabledModules with Pipelines off. Katib, KServe Endpoints and
+# Model Registry are off by default, so their entries go too, and so does the Pipelines section.
+# Workspaces, WorkspaceKinds, "Open Workspaces" and the documentation links stay.
+platform: kind
+dashboard:
+  hideDisabledModules: true
+modules:
+  pipelines:
+    enabled: false

@@ -1,0 +1,12 @@
+# dashboard-links (#216): kind-core plus the dashboard block. Katib, KServe Endpoints and Model
+# Registry are off, so hideDisabledModules drops their entries; one external link is added.
+# tests/e2e/dashboard.py check 4 compares the served menu with the dashboard Application's patch.
+# MODULES=dashboard-links in tests/e2e/run.sh installs it.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+dashboard:
+  hideDisabledModules: true
+  externalLinks:
+    - text: ArgoCD
+      link: https://argocd.example.com

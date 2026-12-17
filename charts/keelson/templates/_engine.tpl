@@ -229,7 +229,7 @@ and for kept kinds while the keep patch is on.
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" "dashboardLinks" -}}
 {{- $patches := list -}}
 {{- $after := list -}}
 {{- $values := dict -}}

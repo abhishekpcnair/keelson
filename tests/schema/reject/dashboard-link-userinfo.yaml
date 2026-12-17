@@ -1,0 +1,5 @@
+# No credentials in values (hard rule 6): an external link may not hold user:password@ (#216).
+# expect: /dashboard/externalLinks/0/link
+dashboard:
+  externalLinks:
+    - {text: ArgoCD, link: "https://admin:pw@argocd.example.com"}

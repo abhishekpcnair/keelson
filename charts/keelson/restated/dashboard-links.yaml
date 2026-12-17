@@ -4,7 +4,7 @@
 # source: data.links of ConfigMap dashboard-config in the build of applications/dashboard/overlays/istio
 #   at upstream.manifestsRef (26.10.0: set by that overlay's patches/configmap.yaml)
 # Must equal that built value, compared as parsed JSON. make verify (kustomize-check) fails on drift.
-# Unused until the dashboard translation (#216, second PR); the default render never uses it (ADR 0004).
+# Read by keelson.translate.dashboardLinks only when the dashboard block opts in (ADR 0004).
 links: |-
   {
       "menuLinks": [

@@ -103,6 +103,14 @@ component: ""
 # labels (including the Pod Security baseline) always stay. "" removes a label.
 # See docs/configuration/profile-namespaces.md.
 profileNamespaceLabels: {}
+# Central dashboard menu (#216). Off by default: the menu stays upstream's. See docs/modules/dashboard.md.
+dashboard:
+  hideDisabledModules: false   # true: drop the menu and quick links of modules that are off
+  externalLinks: []            # menu links that open in a new tab
+  # externalLinks:
+  #   - text: ArgoCD
+  #     link: https://argocd.example.com
+  #     icon: assignment   # optional
 # Pipelines (and, opt-in, Katib) database. bundled: upstream's single MySQL pods with public
 # credentials (evaluation only). external: your MySQL server. See docs/modules/pipelines.md
 # and docs/modules/katib.md.
