@@ -323,11 +323,12 @@ After `make kind-cache-down`, a running cluster still tries each deleted proxy f
 
 1. It picks the newest release tag `vX.Y.Z` that is not above the chart version, and checks it out in `.cache/e2e/upgrade/<tag>`.
 2. That tag's own `run.sh` installs the release and runs its smoke tests.
-3. It records the CRDs, PVCs, Profiles and Keelson Applications in `before.json`.
-4. This commit's `run.sh` installs over it, with the tag's golden values file, the same file a user keeps. First it waits until ArgoCD works on the new chart: the root Application synced it, the Keelson components use it, and every Application was refreshed. Then it waits for Synced and Healthy.
-5. It records `after.json` and compares. Then the new smoke tests run.
+3. It seeds data on the old release (#236) and lists it in `seed.json`. With the `pipelines` Application, it runs upstream's `pipeline_v2_test.py run_pipeline` (a v2 run that ends `SUCCEEDED`) and records the new run's ID. With the Workspace CRD, it waits until the old smoke test's Workspace `test` and PVC `workspace-home-pvc` are deleted, applies upstream's test Workspace again and waits until the PVC is `Bound`. Both come from the tag's upstream cache.
+4. It records the CRDs, PVCs, Profiles and Keelson Applications in `before.json`, plus the Workspaces and the KFP runs of the profile that `seed.json` names (`GET /pipeline/apis/v2beta1/runs` with a `default-editor` token, retried for up to 300 s).
+5. This commit's `run.sh` installs over it, with the tag's golden values file, the same file a user keeps. First it waits until ArgoCD works on the new chart: the root Application synced it, the Keelson components use it, and every Application was refreshed. Then it waits for Synced and Healthy.
+6. It records `after.json` and compares. Then the new smoke tests run. The new `workspaces.sh` applies the same fixture and proves the kept Workspace reaches `Running`.
 
-The compare fails on a CRD, PVC or Profile that is gone or has a new UID. A new UID means the object was deleted and made again, so its data is gone. It also fails on an Application that is gone, unless `docs/upgrade.md` has a ``Removed Application `<name>` `` line under `### Unreleased` or under a newer release's notes. A PVC that was already being deleted before the upgrade, and any new object, are only listed.
+The compare fails on a CRD, PVC, Profile, Workspace or KFP run that is gone or has a new UID (a run's UID is its run ID). It fails on a PVC with a new `volumeName`, a Workspace with a new home volume, and a finished run with a new `state`. It fails when an object of `seed.json` is not in `before.json`, so it can't pass with nothing seeded. A new UID means the object was deleted and made again, so its data is gone. It also fails on an Application that is gone, unless `docs/upgrade.md` has a ``Removed Application `<name>` `` line under `### Unreleased` or under a newer release's notes. A PVC that was already being deleted before the upgrade, and any new object, are only listed.
 
 ```sh
 make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-upgrade MODULES=profiles
@@ -337,7 +338,7 @@ make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-up
 |---|---|---|
 | `E2E_UPGRADE_FROM` | newest final tag | The tag to upgrade from. A prerelease is used only when you name it. With no tag, the test fails. |
 | `E2E_INSTALL` | `helm` | The same mode for both installs. |
-| `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 4), in whole minutes. One budget for all of the step. |
+| `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 5), in whole minutes. One budget for all of the step. |
 
 Limits:
 - The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
@@ -346,7 +347,9 @@ Limits:
 - `MODULES` is `profiles` (the default) or `core`.
 - On a Kind cluster, it pre-pulls the old release's test Workspace image into the worker nodes before the old install, because that release's `workspaces.sh` allows only 180s of `Error` (#276). It does this in CI too, whatever `KIND_UP_WORKSPACE_IMAGES` says: the release matrix's upgrade scopes pull about 2.4 GiB there, one copy more than the test alone pulls. A failed pull only warns.
 
-On failure or timeout, the release matrix uploads `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
+The data check (#236) is not yet verified end to end. It checks that the run and the volume are kept, not the files in the volume.
+
+On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
 
 ## When it fails
 

@@ -8,16 +8,20 @@
 #  2. A worktree of that tag in .cache/e2e/upgrade/<tag>, with the upstream cache it pins (removed on exit).
 #     On a Kind cluster, pre-pull the image of the tag's test Workspace into the worker nodes (#276).
 #  3. The tag's own tests/e2e/run.sh installs it and runs its smoke tests.
-#  4. before.json: CRDs, PVCs, Profiles and the Keelson Applications.
+#  3b. seed.json (#236): a pipeline run and upstream's test Workspace with its PVC, made on the old release
+#     from the tag's upstream cache.
+#  4. before.json: CRDs, PVCs, Profiles, the Keelson Applications, and the Workspaces and KFP runs.
 #  5. This commit's run.sh installs over it, with the tag's golden values file. Its hooks wait until
 #     ArgoCD works on the new chart (settle), skip the wave-order check, then write after.json and
-#     compare it with before.json (compare), before the new smoke tests.
+#     compare it with before.json (compare), before the new smoke tests. Each object in seed.json must be
+#     in both, with the same UID, PVC volume, Workspace home volume and run state.
 # Environment:
 #   E2E_UPGRADE_FROM    tag to upgrade from (a prerelease is used only when named here)
 #   E2E_INSTALL         helm (default) or root-app; the same for both installs
 #   E2E_TIMEOUT         as in run.sh, for each of the two waits
 #   E2E_SETTLE_TIMEOUT  how long the settle step waits (default 20m)
-# Output in .cache/e2e/upgrade/: before.json, after.json, and old-diagnostics/ when the old run failed.
+# Output in .cache/e2e/upgrade/: seed.json, before.json, after.json, and old-diagnostics/ when the old
+# run failed.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -34,7 +38,7 @@ UP="$E2E_CACHE/upgrade"
 HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
 mkdir -p "$UP"
 # Files of an earlier local run would look current.
-rm -rf "$UP"/*.json "$UP/old-diagnostics" "$UP/snapshot.tmp"
+rm -rf "$UP"/*.json "$UP/old-diagnostics" "$UP/snapshot.tmp" "$UP/seed.tmp"
 git -C "$E2E_ROOT" worktree prune
 
 # 1. The "from" tag.
@@ -99,8 +103,12 @@ env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOK
   bash "$WT/tests/e2e/run.sh" "$MODULE" \
   || fail "the $FROM install or its smoke tests failed (diagnostics: .cache/e2e/upgrade/old-diagnostics)"
 
-# 4. Snapshot before the upgrade.
 export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM"
+# 3b. Data made on the old release that the upgrade must keep (#236), from the tag's upstream cache.
+E2E_SEED_UPSTREAM="$E2E_ROOT/.cache/upstream/$ref" "$HOOKS" seed
+log "Wrote .cache/e2e/upgrade/seed.json"
+
+# 4. Snapshot before the upgrade.
 "$HOOKS" snapshot "$UP/before.json"
 log "Wrote .cache/e2e/upgrade/before.json"
 
