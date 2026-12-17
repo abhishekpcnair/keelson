@@ -9,12 +9,12 @@ MODULES      ?= all
 KUBECONFORM_SCHEMAS := -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
-.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch image-sizes clean
+.PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes artifacthub-check status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch image-sizes clean
 
 help: ## Show targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
 
-verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes ## All local gates (required before a PR)
+verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes artifacthub-check ## All local gates (required before a PR)
 
 lint: ## helm lint
 	helm lint $(CHART)
@@ -131,6 +131,10 @@ golden-compat: ## Fail if a golden values.yaml from the last release no longer r
 error-codes: ## Check that every KSN-NNN code printed by a script is in docs/troubleshooting/codes.md, and the reverse
 	python3 -m unittest hack/test_check_error_codes.py
 	python3 hack/check_error_codes.py
+
+artifacthub-check: ## Fail if the generated Artifact Hub metadata in Chart.yaml is stale (#204; fix: python3 hack/artifacthub_meta.py --write)
+	python3 -m unittest hack/test_artifacthub_meta.py
+	python3 hack/artifacthub_meta.py --check
 
 # Docs site (#199). A private venv in .cache/docs-venv holds the pinned, hashed requirements-docs.txt.
 DOCS_PYTHON ?= python3

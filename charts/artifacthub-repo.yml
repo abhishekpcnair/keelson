@@ -1,0 +1,10 @@
+# Artifact Hub repository metadata for oci://ghcr.io/abhishekpcnair/charts/keelson (#204).
+# The release workflow pushes this file as the `artifacthub.io` tag of the chart, with oras.
+# A tag pushes it only once repositoryID below is set; the dry run always pushes it to a local registry.
+#
+# Q1 (the project name) gates registration and repositoryID, not this file. Set repositoryID only
+# after the owner's Q1 decision is recorded on #73 or in docs/decisions/. A rename after
+# registration breaks the listing. See docs/artifacthub.md.
+#
+# No owners: Artifact Hub needs an email address for each, and no personal email goes in this repo.
+# repositoryID: <the UUID from the repository card on artifacthub.io, after registration>

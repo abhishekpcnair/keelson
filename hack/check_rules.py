@@ -42,7 +42,9 @@ Checks:
       names (KIND_CACHE_TOKENS) may appear only in KIND_CACHE_ALLOWED files of
       the git index given by --repo (its own hack/ files, listed one by one
       because CI runs other hack/ scripts; the Makefile, its dev docs and the
-      changelog), never in --rendered output. So the chart, modules, golden
+      changelog), never in --rendered output. Chart.yaml's generated
+      `artifacthub.io/changes` annotation (#204) is a copy of the changelog
+      and is not read; the rest of Chart.yaml is. So the chart, modules, golden
       tests and CI workflows can't turn it on, and a CI proof run never uses it.
   T1  In --templates *.tpl, a `keelson.<name>:` doc comment comes directly
       before its own `define "keelson.<name>"` (CLAUDE.md lesson, #80).
@@ -303,6 +305,31 @@ def kind_cache_token(text: str):
     return next((t for t in KIND_CACHE_TOKENS if t in text), None)
 
 
+# K1 (#204): Chart.yaml's generated changelog copy, read as data and never acted on.
+CHANGELOG_COPY = ("charts/keelson/Chart.yaml", "artifacthub.io/changes")
+
+
+def without_changelog_copy(path: str, text: str) -> str:
+    """Chart.yaml without the lines of its artifacthub.io/changes annotation (a copy of CHANGELOG.md).
+
+    Only those lines go: every other line, comments included, is still checked.
+    """
+    if path != CHANGELOG_COPY[0]:
+        return text
+    out, indent = [], None
+    for line in text.splitlines(keepends=True):
+        if indent is not None:
+            if not line.strip() or len(line) - len(line.lstrip(" ")) > indent:
+                continue
+            indent = None
+        m = re.match(r"^( *)" + re.escape(CHANGELOG_COPY[1]) + r":", line)
+        if m:
+            indent = len(m.group(1))
+            continue
+        out.append(line)
+    return "".join(out)
+
+
 def kind_cache_allowed(path: str) -> bool:
     return path in KIND_CACHE_ALLOWED_FILES or path.startswith(KIND_CACHE_ALLOWED_DIRS)
 
@@ -328,7 +355,7 @@ def check_kind_cache_repo(repo: pathlib.Path, errors):
         except (UnicodeDecodeError, OSError):
             continue  # binary files hold no settings
         n += 1
-        tok = kind_cache_token(text)
+        tok = kind_cache_token(without_changelog_copy(path, text))
         if tok:
             errors.append(f"K1 {path} mentions '{tok}'; the Kind image cache is dev only (KIND_CACHE_ALLOWED_FILES in hack/check_rules.py, #251)")
     return n
