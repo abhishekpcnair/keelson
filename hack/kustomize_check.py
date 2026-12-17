@@ -1168,9 +1168,11 @@ def main():
         ri = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / istio_path))
         errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
-    dash_path = yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text())["source"]["path"]
-    rd = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / dash_path))
-    if rd.returncode:
+    dash_path = (yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text()).get("source") or {}).get("path")
+    rd = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / dash_path)) if dash_path else None
+    if rd is None:
+        errors.append("modules/dashboard.yaml: no kustomize source.path, so the dashboard menu guard (#216) can't run")
+    elif rd.returncode:
         errors.append(f"{dash_path}: build fails: {rd.stderr.strip()}")
     else:
         errors += check_dashboard_menu(a.chart, rd.stdout, dash_path)
