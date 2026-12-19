@@ -47,7 +47,7 @@ CA_TIMEOUT="${SPARK_CA_TIMEOUT:-180}"
 WEBHOOK_COUNT=7   # upstream-fact: 4 mutating and 3 validating webhooks in spark-operator-webhook, at 26.10.0
 LOG="$E2E_CACHE/spark_test.log"
 
-[[ -x "$UPSTREAM/tests/spark_test.sh" && -f "$UPSTREAM/$EXAMPLE" ]] \
+[[ -f "$UPSTREAM/tests/spark_test.sh" && -f "$UPSTREAM/$EXAMPLE" ]] \
   || fail "$UPSTREAM/tests/spark_test.sh not found; run 'make upstream-cache'"
 
 app() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o "jsonpath=$1"; }
@@ -175,12 +175,13 @@ for (( j=1; j<=i; j++ )); do
   done
 done
 
+# upstream-fact: upstream ships tests/spark_test.sh without the executable bit at 26.10.0, so bash runs it.
 log "3. upstream tests/spark_test.sh in $KF_PROFILE (at most ${SPARK_TIMEOUT}s)"
 # A quick re-run can find the last run's app still terminating (cleanup does not wait).
 kubectl -n "$KF_PROFILE" wait --for=delete sparkapplications.sparkoperator.k8s.io/spark-pi-python --timeout=120s >/dev/null 2>&1 || true
 mkdir -p "$E2E_CACHE"
 # The script finds the example from the upstream repo root (git rev-parse, else GITHUB_WORKSPACE).
-(cd "$UPSTREAM" && GITHUB_WORKSPACE="$UPSTREAM" timeout "$SPARK_TIMEOUT" ./tests/spark_test.sh "$KF_PROFILE") 2>&1 | tee "$LOG" \
+(cd "$UPSTREAM" && GITHUB_WORKSPACE="$UPSTREAM" timeout "$SPARK_TIMEOUT" bash ./tests/spark_test.sh "$KF_PROFILE") 2>&1 | tee "$LOG" \
   || fail "upstream tests/spark_test.sh failed or ran longer than ${SPARK_TIMEOUT}s (log: $LOG)"
 grep -q "Driver pod has completed with status: Succeeded" "$LOG" \
   || fail "the spark-pi-python driver did not end Succeeded (upstream's test exits 0 on Failed; log: $LOG)"
