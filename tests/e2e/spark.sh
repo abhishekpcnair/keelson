@@ -220,7 +220,17 @@ while (( SECONDS - start < SYNC_TIMEOUT )); do
   [[ -n "$started" && "$started" != "$before" && "$phase" =~ ^(Succeeded|Failed|Error)$ ]] && break
   sleep 5
 done
-[[ "$phase" == Succeeded ]] || fail "forced sync of $APP: ${phase:-timeout after ${SYNC_TIMEOUT}s}"
+if [[ "$phase" != Succeeded ]]; then
+  # The operation's message and every resource the sync did not apply, so a failure says why.
+  echo "  message: $(app '{.status.operationState.message}')"
+  kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o json | py -c '
+import json, sys
+for r in (json.load(sys.stdin).get("status", {}).get("operationState", {}).get("syncResult", {}) or {}).get("resources", []):
+    if r.get("status") != "Synced":
+        print("  {kind}/{name} {status}: {message}".format(**{k: r.get(k, "") for k in ("kind", "name", "status", "message")}))
+' || true
+  fail "forced sync of $APP: ${phase:-timeout after ${SYNC_TIMEOUT}s}"
+fi
 read -r total empty <<<"$(webhook_counts 2>/dev/null || echo "0 -1")"
 [[ "$total" == "$WEBHOOK_COUNT" && "$empty" == 0 ]] \
   || fail "after the sync: $total webhook(s), $empty without caBundle (expected $WEBHOOK_COUNT, 0)"
