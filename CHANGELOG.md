@@ -1,5 +1,91 @@
 # Changelog
 
+## v0.5.1
+
+2026-12-19. The first patch release after v0.5.0, still on upstream Kubeflow Community Distribution `26.10.0`. It adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. Nothing changes until you opt in, apart from the Info rows and the chart version. Read [Upgrade: v0.5.0 to v0.5.1](docs/upgrade.md#v050-to-v051) before you upgrade. #242, #322 and #328 merged after the v0.5.0 release commit and are already in the `v0.5.0` tag. The v0.5.0 notes don't name them, so they are listed here.
+
+What ran on this tree:
+
+- **Release e2e matrix**, 23 scopes, in CI on the release PR #343 at 0c03d22 ([run 50481211817](https://github.com/abhishekpcnair/keelson/actions/runs/50481211817)): profiles, tls, external MySQL, the upgrade from v0.5.0, knative, kserve, the new `kserve-jwt`, katib, Katib on external MySQL, trainer, mlflow, hub, Hub on external PostgreSQL and lite, by `helm install` and through the root Application where the matrix has both. Every job passed on its first attempt. In both `kserve-jwt` jobs, upstream `kserve_test.sh` passed tests 1 to 7 with no re-run. In both `mlflow` jobs, checks 7 to 10 printed `ok`. In `kserve:helm`, the domain check printed `kserve-domain: OK`.
+- **The `release` workflow's chart dry run** passed on 0c03d22 ([run 50481202290](https://github.com/abhishekpcnair/keelson/actions/runs/50481202290)), and `ci` passed on the same commit ([run 50481201940](https://github.com/abhishekpcnair/keelson/actions/runs/50481201940)).
+
+SBOM: the `sbom` dry run passed on 0c03d22 in 33 minutes ([run 50481210462](https://github.com/abhishekpcnair/keelson/actions/runs/50481210462), job `sbom-dry-run`). The first pass attested 107 SBOMs in full and 1 by reference (`attested=107 referenced=1`). The second pass attested none: `sbom: attested=0 referenced=0 skipped=108 failed=0 not-tried=0`. The dry run uses a throwaway key and does not write to the public transparency log.
+
+### Features
+
+- opt-in JWT check at `cluster-local-gateway` with upstream's `m2m-auth` overlay (`auth.clusterLocalGateway.requireJwt`): in-cluster callers with no valid service-account JWT get `403` (#172)
+- opt-in dashboard menu links that open in a new tab (`dashboard.externalLinks`), and hiding the menu entries of modules that are off (`dashboard.hideDisabledModules`) (#216)
+- ArgoCD shows Docs, Troubleshooting and Stability rows on each Keelson Application (`spec.info`), linked at the installed release (#214)
+- the chart carries Artifact Hub metadata (licence, category, links, icon, prerelease flag and a changelog from `CHANGELOG.md`), and the release workflow can push `artifacthub-repo.yml` once the repository is registered (#204)
+- the upgrade test checks that a pipeline run and a workspace made before the upgrade are still there after it, with the same state and volume (#236)
+- `tests/e2e/prune_protection.sh` checks that ArgoCD keeps a CRD and a PVC that leave a module source, with codes KSN-011 and KSN-012; CI runs it on pull requests (#166)
+- the `tag-release` workflow tags a merged release commit once its CI passes and starts the release on the tag, so releases no longer wait for a hand-pushed tag (#328)
+
+### Fixes
+
+- the weekly upstream-watch image check fetches the third-party Helm charts first, so it runs again (#322)
+
+### Upstream
+
+- ArgoCD v3.6.4 for `make kind-up` and the CI `argocd` CLI (#321)
+- MLflow chart 3.18.1 (#327)
+- Keelson still pins Kubeflow Community Distribution `26.10.0`.
+
+### Docs
+
+- the factory names GitHub's default `good first issue` label; the duplicate `good-first-issue` label is deleted (#242)
+- ADR 0011 says why CRDs are kept today: ArgoCD never tracks CRDs, so `Prune=false` is a guard for later ArgoCD versions; `docs/argocd.md` and `docs/upgrade.md` no longer say an orphaned CRD makes its Application OutOfSync (#334)
+
+### Not yet verified
+
+These rows of the [verification ledger](docs/verification.md) are not `verified`. Each needs a run before its docs drop the note.
+
+- Profile viewers, `profiles[].viewers` (#9): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The quickstart install with a git source (#143): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make kind-up` diagnostics when a rollout fails (#145), and the stop on low inotify limits (#182): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The local pull-through image cache for Kind, dev only (#251): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- KServe Standard mode (#157): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Hub on external PostgreSQL through the root Application, and its TLS modes `require` and `verify-full` (#169): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Module page notes that no smoke test covers (#157, #159, #161, #173): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The move from deployKF (#160, #171): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- `helm upgrade`, the snapshot upload when the upgrade test fails, and the upgrade on AKS (#187, #191): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Uninstall (#187): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Backup and restore (#189): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- The `KSN` error codes of `make kind-up`, `make e2e` and `make status` (#212, #213): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Prune protection for CRDs, PVCs and the kept Model Registry PVC (#166), and for upstream Namespaces (#289): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The Dex login gates (#265 part 2): cause documented upstream, not reproduced: [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ART explainer tag of an InferenceService made before the upgrade (#223): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The KServe controller restart after a plain `helm install` (#265 part 2b): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- Route `Ready`, path routing and host-based URLs on `domain` (#164): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The upstream bump drill, step 7 (#209): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch from bundled Katib MySQL (#167): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The memory figure of the Kind lite profile (#205): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch to the renamed upstream repo (#201): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ArgoCD UI look at the `spec.info` rows (#214): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- The dashboard menu look: hidden entries and an external link in a new tab (#216): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- The `sbom` job's attestations on a tag, checked with `cosign verify-attestation` (#278): [Release workflow](docs/verification.md#release-workflow)
+
+The AKS, Scheduled workflows and After a tag tables are exempt; they run after a release. The JWT check on `platform: generic` (#172) is in the AKS table, and the Artifact Hub metadata in the published chart (#204) is first checked on this tag.
+
+### Known issues
+
+- A member of a profile group gets `403` on Workspaces through the gateway (#260). [Ledger](docs/verification.md#kind-v01-scope).
+- The external object store `weed` proof gate failed, so remote sync for Pipelines artifacts is deferred with no target release (#38, ADR 0007). [Ledger](docs/verification.md#kind-v02-and-v03-modules).
+- KServe after a plain `helm install`: InferenceServices may not start until the KServe controller restarts (#265). See [v0.5.0](#v050).
+- With `auth.clusterLocalGateway.requireJwt`, a request with a token gets `404` from `cluster-local-gateway` in the e2e runs (no route on that port, #262), so the runs show that a request with no token is denied, not that namespace isolation works (#172).
+
+### Known limits
+
+- `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The dry run on 0c03d22 had one, the same image as in `v0.5.0`:
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:5e49393add4ed6a518052f429b2e92cd1f30a9c6872d628700e9e8b116b4a3c4 sbom-ref-lmsysorg_sglang_v0.5.14.5e49393add4e.cdx.json
+```
+
+The tag run makes the SBOM again, so the sha256 on the release differs.
+
 ## v0.5.0
 
 2026-12-08. Production add-ons for upstream Kubeflow Community Distribution `26.10.0`: external databases for Katib and the Hub, prune protection, a Kind lite profile, an opt-in MLflow link from Pipelines, and SLSA Build L3 provenance. Read the behaviour changes in [Upgrade: v0.4.2 to v0.5.0](docs/upgrade.md#v042-to-v050) before you upgrade.

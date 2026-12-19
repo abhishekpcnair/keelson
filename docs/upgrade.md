@@ -20,7 +20,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.0/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.1/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -30,7 +30,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.5.0"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.5.1"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -39,7 +39,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.0 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.1 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -134,6 +134,15 @@ Check them against the new release.
   `istio-system` (`argocd.pruneProtection.namespaces`, #289).
 - Model Registry: the REST API `/api/model_registry/` now admits only the profile's owner, contributors,
   viewers, groups and ServiceAccounts. Other users get `403` ([Hub access](modules/hub.md#access), #173).
+
+### v0.5.0 to v0.5.1
+
+- No values change is needed. The new settings are opt-in: `auth.clusterLocalGateway.requireJwt` (#172) and the
+  `dashboard` block (#216).
+- Every Keelson Application gains `spec.info` rows (Docs, Troubleshooting, Stability) that link to the
+  installed release (#214). ArgoCD shows them in the Application's details; sync and health don't change.
+- `hack/argocd/argocd-cm-health.yaml` changed only in a comment (it names ArgoCD v3.6.4), so re-applying it
+  (step 2 above) changes nothing.
 
 ### Switch to the renamed upstream repo
 
