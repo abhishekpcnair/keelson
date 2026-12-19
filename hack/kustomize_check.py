@@ -508,7 +508,7 @@ def plain_sources(rendered: pathlib.Path):
     return out
 
 
-# The upstream repo under both names (#201), as in hack/check_rules.py UPSTREAM_REPOS.
+# The upstream repo under both names (#201), as in hack/check_rules.py UPSTREAM_REPOS (a test keeps them equal).
 UPSTREAM_REPO_URLS = ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution")
 
 
@@ -524,12 +524,13 @@ def stale_render(rendered: pathlib.Path, tag: str):
         for doc in yaml.safe_load_all(f.read_text()):
             if not isinstance(doc, dict) or doc.get("kind") != "Application":
                 continue
-            src = doc.get("spec", {}).get("source", {})
+            src = doc.get("spec", {}).get("source", {})  # Keelson renders no multi-source (spec.sources) Application
             rev = str(src.get("targetRevision"))
             if src.get("repoURL") in UPSTREAM_REPO_URLS and rev != tag:
                 stale.setdefault(rev, []).append(f"{f.name}:{doc['metadata']['name']}")
     return [f"{rendered} was rendered at {rev}, upstream.manifestsRef is {tag} ({len(apps)} source(s), "
-            f"first {apps[0]}); run 'make golden-check' first" for rev, apps in sorted(stale.items())]
+            f"first {apps[0]}); run 'make clean golden-check' first (golden-check does not delete the render "
+            "of a removed scenario)" for rev, apps in sorted(stale.items())]
 
 
 def unguarded(guarded):

@@ -990,7 +990,7 @@ class StaleRender(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("rendered at 26.03.1, upstream.manifestsRef is 26.10.0", errors[0])
         self.assertIn("b.yaml:istio", errors[0])
-        self.assertIn("make golden-check", errors[0])
+        self.assertIn("make clean golden-check", errors[0])
 
     def test_new_upstream_name_is_checked_too(self):
         d = self.write({"a.yaml": [_app("istio", self.NEW, "26.03.1")]})
@@ -1004,6 +1004,10 @@ class StaleRender(unittest.TestCase):
         d = self.write({})
         self.assertIn("no rendered scenarios", kc.stale_render(d, "26.10.0")[0])
         self.assertIn("no rendered scenarios", kc.stale_render(d / "missing", "26.10.0")[0])
+
+    def test_upstream_urls_match_check_rules(self):
+        import check_rules
+        self.assertEqual(set(kc.UPSTREAM_REPO_URLS), set(check_rules.UPSTREAM_REPOS))
 
     def test_one_error_per_stale_tag(self):
         d = self.write({"a.yaml": [_app("dex", self.OLD, "26.03.1"), _app("istio", self.OLD, "26.03.0"),
