@@ -92,6 +92,7 @@ nav:
       - Artifact Hub listing: artifacthub.md
   - Reference:
       - Values: reference/values.md
+      - Image-list attestation: attestation/image-list/v1.md
       - Deprecations: deprecations.md
   - Design:
       - Architecture: design/0001-architecture.md

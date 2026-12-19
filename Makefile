@@ -67,6 +67,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_config_images.py
 	python3 -m unittest hack/test_image_watch.py
 	python3 -m unittest hack/test_release_notes.py
+	python3 -m unittest hack/test_release_workflow.py
 	python3 -m unittest hack/test_deploykf_convert.py
 	python3 -m unittest hack/test_deploykf_package.py
 	python3 -m unittest hack/test_e2e_matrix.py

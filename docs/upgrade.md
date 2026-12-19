@@ -144,6 +144,14 @@ Check them against the new release.
 - `hack/argocd/argocd-cm-health.yaml` changed only in a comment (it names ArgoCD v3.6.4), so re-applying it
   (step 2 above) changes nothing.
 
+### Image-list attestation type, after v0.5.1
+
+- Releases after `0.5.1` attest the image list with Keelson's own predicate type,
+  `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1` (#229). A tool that verifies the image
+  list passes that `--type` and reads `.predicate` directly. `--type custom` finds nothing on these releases.
+  Older releases keep their `custom` attestation; the README has the command for each.
+- Not yet verified on a tagged release.
+
 ### Switch to the renamed upstream repo
 
 Upstream renamed `kubeflow/manifests` to `kubeflow/community-distribution` (#201). The default is still the old

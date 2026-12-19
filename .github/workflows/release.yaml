@@ -32,6 +32,11 @@ on:
       - hack/artifacthub_meta.py
 # No scopes at workflow level. Each job grants only what it needs (#197).
 permissions: {}
+env:
+  # The image list's in-toto predicate type (#229). It is permanent once a release uses it:
+  # verifiers match this string. Never change it; a change of meaning gets a new /v2. The schema
+  # page is docs/attestation/image-list/v1.md, served at this address by the docs site.
+  IMAGE_LIST_PREDICATE_TYPE: https://abhishekpcnair.github.io/keelson/attestation/image-list/v1
 jobs:
   # A tag publishes: a tag push, or a manual run on the tag (#328).
   publish:
@@ -199,7 +204,7 @@ jobs:
         run: |
           # hack/cosign_retry.sh: the same cosign call, retried on a Rekor or Fulcio outage (#278).
           hack/cosign_retry.sh sign --yes "${{ steps.push.outputs.ref }}"
-          hack/cosign_retry.sh attest --yes --type custom --predicate dist/images.json "${{ steps.push.outputs.ref }}"
+          hack/cosign_retry.sh attest --yes --type "$IMAGE_LIST_PREDICATE_TYPE" --predicate dist/images.json "${{ steps.push.outputs.ref }}"
       - name: Dry run only, sign and attest with a throwaway key
         if: env.DRY_RUN == 'true'
         env:
@@ -211,10 +216,14 @@ jobs:
           # Rekor log. Turn that off, so a dry run writes nothing public.
           flags=(--key cosign.key --allow-insecure-registry --use-signing-config=false --tlog-upload=false)
           hack/cosign_retry.sh sign --yes "${flags[@]}" "$ref"
-          hack/cosign_retry.sh attest --yes "${flags[@]}" --type custom --predicate dist/images.json "$ref"
+          hack/cosign_retry.sh attest --yes "${flags[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE" --predicate dist/images.json "$ref"
           verify=(--key cosign.pub --allow-insecure-registry --insecure-ignore-tlog)
           cosign verify "${verify[@]}" "$ref"
-          cosign verify-attestation "${verify[@]}" --type custom "$ref"
+          # The image list is the predicate itself, not a string wrapped in {"Data": ...} (#229).
+          cosign verify-attestation "${verify[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE" "$ref" \
+            | jq -s -e --arg t "$IMAGE_LIST_PREDICATE_TYPE" 'length > 0 and all(.[]; (.payload // .dsseEnvelope.payload)
+                | @base64d | fromjson | .predicateType == $t and (.predicate.modules | type == "object"))' \
+            || { echo "the image-list attestation does not have type $IMAGE_LIST_PREDICATE_TYPE and an object predicate"; exit 1; }
       # SLSA v1 build provenance, L2, kept beside the L3 jobs until L3 is verified on a tag (#243).
       # One attestation for the chart archive (#203), and one for the pushed OCI digest, stored
       # on GitHub and pushed next to the chart on ghcr.io.
