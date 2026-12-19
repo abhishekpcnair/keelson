@@ -7,7 +7,7 @@ Keelson is a GitOps-first Kubeflow distribution: one Helm chart that renders Arg
 2. **No forked images.** Never change an image to a non-upstream registry or repository.
 3. **Pin everything.** No `HEAD`, `master`, `main` or `latest` in any source or image reference.
 4. **Every patch starts with a header**: `# purpose:`, `# upstream:` (issue link or `none`), `# remove-when:`.
-5. **One issue per PR.** Don't fix unrelated things while you're there. Open an issue instead.
+5. **One issue per branch.** Each issue gets its own branch, cold review and `--no-ff` merge into the integration branch; a milestone PR only packages them. Don't fix unrelated things while you're there. Open an issue instead.
 6. **No inline secrets** in values or templates. Use `secretRef` only.
 7. Don't implement anything without an issue labelled `plan-approved`.
 

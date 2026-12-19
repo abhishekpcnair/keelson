@@ -88,7 +88,7 @@ Several issues can be built at the same time. These rules keep that safe. They c
 - **One issue per branch.** Each issue gets its own branch, cut from the milestone's integration branch. Example: `feat/12-dex-entra-connector` from `integration/v0.4`.
 - **One merge per issue.** A finished, reviewed branch is merged into the integration branch with `git merge --no-ff`, so each issue stays one visible merge commit.
 - **One PR per release.** The integration branch reaches `main` through one milestone PR. That PR carries the full CI run and the maintainer's approval.
-  The milestone PR is packaging only. The "one issue per PR" rule in `CLAUDE.md` still holds per issue branch: one branch, one cold review and one `--no-ff` merge per issue.
+  The milestone PR is packaging only. The "one issue per branch" rule (`CLAUDE.md` rule 5) still holds: one branch, one cold review and one `--no-ff` merge per issue.
 - **At most two untagged milestones.** Work can run on the next milestone while the current one waits for its tag, but not on a third.
 - **WIP cap.** At most 3 chart-touching and 6 total issue branches or PRs wait for the maintainer at once (built and reviewed, but not merged). Further work queues: no new branch is cut until one of them merges.
 - **Fast lane.** CI, harness, docs and test changes can keep their plan in the issue body instead of a separate plan comment. The issue still needs `plan-approved`, given the same way as in stage 2. Limits: about 150 lines and 5 files, and no change to rendered output. The issue, a cold review and `make verify` are still required. Issues in this lane carry the `fast-lane` label.
