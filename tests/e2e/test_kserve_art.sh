@@ -26,7 +26,7 @@ kubectl() {
   esac
 }
 
-CALLS="$(mktemp)"; trap 'rm -f "$CALLS"' EXIT
+CALLS="$(mktemp)"; on_exit 'rm -f "$CALLS"'
 export KSERVE_ART_TRIES=4 KSERVE_ART_DELAY=0
 
 # check <name> <want: pass|fail> <image> <runtimeVersion> [reject]
