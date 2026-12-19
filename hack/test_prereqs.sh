@@ -26,6 +26,9 @@ check "a tag without a digest comes back as is (plain form)" '[[ "$(upstream_nod
 check "a tag without a digest comes back as is (default form)" '[[ "$(upstream_node_image "$tmp/tag-only-default.sh")" == kindest/node:v1.37.0 ]]'
 check "no KIND_NODE_IMAGE line gives nothing" '[[ -z "$(upstream_node_image "$tmp/none.sh")" ]]'
 check "a line that only expands the variable gives nothing" '[[ -z "$(upstream_node_image "$tmp/self.sh")" ]]'
+tag_only="$(upstream_node_image "$tmp/tag-only.sh")"
+check "kind-up's digest test refuses the tag-only image" '[[ "$tag_only" != *@sha256:* ]]'
+check "kind-up's digest test accepts the pinned image" '[[ "$(upstream_node_image "$tmp/plain.sh")" == *@sha256:* ]]'
 # kind-up.sh refuses a node image without a digest; keep the reader and that guard together.
 check "kind-up.sh reads the image with upstream_node_image" 'grep -q "upstream_node_image \"\$upstream_script\"" hack/kind-up.sh'
 check "kind-up.sh still refuses an image without @sha256:" "grep -qF '[[ \"\$KIND_NODE_IMAGE\" == *@sha256:* ]] || die' hack/kind-up.sh"
