@@ -95,7 +95,7 @@ want_kind=""
 if [[ -n "$tag" && -f "$upstream_script" ]]; then
   want_kind="$(upstream_kind_version "$upstream_script")"
   if [[ -z "${KIND_NODE_IMAGE:-}" ]]; then
-    KIND_NODE_IMAGE="$(sed -nE 's/^KIND_NODE_IMAGE="\$\{KIND_NODE_IMAGE:-([^}]+)\}".*/\1/p' "$upstream_script" | head -n1)"
+    KIND_NODE_IMAGE="$(upstream_node_image "$upstream_script")"
   fi
 fi
 
