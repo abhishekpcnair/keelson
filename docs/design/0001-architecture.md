@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Status | Draft, open for review |
-| Author | Abhishek |
+| Author | @abhishekpcnair |
 | Created | 2026-11-22 |
 | Target upstream | Kubeflow Community Distribution **26.10.0** (`kubeflow/community-distribution`, formerly `kubeflow/manifests`, tag `26.10.0`; both URLs are accepted, #201) |
 | Working name | `keelson` (rename in one place: see `PROJECT_NAME` in the `Makefile`) |
