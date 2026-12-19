@@ -52,6 +52,12 @@ FAKE_UNREACHABLE=2 check "webhook timeout twice, then an answer, passes" pass ks
 [[ "$(calls)" == 3 ]] || { echo "FAIL two timeouts: $(calls) calls, want 3"; failures=$((failures + 1)); }
 FAKE_UNREACHABLE=9 check "webhook timeout on every try fails" fail kserve/kserve-controller:v0.21.0 v0.21.0
 [[ "$(calls)" == 4 ]] || { echo "FAIL every try: $(calls) calls, want 4 (KSERVE_ART_TRIES)"; failures=$((failures + 1)); }
+FAKE_UNREACHABLE=1 FAKE_CAUSE='dial tcp 10.96.0.1:443: connect: connection refused' \
+  check "connection refused is retried" pass kserve/kserve-controller:v0.21.0 v0.21.0
+FAKE_UNREACHABLE=1 FAKE_CAUSE='read tcp 10.0.0.1:443: read: connection reset by peer' \
+  check "connection reset is retried" pass kserve/kserve-controller:v0.21.0 v0.21.0
+msg="$(: > "$CALLS"; FAKE_UNREACHABLE=9 FAKE_IMAGE=kserve/kserve-controller:v0.21.0 FAKE_RTV=v0.21.0 kserve_art_default_check ns 2>&1)" || true
+[[ "$msg" == *"after 4 tries"* ]] || { echo "FAIL give-up message: $msg"; failures=$((failures + 1)); }
 FAKE_UNREACHABLE=1 FAKE_CAUSE='no endpoints available for service "kserve-webhook-server-service"' \
   check "no endpoints is retried" pass kserve/kserve-controller:v0.21.0 v0.21.0
 check "a denied dry run is not retried" fail kserve/kserve-controller:v0.21.0 v0.21.0 1
@@ -59,7 +65,7 @@ check "a denied dry run is not retried" fail kserve/kserve-controller:v0.21.0 v0
 FAKE_UNREACHABLE=1 FAKE_CAUSE='x509: certificate signed by unknown authority' \
   check "another webhook error is not retried" fail kserve/kserve-controller:v0.21.0 v0.21.0
 [[ "$(calls)" == 1 ]] || { echo "FAIL other error: $(calls) calls, want 1"; failures=$((failures + 1)); }
-note="$(: > "$CALLS"; FAKE_UNREACHABLE=1 FAKE_IMAGE=kserve/kserve-controller:v0.21.0 FAKE_RTV=v0.21.0 kserve_art_default_check ns 2>/dev/null)"
+note="$(: > "$CALLS"; FAKE_UNREACHABLE=1 FAKE_IMAGE=kserve/kserve-controller:v0.21.0 FAKE_RTV=v0.21.0 kserve_art_default_check ns 2>/dev/null)" || true
 [[ "$note" == *"note KServe's webhook answered the ART dry run on try 2"* ]] \
   || { echo "FAIL no retry note: $note"; failures=$((failures + 1)); }
 

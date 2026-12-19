@@ -14,7 +14,8 @@ kserve_art_tag() {
 # kserve_webhook_unreachable <stderr>: the API server could not call KServe's webhook (not a denial).
 kserve_webhook_unreachable() {
   [[ "$1" == *"failed calling webhook"* ]] \
-    && [[ "$1" == *"context deadline exceeded"* || "$1" == *"connection refused"* || "$1" == *"no endpoints available"* ]]
+    && [[ "$1" == *"context deadline exceeded"* || "$1" == *"connection refused"* || "$1" == *"no endpoints available"* \
+          || "$1" == *"connection reset by peer"* || "$1" == *"i/o timeout"* || "$1" == *": EOF"* ]]
 }
 
 # kserve_art_default_check <namespace>: the defaulted ART tag equals the controller tag.
