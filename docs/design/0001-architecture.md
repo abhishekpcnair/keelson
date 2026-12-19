@@ -14,7 +14,7 @@
 
 Keelson is a GitOps-first distribution of Kubeflow. You install **one Helm chart** with **one `values.yaml`**. The chart renders **ArgoCD Applications**, and those Applications deploy the **official upstream Kubeflow manifests** plus a small, reviewed set of patches. Keelson ships no copied templates and no forked images.
 
-The main promise is **staying current**. Each new Kubeflow release produces an automated pull request with a rendered diff and an end-to-end test on Kind. The target is to ship a supported Keelson release within four weeks of each upstream release.
+The main promise is **staying current**. Each new Kubeflow release opens a bump issue automatically, and the bump pull request carries a rendered diff and an end-to-end test on Kind. The target is to ship a supported Keelson release within four weeks of each upstream release.
 
 ## 2. Background
 
@@ -35,7 +35,7 @@ Keelson combines the engine from the third project, the phasing from the second 
 5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. No Kyverno in v0.1 to v0.3 (§9, ADR 0006).
 6. Core modules: dashboard and profiles, Pipelines, Workspaces (Notebooks v2), plus their dependencies (cert-manager, Istio, Knative only if needed).
 7. Storage and database can be bundled (upstream defaults) or bring-your-own (MySQL in v0.1). Object storage stays bundled SeaweedFS: a copy to a remote store is planned (`storage.remoteSync`, #38, ADR 0007); a true external store waits for upstream (ADR 0007, option 1). PostgreSQL when upstream ships a cert-manager overlay (#40).
-8. Every upstream release triggers an automated bump PR with a rendered diff and an e2e run.
+8. Every upstream release opens an upstream-bump issue within a week (the weekly `upstream-watch` workflow). The bump PR, made with `/upstream-bump`, carries the rendered diff and an e2e run.
 
 ### Non-goals (v0.1)
 - KServe, Katib, Trainer, Spark, Hub/Model Registry (v0.2+)
