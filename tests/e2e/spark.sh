@@ -212,8 +212,13 @@ grep -q Forbidden "$err" \
 log "6. forced sync of $APP keeps the webhook caBundles"
 before="$(app '{.status.operationState.startedAt}')"
 rev="$(app '{.spec.source.targetRevision}')"
+# Pass the Application's own syncOptions, as argocd app sync does: two Spark CRDs are too big for a
+# client-side apply (metadata.annotations over 256 KiB), so the sync needs ServerSideApply=true.
+opts="$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$APP" -o json | py -c '
+import json, sys
+print(json.dumps(json.load(sys.stdin)["spec"].get("syncPolicy", {}).get("syncOptions", [])))')"
 kubectl -n "$ARGOCD_NS" patch applications.argoproj.io "$APP" --type merge \
-  -p "{\"operation\":{\"initiatedBy\":{\"username\":\"keelson-spark-smoke\"},\"sync\":{\"revision\":\"$rev\"}}}" >/dev/null
+  -p "{\"operation\":{\"initiatedBy\":{\"username\":\"keelson-spark-smoke\"},\"sync\":{\"revision\":\"$rev\",\"syncOptions\":$opts}}}" >/dev/null
 start=$SECONDS; phase=""
 while (( SECONDS - start < SYNC_TIMEOUT )); do
   started="$(app '{.status.operationState.startedAt}')"; phase="$(app '{.status.operationState.phase}')"
