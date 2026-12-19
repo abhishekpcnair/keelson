@@ -2,7 +2,7 @@ apiVersion: v2
 name: keelson
 description: GitOps-first Kubeflow distribution. Renders ArgoCD Applications for pinned upstream Kubeflow manifests.
 type: application
-version: 0.5.0
+version: 0.5.1
 appVersion: "26.10.0"
 home: https://github.com/abhishekpcnair/keelson
 sources:
@@ -17,156 +17,72 @@ annotations:
   artifacthub.io/prerelease: 'false'
   artifacthub.io/links: |
     - name: Documentation
-      url: https://github.com/abhishekpcnair/keelson/tree/v0.5.0/docs
+      url: https://github.com/abhishekpcnair/keelson/tree/v0.5.1/docs
     - name: Support matrix
-      url: https://github.com/abhishekpcnair/keelson/blob/v0.5.0/docs/support-matrix.md
+      url: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/support-matrix.md
     - name: Upstream Kubeflow manifests
       url: https://github.com/kubeflow/manifests/tree/26.10.0
   artifacthub.io/changes: |
     - kind: added
-      description: '`domain` also sets Knative''s `config-domain` and KServe''s `ingressDomain` (#164). Path-based InferenceService URLs on the Keelson domain are not yet verified end to end.'
-    - kind: added
-      description: ArgoCD no longer prunes CRDs and PVCs that Keelson modules deploy (`argocd.pruneProtection`), a behaviour change
+      description: 'opt-in JWT check at `cluster-local-gateway` with upstream''s `m2m-auth` overlay (`auth.clusterLocalGateway.requireJwt`): in-cluster callers with no valid service-account JWT get `403`'
       links:
-      - name: 'Issue #166'
-        url: https://github.com/abhishekpcnair/keelson/issues/166
+      - name: 'Issue #172'
+        url: https://github.com/abhishekpcnair/keelson/issues/172
     - kind: added
-      description: Katib can use the external MySQL server (`database.external.katib`, credentials from a `secretRef`)
+      description: opt-in dashboard menu links that open in a new tab (`dashboard.externalLinks`), and hiding the menu entries of modules that are off (`dashboard.hideDisabledModules`)
       links:
-      - name: 'Issue #167'
-        url: https://github.com/abhishekpcnair/keelson/issues/167
+      - name: 'Issue #216'
+        url: https://github.com/abhishekpcnair/keelson/issues/216
     - kind: added
-      description: Hub modules can use your own PostgreSQL server, with credentials from a `secretRef` (`hub.modelRegistry.database`, `hub.modelCatalog.database`)
-      links:
-      - name: 'Issue #169'
-        url: https://github.com/abhishekpcnair/keelson/issues/169
-    - kind: added
-      description: the Model Registry keeps its database PVC `metadata-postgres` when `hub.modelRegistry.profile` changes or its Application is deleted
-      links:
-      - name: 'Issue #170'
-        url: https://github.com/abhishekpcnair/keelson/issues/170
-    - kind: added
-      description: 'Kind lite profile without Pipelines for smaller machines: a golden scenario, the e2e scope `MODULES=lite` and a quickstart section'
-      links:
-      - name: 'Issue #205'
-        url: https://github.com/abhishekpcnair/keelson/issues/205
-    - kind: added
-      description: the ArgoCD Application health check names the child Application and its sync phase in its message. Re-apply `hack/argocd/argocd-cm-health.yaml`
+      description: ArgoCD shows Docs, Troubleshooting and Stability rows on each Keelson Application (`spec.info`), linked at the installed release
       links:
       - name: 'Issue #214'
         url: https://github.com/abhishekpcnair/keelson/issues/214
     - kind: added
-      description: opt-in link from Kubeflow Pipelines runs to the profile's MLflow server, `profiles[].mlflow.trackPipelines` (experimental); a linked profile adds an Istio Sidecar for `ml-pipeline` in `kubeflow`, scoped to that profile's MLflow host
+      description: the chart carries Artifact Hub metadata (licence, category, links, icon, prerelease flag and a changelog from `CHANGELOG.md`), and the release workflow can push `artifacthub-repo.yml` once the repository is registered
       links:
-      - name: 'Issue #220'
-        url: https://github.com/abhishekpcnair/keelson/issues/220
+      - name: 'Issue #204'
+        url: https://github.com/abhishekpcnair/keelson/issues/204
     - kind: added
-      description: '`make verify` checks that the last release''s golden values still render with the current chart'
+      description: the upgrade test checks that a pipeline run and a workspace made before the upgrade are still there after it, with the same state and volume
       links:
-      - name: 'Issue #240'
-        url: https://github.com/abhishekpcnair/keelson/issues/240
+      - name: 'Issue #236'
+        url: https://github.com/abhishekpcnair/keelson/issues/236
     - kind: added
-      description: releases from 0.5.0 add SLSA provenance for the chart archive and OCI digest, made by `slsa-github-generator` in isolated jobs (Build L3, not yet verified on a tagged release); the README shows the `slsa-verifier` commands
+      description: '`tests/e2e/prune_protection.sh` checks that ArgoCD keeps a CRD and a PVC that leave a module source, with codes KSN-011 and KSN-012; CI runs it on pull requests'
       links:
-      - name: 'Issue #243'
-        url: https://github.com/abhishekpcnair/keelson/issues/243
+      - name: 'Issue #166'
+        url: https://github.com/abhishekpcnair/keelson/issues/166
     - kind: added
-      description: '`make kind-up KIND_CACHE=1` keeps pulled images in a local pull-through cache that survives `make kind-down`, for development only; `make kind-cache-down` deletes it'
+      description: the `tag-release` workflow tags a merged release commit once its CI passes and starts the release on the tag, so releases no longer wait for a hand-pushed tag
       links:
-      - name: 'Issue #251'
-        url: https://github.com/abhishekpcnair/keelson/issues/251
-    - kind: added
-      description: '`make status` lists Deployments whose pods run without the Istio sidecar, with code KSN-010 and the restart command'
-      links:
-      - name: 'Issue #277'
-        url: https://github.com/abhishekpcnair/keelson/issues/277
-    - kind: added
-      description: ArgoCD no longer prunes the Namespaces that upstream ships in Keelson modules (`argocd.pruneProtection.namespaces`), a behaviour change
-      links:
-      - name: 'Issue #289'
-        url: https://github.com/abhishekpcnair/keelson/issues/289
+      - name: 'Issue #328'
+        url: https://github.com/abhishekpcnair/keelson/issues/328
     - kind: fixed
-      description: 'the Model Registry REST API admits only users with access to its profile namespace; other signed-in users get `403`. This is a behaviour change: add a user as a contributor, or to one of the profile''s groups, if they need access'
+      description: the weekly upstream-watch image check fetches the third-party Helm charts first, so it runs again
       links:
-      - name: 'Issue #173'
-        url: https://github.com/abhishekpcnair/keelson/issues/173
-    - kind: fixed
-      description: 'the release image list and SBOMs cover the KServe images named only in config: `storage-initializer`, `agent`, `router` and the pinned ART explainer default'
-      links:
-      - name: 'Issue #180'
-        url: https://github.com/abhishekpcnair/keelson/issues/180
-    - kind: fixed
-      description: accept `github.com/kubeflow/community-distribution`, the renamed `kubeflow/manifests`, as `upstream.manifestsRepo`
-      links:
-      - name: 'Issue #201'
-        url: https://github.com/abhishekpcnair/keelson/issues/201
-    - kind: fixed
-      description: the release image list and SBOMs cover images that Knative, Katib, Pipelines and cert-manager name only in config, env or args
-      links:
-      - name: 'Issue #222'
-        url: https://github.com/abhishekpcnair/keelson/issues/222
-    - kind: fixed
-      description: KServe's ART explainer defaults to `kserve/art-explainer:v0.21.0` instead of the moving `latest` tag
-      links:
-      - name: 'Issue #223'
-        url: https://github.com/abhishekpcnair/keelson/issues/223
-    - kind: fixed
-      description: 'e2e only (#265): the Dex login waits for the Dex rollout and for the gateway''s config to hold a Dex key id (upstream''s JWKS start-up window), runs once, and prints a diagnostics group on a `401` on the last hop after the login POST; kserve failures save the KServe and Knative controller logs; the kserve smoke test checks that the KServe controller watches Knative Services, restarts it once after a plain `helm install`, and prints an InferenceService diagnostics group on failure. The chart does not change; see Known issues'
-    - kind: fixed
-      description: hack tools retry a kustomize build when a remote upstream resource fetch fails
-      links:
-      - name: 'Issue #272'
-        url: https://github.com/abhishekpcnair/keelson/issues/272
+      - name: 'Issue #322'
+        url: https://github.com/abhishekpcnair/keelson/issues/322
     - kind: changed
-      description: No upstream bump. Keelson still pins Kubeflow Community Distribution `26.10.0`.
-    - kind: changed
-      description: ADR 0007 records the failed remote-sync gate; remote sync is deferred with no target release
+      description: ArgoCD v3.6.4 for `make kind-up` and the CI `argocd` CLI
       links:
-      - name: 'Issue #38'
-        url: https://github.com/abhishekpcnair/keelson/issues/38
+      - name: 'Issue #321'
+        url: https://github.com/abhishekpcnair/keelson/issues/321
     - kind: changed
-      description: 'AKS guide: Pipelines artifacts stay in the bundled SeaweedFS until #38; how to back them up'
+      description: MLflow chart 3.18.1
       links:
-      - name: 'Issue #42'
-        url: https://github.com/abhishekpcnair/keelson/issues/42
+      - name: 'Issue #327'
+        url: https://github.com/abhishekpcnair/keelson/issues/327
     - kind: changed
-      description: 'upstream bump drill: time per `/upstream-bump` step and what broke across one upstream release'
-      links:
-      - name: 'Issue #209'
-        url: https://github.com/abhishekpcnair/keelson/issues/209
+      description: Keelson still pins Kubeflow Community Distribution `26.10.0`.
     - kind: changed
-      description: ADR 0010 sets when a module moves to an upstream Kubeflow Helm chart; no module moves before v1.0
+      description: the factory names GitHub's default `good first issue` label; the duplicate `good-first-issue` label is deleted
       links:
-      - name: 'Issue #217'
-        url: https://github.com/abhishekpcnair/keelson/issues/217
+      - name: 'Issue #242'
+        url: https://github.com/abhishekpcnair/keelson/issues/242
     - kind: changed
-      description: the README shows how to verify the image-list attestation
+      description: 'ADR 0011 says why CRDs are kept today: ArgoCD never tracks CRDs, so `Prune=false` is a guard for later ArgoCD versions; `docs/argocd.md` and `docs/upgrade.md` no longer say an orphaned CRD makes its Application OutOfSync'
       links:
-      - name: 'Issue #229'
-        url: https://github.com/abhishekpcnair/keelson/issues/229
-    - kind: changed
-      description: 'the `/implement`, `/review` and `/release` commands and the reviewer follow the integration-branch workflow: issue branches are pushed without a PR, findings go on the issue, and only the milestone PR reaches `main`'
-      links:
-      - name: 'Issue #238'
-        url: https://github.com/abhishekpcnair/keelson/issues/238
-    - kind: changed
-      description: 'design doc section 16 points at `docs/roadmap.md` and the release timeline in #273'
-      links:
-      - name: 'Issue #239'
-        url: https://github.com/abhishekpcnair/keelson/issues/239
-    - kind: changed
-      description: name the maintainer by GitHub handle in the development-factory Roles table
-      links:
-      - name: 'Issue #241'
-        url: https://github.com/abhishekpcnair/keelson/issues/241
-    - kind: changed
-      description: e2e image size report and `hack/image_sizes.py` (`make image-sizes`), to decide which Kubeflow images CI could cache
-      links:
-      - name: 'Issue #252'
-        url: https://github.com/abhishekpcnair/keelson/issues/252
-    - kind: changed
-      description: the Kind quickstart lists the opt-in modules that shipped, with links, and only what is still missing
-      links:
-      - name: 'Issue #274'
-        url: https://github.com/abhishekpcnair/keelson/issues/274
-icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.0/docs/assets/logo.svg
+      - name: 'Issue #334'
+        url: https://github.com/abhishekpcnair/keelson/issues/334
+icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.1/docs/assets/logo.svg
