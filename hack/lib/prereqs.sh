@@ -20,6 +20,15 @@ upstream_kind_version() {
   sed -nE 's/^KIND_VERSION="(v[0-9.]+)".*/\1/p' "$1" | head -n1
 }
 
+# upstream_node_image <upstream test script>: the image of its KIND_NODE_IMAGE line, in either form
+# upstream has used: KIND_NODE_IMAGE="${KIND_NODE_IMAGE:-kindest/node:...}" (26.10.0) or
+# KIND_NODE_IMAGE="kindest/node:..." (26.03.1) (#284). First match only; empty if neither.
+# It does not check the digest: hack/kind-up.sh refuses an image without @sha256: itself.
+upstream_node_image() {
+  sed -nE -e 's/^KIND_NODE_IMAGE="\$\{KIND_NODE_IMAGE:-([^}"]+)\}".*/\1/p;t' \
+    -e 's/^KIND_NODE_IMAGE="([^$"]+)".*/\1/p' "$1" | head -n1
+}
+
 # installed_kind_version: the vX.Y.Z of the kind on PATH, empty if it can't be parsed.
 installed_kind_version() {
   kind version | sed -nE 's/^kind (v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p'

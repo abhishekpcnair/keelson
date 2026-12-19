@@ -177,8 +177,10 @@ rel="$(sed -nE 's/^UPSTREAM_SCRIPT_REL="([^"]+)"$/\1/p' "$ROOT/hack/lib/prereqs.
 check "drift: UPSTREAM_SCRIPT_REL found in hack/lib/prereqs.sh" [ -n "$rel" ]
 upstream_script="$ROOT/.cache/upstream/$tag/$rel"
 if [[ -n "$tag" && -n "$rel" && -f "$upstream_script" ]]; then
-  want_kind="$(sed -nE 's/^KIND_VERSION="(v[0-9.]+)".*/\1/p' "$upstream_script" | head -n1)"
-  node_image="$(sed -nE 's/^KIND_NODE_IMAGE="\$\{KIND_NODE_IMAGE:-([^}]+)\}".*/\1/p' "$upstream_script" | head -n1)"
+  # shellcheck source=hack/lib/prereqs.sh
+  source "$ROOT/hack/lib/prereqs.sh"   # the readers kind-up.sh uses (#284)
+  want_kind="$(upstream_kind_version "$upstream_script")"
+  node_image="$(upstream_node_image "$upstream_script")"
   want_kubectl="$(sed -E 's/^.*:(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/' <<<"$node_image")"
   have_kind="$(sed -nE 's/^KIND_VERSION=(v[0-9.]+)$/\1/p' "$SCRIPT")"
   have_kubectl="$(sed -nE 's/^KUBECTL_VERSION=(v[0-9.]+)$/\1/p' "$SCRIPT")"

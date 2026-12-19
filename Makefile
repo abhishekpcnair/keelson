@@ -86,6 +86,7 @@ rules: ## Check design rules on rendered output and patches
 	hack/test_demo.sh
 	hack/test_print_tag.sh
 	hack/test_install_kind_tools.sh
+	hack/test_prereqs.sh
 	python3 -m unittest hack/test_kustomize_check.py
 	python3 -m unittest hack/test_kustomize_run.py
 	python3 -m unittest hack/test_engine_guard.py
