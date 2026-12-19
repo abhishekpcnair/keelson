@@ -27,7 +27,7 @@ Keelson has one maintainer today. That is a real risk, and the rest of this page
 | Security report (private) | 7 days | A fix or a plan within 30 days |
 | Bug that breaks an install or upgrade | 30 days | Next patch release |
 | Other bug or feature request | 60 days | Triaged into the [backlog](docs/backlog.md) or closed with a reason |
-| New upstream Kubeflow release | n/a | Bump PR opened within 8 weeks |
+| New upstream Kubeflow release | n/a | A release within 4 weeks of the upstream tag (aim: 2 weeks) |
 
 These are targets, not guarantees. Keelson is a volunteer project with no paid support.
 
