@@ -35,7 +35,7 @@ Keelson combines the engine from the third project, the phasing from the second 
 5. Profile namespaces get a Pod Security baseline and default labels from upstream's profile controller; `profileNamespaceLabels` adds labels. No Kyverno in v0.1 to v0.3 (§9, ADR 0006).
 6. Core modules: dashboard and profiles, Pipelines, Workspaces (Notebooks v2), plus their dependencies (cert-manager, Istio, Knative only if needed).
 7. Storage and database can be bundled (upstream defaults) or bring-your-own (MySQL in v0.1). Object storage stays bundled SeaweedFS: a copy to a remote store is planned (`storage.remoteSync`, #38, ADR 0007); a true external store waits for upstream (ADR 0007, option 1). PostgreSQL when upstream ships a cert-manager overlay (#40).
-8. Every upstream release opens an `upstream-bump` issue within a week (the weekly `upstream-watch` workflow). The bump PR, made with `/upstream-bump`, carries the rendered diff and an e2e run.
+8. Every upstream release opens an upstream-bump issue within a week (the weekly `upstream-watch` workflow). The bump PR, made with `/upstream-bump`, carries the rendered diff and an e2e run.
 
 ### Non-goals (v0.1)
 - KServe, Katib, Trainer, Spark, Hub/Model Registry (v0.2+)
