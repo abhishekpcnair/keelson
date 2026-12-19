@@ -32,6 +32,8 @@ class Package(unittest.TestCase):
                         self.assertNotIn(name.lstrip("."), PARTS + ("convert", "cli"))
                         if node.level:
                             self.assertEqual(name, ".common")
+                        else:  # an absolute import of a sibling, `from deploykf.auth import x`
+                            self.assertNotEqual((node.module or "").split(".")[0], "deploykf")
                     elif isinstance(node, ast.Import):
                         for a in node.names:
                             self.assertNotIn(a.name.split(".")[0], ("deploykf",))
