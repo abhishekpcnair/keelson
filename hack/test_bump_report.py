@@ -43,7 +43,7 @@ class Report(unittest.TestCase):
                  br.KIND_SCRIPT: kind, br.TRAINER_TEST: f"set -e\n{pip}\n",
                  br.KFP_WORKFLOW: f"steps:\n  - run: |\n      python3 -m pip install {kfp}\n",
                  br.WORKSPACE_KIND: f'spec:\n  imageConfig:\n    spawner:\n      default: "{image}"\n',
-                 "applications/pipeline/base/mlmd.yaml": f"image: gcr.io/tfx-oss-public/ml_metadata_store_server:{mlmd}\n"}
+                 "applications/pipeline/upstream/base/mlmd.yaml": f"image: gcr.io/tfx-oss-public/ml_metadata_store_server:{mlmd}\n"}
         for rel, text in files.items():
             (t / rel).parent.mkdir(parents=True, exist_ok=True)
             (t / rel).write_text(text)
@@ -73,7 +73,7 @@ class Report(unittest.TestCase):
         out = self.run_report()
         self.assertIn("**5d ml_metadata_store_server:** `1.14.0` (unchanged)", out)
         self.assertIn("changed `pip install kubeflow` → `pip install kubeflow kubeflow-trainer-api==2.4.0`", out)
-        self.assertIn("changed `kfp>=2.16.1` → `kfp==2.18.0 kfp-kubernetes==2.18.0`", out)
+        self.assertIn("changed `kfp>=2.16.1 kfp-kubernetes` → `kfp==2.18.0 kfp-kubernetes==2.18.0`", out)
         self.assertIn("changed `jupyter-scipy:v1.10.0` → `jupyter-scipy:v1.11.1`", out)
 
     def test_moved_file_is_reported_missing(self):
@@ -90,6 +90,30 @@ class Report(unittest.TestCase):
         self.assertIn("2 changed line(s) other than `targetRevision`", out)
         self.assertIn("`+  path: applications/kserve/kserve-ui`", out)
         self.assertIn("only `targetRevision` lines change", self.run_report("-  targetRevision: a\n+  targetRevision: b\n"))
+
+    def test_5a_checks_kind_name_and_namespace(self):
+        (self.chart / "modules/dex.yaml").write_text(
+            "source:\n  type: kustomize\n  path: common/dex/base\nignoreDifferences:\n"
+            "  - {kind: ClusterRole, name: kept}\n  - {kind: Secret, name: s, namespace: auth}\n"
+            "  - {kind: ClusterRole, name: renamed}\n")
+        built = mock.Mock(returncode=0, stdout="kind: ClusterRole\nmetadata: {name: kept}\n---\n"
+                                                "kind: Secret\nmetadata: {name: s, namespace: other}\n")
+        with mock.patch("bump_report.shutil.which", return_value="/bin/kustomize"), \
+                mock.patch("bump_report.check_version"), mock.patch("bump_report.kustomize_run.build", return_value=built):
+            out = br.step_5a(self.cache / "new", "new", self.chart)
+        self.assertNotIn("ClusterRole/kept", "\n".join(out))
+        self.assertIn("- `dex.yaml`: Secret/s in auth not in the build", out)
+        self.assertIn("- `dex.yaml`: ClusterRole/renamed not in the build", out)
+
+    def test_5a_skips_a_kustomize_other_than_the_pin(self):
+        with mock.patch("bump_report.shutil.which", return_value="/bin/kustomize"), \
+                mock.patch("bump_report.check_version", side_effect=br.VersionError("kustomize is v5.0.0, upstream pins v5.7.1")):
+            self.assertEqual(br.step_5a(self.cache / "new", "new", self.chart)[-1],
+                             "- skipped: kustomize is v5.0.0, upstream pins v5.7.1")
+
+    def test_kind_config_in_a_heredoc(self):
+        text = "kind create cluster --config - <<EOF\n" + CFG + "EOF\n"
+        self.assertEqual(br.kind_config(text), CFG)
 
     def test_missing_cache_exits_2(self):
         with mock.patch("sys.stderr"):

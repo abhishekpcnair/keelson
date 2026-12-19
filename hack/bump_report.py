@@ -21,6 +21,7 @@ Exit 0 with the report; exit 2 when a tag is not cached.
 """
 import argparse
 import difflib
+import os
 import pathlib
 import re
 import shutil
@@ -30,6 +31,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import kustomize_run  # noqa: E402
+from kustomize_check import VersionError, check_version  # noqa: E402
 
 KIND_SCRIPT = "tests/install_KinD_create_KinD_cluster_install_kustomize.sh"   # hack/lib/prereqs.sh
 EXAMPLE = "example/kustomization.yaml"
@@ -124,30 +126,35 @@ def step_5(o, n, old, new):
 
 def step_5a(n, new, chart):
     out = ["### Step 5a: `ignoreDifferences` resources at " + new]
-    kustomize = shutil.which("kustomize") and "kustomize"
-    if not kustomize:
+    kustomize = os.environ.get("KUSTOMIZE", "kustomize")
+    if not shutil.which(kustomize):
         return out + ["- skipped: kustomize not found"]
+    try:
+        check_version(n)   # the pinned kustomize, as make kustomize-check uses
+    except (VersionError, OSError) as e:
+        return out + [f"- skipped: {e}"]
     for name, path, entries in modules(chart):
         if not entries:
             continue
         r = kustomize_run.build(kustomize, str(n / path))
         if r.returncode:
-            out.append(f"- `{name}`: build of `{path}` fails: {r.stderr.strip().splitlines()[-1:]}")
+            out.append(f"- `{name}`: build of `{path}` fails: {(r.stderr.strip().splitlines() or ['no output'])[-1]}")
             continue
-        built = {(d.get("kind"), (d.get("metadata") or {}).get("name"))
+        built = {(d.get("kind"), (d.get("metadata") or {}).get("name"), (d.get("metadata") or {}).get("namespace"))
                  for d in yaml.safe_load_all(r.stdout) if isinstance(d, dict)}
         for e in entries:
-            if (e.get("kind"), e.get("name")) not in built:
-                out.append(f"- `{name}`: {e.get('kind')}/{e.get('name')} not in the build")
+            # An entry without a namespace matches the resource in any namespace (ArgoCD does the same).
+            if not any(k == e.get("kind") and nm == e.get("name") and (not e.get("namespace") or ns == e["namespace"])
+                       for k, nm, ns in built):
+                where = f" in {e['namespace']}" if e.get("namespace") else ""
+                out.append(f"- `{name}`: {e.get('kind')}/{e.get('name')}{where} not in the build")
     return out if len(out) > 1 else out + ["- every resource is in its build"]
 
 
 def step_5d_e_f(o, n, old, new):
-    pip = r"^(pip3? install .*|python3 -m pip install .*)$"
+    pip = r"^\s*((?:pip3?|python3 -m pip) install .*)$"
     kfp_a, kfp_b = read(o, KFP_WORKFLOW), read(n, KFP_WORKFLOW)
-    mlmd = lambda tree: first(MLMD.pattern, "\n".join(  # noqa: E731
-        p.read_text() for p in sorted((tree / "applications/pipeline").rglob("*.yaml")) if "ml_metadata" in p.read_text()))
-    pins = lambda t: re.findall(r'"(kfp(?:-kubernetes)?(?:[<>=!~][^"]*))"', t or "")  # noqa: E731
+    pins = lambda t: re.findall(r'"?\b(kfp(?:-kubernetes)?(?:[<>=!~][^"\s]*)?)"?(?=\s|$)', t or "", re.M)  # noqa: E731
     return ["### Steps 5d to 5f: pins",
             compare("5d ml_metadata_store_server", old, new, mlmd(o), mlmd(n)),
             compare("5e trainer pip line", old, new, first(pip, read(o, TRAINER_TEST)), first(pip, read(n, TRAINER_TEST))),
@@ -156,10 +163,20 @@ def step_5d_e_f(o, n, old, new):
                     first(r'^\s*default: "(jupyter-scipy:[^"]+)"', read(n, WORKSPACE_KIND)))]
 
 
+def mlmd(tree):
+    """The distinct ml_metadata_store_server tags in the Kustomize tree, applications/pipeline/upstream
+    (not the experimental helm/ payload), joined so that two tags in one release show."""
+    tags = set()
+    root = tree / "applications/pipeline/upstream"
+    for f in sorted(root.rglob("*.yaml")) if root.is_dir() else []:
+        tags.update(MLMD.findall(f.read_text()))
+    return ", ".join(sorted(tags)) or None
+
+
 def golden_lines(diff: str):
     """Changed lines of a unified diff that are not `targetRevision:` lines."""
     return [line for line in diff.splitlines()
-            if line[:1] in "+-" and not line.startswith(("+++", "---"))
+            if line[:1] in ("+", "-") and not line.startswith(("+++ ", "--- "))
             and not re.match(r"^[+-]\s*targetRevision:\s", line)]
 
 
