@@ -78,7 +78,7 @@ This is how work moves from an idea to a release in this repo. Two kinds of work
    - Runs `make kind-cache-registries-check`, and `make kind-cache-registries` if the registry list of the local Kind image cache is stale (#251).
    - Runs `make e2e`.
 3. A PR is opened with the impact summary, the golden diff and the e2e result.
-4. **Target:** merged and released within four weeks of the upstream release.
+4. **Target:** merged and released within four weeks of the upstream release, aiming for two (the same target as `MAINTENANCE.md` and #273).
 
 The first rehearsal of this loop, with the time per step and what broke, is in [the bump drill](upstream-bump-drill.md).
 
