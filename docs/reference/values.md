@@ -78,6 +78,17 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `component` | string | — | one of ``, `mlflow`, `profiles`, `tls` | Internal. Only the engine sets it, in component Applications (ADR 0004). |
 
+## `dashboard`
+
+| Key | Type | Default | Allowed | Description |
+|---|---|---|---|---|
+| `dashboard` | object | — | — | The central dashboard menu (#216). With both keys at their defaults, the menu is upstream's. See docs/modules/dashboard.md. |
+| `dashboard.externalLinks` | array | [] | max 20 items | Extra menu links. They open in a new tab. |
+| `dashboard.externalLinks[].icon` | string | — | max length 64; pattern `^[a-z0-9-]+(:[a-z0-9-]+)?$` | Optional iron-icon name, for example assignment. |
+| `dashboard.externalLinks[].link` | string, required | — | max length 2048; pattern `^https?://[^/@\s]+(/\S*)?$` | An http(s) URL, with no user or password in it. {ns} is replaced with the selected namespace. |
+| `dashboard.externalLinks[].text` | string, required | — | max length 64; min length 1 | The menu text. |
+| `dashboard.hideDisabledModules` | boolean | false | — | Drop the menu and quick links of modules that are off: Workspaces, Katib, KServe Endpoints, Model Registry and Pipelines. Documentation links stay. |
+
 ## `database`
 
 | Key | Type | Default | Allowed | Description |
@@ -304,6 +315,7 @@ The chart fails to render when one of these rules is broken.
 - If `auth.staticUsers.enabled` is `false`, then `auth.dex.connectors` has at least 1 item.
 - If `auth.dex.connectors` has at least 1 item, then `domain` is not empty.
 - If `database.mode` is `external`, then `database.external.host` is set; `database.external.secretRef` is set.
+- If `modules.dashboard.enabled` is `false`, then `dashboard.externalLinks` is empty; `dashboard.hideDisabledModules` is `false`.
 - If `database.external.katib.enabled` is `true`, then `database.mode` is `external`.
 - If `tls.issuer` is `existing`, then `domain` is not empty; `tls.secretRef.name` is not empty and is not `keelson-tls`.
 - If `tls.issuer` is `external`, then `domain` is not empty.

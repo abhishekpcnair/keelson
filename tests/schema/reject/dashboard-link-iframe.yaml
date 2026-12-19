@@ -1,0 +1,5 @@
+# No iframe key: external sites, ArgoCD included, refuse to be framed by default (#216).
+# expect: additional properties 'iframe' not allowed
+dashboard:
+  externalLinks:
+    - {text: ArgoCD, link: "https://argocd.example.com", iframe: true}

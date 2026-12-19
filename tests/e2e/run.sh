@@ -3,7 +3,7 @@
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
 #
-# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|katib|trainer|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|katib|trainer|dashboard-links|all> [extra helm args...]
 #
 # docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
 # or waits, check that page too.
@@ -68,11 +68,13 @@ case "$MODULES" in
   katib) SCENARIO="$E2E_ROOT/tests/golden/katib/values.yaml" ;;
   # trainer: kind-core plus the opt-in trainer module (#159).
   trainer) SCENARIO="$E2E_ROOT/tests/golden/trainer/values.yaml" ;;
+  # dashboard-links (#216): kind-core with the dashboard menu block; dashboard.py check 4 sees the patched menu.
+  dashboard-links) SCENARIO="$E2E_ROOT/tests/e2e/scenarios/dashboard-links/values.yaml" ;;
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, katib, trainer or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, katib, trainer, dashboard-links or all)" ;;
 esac
 
 to_seconds() {

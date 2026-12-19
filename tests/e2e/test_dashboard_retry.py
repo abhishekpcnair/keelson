@@ -1,4 +1,4 @@
-"""Unit tests of dashboard.get_env_info (#139) and dashboard.route_to_port_forward (#230). Run: python3 -m unittest tests/e2e/test_dashboard_retry.py"""
+"""Unit tests of dashboard.get_env_info (#139), dashboard.route_to_port_forward (#230) and dashboard.expected_links (#216). Run: python3 -m unittest tests/e2e/test_dashboard_retry.py"""
 import contextlib
 import importlib.util
 import io
@@ -6,6 +6,8 @@ import pathlib
 import sys
 import types
 import unittest
+
+import yaml
 
 # dashboard.py imports requests at the top; the `verify` job has only pyyaml, and this test never calls it.
 sys.modules.setdefault("requests", types.ModuleType("requests"))
@@ -75,6 +77,18 @@ class RouteToPortForward(unittest.TestCase):
     def test_other_hosts_are_untouched(self):
         self.assertEqual(self.gai("pypi.org", 443), "addr")
         self.assertEqual(self.calls, [(("pypi.org", 443), {})])
+
+
+class ExpectedLinks(unittest.TestCase):
+    def test_patch_or_restated(self):   # #216: the Application's /data/links patch, else upstream's menu
+        restated = (dashboard.ROOT / "charts/keelson/restated/dashboard-links.yaml").read_text()
+        app = [d for d in yaml.safe_load_all((dashboard.ROOT / "tests/golden/dashboard-links/expected.yaml").read_text())
+               if d and d.get("kind") == "Application" and d["metadata"]["name"] == "dashboard"][0]
+        links, source = dashboard.expected_links(app["spec"], restated)
+        self.assertEqual((source, [e["text"] for e in links["externalLinks"]]),
+                         ("the dashboard Application's patch", ["ArgoCD", "Platform status"]))
+        links, source = dashboard.expected_links({"source": {}}, restated)
+        self.assertEqual((source, links["externalLinks"]), ("restated/dashboard-links.yaml", []))
 
 
 if __name__ == "__main__":

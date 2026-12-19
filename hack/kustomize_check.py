@@ -366,10 +366,12 @@ DASHBOARD_TEMPLATE = "templates/_translate_dashboard.tpl"
 
 
 def relative_menu_links(links):
-    """Relative links of menu entries (section items included) and quick links in a parsed `links` value."""
+    """Relative links of menu entries (section items included) and quick links in a parsed `links` value.
+    A link with no URL scheme is relative, also without a leading `/` (`katib/`), so the owner guard sees it."""
     items = [i for e in links.get("menuLinks") or []
              for i in ((e.get("items") or []) if e.get("type") == "section" else [e])]
-    return [e["link"] for e in items + (links.get("quickLinks") or []) if str(e.get("link", "")).startswith("/")]
+    return [e["link"] for e in items + (links.get("quickLinks") or [])
+            if e.get("link") and not re.match(r"^([A-Za-z][A-Za-z0-9+.-]*:|//)", str(e["link"]))]
 
 
 def check_dashboard_menu(chart: pathlib.Path, built: str, path: str):
@@ -1169,13 +1171,6 @@ def main():
         errors += ([f"{istio_path}: build fails: {ri.stderr.strip()}"] if ri.returncode
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     dash_path = (yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text()).get("source") or {}).get("path")
-    rd = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / dash_path)) if dash_path else None
-    if rd is None:
-        errors.append("modules/dashboard.yaml: no kustomize source.path, so the dashboard menu guard (#216) can't run")
-    elif rd.returncode:
-        errors.append(f"{dash_path}: build fails: {rd.stderr.strip()}")
-    else:
-        errors += check_dashboard_menu(a.chart, rd.stdout, dash_path)
     plain, plain_built = plain_sources(a.rendered), 0
     modules = app_modules(a.rendered)
 
@@ -1197,6 +1192,14 @@ def main():
                 trees[tag] = pathlib.Path(tmp) / tag
                 shutil.copytree(upstream, trees[tag], ignore=shutil.ignore_patterns(".git"))
             return trees[tag]
+
+        # Built with build(), so the dashboard Applications' unpatched builds below reuse it (#216).
+        if not dash_path:
+            errors.append("modules/dashboard.yaml: no kustomize source.path, so the dashboard menu guard (#216) can't run")
+        elif (rd := build(tree_for(tag), dash_path, []))[0]:
+            errors.append(f"{dash_path}: build fails: {rd[1].strip()}")
+        else:
+            errors += check_dashboard_menu(a.chart, rd[1], dash_path)
 
         for where, src, patches, ignore in checked_apps(a.rendered):
             tree = tree_for(str(src["targetRevision"]))

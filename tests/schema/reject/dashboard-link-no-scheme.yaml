@@ -1,0 +1,5 @@
+# An external link must be an http(s) URL (#216).
+# expect: /dashboard/externalLinks/0/link
+dashboard:
+  externalLinks:
+    - {text: ArgoCD, link: argocd.example.com}

@@ -19,6 +19,9 @@ Checks:
   3. Every PodDefault webhook has a non-empty caBundle, and still has one after a forced
      sync of the `dashboard` Application (a sync re-applies the upstream caBundle: "", so this
      is what proves RespectIgnoreDifferences works); the Application stays Synced.
+  4. GET /api/dashboard-links equals data.links of the live ConfigMap kubeflow/dashboard-config, which
+     equals the dashboard Application's /data/links patch, else restated/dashboard-links.yaml. Parsed
+     JSON, never bytes (#216, ruling point 5).
 """
 import importlib.util
 import json
@@ -89,6 +92,17 @@ def ca_bundles():
 
 def app(jsonpath):
     return kubectl("-n", ARGOCD_NS, "get", "applications.argoproj.io", "dashboard", "-o", f"jsonpath={jsonpath}")
+
+
+def expected_links(spec, restated_text):
+    """(parsed menu, where it comes from): the Application's /data/links patch on ConfigMap
+    dashboard-config, else the `links` of restated/dashboard-links.yaml (#216)."""
+    for p in ((spec.get("source") or {}).get("kustomize") or {}).get("patches") or []:
+        if (p.get("target") or {}).get("name") == "dashboard-config":
+            for op in yaml.safe_load(p.get("patch") or "") or []:
+                if op.get("path") == "/data/links":
+                    return json.loads(op["value"]), "the dashboard Application's patch"
+    return json.loads(yaml.safe_load(restated_text)["links"]), "restated/dashboard-links.yaml"
 
 
 SMOKE_USER = "keelson-dashboard-smoke"
@@ -192,7 +206,16 @@ def main():
     check(bool(bundles) and all(bundles), "caBundle still set on every webhook after the forced sync")
     sync = app("{.status.sync.status}")
     check(sync == "Synced", f"dashboard Application sync status: {sync}")
-    print(json.dumps({"dashboard-smoke": "passed", "env-info-tries": env_tries}))
+
+    spec = json.loads(kubectl("-n", ARGOCD_NS, "get", "applications.argoproj.io", "dashboard", "-o", "json"))["spec"]
+    want, source = expected_links(spec, (ROOT / "charts/keelson/restated/dashboard-links.yaml").read_text())
+    live = json.loads(kubectl("-n", "kubeflow", "get", "configmap", "dashboard-config", "-o", "jsonpath={.data.links}"))
+    check(live == want, f"ConfigMap dashboard-config links equal {source}")
+    r = requests.get(f"{ENDPOINT}/api/dashboard-links", headers=headers, timeout=15, allow_redirects=False,
+                     verify=VERIFY_TLS)
+    check(r.status_code == 200 and get_json(r) == live,
+          f"GET /api/dashboard-links -> {r.status_code}, equal to the live ConfigMap: {get_json(r) == live}")
+    print(json.dumps({"dashboard-smoke": "passed", "env-info-tries": env_tries, "menu": source}))
 
 
 if __name__ == "__main__":

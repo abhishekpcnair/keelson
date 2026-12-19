@@ -118,6 +118,7 @@ These features are on `main` and ship in `v0.5.1`.
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
 | `spec.info` rows on every Application: ArgoCD accepts and keeps Docs, Troubleshooting and Stability (#214) | `docs/modules/README.md` | `tests/e2e/lib/app_info.py`, run by `tests/e2e/run.sh` after the wait (CI: the `kind` job and every scope of the release matrix); then, once, open `pipelines` in the ArgoCD UI and see the three Info rows. Following the links works from the `v0.5.1` tag on (an e2e install shows its own, often prerelease, version). Record it on #214 | helm, root-app | | | | `pending-owner-run` |
+| Dashboard menu: hidden entries of disabled modules and external links (#216). Check 4 of `dashboard.py` compares the served menu with the patch; the manual look checks the menu and that an external link opens in a new tab | `docs/modules/dashboard.md` | `make e2e MODULES=dashboard-links` (CI: a manual `e2e` run, scope `dashboard-links:helm`), then, once, open the dashboard and record the look on the PR | helm | | | | `pending-owner-run` |
 
 ### Release workflow
 

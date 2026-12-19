@@ -43,7 +43,8 @@ ANNOTATIONS = {"$schema", "$comment"}
 CONTEXTS = {
     "schema": {
         "$defs", "$ref", "type", "properties", "additionalProperties", "required", "items", "enum", "const",
-        "default", "description", "format", "pattern", "minLength", "maxLength", "minItems", "uniqueItems", "allOf",
+        "default", "description", "format", "pattern", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems",
+        "allOf",
         "minimum", "maximum",
         "anyOf", "not", "propertyNames",
     },
@@ -51,7 +52,7 @@ CONTEXTS = {
     "not": {"pattern"},
     "pnames": {"pattern", "not", "maxLength"},
     "pnames_not": {"pattern", "enum"},
-    "fact": {"required", "const", "minLength", "minItems", "propertyNames", "properties", "not"},
+    "fact": {"required", "const", "minLength", "minItems", "maxItems", "propertyNames", "properties", "not"},
     "fact_not": {"const"},
     "fact_pnames": {"not"},
     "fact_pnames_not": {"enum", "pattern"},
@@ -150,6 +151,8 @@ def allowed(n):
         parts.append(f"min length {n['minLength']}")
     if "minItems" in n:
         parts.append(f"min {items(n['minItems'])}")
+    if "maxItems" in n:
+        parts.append(f"max {items(n['maxItems'])}")
     if "minimum" in n and "maximum" in n:
         parts.append(f"{n['minimum']} to {n['maximum']}")
     elif "minimum" in n:
@@ -212,6 +215,10 @@ def facts(schema, node, path, acc):
         acc.setdefault(path, []).append(f"is not {code(node['not']['const'])}")
     if "minItems" in node:
         acc.setdefault(path, []).append(f"has at least {items(node['minItems'])}")
+    if node.get("maxItems") == 0:
+        acc.setdefault(path, []).append("is empty")
+    elif "maxItems" in node:
+        acc.setdefault(path, []).append(f"has at most {items(node['maxItems'])}")
     pn = node.get("propertyNames", {})
     if "not" in pn and "enum" in pn["not"]:
         acc.setdefault(path, []).append("has none of the keys " + ", ".join(code(k) for k in pn["not"]["enum"]))

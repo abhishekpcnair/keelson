@@ -1,0 +1,4 @@
+# The dashboard block takes only hideDisabledModules and externalLinks (#216).
+# expect: additional properties 'menu' not allowed
+dashboard:
+  menu: {}

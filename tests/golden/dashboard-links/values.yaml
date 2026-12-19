@@ -1,0 +1,10 @@
+# dashboard-links (#216): two external links, nothing hidden. One patch replaces data.links of
+# ConfigMap dashboard-config: upstream's menu (keys sorted) with externalLinks holding the two items.
+platform: kind
+dashboard:
+  externalLinks:
+    - text: ArgoCD
+      link: https://argocd.example.com
+    - text: Platform status
+      link: https://argocd.example.com/applications?labels=app.kubernetes.io%2Fpart-of%3Dkeelson
+      icon: assignment

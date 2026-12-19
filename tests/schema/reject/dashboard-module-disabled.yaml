@@ -1,0 +1,6 @@
+# The dashboard block needs the dashboard module: a disabled module runs no translation (#216).
+# expect: /dashboard/hideDisabledModules
+dashboard:
+  hideDisabledModules: true
+modules:
+  dashboard: {enabled: false}

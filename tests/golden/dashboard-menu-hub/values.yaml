@@ -1,0 +1,14 @@
+# dashboard-menu-hub (#216, ruling point 4): hideDisabledModules with Model Registry on through
+# hub.modelRegistry.profile. The Model Registry entry stays; Katib and KServe Endpoints go.
+platform: kind
+dashboard:
+  hideDisabledModules: true
+profiles:
+  - name: ml-team
+    owner: user@example.com
+hub:
+  modelRegistry:
+    profile: ml-team
+modules:
+  model-registry:
+    enabled: true

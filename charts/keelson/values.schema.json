@@ -167,6 +167,11 @@
       "then": { "properties": { "database": { "required": ["external"], "properties": { "external": { "required": ["host", "secretRef"] } } } } }
     },
     {
+      "$comment": "The dashboard block needs the dashboard module (#216): a disabled module runs no translation.",
+      "if": { "required": ["modules"], "properties": { "modules": { "required": ["dashboard"], "properties": { "dashboard": { "required": ["enabled"], "properties": { "enabled": { "const": false } } } } } } },
+      "then": { "properties": { "dashboard": { "properties": { "hideDisabledModules": { "const": false }, "externalLinks": { "maxItems": 0 } } } } }
+    },
+    {
       "$comment": "Katib follows the global mode: it can't use the external server while mode is bundled (#167).",
       "if": { "required": ["database"], "properties": { "database": { "required": ["external"], "properties": { "external": { "required": ["katib"], "properties": { "katib": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } } } } } },
       "then": { "properties": { "database": { "required": ["mode"], "properties": { "mode": { "const": "external" } } } } }
@@ -636,6 +641,25 @@
         "not": { "pattern": "^pod-security\\.kubernetes\\.io/" }
       },
       "additionalProperties": { "type": "string", "maxLength": 63, "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" }
+    },
+    "dashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The central dashboard menu (#216). With both keys at their defaults, the menu is upstream's. See docs/modules/dashboard.md.",
+      "properties": {
+        "hideDisabledModules": { "type": "boolean", "default": false, "description": "Drop the menu and quick links of modules that are off: Workspaces, Katib, KServe Endpoints, Model Registry and Pipelines. Documentation links stay." },
+        "externalLinks": {
+          "type": "array", "maxItems": 20, "default": [], "description": "Extra menu links. They open in a new tab.",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["text", "link"],
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 64, "description": "The menu text." },
+              "link": { "type": "string", "maxLength": 2048, "pattern": "^https?://[^/@\\s]+(/\\S*)?$", "description": "An http(s) URL, with no user or password in it. {ns} is replaced with the selected namespace." },
+              "icon": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+(:[a-z0-9-]+)?$", "description": "Optional iron-icon name, for example assignment." }
+            }
+          }
+        }
+      }
     },
     "hub": {
       "type": "object",
