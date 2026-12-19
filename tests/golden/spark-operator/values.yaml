@@ -1,0 +1,7 @@
+# spark-operator: kind-core plus the opt-in spark-operator module. This is what `make e2e MODULES=spark`
+# installs. All other module defaults stay as they are.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  spark-operator: {enabled: true}

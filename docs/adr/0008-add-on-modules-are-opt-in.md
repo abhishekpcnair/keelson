@@ -25,6 +25,7 @@ Today these are the six modules the Advisor scoped for v0.2 (#73, item 9):
 | `kserve-ui` | 45 |
 | `katib` | 40 |
 | `trainer` | 40 |
+| `spark-operator` | 40, added under #206 |
 
 - Each has `defaultEnabled: false`. You turn it on with `modules.<name>.enabled: true`.
 - This departs from principle 6 on purpose. Principle 6 allows a departure with a documented decision, and this ADR is that decision.

@@ -48,6 +48,7 @@ modules:
   model-registry: { enabled: true }
   oauth2-proxy: { enabled: true }
   pipelines: { enabled: true }
+  spark-operator: { enabled: true }
   trainer: { enabled: true }
   workspace-kinds: { enabled: true }
   workspaces: { enabled: true }

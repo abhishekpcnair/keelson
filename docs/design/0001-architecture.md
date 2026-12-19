@@ -155,7 +155,8 @@ advanced:
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
 | 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`); a headed patch pins the ART explainer default tag (#223) | v0.2, opt-in (ADR 0008) |
 | 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |
-| 40 | katib, spark | see `example/kustomization.yaml` | v0.2+ |
+| 40 | katib | see `example/kustomization.yaml` | v0.2+ |
+| 40 | spark-operator | `applications/spark/spark-operator/overlays/kubeflow` (Spark Operator 2.5.2; needs `kubeflow-namespace`, `kubeflow-roles`) | opt-in (ADR 0008), added under #206 |
 | 45 | kserve-ui | `applications/kserve/kserve-ui` (needs `kserve`, `dashboard`) | v0.2, opt-in (ADR 0008) |
 | 40 | model-registry (opt-in) | `applications/hub/overlays/model-registry`, moved to the profile `hub.modelRegistry.profile` by `source.kustomize.namespace` and four headed host patches; one instance | v0.3 |
 | 40 | model-catalog (opt-in) | `applications/hub/overlays/model-catalog`; a headed patch drops the demo init container, whose `busybox` image has no tag | v0.3 |

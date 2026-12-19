@@ -121,6 +121,14 @@ These features are on `main` and ship in `v0.5.1`.
 | Dashboard menu: hidden entries of disabled modules and external links (#216). Check 4 of `dashboard.py` compares the served menu with the patch; the manual look checks the menu and that an external link opens in a new tab | `docs/modules/dashboard.md` | `make e2e MODULES=dashboard-links` (CI: a manual `e2e` run, scope `dashboard-links:helm`), then, once, open the dashboard and record the look on the PR | helm | | | | `pending-owner-run` |
 | JWT check at `cluster-local-gateway` on Kind, `auth.clusterLocalGateway.requireJwt` (#172): upstream `kserve_test.sh` tests 1 to 7 pass with no accepted failure, and a request with no token to `svc/cluster-local-gateway` gets 403 (test 5) | | `make e2e MODULES=kserve-jwt` (CI: the `kserve-jwt` scopes of the release matrix) | helm, root-app | v1.37.0 | [50481211817](https://github.com/abhishekpcnair/keelson/actions/runs/50481211817) on `0c03d22` (release PR #343 of `v0.5.1`), jobs `release kserve-jwt:helm` and `release kserve-jwt:root-app` (tests 1 to 7, no re-run); before it [49944763569](https://github.com/abhishekpcnair/keelson/actions/runs/49944763569) on `4b9adad` (PR #340), jobs `release kserve-jwt:helm` and `release kserve-jwt:root-app`: tests 5, 6 and 7a got 403 with no token, no re-run | 2026-12-19 | `verified` |
 
+### Kind (after v0.5.1)
+
+These features are on `main` after `v0.5.1`. The `integration/v0.6` release matrix runs them.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| Spark Operator (#206), including the webhooks after a forced sync | `docs/modules/spark.md` | `make e2e MODULES=spark` | helm, root-app | | | | `pending-owner-run` |
+
 ### Release workflow
 
 The `sbom` job runs after the tag is pushed, so a failure on a tag is found after that release. It is fixed by a re-run of the job, and it blocks the next stable tag only if the dry run fails too.

@@ -1,0 +1,11 @@
+# expect: module spark-operator depends on kubeflow-roles, which is disabled
+# The kubeflow-spark-* roles aggregate into kubeflow-admin/edit/view from kubeflow-roles. The other
+# modules that need kubeflow-roles (directly or through dashboard or workspaces) are off too, so the
+# error names spark-operator.
+modules:
+  spark-operator: {enabled: true}
+  kubeflow-roles: {enabled: false}
+  dashboard: {enabled: false}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}

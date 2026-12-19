@@ -1,0 +1,20 @@
+name: spark-operator
+wave: 40
+source:
+  type: kustomize
+  path: applications/spark/spark-operator/overlays/kubeflow   # Spark Operator 2.5.2 (upstream's helm template output)
+namespace: kubeflow
+namespaces: [kubeflow]
+# kubeflow-namespace: the kubeflow Namespace and the spark-operator-webhook NetworkPolicy (port 9443).
+# kubeflow-roles: kubeflow-admin/edit/view, which the kubeflow-spark-* roles aggregate into.
+dependsOn: [kubeflow-namespace, kubeflow-roles]
+defaultEnabled: false   # add-on modules are opt-in (ADR 0008)
+stability: experimental
+docs: docs/modules/spark.md
+translations: []   # both Deployments watch every namespace (--namespaces=""), so no job-namespace list
+keep: [crds]   # ArgoCD never prunes these (#166); make kustomize-check checks the list
+smokeTest: tests/e2e/spark.sh
+upstreamHelmChart: applications/spark/spark-operator/helm   # wrapper over upstream chart 2.5.2; ADR 0002
+# No ignoreDifferences: upstream omits the webhook caBundles (the webhook pod writes them, and
+# ArgoCD does not compare fields the desired manifest omits); tests/e2e/spark.sh step 5 checks this.
+# The kubeflow-spark-* roles have no aggregationRule: they feed kubeflow-roles' aggregated roles.
