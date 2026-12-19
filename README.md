@@ -157,7 +157,20 @@ sha256sum -c sbom-ref.sha256
 
 Every line should print `OK`. A re-run of the `sbom` job scans again and adds a new reference and file, so there can be more than one; the newest file is the one in `sbom.tar.gz`.
 
-Each release also attests its image list (`images.json`) to the chart digest. Check it and print the list (with the same identity flags). This is not yet verified on a tagged release:
+Each release also attests its image list (`images.json`) to the chart digest. Check it and print the list (with the same identity flags). The predicate type depends on the release; [the image-list attestation page](https://abhishekpcnair.github.io/keelson/attestation/image-list/v1) describes it.
+
+After `0.5.1`, the type is Keelson's own, and the predicate is the list itself. Not yet verified on a tagged release:
+
+```sh
+cosign verify-attestation --type https://abhishekpcnair.github.io/keelson/attestation/image-list/v1 ghcr.io/abhishekpcnair/charts/keelson:<version> \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v' \
+  | jq '(.payload // .dsseEnvelope.payload) | @base64d | fromjson | .predicate' > attested.json
+gh release download v<version> -R abhishekpcnair/keelson -p images.json -O released.json
+diff <(jq -S . attested.json) <(jq -S . released.json) && echo same
+```
+
+Up to `0.5.1`, the type is `custom`, and cosign wraps the list as a string. Not yet verified on a tagged release:
 
 ```sh
 cosign verify-attestation --type custom ghcr.io/abhishekpcnair/charts/keelson:<version> \
@@ -168,7 +181,7 @@ gh release download v<version> -R abhishekpcnair/keelson -p images.json -O relea
 diff <(jq -S . attested.json) <(jq -S . released.json) && echo same
 ```
 
-It should print `same`. Releases so far use `--type custom`. A later release will switch to its own type ([#229](https://github.com/abhishekpcnair/keelson/issues/229)).
+Each should print `same`. A release has only one of the two types, so the other command finds no attestation.
 
 Releases carry SLSA v1 build provenance as follows:
 
