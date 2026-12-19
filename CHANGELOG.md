@@ -6,7 +6,10 @@
 
 What ran on this tree:
 
-- **Release e2e matrix** on the release PR: pending. This line is replaced with the run and its result before the merge.
+- **Release e2e matrix**, 23 scopes, in CI on the release PR #343 at 0c03d22 ([run 50481211817](https://github.com/abhishekpcnair/keelson/actions/runs/50481211817)): profiles, tls, external MySQL, the upgrade from v0.5.0, knative, kserve, the new `kserve-jwt`, katib, Katib on external MySQL, trainer, mlflow, hub, Hub on external PostgreSQL and lite, by `helm install` and through the root Application where the matrix has both. Every job passed on its first attempt. In both `kserve-jwt` jobs, upstream `kserve_test.sh` passed tests 1 to 7 with no re-run. In both `mlflow` jobs, checks 7 to 10 printed `ok`. In `kserve:helm`, the domain check printed `kserve-domain: OK`.
+- **The `release` workflow's chart dry run** passed on 0c03d22 ([run 50481202290](https://github.com/abhishekpcnair/keelson/actions/runs/50481202290)), and `ci` passed on the same commit ([run 50481201940](https://github.com/abhishekpcnair/keelson/actions/runs/50481201940)).
+
+SBOM: the `sbom` dry run passed on 0c03d22 in 33 minutes ([run 50481210462](https://github.com/abhishekpcnair/keelson/actions/runs/50481210462), job `sbom-dry-run`). The first pass attested 107 SBOMs in full and 1 by reference (`attested=107 referenced=1`). The second pass attested none: `sbom: attested=0 referenced=0 skipped=108 failed=0 not-tried=0`. The dry run uses a throwaway key and does not write to the public transparency log.
 
 ### Features
 
@@ -75,7 +78,13 @@ The AKS, Scheduled workflows and After a tag tables are exempt; they run after a
 ### Known limits
 
 - `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
-- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The `REFERENCE:` lines of this release's `sbom` dry run go here before the merge.
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The dry run on 0c03d22 had one, the same image as in `v0.5.0`:
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:5e49393add4ed6a518052f429b2e92cd1f30a9c6872d628700e9e8b116b4a3c4 sbom-ref-lmsysorg_sglang_v0.5.14.5e49393add4e.cdx.json
+```
+
+The tag run makes the SBOM again, so the sha256 on the release differs.
 
 ## v0.5.0
 
