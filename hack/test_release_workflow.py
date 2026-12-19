@@ -26,12 +26,20 @@ def predicate_type(workflow):
     return (workflow.get("env") or {}).get(ENV)
 
 
-def run_lines(workflow):
-    """Every line of every step's `run`, across all jobs."""
+def steps(workflow):
+    """Every step once. YAML aliases (the dry-run job reuses publish's steps) are counted once."""
+    seen = set()
     for job in (workflow.get("jobs") or {}).values():
-        for step in job.get("steps") or []:
-            for line in str(step.get("run") or "").splitlines():
-                yield line.strip()
+        listed = job.get("steps") or []
+        if id(listed) in seen:
+            continue
+        seen.add(id(listed))
+        yield from listed
+
+
+def commands(step):
+    """The step's `run` as commands: continuation lines (a trailing backslash) joined."""
+    return [line.strip() for line in str(step.get("run") or "").replace("\\\n", " ").splitlines()]
 
 
 def problems(workflow, page_text, site_url):
@@ -47,18 +55,29 @@ def problems(workflow, page_text, site_url):
         out.append(f"{ENV} is not the schema page's address on the docs site: {uri} != {want}")
     if uri not in page_text:
         out.append(f"the schema page does not name {uri}")
-    attests = 0
-    for line in run_lines(workflow):
-        if "--type custom" in line:
-            out.append(f"--type custom is left: {line}")
-        if " attest " in f" {line} " and "images.json" in line:
-            attests += 1
-            if USE not in line:
-                out.append(f"an image-list attest does not use {USE}: {line}")
-    if attests < 2:
-        out.append(f"expected the image-list attest in the publish and dry-run paths, found {attests}")
-    dry = [line for line in run_lines(workflow) if "verify-attestation" in line and USE in line]
-    if not dry:
+    attests = {}
+    verified = False
+    for job in (workflow.get("jobs") or {}).values():
+        if ENV in (job.get("env") or {}):
+            out.append(f"a job sets its own {ENV}")
+    for step in steps(workflow):
+        if ENV in (step.get("env") or {}):
+            out.append(f"a step sets its own {ENV}: {step.get('name')}")
+        for line in commands(step):
+            if "--type custom" in line:
+                out.append(f"--type custom is left: {line}")
+            if " attest " in f" {line} " and "images.json" in line:
+                key = str(step.get("if", "")).replace(" ", "")
+                attests[key] = attests.get(key, 0) + 1
+                if USE not in line:
+                    out.append(f"an image-list attest does not use {USE}: {line}")
+            if "verify-attestation" in line and USE in line:
+                verified = True
+    for path in ("false", "true"):
+        n = attests.get(f"env.DRY_RUN=='{path}'", 0)
+        if n != 1:
+            out.append(f"expected one image-list attest in the step with DRY_RUN == '{path}', found {n}")
+    if not verified:
         out.append(f"no verify-attestation uses {USE}")
     return out
 
@@ -75,14 +94,17 @@ env:
   IMAGE_LIST_PREDICATE_TYPE: https://example.github.io/k/attestation/image-list/v1
 jobs:
   publish:
-    steps:
-      - run: |
-          hack/cosign_retry.sh attest --yes --type "$IMAGE_LIST_PREDICATE_TYPE" --predicate dist/images.json "$ref"
-  dry:
-    steps:
-      - run: |
+    steps: &steps
+      - if: env.DRY_RUN == 'false'
+        run: |
+          hack/cosign_retry.sh attest --yes --type "$IMAGE_LIST_PREDICATE_TYPE" \\
+            --predicate dist/images.json "$ref"
+      - if: env.DRY_RUN == 'true'
+        run: |
           hack/cosign_retry.sh attest --yes "${flags[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE" --predicate dist/images.json "$ref"
           cosign verify-attestation "${verify[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE" "$ref"
+  dry-run:
+    steps: *steps
 """
 SITE = "https://example.github.io/k/"
 PAGE_OK = "Type: `https://example.github.io/k/attestation/image-list/v1`"
@@ -97,11 +119,28 @@ class Fixtures(unittest.TestCase):
         del wf["env"]
         self.assertTrue(problems(wf, PAGE_OK, SITE))
 
-    def test_one_custom_left(self):
-        wf = yaml.safe_load(GOOD.replace('--type "$IMAGE_LIST_PREDICATE_TYPE" --predicate dist/images.json "$ref"\n  dry',
-                                          '--type custom --predicate dist/images.json "$ref"\n  dry'))
+    def test_continued_attest_on_custom(self):
+        wf = yaml.safe_load(GOOD.replace('--type "$IMAGE_LIST_PREDICATE_TYPE" \\', '--type custom \\'))
         out = problems(wf, PAGE_OK, SITE)
         self.assertTrue(any("custom" in p for p in out), out)
+
+    def test_publish_attest_missing(self):
+        lines = GOOD.splitlines()
+        i = next(n for n, line in enumerate(lines) if "attest --yes --type" in line)
+        wf = yaml.safe_load("\n".join(lines[:i] + ["          true"] + lines[i + 2:]))
+        out = problems(wf, PAGE_OK, SITE)
+        self.assertTrue(any("DRY_RUN == 'false'" in p for p in out), out)
+
+    def test_dry_run_attest_missing(self):
+        wf = yaml.safe_load(GOOD.replace('hack/cosign_retry.sh attest --yes "${flags[@]}"', 'echo'))
+        out = problems(wf, PAGE_OK, SITE)
+        self.assertTrue(any("DRY_RUN == 'true'" in p for p in out), out)
+
+    def test_step_override(self):
+        wf = yaml.safe_load(GOOD)
+        wf["jobs"]["publish"]["steps"][0]["env"] = {ENV: "custom"}
+        out = problems(wf, PAGE_OK, SITE)
+        self.assertTrue(any("step sets" in p for p in out), out)
 
     def test_custom_verify_left(self):
         wf = yaml.safe_load(GOOD.replace('verify-attestation "${verify[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE"',

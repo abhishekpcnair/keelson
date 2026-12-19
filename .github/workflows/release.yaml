@@ -221,8 +221,8 @@ jobs:
           cosign verify "${verify[@]}" "$ref"
           # The image list is the predicate itself, not a string wrapped in {"Data": ...} (#229).
           cosign verify-attestation "${verify[@]}" --type "$IMAGE_LIST_PREDICATE_TYPE" "$ref" \
-            | jq -e --arg t "$IMAGE_LIST_PREDICATE_TYPE" '(.payload // .dsseEnvelope.payload) | @base64d | fromjson
-                | .predicateType == $t and (.predicate.modules | type == "object")' \
+            | jq -s -e --arg t "$IMAGE_LIST_PREDICATE_TYPE" 'length > 0 and all(.[]; (.payload // .dsseEnvelope.payload)
+                | @base64d | fromjson | .predicateType == $t and (.predicate.modules | type == "object"))' \
             || { echo "the image-list attestation does not have type $IMAGE_LIST_PREDICATE_TYPE and an object predicate"; exit 1; }
       # SLSA v1 build provenance, L2, kept beside the L3 jobs until L3 is verified on a tag (#243).
       # One attestation for the chart archive (#203), and one for the pushed OCI digest, stored
