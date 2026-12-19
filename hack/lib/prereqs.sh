@@ -21,7 +21,7 @@ upstream_kind_version() {
 }
 
 # upstream_node_image <upstream test script>: the image of its KIND_NODE_IMAGE line, in either form
-# upstream has used: KIND_NODE_IMAGE="${KIND_NODE_IMAGE:-kindest/node:...}" (26.10.0) or
+# upstream has used (upstream-fact: 26.10.0 uses the first): KIND_NODE_IMAGE="${KIND_NODE_IMAGE:-kindest/node:...}" or
 # KIND_NODE_IMAGE="kindest/node:..." (26.03.1) (#284). First match only; empty if neither.
 # It does not check the digest: hack/kind-up.sh refuses an image without @sha256: itself.
 upstream_node_image() {
