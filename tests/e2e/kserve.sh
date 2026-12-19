@@ -7,9 +7,9 @@
 #   tests/kserve_test.sh        upstream's KServe test, run unchanged
 #   common/user-namespace/base  the test Profile, when the namespace is missing
 #
-# Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes at
-# 26.10.0 (upstream-fact: test 5 at that tag). So on base it gets 404 with and without a token and checks nothing about auth (#262). The
-# script stops there: tests 6 and 7 do not run, and that row does not test cluster-local auth.
+# Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes.
+# upstream-fact: that is so at 26.10.0. So on base it gets 404 with and without a token and checks
+# nothing about auth (#262). The script stops there: tests 6 and 7 do not run, and that row does not test cluster-local auth.
 # With auth.clusterLocalGateway.requireJwt (#172, the kserve-jwt row) the gateway has upstream's
 # m2m-auth overlay: then exit 0 of upstream's script (tests 1 to 7) is the only pass. Test 2b can race upstream's policy
 # poll; the wrapper prints race diagnostics (#265) and runs upstream's script once more, with a ::warning.

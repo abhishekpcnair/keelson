@@ -16,7 +16,7 @@ import yaml  # noqa: E402
 
 from check_rules import (  # noqa: E402
     CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
-    check_kind_cache_repo, check_ledger, unmarked_facts, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
+    check_kind_cache_repo, check_ledger, check_upstream_facts, unmarked_facts, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
     check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
 )
 
@@ -875,6 +875,37 @@ class UpstreamFacts(unittest.TestCase):
     def test_python_by_shebang(self):
         text = '#!/usr/bin/env python3\n"""at 26.10.0"""\nx = "26.10.0"\n'
         self.assertEqual(unmarked_facts("hack/tool", text, self.T), [2])
+
+    def test_hash_not_after_space_is_not_a_comment(self):
+        self.assertEqual(unmarked_facts("x.sh", 'n=${#a[@]}; v=26.10.0\nu=https://x/#a 26.10.0\n', self.T), [])
+
+    def test_hash_comment_with_quotes_opens_no_string(self):
+        self.assertEqual(unmarked_facts("t.py", 'x = 1  # """\nTAG = "26.10.0"\n', self.T), [])
+
+    def test_repo_scope(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = pathlib.Path(d)
+            files = {
+                "charts/keelson/values.yaml": 'upstream:\n  manifestsRef: "26.10.0"\n',
+                "charts/keelson/templates/_a.tpl": "{{/* at 26.10.0 */}}\n",
+                "charts/keelson/Chart.yaml": "# at 26.10.0\n",
+                "hack/tool.sh": "set -e\n# at 26.10.0\n",
+                "hack/ok.sh": "# upstream-fact: at 26.10.0\n",
+                "hack/test_tool.py": "# at 26.10.0\n",
+                "tests/e2e/README.md": "# at 26.10.0\n",
+                "tests/e2e/x.sh": "# at 26.10.0\n",
+                "docs/a.sh": "# at 26.10.0\n",
+            }
+            for f, text in files.items():
+                (repo / f).parent.mkdir(parents=True, exist_ok=True)
+                (repo / f).write_text(text)
+            env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "GIT_CEILING_DIRECTORIES": str(repo.parent)}
+            subprocess.run(["git", "init", "-q", d], check=True, env=env)
+            subprocess.run(["git", "-C", d, "add", "."], check=True, env=env)
+            errors = []
+            check_upstream_facts(repo, errors)
+        self.assertEqual(sorted(e.split()[1] for e in errors),
+                         ["charts/keelson/templates/_a.tpl:1:", "hack/tool.sh:2:", "tests/e2e/x.sh:1:"])
 
     def test_other_tag_is_not_checked(self):
         self.assertEqual(unmarked_facts("x.sh", "# at 26.03.1\n", self.T), [])

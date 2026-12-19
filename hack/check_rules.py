@@ -89,8 +89,9 @@ Checks:
       the hack/test_* unit tests, whose tags are fixture data) and tests/e2e/,
       except Markdown. A comment is text after `#`, inside a `{{/* */}}`
       block, or inside a triple-quoted Python string. Code that only uses the
-      tag as a value is not checked. U1 does not see a fact left at the old
-      tag after a bump; the /upstream-bump step does.
+      tag as a value is not checked, and neither are comments in other
+      languages embedded in YAML (Lua `--` in hack/argocd/). U1 does not see a
+      fact left at the old tag after a bump; the /upstream-bump step does.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -595,10 +596,11 @@ def unmarked_facts(path: str, text: str, tag: str):
         starts_tpl = "{{/*" in line or "{{- /*" in line
         comment = in_tpl or starts_tpl
         if python:
+            code = line if quote else re.split(r"(?:^|\s)#", line, maxsplit=1)[0]  # a # comment opens no string
             for q in ('"""', "'''"):
-                if quote in (None, q) and q in line:
+                if quote in (None, q) and q in code:
                     comment = True  # a string that opens, closes or sits on this line
-                    if line.count(q) % 2:
+                    if code.count(q) % 2:
                         quote = None if quote else q
             comment = comment or quote is not None
         if starts_tpl and "*/" not in line.split("/*", 1)[1]:
@@ -608,7 +610,7 @@ def unmarked_facts(path: str, text: str, tag: str):
         at = line.find(tag)
         if at < 0 or FACT_MARKER in line:
             continue
-        if comment or "#" in line[:at]:
+        if comment or re.search(r"(?:^|\s)#", line[:at]):  # not ${#arr[@]} or a URL fragment
             out.append(i)
     return out
 
