@@ -6,6 +6,7 @@ Bump upstream to `$ARGUMENTS`.
 
 1. `make upstream-cache TAG=$ARGUMENTS`, and also make sure the current tag (`upstream.manifestsRef` in `charts/keelson/values.yaml`) is cached.
 2. Use the `upstream-scout` subagent to compare the current tag with `$ARGUMENTS` and return an impact summary.
+   Then run `python3 hack/bump_report.py <current tag> $ARGUMENTS` and paste its output into the PR (#282). It prints the mechanical part of steps 2, 4, 5, 5a, 5d, 5e and 5f; the judgement in each step stays yours. After `make golden`, run it again with `--golden-diff <(git diff tests/golden)` to list every golden change that is not a `targetRevision` line.
 3. Create the branch `chore/upstream-$ARGUMENTS`. Update `upstream.manifestsRef` and `Chart.yaml` `appVersion`, then run `python3 hack/artifacthub_meta.py --write`: the Artifact Hub links use `appVersion`, and `make verify` fails until the block is regenerated (#204).
    `make schema-compat` ignores the `upstream.manifestsRef` default (`VOLATILE` in `hack/schema_compat.py`). Do not add a `docs/deprecations.md` row for it; the bump is a minor release with its own upgrade notes.
 4. For every module in `charts/keelson/modules/`: check that its `source.path` exists at the new tag, and update or flag it if not. An N1 failure from `make namespaces` means: update `namespaces:` and review the AppProject diff.

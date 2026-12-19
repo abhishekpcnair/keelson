@@ -70,6 +70,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest hack/test_deploykf_convert.py
 	python3 -m unittest hack/test_e2e_matrix.py
 	python3 -m unittest hack/test_upgrade_check.py
+	python3 -m unittest hack/test_bump_report.py
 	python3 -m unittest hack/test_workspace_images.py
 	python3 -m unittest hack/test_image_sizes.py
 	hack/test_sbom.sh
