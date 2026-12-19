@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Smoke test for the kserve and kserve-ui modules (#157, ADR 0008).
 #
-# Run by tests/e2e/run.sh (make e2e MODULES=kserve). Needs a running Keelson install with
+# Run by tests/e2e/run.sh (make e2e MODULES=kserve or kserve-jwt). Needs a running Keelson install with
 # knative-serving, cluster-local-gateway, kserve and kserve-ui on. Uses only upstream test content
 # from .cache/upstream/<tag> (wrap, don't copy):
 #   tests/kserve_test.sh        upstream's KServe test, run unchanged
 #   common/user-namespace/base  the test Profile, when the namespace is missing
 #
 # Upstream's test 5 forwards svc/cluster-local-gateway 8081:80, a Gateway port with no routes at
-# 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262; the
-# m2m-auth overlay likely gives upstream CI its 403, unverified, #172). The script stops there: tests
-# 6 and 7 do not run, and this row does not test cluster-local auth. Test 2b can race upstream's policy
+# 26.10.0. So on base it gets 404 with and without a token and checks nothing about auth (#262). The
+# script stops there: tests 6 and 7 do not run, and that row does not test cluster-local auth.
+# With auth.clusterLocalGateway.requireJwt (#172, the kserve-jwt row) the gateway has upstream's
+# m2m-auth overlay: then exit 0 of upstream's script (tests 1 to 7) is the only pass. Test 2b can race upstream's policy
 # poll; the wrapper prints race diagnostics (#265) and runs upstream's script once more, with a ::warning.
 # Step 2b checks that the KServe controller watches Knative Services (#265), before the profile step.
 # Any failure the wrapper does not accept prints an InferenceService diagnostics group.
@@ -27,7 +28,7 @@ set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
 # shellcheck source=tests/e2e/lib/kserve_classify.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, *_diagnostics, kserve_watch_verdicts
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, *_diagnostics, kserve_watch_verdicts, clg_jwt_on
 # shellcheck source=tests/e2e/lib/kserve_art.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_art.sh"   # kserve_art_default_check (#223)
 
@@ -69,6 +70,10 @@ eps="$(kubectl -n istio-system get endpoints knative-local-gateway -o jsonpath='
   || fail "no Endpoints istio-system/knative-local-gateway"
 [[ -n "$eps" ]] || fail "istio-system/knative-local-gateway has no endpoints"
 ok "Knative Deployments and cluster-local-gateway Available"
+# The JWT check at the local gateway (#172): with it, upstream's test 5 failure is not accepted.
+jwt=0; clg_jwt_on || jwt=$?
+(( jwt != 2 )) || fail "could not read RequestAuthentication istio-system/cluster-local-gateway-jwt"
+if (( jwt == 0 )); then ok "cluster-local-gateway has the JWT check (m2m-auth): upstream tests 1 to 7 must pass"; fi
 
 # 2. The ClusterServingRuntimes can fail the KServe webhook on the first sync, if the webhook
 # configuration is applied before the controller is ready; ArgoCD's retry then applies them. All of
@@ -188,7 +193,8 @@ if (( rc == 0 )); then
 fi
 
 # 9. A non-zero exit passes only for test 5 on base (kserve_test5_on_base), judged on whole stdout lines.
-if kserve_test5_on_base "$OUT"; then
+# With the JWT check on (#172) nothing is accepted.
+if (( jwt != 0 )) && kserve_test5_on_base "$OUT"; then
   ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, host-based routing with a token, models web app API, Knative auth at kubeflow-gateway ($tried)"
   echo "note on base, upstream test 5 reaches a cluster-local-gateway port with no routes (404 with and without a token), so it checks nothing about auth." \
     "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run. This row does not test cluster-local auth." \

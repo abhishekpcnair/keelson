@@ -151,7 +151,7 @@ advanced:
 | 20 | workspaces | `applications/workspaces/overlays/istio` | ✓ |
 | 25 | workspace-kinds | `applications/workspaces/upstream/controller/samples` (delete patches keep the kinds in `workspaces.kinds`) | ✓ |
 | — | notebooks-v1 | not offered (Q5) | ✗ |
-| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base` | v0.2 (KServe), opt-in (ADR 0008) |
+| 29 | cluster-local-gateway | `common/istio/cluster-local-gateway/base`; `overlays/m2m-auth` with `auth.clusterLocalGateway.requireJwt` (#172) | v0.2 (KServe), opt-in (ADR 0008) |
 | 30 | knative-serving | `common/knative/knative-serving/overlays/gateways` (needs `cluster-local-gateway`) | v0.2 (KServe), opt-in (ADR 0008) |
 | 40 | kserve | `applications/kserve/kserve` (needs `knative-serving`, `cluster-local-gateway`); a headed patch pins the ART explainer default tag (#223) | v0.2, opt-in (ADR 0008) |
 | 40 | trainer | `applications/trainer/overlays` (bundled JobSet; needs `istio`) | v0.2, opt-in (ADR 0008) |

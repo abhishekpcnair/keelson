@@ -5,6 +5,8 @@ source:
   type: kustomize
   # upstream's example/kustomization.yaml installs base. It allows requests without a JWT.
   path: common/istio/cluster-local-gateway/base
+  # auth.clusterLocalGateway.requireJwt picks m2m-auth: base plus a JWT check (#172).
+  optionPaths: [common/istio/cluster-local-gateway/overlays/m2m-auth]
 namespace: istio-system
 namespaces: [istio-system]
 dependsOn: [istio]
@@ -12,6 +14,6 @@ dependsOn: [istio]
 defaultEnabled: false
 stability: experimental
 docs: docs/modules/knative.md
-translations: []
+translations: [clusterLocalGateway]
 smokeTest: none  # covered by tests/e2e/knative.sh
 upstreamHelmChart: common/istio/helm

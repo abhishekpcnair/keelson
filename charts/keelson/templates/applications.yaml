@@ -1,4 +1,5 @@
 {{- if not .Values.component }}
+{{- include "keelson.clusterLocalGateway.check" . }}
 {{- range (include "keelson.enabledModules" . | fromYaml).modules }}
 {{- $spec := include "keelson.defaultAppSpec" (dict "root" $ "module" .) | fromYaml }}
 {{- $override := ((($.Values.advanced).modules | default dict) | dig .name "appSpecOverride" dict) }}

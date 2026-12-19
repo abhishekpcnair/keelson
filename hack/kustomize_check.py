@@ -27,6 +27,11 @@ Kind issuer guard: the namespace RequestAuthentication for profiles with groups 
 lists keelson.profiles.kindServiceAccountIssuers. Their issuer and jwksUri must equal the
 jwtRules of RequestAuthentication m2m-token-issuer in upstream's m2m-dex-and-kind overlay.
 
+Local gateway JWT guard (#172): in the unpatched build of upstream's cluster-local-gateway
+overlays/m2m-auth, every jwtRule of RequestAuthentication cluster-local-gateway-jwt, minus issuer
+and jwksUri, equals keelson.clusterLocalGateway.jwtRule (the jwtRules patch restates those fields),
+and the (issuer, jwksUri) pairs equal keelson.profiles.kindServiceAccountIssuers.
+
 Also checks every restated upstream file (charts/keelson/restated/, see
 RESTATED) against the upstream file at upstream.manifestsRef. Drift fails.
 
@@ -408,13 +413,19 @@ def kind_sa_issuers(text: str):
     return [(r.get("issuer"), r.get("jwksUri")) for r in (yaml.safe_load(m.group(1)) or [])] if m else []
 
 
-def m2m_issuers(built: str):
-    """The (issuer, jwksUri) pairs of RequestAuthentication m2m-token-issuer in a build."""
+def jwt_rules(built: str, name: str):
+    """The jwtRules of RequestAuthentication <name> in a build, or None when there is none."""
     for d in yaml.safe_load_all(built):
         if isinstance(d, dict) and d.get("kind") == "RequestAuthentication" \
-                and d.get("metadata", {}).get("name") == "m2m-token-issuer":
-            return [(r.get("issuer"), r.get("jwksUri")) for r in d.get("spec", {}).get("jwtRules") or []]
+                and d.get("metadata", {}).get("name") == name:
+            return d.get("spec", {}).get("jwtRules") or []
     return None
+
+
+def m2m_issuers(built: str, name: str = "m2m-token-issuer"):
+    """The (issuer, jwksUri) pairs of RequestAuthentication <name> in a build."""
+    rules = jwt_rules(built, name)
+    return None if rules is None else [(r.get("issuer"), r.get("jwksUri")) for r in rules]
 
 
 def check_kind_sa_issuers(ours, built: str):
@@ -427,6 +438,36 @@ def check_kind_sa_issuers(ours, built: str):
         return [f"{PROFILES_TEMPLATE.name}: kindServiceAccountIssuers {ours} differ from upstream "
                 f"{KIND_M2M_OVERLAY} m2m-token-issuer jwtRules {theirs}"]
     return []
+
+
+CLG_TEMPLATE = SCHEMA.parent / "templates/_translate_clusterLocalGateway.tpl"
+CLG_M2M_OVERLAY = "common/istio/cluster-local-gateway/overlays/m2m-auth"
+CLG_JWT = "cluster-local-gateway-jwt"
+
+
+def clg_jwt_rule(text: str):
+    """The map in the keelson.clusterLocalGateway.jwtRule define, or None."""
+    m = re.search(r'define "keelson\.clusterLocalGateway\.jwtRule" -}}\n(.*?)\{\{- end', text, re.S)
+    return yaml.safe_load(m.group(1)) if m else None
+
+
+def check_clg_jwt(ours, kind_issuers, built: str):
+    """Local gateway JWT guard (#172); see the module docstring."""
+    rules = jwt_rules(built, CLG_JWT)
+    if not rules:
+        return [f"{CLG_M2M_OVERLAY}: no RequestAuthentication {CLG_JWT} with jwtRules (update {CLG_TEMPLATE.name})"]
+    if not ours:
+        return [f"{CLG_TEMPLATE.name}: no keelson.clusterLocalGateway.jwtRule define"]
+    errors = []
+    for i, r in enumerate(rules):
+        rest = {k: v for k, v in r.items() if k not in ("issuer", "jwksUri")}
+        if rest != ours:
+            errors.append(f"{CLG_TEMPLATE.name}: keelson.clusterLocalGateway.jwtRule {ours} differs from upstream "
+                          f"{CLG_M2M_OVERLAY} {CLG_JWT} jwtRules[{i}] {rest}")
+    if (pairs := [(r.get("issuer"), r.get("jwksUri")) for r in rules]) != kind_issuers:
+        errors.append(f"{CLG_M2M_OVERLAY}: {CLG_JWT} issuers {pairs} differ from "
+                      f"keelson.profiles.kindServiceAccountIssuers {kind_issuers}")
+    return errors
 
 
 def checked_apps(rendered: pathlib.Path):
@@ -1161,6 +1202,11 @@ def main():
         errors.append(f"{KIND_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
     else:
         errors += check_kind_sa_issuers(kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
+    r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / CLG_M2M_OVERLAY))
+    if r.returncode:
+        errors.append(f"{CLG_M2M_OVERLAY}: build fails: {r.stderr.strip()}")
+    else:
+        errors += check_clg_jwt(clg_jwt_rule(CLG_TEMPLATE.read_text()), kind_sa_issuers(PROFILES_TEMPLATE.read_text()), r.stdout)
     r = kustomize_run.build(KUSTOMIZE, str(a.cache / tag / KFP_PATH))
     if r.returncode:
         errors.append(f"{KFP_PATH}: build fails: {r.stderr.strip()}")

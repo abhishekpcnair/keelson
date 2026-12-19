@@ -1,0 +1,9 @@
+# expect: auth.clusterLocalGateway.requireJwt: set auth.serviceAccountIssuers on platform generic
+# Upstream's m2m-auth accepts only Kind's issuers (#172); on another cluster every token would get 401.
+platform: generic
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+auth:
+  clusterLocalGateway:
+    requireJwt: true

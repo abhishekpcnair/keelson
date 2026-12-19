@@ -42,7 +42,7 @@ All of these except `cluster-local-gateway` are on by default.
 
 ## Limits
 
-- **No JWT check on the local gateway.** Keelson installs `base`, as upstream's example does. It accepts requests without a JWT. In-cluster calls are still limited by the AuthorizationPolicies in each profile namespace. Upstream's `m2m-auth` overlay needs a JWKS proxy that Keelson does not install on every platform.
+- **No JWT check on the local gateway by default.** Keelson installs `base`, as upstream's example does. It accepts requests without a JWT. In-cluster calls are still limited by the AuthorizationPolicies in each profile namespace. To check JWTs, turn on `auth.clusterLocalGateway.requireJwt`: see [Require a JWT at the local gateway](kserve.md#require-a-jwt-at-the-local-gateway) (#172).
 - **Domain.** With `domain` set, Knative's `config-domain` uses it instead of upstream's `example.com` (#164). Knative Service URLs are `<name>.<namespace>.<domain>`. `kubeflow-gateway` does not serve these hosts yet, so external Knative Services are likely not Ready (likely, from source; not yet verified on a cluster). See the [gateway follow-up recorded on #164](https://github.com/abhishekpcnair/keelson/issues/164#issuecomment-7337014147). Knative Service URLs keep `http://` on a TLS install: Keelson does not change Knative's `default-external-scheme`. Without `domain`, upstream's `example.com` stays. See [Domain and TLS](../configuration/domain-and-tls.md#knative-and-kserve).
 - **Not offered:** Knative Eventing, and the post-install Jobs (`knative-serving-post-install-jobs`).
 - **Image list.** The release image list and SBOMs cover the modules turned on in `hack/release-values.yaml` (#165).
@@ -60,4 +60,4 @@ The Knative webhook rewrites the admission `rules` of two webhooks at runtime: `
 3. Makes sure the test profile namespace `kubeflow-user-example-com` has a `default-editor` ServiceAccount.
 4. Runs upstream's `tests/knative_serving_helm_smoke_test.sh` unchanged. It creates a cluster-local Knative Service and checks that the route returns its body.
 
-Upstream's script then expects 403 without a JWT. The `base` gateway returns 200, so the wrapper accepts exactly that one failure and prints a note. Any other failure fails the test. The wrapper deletes the test Knative Service and AuthorizationPolicy on every exit.
+Upstream's script then expects 403 without a JWT. The `base` gateway returns 200, so the wrapper accepts exactly that one failure and prints a note. With `auth.clusterLocalGateway.requireJwt` on, it accepts no failure (#172). Any other failure fails the test. The wrapper deletes the test Knative Service and AuthorizationPolicy on every exit.

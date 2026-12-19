@@ -1,0 +1,5 @@
+# expect: additional properties 'requiredJwt' not allowed
+# auth.clusterLocalGateway has one key, requireJwt (#172).
+auth:
+  clusterLocalGateway:
+    requiredJwt: true

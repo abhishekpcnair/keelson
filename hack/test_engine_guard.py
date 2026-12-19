@@ -39,6 +39,41 @@ class EngineGuard(unittest.TestCase):
             "modules/model-catalog.yaml": "[hub]", "templates/_engine.tpl": '"hub" "mlflow"', "templates/_translate_hub.tpl": 'translate.hub" '}).stderr)
 
 
+class TranslationPath(unittest.TestCase):
+    """#172: a translation may return `path` only for a kustomize module, only a path in its
+    source.optionPaths, and only one translation per module."""
+
+    def render_with(self, module, old, new, extra=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            chart, f = pathlib.Path(tmp) / "keelson", pathlib.Path(tmp) / "values.yaml"
+            shutil.copytree(ROOT / "charts/keelson", chart)
+            m = chart / f"modules/{module}.yaml"
+            self.assertIn(old, m.read_text())
+            m.write_text(m.read_text().replace(old, new))
+            f.write_text((ROOT / "tests/golden/kserve-jwt/values.yaml").read_text() + extra)
+            return subprocess.run(["helm", "template", "keelson", str(chart), "-f", str(f)], capture_output=True, text=True)
+
+    def test_listed_path_renders(self):
+        r = self.render_with("cluster-local-gateway", "", "")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("path: common/istio/cluster-local-gateway/overlays/m2m-auth", r.stdout)
+
+    def test_bad_path_fails(self):
+        mlflow = "profiles: [{name: a, owner: a@example.com, mlflow: {enabled: true}}]\n"
+        for module, old, new, extra, want in (
+                ("cluster-local-gateway", "optionPaths: [common/istio/cluster-local-gateway/overlays/m2m-auth]",
+                 "optionPaths: [common/istio/cluster-local-gateway/base]", "",
+                 "module cluster-local-gateway: translation path common/istio/cluster-local-gateway/overlays/m2m-auth is not in source.optionPaths"),
+                ("cluster-local-gateway", "[clusterLocalGateway]", "[clusterLocalGateway, clusterLocalGateway]", "",
+                 "module cluster-local-gateway: two translations set the path"),
+                ("mlflow", "translations: [mlflow]", "translations: [mlflow, clusterLocalGateway]", mlflow,
+                 "module mlflow: a translation may set the path only for a kustomize module"),
+                ("mlflow", "  values:\n", "  optionPaths: [x]\n  values:\n", "",
+                 "modules/mlflow.yaml: source.optionPaths is not allowed for source.type helm")):
+            with self.subTest(want=want):
+                self.assertIn(want, self.render_with(module, old, new, extra).stderr)
+
+
 class DuplicateAppName(unittest.TestCase):
     """ADR 0009: a module named mlflow-mlflow-other collides with the instance of profile mlflow-other,
     even in another wave."""

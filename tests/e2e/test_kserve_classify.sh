@@ -139,4 +139,12 @@ expect "idiag: the won't-watch lines (each once) are not pushed out by reconcile
 (set -euo pipefail; STUB_FAIL=1 idiag; echo returned >"$tmp/returned2")
 expect "idiag: failing stubs under set -euo pipefail return" '[[ -f "$tmp/returned2" ]] && grep -q "^verdict  no running pod" "$tmp/idiag" && grep -q "^::endgroup::" "$tmp/idiag"'
 
+# clg_jwt_on (#172): a stub kubectl prints the object name, nothing, or fails.
+printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >"$STUB_DIR/clg.args"' '[[ -n "${STUB_FAIL:-}" ]] && exit 1' \
+  '[[ -n "${STUB_RA:-}" ]] && echo requestauthentication.security.istio.io/cluster-local-gateway-jwt; exit 0' >"$tmp/bin/kubectl"
+clg() { local rc=0; PATH="$tmp/bin:$PATH" clg_jwt_on || rc=$?; echo "$rc"; }
+expect "clg_jwt_on: the RequestAuthentication exists" '[[ $(STUB_RA=1 clg) == 0 ]] && grep -q "istio-system get requestauthentications.security.istio.io cluster-local-gateway-jwt" "$tmp/clg.args"'
+expect "clg_jwt_on: no RequestAuthentication is off" '[[ $(clg) == 1 ]]'
+expect "clg_jwt_on: a kubectl error is neither" '[[ $(STUB_FAIL=1 STUB_RA=1 clg) == 2 ]]'
+
 (( failures == 0 )) || { echo "$failures case(s) failed"; exit 1; }

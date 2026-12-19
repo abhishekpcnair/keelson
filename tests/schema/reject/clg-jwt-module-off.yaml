@@ -1,0 +1,6 @@
+# expect: auth.clusterLocalGateway.requireJwt needs modules.cluster-local-gateway.enabled: true
+# The JWT check (#172) belongs to the opt-in cluster-local-gateway module; with the module off it would do nothing.
+platform: kind
+auth:
+  clusterLocalGateway:
+    requireJwt: true

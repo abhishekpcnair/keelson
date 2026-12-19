@@ -47,6 +47,10 @@ auth:
   # - issuer: https://kubernetes.default.svc.cluster.local
   #   jwksUri: https://...   # the jwks_uri; istiod must fetch it without credentials
   serviceAccountIssuers: []
+  clusterLocalGateway:
+    # true: in-cluster callers through cluster-local-gateway need a service-account JWT
+    # (upstream overlays/m2m-auth). See docs/modules/kserve.md.
+    requireJwt: false
   # Production secrets. Empty names keep upstream's public literals (Kind and dev only).
   # With environment=production both names are required. Make the Secrets yourself:
   # docs/configuration/authentication.md.

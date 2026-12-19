@@ -2,7 +2,7 @@
 """Check each module's namespace lists against its pinned upstream kustomize output.
 
 For every charts/keelson/modules/*.yaml with source.type kustomize, run
-`kustomize build` on .cache/upstream/<tag>/<path> (and on each platformPaths entry).
+`kustomize build` on .cache/upstream/<tag>/<path> (and on each platformPaths and optionPaths entry).
 The kustomize binary must be the version upstream pins in tests/kustomize_install.sh, the same
 as for `make kustomize-check`.
   found    = every metadata.namespace, plus the name of every kind: Namespace
@@ -64,7 +64,7 @@ def check_module(m: dict, upstream: pathlib.Path):
     declared = {m.get("namespace")} | set(m.get("namespaces") or [])
     declared.discard(None)
     found_any = set()
-    for p in [src["path"], *(src.get("platformPaths") or {}).values()]:
+    for p in [src["path"], *(src.get("platformPaths") or {}).values(), *(src.get("optionPaths") or [])]:
         try:
             found = found_namespaces(upstream / p)
         except RuntimeError as e:
@@ -73,7 +73,7 @@ def check_module(m: dict, upstream: pathlib.Path):
         found_any |= found
         if missing := sorted(found - declared):
             fails.append(f"N1 {m['name']}: upstream {p} writes to {missing} but namespaces: doesn't list it")
-    # Over all paths together, so a namespace used only by a platform path is not reported.
+    # Over all paths together, so a namespace used only by a platform or option path is not reported.
     if extra := sorted(declared - found_any - {m.get("namespace")}):
         warns.append(f"N1 {m['name']}: namespaces: lists {extra}, but no upstream path writes there")
     return fails, warns

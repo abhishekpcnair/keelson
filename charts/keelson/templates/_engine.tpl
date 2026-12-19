@@ -55,11 +55,15 @@ is off fails the render.
 {{- end -}}
 {{- if eq $m.source.type "kustomize" -}}
 {{- if not $m.source.path -}}{{- fail (printf "%s: missing required field \"source.path\"" $path) -}}{{- end -}}
+{{- if and (hasKey $m.source "optionPaths") (not (kindIs "slice" $m.source.optionPaths)) -}}{{- fail (printf "%s: source.optionPaths must be a list" $path) -}}{{- end -}}
+{{- range $m.source.optionPaths -}}{{- if not (and (kindIs "string" .) .) -}}{{- fail (printf "%s: source.optionPaths items must be non-empty strings (upstream paths)" $path) -}}{{- end -}}{{- end -}}
 {{- else if eq $m.source.type "keelson" -}}
 {{- /* ADR 0004: Keelson-owned resources, rendered by this chart in component mode. */ -}}
 {{- if not (and (kindIs "string" $m.source.component) $m.source.component) -}}{{- fail (printf "%s: source.component must be a non-empty string" $path) -}}{{- end -}}
 {{- if not (and (kindIs "slice" $m.source.values) $m.source.values) -}}{{- fail (printf "%s: source.values must be a non-empty list" $path) -}}{{- end -}}
-{{- if hasKey $m.source "path" -}}{{- fail (printf "%s: source.path is not allowed for source.type keelson" $path) -}}{{- end -}}
+{{- range $k := list "path" "optionPaths" -}}
+{{- if hasKey $m.source $k -}}{{- fail (printf "%s: source.%s is not allowed for source.type keelson" $path $k) -}}{{- end -}}
+{{- end -}}
 {{- if and (hasKey $m.source "context") (not (kindIs "slice" $m.source.context)) -}}{{- fail (printf "%s: source.context must be a list" $path) -}}{{- end -}}
 {{- range $m.source.context -}}{{- if not (and (kindIs "string" .) .) -}}{{- fail (printf "%s: source.context items must be non-empty strings (values keys, dotted paths allowed)" $path) -}}{{- end -}}{{- end -}}
 {{- else if eq $m.source.type "helm" -}}
@@ -225,11 +229,15 @@ A helper may return `afterKeep` patches (#170): they go after the #166 keep patc
 `argocd.pruneProtection` says. Only `hub` on a `kustomize` module may (ADR 0011 amendment), or
 rendering fails. Each must contain Prune=false: kustomize-check checks it for metadata-postgres,
 and for kept kinds while the keep patch is on.
+A helper may return `path` (#172): the Application's source.path, instead of the module's
+resolvedPath. Only for a `kustomize` module, only a path listed in its `source.optionPaths`, and
+only one helper per module may return it, or rendering fails.
 */}}
 {{- define "keelson.translations" -}}
 {{- $skip := false -}}
 {{- $ns := "" -}}
-{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" "dashboardLinks" -}}
+{{- $known := list "domain" "auth" "workspaceKinds" "profileNamespaceLabels" "database" "hub" "mlflow" "mlflowRoutes" "kserve" "pipelinesMlflow" "dashboardLinks" "clusterLocalGateway" -}}
+{{- $path := "" -}}
 {{- $patches := list -}}
 {{- $after := list -}}
 {{- $values := dict -}}
@@ -256,10 +264,18 @@ and for kept kinds while the keep patch is on.
 {{- if and $ns (ne $ns .) -}}{{- fail (printf "module %s: translations set two namespaces: %s and %s" $m.name $ns .) -}}{{- end -}}
 {{- $ns = . -}}
 {{- end -}}
+{{- with $out.path -}}
+{{- $m := $.module -}}
+{{- if ne $m.source.type "kustomize" -}}{{- fail (printf "module %s: a translation may set the path only for a kustomize module (#172)" $m.name) -}}{{- end -}}
+{{- if not (has . ($m.source.optionPaths | default list)) -}}{{- fail (printf "module %s: translation path %s is not in source.optionPaths (#172)" $m.name .) -}}{{- end -}}
+{{- if $path -}}{{- fail (printf "module %s: two translations set the path (#172)" $m.name) -}}{{- end -}}
+{{- $path = . -}}
+{{- end -}}
 {{- end -}}
 {{- if and $after (ne .module.source.type "kustomize") -}}{{- fail (printf "module %s: afterKeep patches need source.type kustomize" .module.name) -}}{{- end -}}
 {{- $res := dict "patches" $patches "afterKeep" $after "values" $values "skip" $skip -}}
 {{- if $ns -}}{{- $_ := set $res "namespace" $ns -}}{{- end -}}
+{{- if $path -}}{{- $_ := set $res "path" $path -}}{{- end -}}
 {{- $res | toYaml -}}
 {{- end -}}
 
@@ -334,12 +350,13 @@ source:
       {{- toYaml . | nindent 6 }}
   {{- end }}
 {{- else }}
+{{- $tr := include "keelson.translations" . | fromYaml }}
 source:
   repoURL: {{ $v.upstream.manifestsRepo }}
   targetRevision: {{ $v.upstream.manifestsRef | quote }}
-  path: {{ .module.resolvedPath }}
+  {{- /* A translation may pick one of the module's source.optionPaths (#172). */}}
+  path: {{ $tr.path | default .module.resolvedPath }}
   {{- /* Prune protection (#166) comes after the translation patches, then afterKeep (#170), then any appSpecOverride patch. */}}
-  {{- $tr := include "keelson.translations" . | fromYaml }}
   {{- $patches := $tr.patches | default list }}
   {{- $patches = concat $patches (include "keelson.keepPatches" . | fromYaml | dig "patches" list | default list) }}
   {{- $patches = concat $patches ($tr.afterKeep | default list) }}
@@ -464,7 +481,7 @@ Call with (dict "path" $path "source" $m.source).
 {{- define "keelson.checkHelmSource" -}}
 {{- $p := .path -}}
 {{- $h := .source.helm -}}
-{{- range $k := list "path" "component" "platformPaths" -}}
+{{- range $k := list "path" "component" "platformPaths" "optionPaths" -}}
 {{- if hasKey $.source $k -}}{{- fail (printf "%s: source.%s is not allowed for source.type helm" $p $k) -}}{{- end -}}
 {{- end -}}
 {{- if not (kindIs "map" $h) -}}{{- fail (printf "%s: source.helm must be a map with repo, chart, version and digest" $p) -}}{{- end -}}

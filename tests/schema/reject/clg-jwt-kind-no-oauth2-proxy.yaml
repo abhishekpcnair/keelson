@@ -1,0 +1,15 @@
+# expect: auth.clusterLocalGateway.requireJwt needs module oauth2-proxy, which runs cluster-jwks-proxy on Kind
+# On Kind, m2m-auth fetches its keys from cluster-jwks-proxy (#172), which only the oauth2-proxy module installs.
+# The modules that depend on oauth2-proxy are off too, so this check is the one that fails.
+platform: kind
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  dashboard: {enabled: false}
+  pipelines: {enabled: false}
+  workspaces: {enabled: false}
+  workspace-kinds: {enabled: false}
+  oauth2-proxy: {enabled: false}
+auth:
+  clusterLocalGateway:
+    requireJwt: true
