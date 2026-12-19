@@ -64,7 +64,7 @@ data:
       end
     end
     return hs
-  # status.state enum from applications/workspaces/upstream/controller/base/crd/kubeflow.org_workspaces.yaml (26.10.0):
+  # upstream-fact: status.state enum from applications/workspaces/upstream/controller/base/crd/kubeflow.org_workspaces.yaml (26.10.0):
   # Running, Terminating, Paused, Pending, Error, Unknown.
   resource.customizations.health.kubeflow.org_Workspace: |
     hs = {}

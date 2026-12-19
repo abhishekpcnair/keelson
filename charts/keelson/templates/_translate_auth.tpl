@@ -9,7 +9,7 @@ the pinned tag. Client IDs and secrets reach Dex only as env vars from the
 user's Secret (`secretRef`), never as values (hard rule 6).
 */}}
 
-{{/* Upstream common/dex/overlays/oauth2-proxy/config-map.yaml at 26.10.0. Keep identical. */}}
+{{/* upstream-fact: upstream common/dex/overlays/oauth2-proxy/config-map.yaml at 26.10.0. Keep identical. */}}
 {{- define "keelson.dex.upstreamConfig" -}}
 issuer: http://dex.auth.svc.cluster.local:5556/dex
 storage:
@@ -170,7 +170,7 @@ upstream (static users on, no connectors).
 
 {{/*
 oauth2-proxy env entries 0, 1 and 2 are the client ID, client secret and cookie secret
-(upstream common/oauth2-proxy/base/deployment.yaml at 26.10.0). Each `test` op checks the env var name
+(upstream-fact: upstream common/oauth2-proxy/base/deployment.yaml at 26.10.0). Each `test` op checks the env var name
 first, so a moved entry fails the sync and never changes the wrong one. The Secret name is not tested:
 upstream's generator adds a hash to it. Secret key names stay the same as upstream's.
 */}}

@@ -4,7 +4,7 @@ serves for `domain`. The domain translation points the Gateway's credentialName
 at the Secret keelson-tls. selfsigned: upstream's ClusterIssuer
 kubeflow-self-signing-issuer (common/cert-manager/overlays/kubeflow).
 letsencrypt: a Keelson ACME ClusterIssuer with a DNS-01 Azure DNS solver
-(cert-manager.io/v1 fields checked against the upstream CRD at 26.10.0). Its
+(upstream-fact: cert-manager.io/v1 fields checked against the upstream CRD at 26.10.0). Its
 login is a managed identity, Azure Workload Identity (managedIdentity.clientID;
 the domain translation labels and annotates cert-manager, #150) or a service
 principal.

@@ -16,7 +16,7 @@ import yaml  # noqa: E402
 
 from check_rules import (  # noqa: E402
     CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
-    check_kind_cache_repo, check_ledger, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
+    check_kind_cache_repo, check_ledger, unmarked_facts, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
     check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
 )
 
@@ -849,6 +849,35 @@ class TestUpstreamRepos(unittest.TestCase):
     def test_floating_ref_on_new_url_fails_r2(self):
         errors = self.run_app(self.NEW, rev="master")
         self.assertTrue(any(e.startswith("R2 ") and "floating targetRevision" in e for e in errors), errors)
+
+
+class UpstreamFacts(unittest.TestCase):
+    """U1 (#285): a comment that names the pinned tag carries upstream-fact:."""
+    T = "26.10.0"
+
+    def test_marked_hash_comment_passes(self):
+        self.assertEqual(unmarked_facts("x.sh", "# upstream-fact: upstream sets 9 webhooks at 26.10.0\n", self.T), [])
+
+    def test_unmarked_hash_comment_fails_with_line(self):
+        self.assertEqual(unmarked_facts("x.sh", "set -e\nN=9   # at 26.10.0\n", self.T), [2])
+
+    def test_value_is_not_a_comment(self):
+        self.assertEqual(unmarked_facts("x.yaml", 'targetRevision: "26.10.0"\n', self.T), [])
+
+    def test_template_comment_block(self):
+        text = "{{/*\nFacts at 26.10.0: x\n*/}}\nref: 26.10.0\n{{- /* one line at 26.10.0 */}}\n"
+        self.assertEqual(unmarked_facts("a.tpl", text, self.T), [2, 5])
+
+    def test_python_docstring(self):
+        text = '"""Tool.\n\nUpstream opts out x at 26.10.0.\n"""\nTAG = "26.10.0"\n'
+        self.assertEqual(unmarked_facts("t.py", text, self.T), [3])
+
+    def test_python_by_shebang(self):
+        text = '#!/usr/bin/env python3\n"""at 26.10.0"""\nx = "26.10.0"\n'
+        self.assertEqual(unmarked_facts("hack/tool", text, self.T), [2])
+
+    def test_other_tag_is_not_checked(self):
+        self.assertEqual(unmarked_facts("x.sh", "# at 26.03.1\n", self.T), [])
 
 
 if __name__ == "__main__":

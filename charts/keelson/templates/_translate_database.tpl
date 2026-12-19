@@ -5,7 +5,7 @@ Translation: `database` → patches on the upstream `pipelines` module (#39, des
 the user's Secret in namespace kubeflow (`secretRef`, hard rule 6), and deletes bundled MySQL.
 `bundled` (the default) returns no patches.
 
-Facts at 26.10.0 (`applications/pipeline/overlays`): every consumer reads the host, port and
+upstream-fact: facts at 26.10.0 (`applications/pipeline/overlays`): every consumer reads the host, port and
 database names from ConfigMap pipeline-install-config, and the user name and password from
 Secret mysql-secret in 8 env entries of 3 Deployments. `make kustomize-check` fails if any env
 entry still names mysql-secret after the patches, so a new upstream consumer fails at bump time.

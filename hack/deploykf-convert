@@ -50,7 +50,7 @@ SYSTEM_NAMESPACES = ("kubeflow", "istio-system", "auth", "oauth2-proxy", "cert-m
 is_bool = lambda v: isinstance(v, bool)  # noqa: E731
 
 DEFAULT_SECRET = "kfp-db"
-# deployKF key -> (Keelson key, upstream name at 26.10.0)
+# upstream-fact: deployKF key -> (Keelson key, upstream name at 26.10.0)
 DATABASES = [
     ("pipelinesDatabase", "pipeline", "mlpipeline"),
     ("cacheDatabase", "cache", "cachedb"),

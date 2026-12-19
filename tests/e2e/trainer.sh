@@ -55,7 +55,7 @@ WEBHOOK_CONFIGS=(
   validatingwebhookconfiguration/jobset-validating-webhook-configuration
   validatingwebhookconfiguration/validator.trainer.kubeflow.org
 )
-WEBHOOK_COUNT=9   # in the four configurations above, at 26.10.0
+WEBHOOK_COUNT=9   # upstream-fact: in the four configurations above, at 26.10.0
 
 [[ -x "$UPSTREAM/tests/trainer_test.sh" && -f "$UPSTREAM/tests/trainer_test.py" ]] \
   || fail "$UPSTREAM/tests/trainer_test.sh not found; run 'make upstream-cache'"

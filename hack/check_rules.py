@@ -81,6 +81,16 @@ Checks:
       other repo, passes by tag. A tag can move, so release.yaml checks that the
       tag still points at the expected commit before it pushes anything. That
       check detects a moved tag; it cannot prevent GitHub from running it.
+  U1  With --repo: a comment that names the pinned upstream tag
+      (upstream.manifestsRef in charts/keelson/values.yaml) carries the marker
+      `upstream-fact:` on the same line (#285), so `git grep upstream-fact:`
+      lists every upstream fact that /upstream-bump must re-check. Scope: git
+      files under charts/keelson/templates, modules and restated, hack/ (not
+      the hack/test_* unit tests, whose tags are fixture data) and tests/e2e/,
+      except Markdown. A comment is text after `#`, inside a `{{/* */}}`
+      block, or inside a triple-quoted Python string. Code that only uses the
+      tag as a value is not checked. U1 does not see a fact left at the old
+      tag after a bump; the /upstream-bump step does.
 Exit code 1 if any rule fails.
 """
 import argparse
@@ -569,6 +579,63 @@ def check_workflows(wdir: pathlib.Path, errors):
     return checked
 
 
+FACT_MARKER = "upstream-fact:"
+FACT_DIRS = ("charts/keelson/templates/", "charts/keelson/modules/", "charts/keelson/restated/", "hack/", "tests/e2e/")
+
+
+def pinned_tag(repo: pathlib.Path) -> str:
+    return str(yaml.safe_load((repo / "charts/keelson/values.yaml").read_text())["upstream"]["manifestsRef"])
+
+
+def unmarked_facts(path: str, text: str, tag: str):
+    """U1: line numbers of comments in text that name tag without FACT_MARKER (#285)."""
+    python = path.endswith(".py") or text.startswith("#!/usr/bin/env python")
+    out, in_tpl, quote = [], False, None
+    for i, line in enumerate(text.splitlines(), 1):
+        starts_tpl = "{{/*" in line or "{{- /*" in line
+        comment = in_tpl or starts_tpl
+        if python:
+            for q in ('"""', "'''"):
+                if quote in (None, q) and q in line:
+                    comment = True  # a string that opens, closes or sits on this line
+                    if line.count(q) % 2:
+                        quote = None if quote else q
+            comment = comment or quote is not None
+        if starts_tpl and "*/" not in line.split("/*", 1)[1]:
+            in_tpl = True
+        if in_tpl and "*/" in line and not starts_tpl:
+            in_tpl = False
+        at = line.find(tag)
+        if at < 0 or FACT_MARKER in line:
+            continue
+        if comment or "#" in line[:at]:
+            out.append(i)
+    return out
+
+
+def check_upstream_facts(repo: pathlib.Path, errors):
+    """U1. Returns the number of files read."""
+    tag = pinned_tag(repo)
+    try:
+        files = subprocess.run(["git", "-C", str(repo), "ls-files", "--", *FACT_DIRS],
+                               capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError) as e:
+        errors.append(f"U1 {repo}: git ls-files failed: {e}")
+        return 0
+    n = 0
+    for f in files:
+        if f.endswith(".md") or f.startswith("hack/test_"):
+            continue
+        try:
+            text = (repo / f).read_text()
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        n += 1
+        for line in unmarked_facts(f, text, tag):
+            errors.append(f"U1 {f}:{line}: comment names upstream {tag} without '{FACT_MARKER}'")
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rendered", type=pathlib.Path)
@@ -595,6 +662,7 @@ def main():
     if a.repo:
         check_symlinks(a.repo, errors)
         print(f"check_rules: K1 checked {check_kind_cache_repo(a.repo, errors)} tracked file(s)")
+        print(f"check_rules: U1 checked {check_upstream_facts(a.repo, errors)} file(s) for upstream facts")
     if a.templates:
         n, m = check_templates(a.templates, errors)
         if m:  # no summary when the folder is bad: the T1 error says why

@@ -11,7 +11,7 @@ tests use tests/e2e/lib/no_sidecar.py, a thin wrapper around deployments_without
 
 The rule, in one place: a pod counts only if a ReplicaSet owns it, it is Running and not being
 deleted, and it does not opt out of injection. Upstream opts out some pods in kubeflow on purpose
-with sidecar.istio.io/inject: "false" (at 26.10.0: kubeflow-pipelines-profile-controller,
+with sidecar.istio.io/inject: "false" (upstream-fact: at 26.10.0: kubeflow-pipelines-profile-controller,
 metadata-envoy-deployment, poddefaults-webhook-deployment). The sidecar may be a regular container
 or a native sidecar (an init container).
 """

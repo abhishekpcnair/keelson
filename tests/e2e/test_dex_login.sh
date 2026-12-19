@@ -4,7 +4,7 @@
 # gateway_dex_kid_lines, wait_gateway_dex_jwks), the diagnostics selectors and dex_login_run
 # (tests/e2e/lib/dex_login.sh, tests/e2e/lib.sh). Run by `make rules`; needs no cluster.
 # The fixtures in tests/e2e/fixtures/dex are synthetic. The *.out files use the error strings of upstream
-# tests/dex_login_test.py at 26.10.0 (:220 and the "; " join at :489); parallel-mixed.out and
+# upstream-fact: tests/dex_login_test.py at 26.10.0 (:220 and the "; " join at :489); parallel-mixed.out and
 # parallel-cross.out are the review's repros of an over-match. The logs and config dumps are shaped like
 # Istio's default access log, istiod and Dex logs, and an Envoy config_dump; no 401 run could be read.
 set -euo pipefail

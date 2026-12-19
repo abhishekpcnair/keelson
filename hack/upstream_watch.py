@@ -6,7 +6,7 @@ upstream.manifestsRepo must be in check_rules.UPSTREAM_REPOS (#201): the old or 
 
 Prints the newest release tag and exits 0. With --github-output, also writes
 `current`, `latest` and `newer=true|false` to $GITHUB_OUTPUT for the workflow.
-Release tags look like 26.10.0 or 26.03.1. Release candidates are ignored.
+Release tags look like 26.03.1 (YY.MM.patch). Release candidates are ignored.
 
 With --tool-pins <file> (for example hack/kind-up.sh), it checks only the tool pins in
 TOOL_PINS: one `pin NAME current=... latest=... newer=...` line each. With

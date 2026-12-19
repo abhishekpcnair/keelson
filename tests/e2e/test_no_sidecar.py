@@ -36,7 +36,7 @@ class NoSidecar(unittest.TestCase):
         self.assertEqual(no_sidecar.deployments_without_sidecar(pods), [])
 
     def test_skips_pods_that_opt_out_of_injection(self):
-        # Upstream 26.10.0 opts out kubeflow-pipelines-profile-controller and metadata-envoy-deployment
+        # upstream-fact: upstream 26.10.0 opts out kubeflow-pipelines-profile-controller and metadata-envoy-deployment
         # (label) in the pipelines overlay, and poddefaults-webhook-deployment in the dashboard overlay.
         pods = {"items": [
             pod("kubeflow-pipelines-profile-controller-7b9", ["profile-controller"],

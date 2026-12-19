@@ -2,7 +2,7 @@
 # upstream: none (the API server reads plugins.mlflow as a map from config.json only; an environment variable cannot set it)
 # remove-when: the KFP API server reads plugins.mlflow from a ConfigMap or environment variable
 # source: github.com/kubeflow/pipelines backend/src/apiserver/config/config.json at the tag named by
-#   appVersion in pipeline-install-config at upstream.manifestsRef (26.10.0: appVersion 2.18.0)
+#   appVersion in pipeline-install-config at upstream.manifestsRef (upstream-fact: 26.10.0: appVersion 2.18.0)
 # Left out on purpose (make verify, kustomize-check, fails unless each reason still holds):
 #   ObjectStoreConfig.AccessKey, ObjectStoreConfig.SecretAccessKey: upstream's default credentials.
 #     The built ml-pipeline-api-server sets OBJECTSTORECONFIG_ACCESSKEY and OBJECTSTORECONFIG_SECRETACCESSKEY

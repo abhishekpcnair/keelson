@@ -1,6 +1,6 @@
 name: mlflow
 wave: 50
-# MLflow's own chart (ADR 0005); not in kubeflow/manifests 26.10.0.
+# upstream-fact: MLflow's own chart (ADR 0005); not in kubeflow/manifests 26.10.0.
 source:
   type: helm
   helm:
