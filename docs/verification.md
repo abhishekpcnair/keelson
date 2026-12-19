@@ -127,7 +127,7 @@ These features are on `main` after `v0.5.1`. Their CI rows were dispatched on th
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
-| Spark Operator (#206), including the webhooks after a forced sync | `docs/modules/spark.md` | `make e2e MODULES=spark` | helm, root-app | | | | `pending-owner-run` |
+| Spark Operator (#206), including the webhooks after a forced sync | `docs/modules/spark.md` | `make e2e MODULES=spark` (CI `e2e` dispatch, scopes `spark:helm` and `spark:root-app`) | helm, root-app | v1.37.0 | [50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289) on `5e35b82` (PR #357) | 2026-12-19 | `verified` |
 
 ### Release workflow
 
