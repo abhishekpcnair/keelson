@@ -508,6 +508,31 @@ def plain_sources(rendered: pathlib.Path):
     return out
 
 
+# The upstream repo under both names (#201), as in hack/check_rules.py UPSTREAM_REPOS (a test keeps them equal).
+UPSTREAM_REPO_URLS = ("https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution")
+
+
+def stale_render(rendered: pathlib.Path, tag: str):
+    """Errors when the render is missing, or any upstream source in it has a targetRevision other
+    than the pinned tag (#283). Without this, a run after a manifestsRef change checks the old
+    render against the old tag and passes."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else ([rendered] if rendered.is_file() else [])
+    if not files:
+        return [f"{rendered}: no rendered scenarios; run 'make golden-check' first"]
+    stale = {}
+    for f in files:
+        for doc in yaml.safe_load_all(f.read_text()):
+            if not isinstance(doc, dict) or doc.get("kind") != "Application":
+                continue
+            src = doc.get("spec", {}).get("source", {})  # Keelson renders no multi-source (spec.sources) Application
+            rev = str(src.get("targetRevision"))
+            if src.get("repoURL") in UPSTREAM_REPO_URLS and rev != tag:
+                stale.setdefault(rev, []).append(f"{f.name}:{doc['metadata']['name']}")
+    return [f"{rendered} was rendered at {rev}, upstream.manifestsRef is {tag} ({len(apps)} source(s), "
+            f"first {apps[0]}); run 'make clean golden-check' first (golden-check does not delete the render "
+            "of a removed scenario)" for rev, apps in sorted(stale.items())]
+
+
 def unguarded(guarded):
     """Errors for each guard table row whose module no scenario built, so the guards fail closed."""
     tables = (("hack/unpublished_images.py", UNPUBLISHED_MODULES), ("hack/config_images.py", set(config_images.CONFIG_IMAGES)))
@@ -1188,6 +1213,9 @@ def main():
     tag = str(yaml.safe_load((a.chart / "values.yaml").read_text())["upstream"]["manifestsRef"])
     if not (a.cache / tag).is_dir():
         sys.exit(f"kustomize_check: {a.cache / tag} missing; run 'make upstream-cache TAG={tag}'")
+    stale = stale_render(a.rendered, tag)
+    if stale:
+        sys.exit("kustomize_check: " + "\nkustomize_check: ".join(stale))
     errors += check_restated(a.chart, a.cache / tag)
     errors += check_upstream_refs(a.cache / tag)
     kfp_path = yaml.safe_load((a.chart / "modules/pipelines.yaml").read_text())["source"]["path"]

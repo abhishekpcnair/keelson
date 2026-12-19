@@ -957,5 +957,65 @@ class KserveArt(unittest.TestCase):
                 self.assertIn(want, errors[0])
 
 
+def _app(name, repo, rev, path="common/x"):
+    src = {"repoURL": repo, "targetRevision": rev}
+    if repo.startswith("ghcr.io"):
+        src.update(chart="mlflow")
+    else:
+        src.update(path=path)
+    return {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": name},
+            "spec": {"source": src}}
+
+
+class StaleRender(unittest.TestCase):
+    """#283: kustomize-check stops on a render made at another upstream tag."""
+    OLD, NEW = "https://github.com/kubeflow/manifests", "https://github.com/kubeflow/community-distribution"
+
+    def write(self, files):
+        import tempfile
+        d = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, d)
+        for name, apps in files.items():
+            (d / name).write_text(yaml.safe_dump_all(apps))
+        return d
+
+    def test_render_at_pinned_tag_passes(self):
+        d = self.write({"a.yaml": [_app("dex", self.OLD, "26.10.0"), {"kind": "ConfigMap"}],
+                        "b.yaml": [_app("istio", self.NEW, "26.10.0")]})
+        self.assertEqual(kc.stale_render(d, "26.10.0"), [])
+
+    def test_render_at_old_tag_fails_and_names_the_source(self):
+        d = self.write({"a.yaml": [_app("dex", self.OLD, "26.10.0")], "b.yaml": [_app("istio", self.OLD, "26.03.1")]})
+        errors = kc.stale_render(d, "26.10.0")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("rendered at 26.03.1, upstream.manifestsRef is 26.10.0", errors[0])
+        self.assertIn("b.yaml:istio", errors[0])
+        self.assertIn("make clean golden-check", errors[0])
+
+    def test_new_upstream_name_is_checked_too(self):
+        d = self.write({"a.yaml": [_app("istio", self.NEW, "26.03.1")]})
+        self.assertEqual(len(kc.stale_render(d, "26.10.0")), 1)
+
+    def test_third_party_chart_is_ignored(self):
+        d = self.write({"a.yaml": [_app("mlflow", "ghcr.io/mlflow/charts", "1.2.3"), _app("dex", self.OLD, "26.10.0")]})
+        self.assertEqual(kc.stale_render(d, "26.10.0"), [])
+
+    def test_empty_or_missing_render_fails(self):
+        d = self.write({})
+        self.assertIn("no rendered scenarios", kc.stale_render(d, "26.10.0")[0])
+        self.assertIn("no rendered scenarios", kc.stale_render(d / "missing", "26.10.0")[0])
+
+    def test_upstream_urls_match_check_rules(self):
+        import check_rules
+        self.assertEqual(set(kc.UPSTREAM_REPO_URLS), set(check_rules.UPSTREAM_REPOS))
+
+    def test_one_error_per_stale_tag(self):
+        d = self.write({"a.yaml": [_app("dex", self.OLD, "26.03.1"), _app("istio", self.OLD, "26.03.0"),
+                                   _app("katib", self.OLD, "26.03.1")]})
+        errors = kc.stale_render(d, "26.10.0")
+        self.assertEqual(len(errors), 2)
+        self.assertIn("(2 source(s), first a.yaml:dex)", errors[1])
+
+
 if __name__ == "__main__":
     unittest.main()
