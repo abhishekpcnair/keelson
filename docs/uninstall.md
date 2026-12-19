@@ -38,7 +38,7 @@ namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` 
   namespace, with its workspaces, PVCs and runs. The controllers of those resources (workspaces, Pipelines,
   KServe, Katib) and the profile controller (in `dashboard`) still run, so they can clean up.
 - **Then add-ons, then core**, in reverse sync-wave order, highest wave first: `kserve-ui` (45), `katib`,
-  `kserve`, `trainer`, `model-catalog` (40), `knative-serving` (30), `cluster-local-gateway` (29),
+  `kserve`, `trainer`, `spark-operator`, `model-catalog` (40), `knative-serving` (30), `cluster-local-gateway` (29),
   `workspace-kinds` (25), `pipelines` and `workspaces` (20), `dashboard` (0), and so on down to `cert-manager`
   (-100). Controllers and webhooks of a lower wave go after the modules that use them.
 - **CRDs last, by hand.** ArgoCD never deletes CRDs when it deletes an Application. You delete them after all

@@ -10,7 +10,9 @@ a fresh runner.
     A release PR from an integration branch into main uses the list of its head branch, because
     the merge result has that branch's modules. integration/v0.5 adds the lite scopes (#205):
     lite:helm and lite:root-app, the profiles scenario with Pipelines off. integration/v0.5.1 adds
-    kserve-jwt:helm and kserve-jwt:root-app (#172).
+    kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6 adds spark:helm and
+    spark:root-app (#206). Spark merged into main after v0.5.1, so whichever release branch comes
+    next must list them too, even if it is a v0.5.x patch.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
 branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is
@@ -36,10 +38,13 @@ _V03 = _V02 + ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"]
 _V05 = _V03 + ["katib-external-db:helm", "lite:helm", "lite:root-app", "hub-external-db:helm"]
 # v0.5.1: KServe with the JWT check at cluster-local-gateway (#172); kserve keeps base covered.
 _V051 = _V05 + ["kserve-jwt:helm", "kserve-jwt:root-app"]
+# Next release: the opt-in Spark Operator (#206), merged into main after v0.5.1.
+_V06 = _V051 + ["spark:helm", "spark:root-app"]
 # Each list ends with the upgrade test (#191), once.
 DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
-             "integration/v0.5": _V05, "integration/v0.5.1": _V051}.items()}
+             "integration/v0.5": _V05, "integration/v0.5.1": _V051,
+             "integration/v0.6": _V06}.items()}
 
 # Follow-on checks per scope. The helm-only ones upgrade the Helm release, so they can't run
 # after a root-app install.

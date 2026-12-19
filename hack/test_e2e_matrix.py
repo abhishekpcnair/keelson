@@ -39,7 +39,7 @@ class RunShModules(unittest.TestCase):
     def test_this_repo_has_the_main_defaults(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
             mods = m.run_sh_modules(f.read())
-        for s in m.DEFAULTS["main"] + m.DEFAULTS["integration/v0.5.1"]:
+        for s in m.DEFAULTS["main"] + m.DEFAULTS["integration/v0.6"]:
             self.assertIn(s.split(":")[0].replace("upgrade", "profiles"), mods)
 
     def test_this_repo_has_lite(self):
@@ -70,6 +70,10 @@ class Defaults(unittest.TestCase):
         v051 = m.DEFAULTS["integration/v0.5.1"]
         self.assertEqual(v051[:-1], v05[:-1] + ["kserve-jwt:helm", "kserve-jwt:root-app"])
         self.assertEqual(v051[-1], "upgrade:root-app")
+        # integration/v0.6 keeps every v0.5.1 scope and adds the spark scopes (#206).
+        v06 = m.DEFAULTS["integration/v0.6"]
+        self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app"])
+        self.assertEqual(v06[-1], "upgrade:root-app")
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():

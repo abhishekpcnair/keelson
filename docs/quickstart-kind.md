@@ -367,6 +367,7 @@ The Kind install above leaves these modules off. They install nothing until you 
 - Knative and KServe: [Knative](modules/knative.md), [KServe](modules/kserve.md)
 - Katib: [Katib](modules/katib.md)
 - Trainer: [Trainer](modules/trainer.md)
+- Spark Operator: [Spark Operator](modules/spark.md)
 - MLflow: [MLflow](modules/mlflow.md) (each profile opts in)
 - Hub (Model Registry and Model Catalog): [Hub](modules/hub.md)
 
@@ -374,7 +375,6 @@ These are not available:
 
 | Part | Status |
 |---|---|
-| Spark | A candidate on demand, not scheduled ([roadmap](roadmap.md#candidates-on-demand), [#206](https://github.com/abhishekpcnair/keelson/issues/206)) |
 | A copy of artifacts to a remote object store | Deferred: a second proof gate waits for upstream `27.03` ([roadmap](roadmap.md#v04-proof-and-day-2-safety), [ADR 0007](adr/0007-external-object-store.md), [#38](https://github.com/abhishekpcnair/keelson/issues/38)) |
 | PostgreSQL for Pipelines | Waits for upstream ([design 0001, §3](design/0001-architecture.md#3-goals-and-non-goals), [#40](https://github.com/abhishekpcnair/keelson/issues/40)) |
 | Airflow, Keycloak, Authentik | Non-goals ([roadmap](roadmap.md#v10-definition)) |

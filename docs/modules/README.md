@@ -157,6 +157,7 @@ Some Keelson components are on but render nothing until their values are set (`p
 | `model-registry` | off | `experimental` |
 | `oauth2-proxy` | on | `experimental` |
 | `pipelines` | on | `experimental` |
+| `spark-operator` | off | `experimental` |
 | `trainer` | off | `experimental` |
 | `workspace-kinds` | on | `experimental` |
 | `workspaces` | on | `experimental` |
@@ -241,4 +242,4 @@ smokeTest: tests/e2e/auth-redirect.sh
 3. Add or update a golden scenario, a smoke test, and a docs page (add it to `nav` in `mkdocs.yml`).
 4. Run `make values-ref` to update the stability tables.
 
-Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). Knative Serving is described in [knative.md](knative.md). KServe is described in [kserve.md](kserve.md). Katib is described in [katib.md](katib.md). Trainer is described in [trainer.md](trainer.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md). MLflow is described in [mlflow.md](mlflow.md).
+Core modules are described in [core.md](core.md). The dashboard is described in [dashboard.md](dashboard.md). Workspaces are described in [workspaces.md](workspaces.md). Pipelines is described in [pipelines.md](pipelines.md). Knative Serving is described in [knative.md](knative.md). KServe is described in [kserve.md](kserve.md). Katib is described in [katib.md](katib.md). Trainer is described in [trainer.md](trainer.md). Spark Operator is described in [spark.md](spark.md). The opt-in Hub modules (`model-catalog`, `model-registry`) are described in [hub.md](hub.md). MLflow is described in [mlflow.md](mlflow.md).

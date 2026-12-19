@@ -78,6 +78,7 @@ nav:
       - KServe: modules/kserve.md
       - Katib: modules/katib.md
       - Trainer: modules/trainer.md
+      - Spark Operator: modules/spark.md
       - MLflow: modules/mlflow.md
       - Hub: modules/hub.md
   - Operate:

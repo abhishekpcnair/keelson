@@ -215,6 +215,7 @@ See [Stability](../modules/README.md#stability).
 | `model-registry` | off | `experimental` |
 | `oauth2-proxy` | on | `experimental` |
 | `pipelines` | on | `experimental` |
+| `spark-operator` | off | `experimental` |
 | `trainer` | off | `experimental` |
 | `workspace-kinds` | on | `experimental` |
 | `workspaces` | on | `experimental` |
