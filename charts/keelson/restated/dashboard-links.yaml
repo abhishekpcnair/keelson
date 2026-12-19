@@ -2,7 +2,7 @@
 # upstream: none (the menu is one JSON string in ConfigMap dashboard-config; a patch must replace all of it)
 # remove-when: upstream lets components add or hide their own dashboard menu entries
 # source: data.links of ConfigMap dashboard-config in the build of applications/dashboard/overlays/istio
-#   at upstream.manifestsRef (26.10.0: set by that overlay's patches/configmap.yaml)
+#   at upstream.manifestsRef (upstream-fact: 26.10.0: set by that overlay's patches/configmap.yaml)
 # Must equal that built value, compared as parsed JSON. make verify (kustomize-check) fails on drift.
 # Read by keelson.translate.dashboardLinks only when the dashboard block opts in (ADR 0004).
 links: |-

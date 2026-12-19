@@ -13,7 +13,7 @@
 # POST. A pure match on the saved stdout and stderr. It selects the diagnostics; nothing is retried.
 # It reads the `Dex authentication test failed:` line. A `Parallel authentication session failures:`
 # summary joins the sessions' errors with "; session=", so every session must match, never just one.
-# /upstream-bump: the error string is upstream tests/dex_login_test.py:220 at 26.10.0 (the summary is
+# /upstream-bump: the error string is upstream tests/dex_login_test.py:220 (upstream-fact: at 26.10.0) (the summary is
 # at :489); check both when the tag moves.
 dex_login_401() {
   local line seg re="^HTTP status code '401' for POST against: [^ ;]*/dex/auth/local/login(\\?|$)"

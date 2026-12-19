@@ -27,8 +27,8 @@
 #
 # containerd config. kind-up does not patch the cluster config, so the cluster is created the same
 # way with the cache on or off. It relies on the node image setting containerd's registry
-# `config_path` to /etc/containerd/certs.d. We expect this of the kindest/node images that upstream
-# 26.10.0 pins (kind v0.33.0); not yet verified end to end (the owner checks it with
+# `config_path` to /etc/containerd/certs.d. We expect this of the kindest/node images upstream pins.
+# upstream-fact: 26.10.0 pins kind v0.33.0. Not yet verified end to end (the owner checks it with
 # `docker exec keelson-control-plane containerd config dump | grep config_path`). kind-up checks the
 # setting in each node (`containerd config dump`, the CRI registry table only) and skips the cache
 # on a node without it. containerd 2.x prints the value in single quotes, 1.x in double quotes;

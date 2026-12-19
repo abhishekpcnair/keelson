@@ -23,7 +23,7 @@ HACK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HACK/lib/ksn.sh"
 ARGOCD_NS="${ARGOCD_NS:-argocd}"
 SELECTOR=app.kubernetes.io/part-of=keelson
-# The label upstream 26.10.0 sets on kubeflow, kubeflow-system and knative-serving (namespace-injection.yaml).
+# upstream-fact: the label upstream 26.10.0 sets on kubeflow, kubeflow-system and knative-serving (namespace-injection.yaml).
 # Not verified for profile namespaces: the profile controller's source is not in the manifests.
 INJECTION=istio-injection=enabled
 

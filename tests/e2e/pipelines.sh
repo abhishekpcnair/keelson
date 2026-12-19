@@ -26,7 +26,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 UPSTREAM="$(upstream_dir)"
 KF_PROFILE=kubeflow-user-example-com   # the name in upstream's common/user-namespace/base
-# Upstream .github/workflows/full_kubeflow_integration_test.yaml at 26.10.0. Check it at each upstream bump.
+# upstream-fact: upstream .github/workflows/full_kubeflow_integration_test.yaml at 26.10.0. Check it at each upstream bump.
 # The venv uses the runner's python3; kfp 2.18 supports it (upstream pins Python 3.12 only for the v1 SDK).
 KFP_VERSION="2.18.0"
 UNAUTH_NS="keelson-e2e-unauthorized"
