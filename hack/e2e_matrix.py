@@ -10,8 +10,9 @@ a fresh runner.
     A release PR from an integration branch into main uses the list of its head branch, because
     the merge result has that branch's modules. integration/v0.5 adds the lite scopes (#205):
     lite:helm and lite:root-app, the profiles scenario with Pipelines off. integration/v0.5.1 adds
-    kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6, the next release row in the
-    roadmap, adds spark:helm and spark:root-app (#206).
+    kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6 adds spark:helm and
+    spark:root-app (#206). Spark merged into main after v0.5.1, so whichever release branch comes
+    next must list them too, even if it is a v0.5.x patch.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
 branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is

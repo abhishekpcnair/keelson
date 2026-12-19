@@ -121,7 +121,7 @@ log "2. pre-pull the example's image on every schedulable node"
 image="$(py -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["spec"]["image"])' "$UPSTREAM/$EXAMPLE")"
 [[ -n "$image" ]] || fail "could not read spec.image from $EXAMPLE"
 # Schedulable: not cordoned, and no NoSchedule or NoExecute taint (Kind's control plane has one).
-mapfile -t nodes < <(kubectl get nodes -o json | python3 -c '
+mapfile -t nodes < <(kubectl get nodes -o json | py -c '
 import json, sys
 for n in json.load(sys.stdin)["items"]:
     if n["spec"].get("unschedulable"):

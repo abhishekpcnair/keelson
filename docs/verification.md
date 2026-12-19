@@ -123,7 +123,7 @@ These features are on `main` and ship in `v0.5.1`.
 
 ### Kind (after v0.5.1)
 
-These features are on `main` after `v0.5.1`. The `integration/v0.6` release matrix runs them.
+These features are on `main` after `v0.5.1`. Their CI rows were dispatched on the PR branch (#206). The next release branch, whatever its version, must list the `spark` scopes in `hack/e2e_matrix.py`.
 
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|

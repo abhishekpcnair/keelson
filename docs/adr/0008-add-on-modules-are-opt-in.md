@@ -15,7 +15,7 @@ If these modules were on by default:
 
 ## Decision
 This ADR covers modules added after v0.1 that upstream's example enables.
-Today these are the six modules the Advisor scoped for v0.2 (#73, item 9):
+Today these are the six modules the Advisor scoped for v0.2 (#73, item 9), and the Spark Operator (#206):
 
 | Module | Wave (planned; set by each module's issue) |
 |---|---|
