@@ -28,7 +28,7 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 - A module file has one more field. A bump that adds the first CRD or PVC to a module fails `make kustomize-check` until the bumper adds the kind to `keep`.
 - A kept orphan adds a manual step after a bump (principle 7). When a bump drops or renames a CRD or PVC, the old one stays, and its Application stays OutOfSync until you delete the object by hand. `docs/upgrade.md` says how.
 - Protection works only for objects that were synced with the annotation before they left the source. Let v0.5 sync once before you change `appSpecOverride.source.path`.
-- Self-heal may retry the sync of an Application with a kept orphan. How often is not yet verified end to end; the e2e for #166 measures it.
+- Self-heal retries the sync of an Application with a kept orphan for as long as the orphan is kept: one sync every 300 s at steady state (`docs/argocd.md`).
 - An `appSpecOverride` patch that sets `argocd.argoproj.io/sync-options` on a CRD or PVC replaces `Prune=false`, because override patches come last. The kustomize check sees only the golden scenarios, so `docs/argocd.md` tells users to include `Prune=false` in such a value.
 
 ## Amendments
