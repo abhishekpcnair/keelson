@@ -167,7 +167,7 @@ On failure it writes diagnostics to `.cache/e2e/diagnostics/tls-selfsigned/`. At
 
 `prune_protection.sh` (#166) runs after `make e2e` with `pipelines` on, on a `kind-*` context only (CI runs it last on pull requests). Step 1 checks that every CRD and PVC a Keelson Application tracks has `Prune=false` live (KSN-011). Step 2 upgrades the release with `tests/e2e/fixtures/prune-protection-override.yaml`, which takes `seaweedfs-pvc` and the CRD `viewers.kubeflow.org` out of the `pipelines` source. After the next sync, both must still exist (KSN-012). The PVC must show `ignored (no prune)` and be marked `requiresPruning`. The CRD drops out of the Application instead: ArgoCD v3.6.3 never puts its tracking annotation on a CRD, so it never prunes one, and `Prune=false` is a second guard. Step 3 prints the gap between the next syncs. By default it stops after two (`PRUNE_OBSERVE`, default 600 s). With `PRUNE_STEADY=1` it waits until the gap stops growing (up to 960 s) and prints the steady-state interval (Advisor amendment 5). CI leaves it off: it was measured in runs 49905781512 and 49915341293 (one sync every 300 s). Step 4 rolls the release back and waits until `pipelines` is Synced and Healthy and lists both objects again. Diagnostics: `.cache/e2e/diagnostics/prune-protection/`.
 
-Owner's run for #166 (not yet verified end to end; laptop queue #249):
+Owner's run for #166 (verified on `379376d`, see `docs/verification.md`):
 
 ```sh
 make kind-up

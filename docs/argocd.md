@@ -174,7 +174,7 @@ Limits:
   [Hub](modules/hub.md#changing-or-removing-the-profile)). Deleting an Application with the resources
   finalizer still deletes its other PVCs ([Uninstall](uninstall.md)).
 
-This is not yet verified end to end.
+The Namespace limit is not yet verified end to end.
 
 ## Single sign-on
 

@@ -192,7 +192,8 @@ with a root Application, a few self-heal retries in the first 30 seconds, then n
 stayed `Synced` and `Healthy` from 60 seconds. The PVC kept its UID, and moving back reused it
 within 75 seconds.
 
-Status: the cascade delete is not tested; the kept PVC and the move back ran once, without `E2E_PROOF=1`.
+Status: the kept PVC, the cascade delete and the move back passed with `E2E_PROOF=1` on `379376d`
+([#166 comment](https://github.com/abhishekpcnair/keelson/issues/166#issuecomment-7874437547)).
 `tests/e2e/hub-profile-move.sh` checks them in the `hub:helm` release-matrix row. The upgrade-first
 rule is not yet verified end to end, and that check does not cover it.
 
