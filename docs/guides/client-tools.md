@@ -4,8 +4,8 @@ This page shows how to use three Python client tools from a Kubeflow Workspace:
 the KFP SDK, Kale and the Kubeflow SDK.
 
 Keelson installs nothing for these tools. They are `pip` packages that you install in your own Workspace.
-Each section is a documented recipe, not tested in CI. None of the steps are verified end to end yet.
-A manual run on Kind is owed and listed in [#185](https://github.com/abhishekpcnair/keelson/issues/185).
+Each section is a documented recipe, not tested in CI.
+A manual run on Kind passed every step; see the [verification ledger](../verification.md).
 
 ## Versions
 

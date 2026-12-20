@@ -88,6 +88,7 @@ These features are on the `integration/v0.4` branch.
 | Uninstall (#187) | `docs/uninstall.md` | Follow `docs/uninstall.md` on a Kind cluster with Keelson installed; nothing from Keelson is left | helm, root-app | | | | `pending-owner-run` |
 | Backup and restore (#189) | `docs/operations/backup-restore.md` | Follow each procedure in `docs/operations/backup-restore.md` on a test cluster, then restore into a new one | helm | | | | `pending-owner-run` |
 | `KSN` error codes printed by `make kind-up`, `make e2e` and `make status` (#212, #213) | `docs/troubleshooting/codes.md` | Make a `make kind-up` or `make e2e` step fail; the message names its `KSN-` code and the code's page section | n/a | | | | `pending-owner-run` |
+| Client tools in a `jupyterlab` Workspace (#219): the `pip` line, the Kale extension after a Workspace restart, KFP `hello.py` and `kale --nb` compiled, uploaded and run, then the RoleBinding and the `TrainerClient` example. Uploads went through the Pipelines API, not the web app. The Kale panel was checked by its extension list and server log, not by eye | | Follow `docs/guides/client-tools.md` in a Workspace on Kind, after `make e2e MODULES=trainer` | helm | v1.37.0 | [#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7883591438): cluster from `379376d` (`make e2e MODULES=trainer` passed in 1545 s), recipe with the checkout at `1a4efa7` (docs only after `379376d`); both pipeline runs `SUCCEEDED`, TrainJob `Complete` | 2026-12-20 | `verified` |
 
 ### Kind (v0.5 scope)
 
