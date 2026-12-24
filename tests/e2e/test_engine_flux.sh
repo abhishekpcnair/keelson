@@ -73,14 +73,17 @@ calls() { grep -c -- "$1" "$LOG" || true; }
 #   handled=<request>  status.lastHandledReconcileAt
 #   hist=<n>           the newest history entry: reconcile number n, or Helm release version n
 #   histstatus=<text>  its status (ReconciliationSucceeded, or deployed for a HelmRelease)
-#   reconciling=1 stalled=1   the Reconciling and Stalled conditions
+#   reconciling=<reason> stalled=1   the Reconciling condition (1: reason Progressing) and Stalled
 obj() {
   python3 -c 'import json, sys
 kind, name, module, ready = sys.argv[1:5]
 o = dict(a.split("=", 1) for a in sys.argv[5:])
 status, reason = ready.split("/")
 conds = [{"type": "Ready", "status": status, "reason": reason}] if status != "-" else []
-conds += [{"type": t, "status": "True"} for t in ("Reconciling", "Stalled") if o.get(t.lower())]
+if o.get("reconciling"):
+    conds.append({"type": "Reconciling", "status": "True", "reason": o["reconciling"].replace("1", "Progressing")})
+if o.get("stalled"):
+    conds.append({"type": "Stalled", "status": "True"})
 st = {"conditions": conds, "observedGeneration": int(o.get("observed", 1))}
 if "handled" in o:
     st["lastHandledReconcileAt"] = o["handled"]
@@ -236,9 +239,15 @@ expect "engine_sync: waits for a reconcile that is running; its apply does not c
   "$(SYNC_SECONDS=60 sync_case Kustomization "$(ks True/Ok handled=old hist=4)" "$(ks True/Ok handled=req hist=4)" "$(ks True/Ok handled=req hist=5)")" "rc=0"
 expect "engine_sync: read until it is over, then annotated" "$(grep -n -- ' -o json$\| annotate ' "$LOG" | cut -d: -f1 | tr '\n' ' ')" "1 2 3 4 5 "
 expect "engine_sync: an earlier reconcile never ends" "$(SYNC_SECONDS=0 sync_case Kustomization)" \
-  "engine_sync dashboard: an earlier reconcile was still running after 0s
+  "engine_sync dashboard: an earlier reconcile was still running after 0s (Ready: Unknown/Progressing)
 rc=1"
 expect "engine_sync: then it sends no request" "$(calls ' annotate ')" 0
+# After a failed try the controller keeps Reconciling True with reason ProgressingWithRetry until the
+# next try. Nothing runs then, so the request goes out at once.
+first="$(ks False/HealthCheckFailed handled=old hist=4 histstatus=HealthCheckFailed reconciling=ProgressingWithRetry)"
+expect "engine_sync: an object that waits for its retry is idle" \
+  "$(SYNC_SECONDS=0 sync_case Kustomization "$(ks True/Ok handled=req hist=5)")" "rc=0"
+expect "engine_sync: so the request is sent after one read" "$(grep -n -- ' -o json$\| annotate ' "$LOG" | cut -d: -f1 | tr '\n' ' ')" "1 2 3 "
 unset first
 expect "engine_sync: a HelmRelease gets a new release version" \
   "$(sync_case HelmRelease "$(hr True/Ok handled=req hist=4)" "$(hr True/UpgradeSucceeded handled=req hist=5)")" "rc=0"
