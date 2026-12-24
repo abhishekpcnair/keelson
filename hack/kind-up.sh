@@ -13,7 +13,7 @@
 #   KIND_EXPERIMENTAL_PROVIDER  set to "podman" to use Podman instead of Docker
 #   CLUSTER_NAME     default: keelson
 #   KEELSON_ENGINE   argocd (default) or flux: the GitOps engine to install, never both (#384).
-#                    flux is for tests of the coming Flux support; Keelson can't install on it yet.
+#                    With flux, install Keelson with gitops.engine=flux (E2E_ENGINE=flux make e2e).
 #   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
 #   IMAGE_CACHE_DIR  absolute path of the engine image cache, for CI (default empty: off;
 #                    hack/lib/image_cache.sh, #250)
@@ -332,7 +332,8 @@ if [[ "$engine" == flux ]]; then
 
 Kind cluster '$CLUSTER_NAME' is ready with $engine_title and metrics-server $METRICS_SERVER_VERSION, without ArgoCD.
   kubectl context:  $CONTEXT
-  Keelson can't install on Flux yet: 'make demo' and 'make e2e' need ArgoCD.
+  e2e smoke tests:  E2E_ENGINE=flux make e2e MODULES=core   (installs your local folder with gitops.engine=flux)
+  'make demo' needs ArgoCD.
   delete cluster:   make kind-down
 EOF
 else

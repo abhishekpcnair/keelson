@@ -122,14 +122,19 @@ class FluxOrder(unittest.TestCase):
         self.assertIn("ORDER FAIL: HelmRelease/profiles has no successful entry in status.history", r.stdout)
 
     def test_time_after_install(self):
-        # the table shows each first success in seconds after the oldest object was created
+        # The table shows each Kustomization's first success in seconds after the oldest object was
+        # created. dex is created later than istio and still counts from istio's time.
         istio, dex = ks("istio", [entry(1)]), ks("dex", [entry(3)], after=["istio"])
-        for o in (istio, dex):
-            o["metadata"]["creationTimestamp"] = "2026-01-01T09:59:30Z"
-        r = run(istio, dex)
+        istio["metadata"]["creationTimestamp"] = "2026-01-01T09:59:30Z"
+        dex["metadata"]["creationTimestamp"] = "2026-01-01T09:59:50Z"
+        # A HelmRelease gets no time: lastDeployed is when the Helm action started, not when it succeeded.
+        profiles = hr("profiles", [release(6)])
+        profiles["metadata"]["creationTimestamp"] = "2026-01-01T09:59:40Z"
+        r = run(istio, dex, profiles)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertRegex(r.stdout, r"10:01:00 +90s +Kustomization/istio")
         self.assertRegex(r.stdout, r"10:03:00 +210s +Kustomization/dex")
+        self.assertRegex(r.stdout, r"10:06:00 +- +HelmRelease/profiles")
         self.assertRegex(run(ks("istio", [entry(1)]), ks("dex", [entry(3)], after=["istio"])).stdout, r"10:01:00 +- +Kustomization/istio")
 
     def test_other_namespace(self):

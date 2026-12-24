@@ -25,8 +25,6 @@ check() {
 
 expect "no check file: passes and says so" "$(checks core:helm@flux)" "==> no Flux checks yet
 rc=0"
-expect "the real directory has no check yet" "$(unset FLUX_CHECKS_DIR; checks core:helm@flux)" "==> no Flux checks yet
-rc=0"
 expect "a scope that is not a Flux scope" "$(checks core:helm)" \
   "e2e: FAIL: E2E_SCOPE must be a Flux scope like core:helm@flux, got 'core:helm'
 rc=1"

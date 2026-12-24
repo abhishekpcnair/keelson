@@ -4,8 +4,9 @@
 # dependsOn dependencies did (#391, #394, ADR 0012 point 12).
 # First success of a Kustomization: the earliest firstReconciled among its status.history entries
 # whose lastReconciledStatus is ReconciliationSucceeded. Of a HelmRelease: lastDeployed of the
-# status.history release whose status is deployed. Not firstDeployed: Helm copies it from the first
-# try, also when that try failed. Not a superseded release: Helm marks a failed-over release
+# status.history release whose status is deployed. That is when the Helm action started, not when
+# it succeeded: good enough to order two releases, too early for a time to healthy. Not
+# firstDeployed: Helm copies it from the first try, also when that try failed. Not a superseded release: Helm marks a failed-over release
 # superseded too, so it is no proof of success. So run this on a fresh install: after an upgrade
 # the deployed release is the upgrade.
 # The Ready condition's lastTransitionTime is not read: kustomize-controller sets Ready to Unknown
@@ -13,7 +14,7 @@
 # History keeps five entries, so run this right after the wait. An object without a successful entry
 # is an error, and so is a run that checked no edge.
 # "after install" is the first success in seconds after the oldest object was created: the time to
-# healthy of each object.
+# healthy of a Kustomization. A HelmRelease gets "-": its time is the start of the Helm action.
 import json
 import sys
 from datetime import datetime
@@ -49,7 +50,7 @@ def main():
     for k in sorted(objs, key=lambda k: (first[k] is None, first[k], k)):
         kind, ns, name = k
         deps = (objs[k].get("spec") or {}).get("dependsOn") or []
-        after = f"{(first[k] - start).total_seconds():.0f}s" if first[k] and start else "-"
+        after = f"{(first[k] - start).total_seconds():.0f}s" if first[k] and start and kind == "Kustomization" else "-"
         print(f"{fmt(first[k]):<14} {after:<14} {kind + '/' + name:<44} {' '.join(d['name'] for d in deps) or '-'}")
         if first[k] is None:
             bad.append(f"{kind}/{name} has no successful entry in status.history")

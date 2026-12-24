@@ -2,7 +2,7 @@
 # E2E: install Keelson on the current kube context (which must already run the GitOps engine:
 # ArgoCD from `make kind-up`, or Flux from `KEELSON_ENGINE=flux make kind-up`), wait until every
 # Keelson Application is Synced and Healthy (under Flux: every Kustomization and HelmRelease is
-# Ready; the messages below still say Application), then run each enabled module's smoke test.
+# Ready), then run each enabled module's smoke test.
 # Engine state is read only through the engine_* functions of lib/engine.sh (#383).
 #
 # Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|spark|dashboard-links|all> [extra helm args...]
@@ -240,15 +240,17 @@ else
   engine_install ${self_source[@]+"${self_source[@]}"} "$@"
 fi
 expected="$(engine_expected "$@")"
-(( expected > 0 )) || fail "the release rendered no Applications"
+# What the wait below waits for, in the words of the engine.
+if [[ "$E2E_ENGINE" == flux ]]; then objs="Kustomizations and HelmReleases" goal="Ready"; else objs="Applications" goal="Synced and Healthy"; fi
+(( expected > 0 )) || fail "the release rendered no $objs"
 # The registry Secret goes in the profile namespace, which exists only after the install (#169).
 if [[ "$MODULES" == hub-external-db ]]; then
   bash "$E2E_ROOT/tests/e2e/db-postgres.sh" registry-secret || fail "tests/e2e/db-postgres.sh registry-secret failed"
 fi
 if [[ -n "${E2E_BEFORE_WAIT:-}" ]]; then run_hook E2E_BEFORE_WAIT "$E2E_BEFORE_WAIT"; fi
 
-# 4. Wait for every Application to be Synced + Healthy.
-log "Waiting up to $E2E_TIMEOUT for $expected Applications to be Synced and Healthy"
+# 4. Wait for every Application to be Synced + Healthy (Flux: every Kustomization and HelmRelease Ready).
+log "Waiting up to $E2E_TIMEOUT for $expected $objs to be $goal"
 start=$SECONDS
 while :; do
   # A failed or timed-out read counts as "API not answering" and is retried until the deadline.
@@ -266,12 +268,12 @@ while :; do
   fi
   elapsed=$(( SECONDS - start ))
   if (( elapsed >= timeout_s )); then
-    fail "$(ksn KSN-004 "timed out after ${elapsed}s: $present/$expected Applications present; not ready: ${not_ready:-none}")"
+    fail "$(ksn KSN-004 "timed out after ${elapsed}s: $present/$expected $objs present; not ready: ${not_ready:-none}")"
   fi
   log "[${elapsed}s] $present/$expected present; not ready: ${not_ready:-none}"
   sleep 30
 done
-log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s"
+log "All $expected $objs $goal after $(( SECONDS - start ))s"
 # Every Application shows its Docs, Troubleshooting and Stability rows in ArgoCD (#214).
 engine_info_check || fail "spec.info check failed"
 if [[ "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
