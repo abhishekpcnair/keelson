@@ -154,21 +154,39 @@ Check them against the new release.
 
 ### MLflow 3.19, after v0.5.1
 
-- Releases after `0.5.1` pin MLflow's chart `3.19.0` (#367). Each `mlflow-<profile>` moves to MLflow `3.19.0`
-  on its next sync.
-- On start, MLflow `3.19.0` migrates the tracking database in place: it adds the table `scorer_tags` and the
-  column `endpoints.exclude_content`. This applies to SQLite on the `mlflow` PVC and to an external database.
-- After that, MLflow `3.18.1` refuses to start on the database (`Detected out-of-date database schema`). A Git
-  revert does not undo the migration. To go back, restore the database from a backup, then pin `3.18.1` again.
-- Back up before you upgrade. For SQLite, copy the file out of each profile's pod:
+Releases after `0.5.1` pin MLflow's chart `3.19.0` (#367). Each `mlflow-<profile>` moves to MLflow `3.19.0` on
+its next sync. On start, MLflow `3.19.0` migrates the tracking database in place: it adds the table
+`scorer_tags` and the column `endpoints.exclude_content`. After that, MLflow `3.18.1` refuses to start on the
+database (`Detected out-of-date database schema`). A Git revert does not undo the migration.
+
+- **Back up first, while v0.5.1 (MLflow `3.18.1`) is still running.** The migration starts as soon as the
+  root Application syncs the new release. Each profile has its own MLflow, so back up each one. For SQLite on
+  the `mlflow` PVC, copy the file out of each profile's pod:
 
   ```sh
   kubectl -n team-a exec deploy/mlflow -c mlflow -- python -c \
-    "import sqlite3; sqlite3.connect('/mlflow/mlflow.db').backup(sqlite3.connect('/mlflow/backup.db'))"
+    "import sqlite3; sqlite3.connect('/mlflow/mlflow.db').backup(sqlite3.connect('/tmp/backup.db'))"
   pod=$(kubectl -n team-a get pod -l app.kubernetes.io/name=mlflow -o jsonpath='{.items[0].metadata.name}')
-  kubectl -n team-a cp -c mlflow "$pod:/mlflow/backup.db" ./mlflow-team-a.db
+  kubectl -n team-a cp -c mlflow "$pod:/tmp/backup.db" ./mlflow-team-a.db
   ```
 
+- **External database:** back it up with `pg_dump`, `mysqldump` or a snapshot. On MySQL, DDL is not
+  transactional, so a failed migration can leave the schema half changed.
+  - With both the backend and the artifacts external, there is no PVC and the chart uses a `RollingUpdate`
+    Deployment. The `3.18.1` pod keeps serving while the `3.19.0` pod migrates. That is low risk: the changes
+    are additive, and MLflow checks the schema only at start. But a `3.18.1` pod that restarts during the
+    rollout fails. With external backend and artifacts on the PVC, the chart uses `Recreate`.
+  - Use one database per profile. Two pods that migrate one database at once can fail once.
+- **Go back to `3.18.1`** *(not run)*. The order matters: a `3.18.1` pod crash-loops on the migrated
+  database, and ArgoCD `selfHeal` undoes a manual scale-down. For profile `team-a`:
+  1. Turn off auto-sync for `mlflow-team-a`. With a root Application, turn it off there first, or its
+     `selfHeal` puts the child's sync policy back:
+     `kubectl -n argocd patch application mlflow-team-a --type merge -p '{"spec":{"syncPolicy":{"automated":null}}}'`
+  2. Stop MLflow: `kubectl -n team-a scale deploy/mlflow --replicas=0`.
+  3. Start a helper pod that mounts PVC `mlflow` (it is `ReadWriteOnce`, so MLflow must be stopped).
+  4. Copy the backup to `/mlflow/mlflow.db` in the helper pod, and remove `/mlflow/mlflow.db-wal` and
+     `/mlflow/mlflow.db-shm` if they exist. Delete the helper pod. For an external database, restore it instead.
+  5. Roll Keelson back to v0.5.1, then turn sync back on.
 - Not yet verified on a tagged release.
 
 ### Switch to the renamed upstream repo
