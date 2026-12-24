@@ -159,15 +159,17 @@ printf '%s\n%s' "${r#* }" "${r%% *}"
 STUB
 printf '#!/bin/sh\n' >"$tmp/bin/sleep"; chmod +x "$tmp/bin/sleep"
 PRED='200 {"predictions":[1,1]}' NOTFOUND='404 <pre>Cannot GET /v1</pre>'
-# route <2b code> <replies>: probe with a fake clock (sleep moves SECONDS), then the verdict in $tmp/verdict and $vrc.
+# route <2b code> <replies> [2b body]: probe with a fake clock (sleep moves SECONDS), then the verdict in $tmp/verdict and $vrc.
 route() {
-  echo "Test 2b host-based (with token): HTTP $1 | body" >"$tmp/2b"; : >"$tmp/calls"
+  echo "Test 2b host-based (with token): HTTP $1 | ${3-${PRED#* }}" >"$tmp/2b"; : >"$tmp/calls"
   (sleep() { SECONDS=$((SECONDS + $1)); }; PATH="$tmp/bin:$PATH" STUB_REPLIES="$2" kserve_host_route_probe "$tmp/2b" "$NS" localhost:8080) >"$tmp/route" 2>&1
   # shellcheck disable=SC2034  # used in the expect strings
   if kserve_host_route_verdict "$tmp/2b" "$tmp/route" >"$tmp/verdict"; then vrc=0; else vrc=1; fi
 }
 route 200 "$NOTFOUND"
-expect "route: 200 in test 2b asks nothing more" '[[ $vrc == 0 && ! -s "$tmp/calls" && ! -s "$tmp/route" ]] && grep -qx "HTTP 200 in test 2b" "$tmp/verdict"'
+expect "route: 200 in test 2b asks nothing more" '[[ $vrc == 0 && ! -s "$tmp/calls" && ! -s "$tmp/route" ]] && grep -qx "HTTP 200 with a prediction in test 2b" "$tmp/verdict"'
+route 200 "$PRED" '<html>'
+expect "route: 200 without a prediction in test 2b fails" '[[ $vrc == 1 && ! -s "$tmp/verdict" ]]'
 route 404 "$NOTFOUND"$'\n'"$NOTFOUND"$'\n'"$PRED"
 expect "route: 404 then 200 passes and prints the time" '[[ $vrc == 0 ]] && grep -Eqx "HTTP 200 with a prediction [45]s after test 2b got HTTP 404" "$tmp/verdict"'
 expect "route: same host and URL, bounded calls, no token printed" 'grep "^curl " "$tmp/calls" | grep -F -- "--max-time 10" | grep -F "Host: isvc-sklearn.$NS.example.com" | grep -Fq "http://localhost:8080/v1/models/isvc-sklearn:predict" && grep "create token default-editor" "$tmp/calls" | grep -q -- --request-timeout=10s && ! grep -q STUB-TOKEN "$tmp/route"'
@@ -179,10 +181,15 @@ route 404 '200 <html>login</html>'
 expect "route: 200 without a prediction fails" '[[ $vrc == 1 ]] && grep -q "(last: HTTP 200 without a prediction)$" "$tmp/route"'
 expect "route: no probe output fails" '! kserve_host_route_verdict "$tmp/2b" "$tmp/no-such-file"'
 # The kubectl that upstream's script gets: the probe runs before the delete, and only there.
+ln -s "$PWD/tests/e2e/lib/kserve_kubectl.sh" "$tmp/shim-kubectl"   # through a symlink, as kserve.sh does
 shim() { : >"$tmp/calls"; rc=0; PATH="$tmp/bin:$PATH" STUB_REPLIES="$PRED" KSERVE_SHIM_KUBECTL="$tmp/bin/kubectl" KSERVE_SHIM_NS="$NS" KSERVE_SHIM_STDOUT="$tmp/2b" \
-  KSERVE_SHIM_ROUTE="$tmp/route" tests/e2e/lib/kserve_kubectl.sh "$@" >"$tmp/shim.out" 2>&1 || rc=$?; }
-rm "$tmp/route"; shim delete inferenceservice sklearn-iris -n "$NS"
-expect "shim: another command goes straight to kubectl" '[[ $rc == 7 && ! -e "$tmp/route" && $(wc -l <"$tmp/calls") == 1 ]]'
+  KSERVE_SHIM_ROUTE="$tmp/route" "$tmp/shim-kubectl" "$@" >"$tmp/shim.out" 2>&1 || rc=$?; }
+rm "$tmp/route"
+echo "Test 2b host-based (with token): HTTP 404 | x" >"$tmp/2b"   # the probe would run if the wrapper matched
+for name in sklearn-iris isvc-sklearn-raw; do
+  shim delete inferenceservice "$name" -n "$NS"
+  expect "shim: delete $name goes straight to kubectl" '[[ $rc == 7 && ! -e "$tmp/route" && $(wc -l <"$tmp/calls") == 1 ]]'
+done
 shim delete inferenceservice isvc-sklearn -n "$NS"
 expect "shim: probe, then the delete with its own output and exit code" '[[ $rc == 7 && $(cat "$tmp/shim.out") == deleted ]] && grep -q "^host-route up: " "$tmp/route" && [[ $(tail -n 1 "$tmp/calls") == "kubectl delete inferenceservice isvc-sklearn -n $NS" ]]'
 

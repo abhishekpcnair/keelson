@@ -16,7 +16,8 @@
 # Upstream accepts 404 and 503 in test 2b. The wrapper then asks the same host for up to 60s and needs a 200
 # (#265). lib/kserve_kubectl.sh does that from inside upstream's run, just before its delete of isvc-sklearn.
 # Step 2b checks that the KServe controller watches Knative Services (#265), before the profile step.
-# Any failure the wrapper does not accept prints an InferenceService diagnostics group.
+# A failed host route check prints only the race diagnostics (none after a 200 without a prediction).
+# Any other failure of upstream's script that the wrapper does not accept prints an InferenceService diagnostics group.
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -47,6 +48,8 @@ SMOKE="$UP/tests/kserve_test.sh"
 TIMEOUT="${KEELSON_KSERVE_TIMEOUT:-300}s"
 LOCAL_PF='kubectl port-forward -n istio-system svc/cluster-local-gateway 8081:80'   # upstream's test 5
 [[ -f "$SMOKE" ]] || fail "$SMOKE not found; run 'make upstream-cache'"
+grep -q '^kubectl delete inferenceservice isvc-sklearn ' "$SMOKE" \
+  || fail "$SMOKE has no 'kubectl delete inferenceservice isvc-sklearn' line; update the match in tests/e2e/lib/kserve_kubectl.sh (#265)"
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "GATEWAY_PORT must be 8080: upstream's kserve_test.sh test 3 hard-codes localhost:8080"
 
 ok() { echo "ok   $*"; }
@@ -198,7 +201,7 @@ code2a="$(sed -nE 's/^Test 2a path-based \(with token\): HTTP ([0-9]+) .*/\1/p' 
 tried="$( ((attempt == 2)) && echo "attempt 2 of 2" || echo "no re-run"); test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
 host_route_ok() {
   route="$(kserve_host_route_verdict "$OUT" "$ROUTE")" \
-    || fail "upstream accepted HTTP $(kserve_code_2b "$OUT") in test 2b, but the host route was not shown to work (#265): $(grep -m 1 '^host-route down' "$ROUTE" 2>/dev/null || echo "no probe result")"
+    || fail "upstream accepted HTTP $(kserve_code_2b "$OUT") in test 2b, but the host route gave no prediction (#265): $(sed -n 's/^host-route down: //p' "$ROUTE" 2>/dev/null | grep -m 1 . || echo "no probe result (after a 200, see the test 2b line above)")"
 }
 if (( rc == 0 )); then
   host_route_ok
