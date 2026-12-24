@@ -104,6 +104,9 @@ with tempfile.TemporaryDirectory() as t:
             print("\n".join(diff[:80]))
 print(f"{total} objects compared")
 files = [out / "root.yaml", *sorted((out / "artifact/cluster").glob("*.yaml")), *sorted((out / "artifact/components").glob("*/helmrelease.yaml"))]
+if not shutil.which("kubeconform"):
+    print("no kubeconform here: e2e.sh validates the Flux objects with a strict server-side dry run instead")
+    sys.exit(bad)
 r = subprocess.run(["kubeconform", "-strict", "-summary", "-schema-location",
                     str(schemas) + "/{{ .ResourceKind }}{{ .KindSuffix }}.json", *map(str, files)],
                    capture_output=True, text=True)

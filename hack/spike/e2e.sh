@@ -64,6 +64,10 @@ py "$SPIKE/argo2flux.py" --values "$SCENARIO" --upstream "$(upstream_dir)" --out
   --artifact-url oci://registry.e2e-registry.svc:5000/keelson-flux --artifact-tag "$TAG" \
   --chart-url "oci://$E2E_REG_REPO/keelson" --chart-tag "$TAG"
 py "$SPIKE/offline_check.py" "$OUT" "$(upstream_dir)" "$E2E_ROOT/.cache/flux/schemas" || fail "offline check failed"
+for f in "$OUT/root.yaml" "$OUT"/artifact/cluster/*.yaml "$OUT/check-workspace.yaml" "$OUT"/artifact/components/*/helmrelease.yaml; do
+  [[ ! -f "$f" ]] || kubectl apply --dry-run=server --validate=strict -f "$f" >/dev/null || fail "the Flux CRDs refuse ${f#"$OUT"/}"
+done
+log "The Flux CRDs accept every generated object"
 
 # 2. Push the artifact and apply the root.
 kubectl -n e2e-registry port-forward svc/registry "$E2E_REG_PORT:5000" >"$OUT/port-forward.log" 2>&1 & E2E_REG_PF=$!
