@@ -33,6 +33,8 @@ follow [Option A](#option-a-volume-snapshot) with these names: pause `mlflow-<pr
   A database from Monday with artifacts from Friday gives runs with missing artifacts. Use this order: stop
   starting new runs, scale SeaweedFS to 0 ([Option A](#option-a-volume-snapshot), step 2), take the
   [`mysqldump`](#bundled-mysql), then take the snapshot. Runs in progress fail while SeaweedFS is down.
+- **Before an upgrade, also export the custom resources of each module you upgrade**
+  ([Recover from a failed upgrade](failed-upgrade.md#before-every-upgrade)). It is a safety copy, not a tested restore.
 - **Backups hold secrets.** A database dump, a volume snapshot and an object export all carry credentials
   and user data. Store them like secrets.
 

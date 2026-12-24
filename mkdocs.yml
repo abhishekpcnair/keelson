@@ -84,6 +84,7 @@ nav:
   - Operate:
       - Support matrix: support-matrix.md
       - Upgrade: upgrade.md
+      - Recover from a failed upgrade: operations/failed-upgrade.md
       - Uninstall: uninstall.md
       - Backup and restore: operations/backup-restore.md
       - Error codes: troubleshooting/codes.md
