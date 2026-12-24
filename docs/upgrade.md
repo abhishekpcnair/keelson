@@ -15,6 +15,12 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
 1. Read the release notes in [`CHANGELOG.md`](https://github.com/abhishekpcnair/keelson/blob/main/CHANGELOG.md) for every release between yours and
    the new one, and the section for your step [below](#notes-per-release).
+   Take a [backup](operations/backup-restore.md) and save the CRD versions
+   ([Before every upgrade](operations/failed-upgrade.md#before-every-upgrade)):
+
+   ```sh
+   kubectl get crd -o custom-columns='NAME:.metadata.name,VERSIONS:.spec.versions[*].name,STORED:.status.storedVersions[*],CONVERSION:.spec.conversion.strategy' > crds-before.txt
+   ```
 2. Re-apply the ArgoCD health checks from the new release. The file can change between releases (#163).
    Take it from the new release tag, not from an old checkout:
 
@@ -199,3 +205,9 @@ If an Application stays `Progressing` or `Degraded`, read its sync result:
 ```sh
 kubectl -n argocd get application <name> -o jsonpath='{.status.operationState.message}'
 ```
+
+## If the upgrade fails
+
+If a controller does not come up after ArgoCD applied a newer CRD, a Git revert alone may not be safe.
+Compare the CRD versions with `crds-before.txt` before you roll back.
+[Recover from a failed upgrade](operations/failed-upgrade.md) says which path to take.
