@@ -85,7 +85,7 @@ Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` list
 
 ### The Flux adapter
 
-`lib/engine_flux.sh` reads Flux Kustomizations and HelmReleases (#391). Its offline tests use a stub `kubectl` (`tests/e2e/test_engine_flux.sh`, `tests/e2e/test_flux_order.py`). On a cluster, the `core:helm@flux` scope runs it (#394): `KEELSON_ENGINE=flux make kind-up`, then `E2E_ENGINE=flux make e2e MODULES=core`. Not yet verified end to end: a scope with HelmReleases (`profiles`, `tls`).
+`lib/engine_flux.sh` reads Flux Kustomizations and HelmReleases (#391). Its offline tests use a stub `kubectl` (`tests/e2e/test_engine_flux.sh`, `tests/e2e/test_flux_order.py`). On a cluster, the scopes `core:helm@flux` (#394), and `profiles:helm@flux` and `tls:helm@flux`, which have HelmReleases (#395), run it. For example: `KEELSON_ENGINE=flux make kind-up`, then `E2E_ENGINE=flux make e2e MODULES=core`.
 
 | Function | Under Flux |
 |---|---|
@@ -112,12 +112,12 @@ The order check (`lib/flux_order.py`) takes each `dependsOn` edge and compares f
 
 ### Flux checks and Flux in CI
 
-`tests/e2e/flux_checks.sh` runs the checks in `tests/e2e/flux/` that are for the job's scope (`E2E_SCOPE`). [`flux/README.md`](flux/README.md) says how to add one. `hack/e2e_matrix.py` puts the script last in the follow-on checks of every `@flux` scope. It fails when no check ran for the scope, so a green Flux job means that a check ran.
+`tests/e2e/flux_checks.sh` runs the checks in `tests/e2e/flux/` that are for the job's scope (`E2E_SCOPE`). [`flux/README.md`](flux/README.md) lists all of them and says how to add one. `hack/e2e_matrix.py` puts the script last in the follow-on checks of every `@flux` scope. It fails when no check ran for the scope, so a green Flux job means that a check ran. The two checks of #395:
 
 | Check | Scopes | What it shows |
 |---|---|---|
 | `flux/20-profile-added.sh` | `profiles` | A profile added to a running install settles (ADR 0012 point 6). It suspends `keelson-profiles` first, so the access release must fail and retry. It prints the number of failed tries and the time to Ready. |
-| `flux/90-data-safety.sh` | `core`, `profiles`, `tls` | Every row of the data-loss table (ADR 0012 point 3). It records UIDs, then compares them after each step. It runs the suspend commands as the ADR prints them. It ends with `helm uninstall keelson`, so it runs last. |
+| `flux/90-data-safety.sh` | `core`, `profiles`, `tls` | The data-loss table (ADR 0012 point 3), except two rows: `flux uninstall`, and an object of a kept kind (CRD, PVC, Namespace) that leaves the upstream source. It records UIDs, then compares them after each step. A step names each generated object that it expects to be renamed; any other missing object fails. It runs the suspend commands as the ADR prints them. It ends with `helm uninstall keelson`, so it runs last. |
 
 A push to `main` runs `profiles:helm@flux` and `tls:helm@flux` (`PUSH_FLUX` in `hack/e2e_matrix.py`), in the same `setup` and `release` jobs. `tag-release.yaml` tags a release commit only when the whole push run of this workflow passed, so both scopes gate tags.
 

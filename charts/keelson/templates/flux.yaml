@@ -1,6 +1,6 @@
 {{- /* Flux objects (ADR 0012 points 1 and 2): only under gitops.engine flux, and only in the parent release.
-       Helm renders this file first, before flux-helm.yaml and applications.yaml, so the check and the guards
-       run here: their messages come first. */}}
+       Helm renders this file before flux-helm.yaml and applications.yaml, so the check and the guards run here:
+       their messages come before a renderer error. The files in components/ render earlier still. */}}
 {{- if and (eq ((.Values.gitops).engine | default "argocd") "flux") (not .Values.component) }}
 {{- include "keelson.flux.check" . }}
 {{- include "keelson.flux.preflight" . }}
