@@ -655,7 +655,8 @@
           "properties": {
             "repoURL": { "type": "string", "pattern": "^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$", "description": "OCI registry path, no scheme (e.g. ghcr.io/org/charts)." },
             "chart": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Chart name in the registry." },
-            "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." }
+            "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." },
+            "insecure": { "type": "boolean", "default": false, "description": "Experimental (Flux only). `true` makes Flux read the chart over plain HTTP. It is for a test registry without TLS, never for production. Under ArgoCD it does nothing: an insecure registry is set on the ArgoCD repository Secret." }
           }
         },
         "dexIssuer": { "type": "string", "pattern": "^https?://[^/\\s]+/dex$", "description": "Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set." }
