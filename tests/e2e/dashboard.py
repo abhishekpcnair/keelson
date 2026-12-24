@@ -18,7 +18,8 @@ Checks:
      login is retried (5 tries, 5 s apart, never silent; #139). Any other status fails at once.
   3. Every PodDefault webhook has a non-empty caBundle, and still has one after a forced
      sync of `dashboard` (a sync re-applies the upstream caBundle: "", so this is what proves that
-     the engine ignores the field); `dashboard` is still ready.
+     the engine ignores the field); `dashboard` is still ready. Flux writes only what has drifted,
+     so under Flux the check first breaks a label on the webhook, and the label must be back (#396).
   4. GET /api/dashboard-links equals data.links of the live ConfigMap kubeflow/dashboard-config, which
      equals the /data/links patch the engine applies to the module, else restated/dashboard-links.yaml. Parsed
      JSON, never bytes (#216, ruling point 5).
@@ -43,6 +44,8 @@ ENDPOINT = os.environ.get("KEELSON_ENDPOINT", "http://localhost:8080")
 DEX_USER = os.environ.get("KEELSON_DEX_USER", "user@example.com")      # upstream static test user (Kind only)
 DEX_PASSWORD = os.environ.get("KEELSON_DEX_PASSWORD", "12341234")      # upstream default; not a Keelson secret
 WEBHOOK = "poddefaults-webhook-mutating-webhook-configuration"
+FLUX = os.environ.get("E2E_ENGINE") == "flux"
+OWNER_LABEL = "kustomize.toolkit.fluxcd.io/name"   # Flux sets it on every object it applies
 SYNC_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_SYNC_TIMEOUT_SECONDS", "300"))
 ENV_INFO_TRIES = 5
 ENV_INFO_WAIT_SECONDS = 5
@@ -87,6 +90,15 @@ def ca_bundles():
     """caBundle of every webhook, from -o json so an empty value on any webhook shows up."""
     cfg = json.loads(kubectl("get", "mutatingwebhookconfiguration", WEBHOOK, "-o", "json"))
     return [w.get("clientConfig", {}).get("caBundle", "") for w in cfg.get("webhooks", [])]
+
+
+def owner_label(value=None):
+    """The webhook's Flux owner label. With a value: set it first, as a manager that is not kubectl's."""
+    if value:
+        kubectl("label", "mutatingwebhookconfiguration", WEBHOOK, f"{OWNER_LABEL}={value}", "--overwrite",
+                "--field-manager=keelson-e2e")
+    cfg = json.loads(kubectl("get", "mutatingwebhookconfiguration", WEBHOOK, "-o", "json"))
+    return cfg["metadata"].get("labels", {}).get(OWNER_LABEL)
 
 
 def engine(*args):
@@ -180,8 +192,12 @@ def main():
 
     bundles = ca_bundles()
     check(bool(bundles) and all(bundles), f"caBundle injected by cert-manager on all {len(bundles)} webhook(s)")
+    if FLUX:
+        check(owner_label("keelson-e2e-broken") == "keelson-e2e-broken", f"broke the label {OWNER_LABEL} on the webhook")
     ok, out = engine("engine_sync", "dashboard", SYNC_TIMEOUT_SECONDS)
     check(ok, f"forced sync of dashboard: {'Succeeded' if ok else out}")
+    if FLUX:
+        check(owner_label() == "dashboard", f"the sync applied the webhook again: {OWNER_LABEL}={owner_label()}")
     bundles = ca_bundles()
     check(bool(bundles) and all(bundles), "caBundle still set on every webhook after the forced sync")
     state, detail = engine_state("dashboard")
