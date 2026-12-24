@@ -32,8 +32,8 @@ jobs:
       - name: Install argocd CLI (pinned, checksum-verified)
         env:
           # Must match ARGOCD_VERSION in hack/kind-up.sh. Bump both together.
-          ARGOCD_VERSION: v3.6.4
-          ARGOCD_SHA256: 918edd91b3e2d5444fc0c682336707cf3fd9eca73bb80a95b890a46494ebef7c
+          ARGOCD_VERSION: v3.6.7
+          ARGOCD_SHA256: ba0626c66c1edb9f2e0b19ed3bae641c9994c915abb586e3ff226a58bd19034b
         run: |
           curl -fsSLo argocd --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://github.com/argoproj/argo-cd/releases/download/${ARGOCD_VERSION}/argocd-linux-amd64"
           echo "${ARGOCD_SHA256}  argocd" | sha256sum -c -
