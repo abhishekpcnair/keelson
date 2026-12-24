@@ -1,0 +1,6 @@
+# expect: profiles[0].name: "flux-system" is a system namespace
+# Under Flux, gitops.flux.namespace is a reserved profile name (ADR 0012).
+gitops:
+  engine: flux
+profiles:
+  - {name: flux-system, owner: a@x.com}

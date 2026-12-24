@@ -1,0 +1,11 @@
+# expect: advanced.modules.kserve.appSpecOverride: it is an ArgoCD setting
+# An Application override has no Flux form (ADR 0012).
+gitops:
+  engine: flux
+advanced:
+  modules:
+    kserve:
+      appSpecOverride:
+        syncPolicy:
+          automated:
+            prune: false

@@ -78,6 +78,13 @@ argocd:
     crds: true
     pvcs: true
     namespaces: true
+# The GitOps engine that delivers the modules: argocd (default) or flux. Flux is experimental.
+# Choose it at install time. Do not change it on a running install.
+gitops:
+  engine: argocd
+  flux:
+    # Experimental. Namespace of the Flux controllers; Keelson creates its Flux objects in it.
+    namespace: flux-system
 # Kubeflow profiles as code. Each entry becomes a Profile owned by `owner`.
 # Removing an entry never deletes the namespace (Prune=false). See
 # docs/configuration/profiles.md.

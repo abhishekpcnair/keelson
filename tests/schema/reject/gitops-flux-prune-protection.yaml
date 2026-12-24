@@ -1,0 +1,7 @@
+# expect: argocd.pruneProtection.pvcs: false is not allowed with gitops.engine: flux
+# Under Flux the keep patches are always on (ADR 0012).
+gitops:
+  engine: flux
+argocd:
+  pruneProtection:
+    pvcs: false
