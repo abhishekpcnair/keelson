@@ -182,6 +182,12 @@ helm get values "$RELEASE" -n "$NS" -o yaml >"$W/installed.yaml" || fail "could 
 no_terminating() { local p; p="$(k get namespaces -o jsonpath='{.items[*].status.phase}')" && [[ "$p" != *Terminating* ]]; }
 wait_until 600 "no namespace is being deleted" no_terminating
 all_ready "$SETTLE"
+if [[ "$SCOPE" != core:* ]]; then   # the component releases read the chart under test from the e2e registry, through Flux
+  k -n "$NS" get ocirepositories.source.toolkit.fluxcd.io "${KEELSON[@]}" \
+    -o custom-columns='OCIREPOSITORY:.metadata.name,URL:.spec.url,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' \
+    | tee "$W/sources" | grep -q ' True ' || { cat "$W/sources"; fail "no Keelson OCIRepository is Ready"; }
+  cat "$W/sources"
+fi
 
 if [[ "$SCOPE" == profiles:* ]]; then
   log "0. Two profiles with access entries, and a PVC of a user in each namespace"
