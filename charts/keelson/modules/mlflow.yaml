@@ -6,9 +6,9 @@ source:
   helm:
     repo: ghcr.io/mlflow/charts   # OCI, no scheme (ADR 0005 amendment); rendered as repoURL
     chart: mlflow
-    version: 3.18.1
-    # OCI manifest digest of 3.18.1: `make chart-cache` fails if the pulled chart differs. Not rendered.
-    digest: "sha256:ad5703336cb83c77cd534541daf71d5abd70a7705f8f92de98479f6c5082583f"
+    version: 3.19.0
+    # OCI manifest digest of 3.19.0: `make chart-cache` fails if the pulled chart differs. Not rendered.
+    digest: "sha256:daa05c55a53e319d64ba8d7fb2e3a95f14ac0dedfd22cdfeb327c33b6d119b45"
   values:
     fullnameOverride: mlflow      # Deployment, Service, PVC and ServiceAccount are all named mlflow
 # ADR 0009: one Application mlflow-<profile> per profiles[] item with mlflow.enabled: true,
