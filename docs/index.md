@@ -8,6 +8,7 @@ The pinned upstream release is listed in the [support matrix](support-matrix.md)
 
 - New here? Follow the [Quickstart on Kind](quickstart-kind.md).
 - Running in production? Read [ArgoCD setup](argocd.md) and the [AKS guide](guides/aks.md).
+- Running Flux, not ArgoCD? Flux support is experimental. Read [Flux setup](flux.md).
 - Choosing what to install? See [Modules](modules/README.md).
 - Looking for a setting? See the [values reference](reference/values.md).
 - Want to know why it works this way? Read the [architecture](design/0001-architecture.md).

@@ -300,6 +300,17 @@ This is not yet verified end to end.
 
 If a check fails, the script writes logs to `.cache/e2e/diagnostics/`.
 
+## Try it with Flux
+
+Flux support is experimental, and `make demo` needs ArgoCD. On a new Kind cluster, this installs your local folder with Flux and runs the core checks:
+
+```sh
+KEELSON_ENGINE=flux make kind-up
+E2E_ENGINE=flux make e2e MODULES=core
+```
+
+CI runs the same two commands. To install by hand, and to see what works, read [Flux setup](flux.md).
+
 ## Smaller machines: the lite profile
 
 The lite profile is for smaller machines, such as a laptop or WSL, where the VM gets half of the host's RAM

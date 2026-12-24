@@ -21,6 +21,7 @@ Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credit
 - You want the reference install, and you are happy to run `kustomize` and `kubectl`: use **upstream Kustomize**.
 - You want one supported product, with a vendor to call: look at **Charmed Kubeflow**, or at another [packaged distribution](https://www.kubeflow.org/docs/started/installing-kubeflow/) listed by the Kubeflow project.
 - You already run ArgoCD, you want one `values.yaml` for the whole platform, and you can accept a young project with one maintainer: try **Keelson**.
+- You run Flux, not ArgoCD: Keelson v0.6.0 adds Flux support, but it is experimental and covers the core modules only ([Flux setup][k-flux]).
 - You want the thinnest possible ArgoCD wrapper with no configuration layer: look at **TheCodingSheikh's chart**, or write your own ApplicationSet.
 - You run deployKF today: its last release is `v0.1.5` (2024-05-27), on Kubeflow 1.8 ([repo][d-repo]). See [deployKF#256][d-256] for its status.
 
@@ -30,7 +31,7 @@ Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credit
 |---|---|---|---|
 | Kubeflow version | `26.10.0` ([values][k-values]) | `26.10.0`, tag commit dated 2026-11-06 ([tag][u-tag]) | The charts ship inside the `26.10.0` tag ([tree][u-tree]) |
 | Delivery | One Helm chart renders ArgoCD Applications ([design §5][k-design-arch]) | `kustomize build` piped to `kubectl apply` ([README][u-readme]) | `helm install` per component. No umbrella chart at `26.10.0` ([tree][u-tree]) |
-| ArgoCD required | Yes. Kind's bootstrap script installs it; elsewhere you bring your own ([ADR 0003][k-adr3]) | No ([README][u-readme]) | No ([dashboard chart][u-helm-dash]) |
+| ArgoCD required | Yes, or Flux from v0.6.0 (experimental, [Flux setup][k-flux]). Kind's bootstrap script installs it; elsewhere you bring your own ([ADR 0003][k-adr3]) | No ([README][u-readme]) | No ([dashboard chart][u-helm-dash]) |
 | Config surface | One `values.yaml` with a JSON schema. You set intent: `domain`, `auth.connectors`, `profiles` ([values reference][k-ref]) | Your own Kustomize overlays and components ([README, "Upgrading and Extending"][u-upgrade]) | Helm values per chart ([pipelines chart][u-helm-kfp]) |
 | Manifests | Wrapped. Applications point at upstream paths at a pinned tag, plus small patches that each carry a header ([ADR 0001][k-adr1]) | The source of truth ([dashboard chart][u-helm-dash]) | Generated from Kustomize. "Kustomize remains the source of truth" ([dashboard chart][u-helm-dash]) |
 | Images | Upstream only. `hack/check_rules.py` fails the build on a non-upstream image ([rules][k-rules]) | Upstream | Upstream (same payloads as Kustomize) ([dashboard chart][u-helm-dash]) |
@@ -50,7 +51,7 @@ The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profile
 |---|---|---|---|---|
 | Kubeflow version | `26.10.0` ([values][k-values]) | 1.8 (`v1.8.0` notebook images) ([values][d-values-nb]) | 1.11 ([bundle][c-bundle]) | 1.11, through the branch `v1.11-branch`, not a tag ([values][t-values]) |
 | Delivery | Helm chart → ArgoCD Applications | A values file → a gomplate generator → ArgoCD Applications ([generator][d-gen], [README][d-readme]) | Juju charms (operators) ([bundle][c-bundle-yaml]) | Helm chart → one ArgoCD AppProject and one Application per upstream path ([template][t-app]) |
-| ArgoCD required | Yes | Yes ([deployKF#110][d-110] asks to remove it) | No. Juju is required ([README][c-readme]) | Yes ([README][t-readme]) |
+| ArgoCD required | Yes, or Flux from v0.6.0 (experimental) | Yes ([deployKF#110][d-110] asks to remove it) | No. Juju is required ([README][c-readme]) | Yes ([README][t-readme]) |
 | Config surface | One `values.yaml`, intent-level, with a schema | One values file, intent-level ([values][d-values]) | Juju charm configuration ([bundle][c-bundle-yaml]) | Upstream paths and ArgoCD fields. No intent layer ([values][t-values]) |
 | Manifests | Wrapped (pinned upstream paths) | Re-templated into the generator ([generator][d-gen]) | Re-packaged as charms ([bundle][c-bundle-yaml]) | Wrapped (upstream paths) ([template][t-app]) |
 | Images | Upstream only | Some forked images: `ghcr.io/deploykf/dashboard`, a Pipelines fork `2.1.0-deploykf.0`, and Bitnami helper images ([dashboard][d-values-img], [Pipelines][d-values-kfp], [Bitnami][d-values-bitnami]) | Not verified | Upstream (the chart sets no images) ([template][t-app]) |
@@ -64,7 +65,7 @@ The last recorded Kind run of core, dashboard, Workspaces, Pipelines and profile
 
 ## When not to pick Keelson
 
-- **You don't run ArgoCD, and don't want to.** Keelson renders ArgoCD Applications and nothing else. Use upstream Kustomize or the upstream Helm charts.
+- **You run neither ArgoCD nor Flux, and don't want to.** Keelson renders objects for one of them and nothing else. Its Flux support is experimental ([Flux setup][k-flux]). Use upstream Kustomize or the upstream Helm charts.
 - **You manage several clusters from one ArgoCD.** Multi-cluster is a non-goal ([design §3][k-design-goals]). deployKF supported it with an Application name prefix ([values][d-values-argocd]), but deployKF's last release is from 2024-05-27.
 - **Your nodes are ARM64.** ARM64 is a non-goal for Keelson ([design §3][k-design-goals]). Upstream warns that some images may not exist for `linux/arm64` ([README][u-readme-arm]).
 - **You need a commercially supported product.** Keelson has no vendor behind it. Look at Charmed Kubeflow or the other [packaged distributions](https://www.kubeflow.org/docs/started/installing-kubeflow/).
@@ -95,6 +96,7 @@ Issues are linked as they were on 2026-11-30: deployKF#256 was opened on 2025-05
 [k-adr1]: adr/0001-wrap-upstream-dont-copy.md
 [k-adr3]: adr/0003-kind-bootstrap-installs-argocd.md
 [k-adr10]: adr/0010-upstream-kubeflow-helm-charts.md
+[k-flux]: flux.md
 [k-ref]: reference/values.md
 [k-auth]: configuration/authentication.md
 [k-profiles]: configuration/profiles.md

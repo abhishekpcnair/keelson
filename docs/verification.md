@@ -133,6 +133,19 @@ These features shipped in `v0.5.2`. Their CI rows were dispatched by hand on the
 | Recover from a failed upgrade, API server part (#368): applying a CRD that makes `v2` the storage version adds `v2` to `status.storedVersions` at once; the API server refuses a CRD that drops a stored version; a read at the old version hides a new-only field, and a write there drops it; a read of an `LLMInferenceService` at `v1alpha1` fails when its conversion webhook is down. Checked in the #368 build session on a bare `kube-apiserver` v1.37.0 taken from the Kind node image, because Kind could not start pods there. Not yet on Kind | `docs/operations/failed-upgrade.md` | The toy-CRD commands under "Laptop e2e" in the PR for #368, on `kind create cluster` | n/a | | | | `pending-owner-run` |
 | Recover from a failed upgrade, full drill (#368): the KServe worked example on a Keelson install, and ArgoCD's sync message when it applies a CRD that drops a stored version | `docs/operations/failed-upgrade.md` | `make e2e MODULES=kserve`; create one `LLMInferenceService`; pause the Applications; scale `llmisvc-controller-manager` to 0; read the object at `v1alpha2` and `v1alpha1`. Then sync a test Application with the toy CRD stored at `v2`, revert it to the `v1`-only CRD and read `status.operationState.message`. Also check the rollback step `argocd app terminate-op keelson` while a sync of the new revision is still running | root-app | | | | `pending-owner-run` |
 
+### Kind (v0.6 scope, Flux)
+
+These rows use `gitops.engine: flux`, which ships as experimental in `v0.6.0`. The engine is Flux `v2.10.2` on Kind. Commit `ae2d7da` is on the #398 branch: the Flux chart of #392 and #393 plus a temporary script that ran the commands of the guide.
+
+| Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
+|---|---|---|---|---|---|---|---|
+| Core modules under Flux: 14 Kustomizations Ready, the `dependsOn` order, the core smoke tests (#392, #394) | | `KEELSON_ENGINE=flux make kind-up && E2E_ENGINE=flux make e2e MODULES=core` (CI: the `core:helm@flux` scope) | helm | v1.37.0 | [51668137997](https://github.com/abhishekpcnair/keelson/actions/runs/51668137997) on `ae2d7da`, job `release core:helm@flux`; before it [51664718645](https://github.com/abhishekpcnair/keelson/actions/runs/51664718645), [51664730175](https://github.com/abhishekpcnair/keelson/actions/runs/51664730175) and [51664730279](https://github.com/abhishekpcnair/keelson/actions/runs/51664730279) on `8a51148` (PR #420) | 2026-12-24 | `verified` |
+| The commands of `docs/flux.md`, run as printed, with the chart from the repository in place of the unpublished `0.6.0` (#398). After `helm uninstall`, 122 objects kept their UID and the contributor's access was gone. Not run: `helm install` from the registry | | Follow `docs/flux.md` on a new Kind cluster | helm | v1.37.0 | [51668137997](https://github.com/abhishekpcnair/keelson/actions/runs/51668137997) on `ae2d7da`, job `release core:helm@flux`, step "Follow-on checks" (`DOCS PROOF OK`) and, for the install, step "make e2e" | 2026-12-24 | `verified` |
+| Profiles under Flux: both profile releases Ready, Pod Security labels, Dex OIDC connector, groups (#393) | | `E2E_ENGINE=flux make e2e MODULES=profiles`, then `tests/e2e/pss.sh`, `auth_oidc.sh` and `groups.sh` (CI: the `profiles:helm@flux` scope) | helm | v1.37.0 | [51668137997](https://github.com/abhishekpcnair/keelson/actions/runs/51668137997) on `ae2d7da`, job `release profiles:helm@flux`; before it [51667774613](https://github.com/abhishekpcnair/keelson/actions/runs/51667774613) (the #395 branch) | 2026-12-24 | `verified` |
+| Self-signed TLS under Flux (#393) | | `E2E_ENGINE=flux make e2e MODULES=tls && E2E_ENGINE=flux tests/e2e/tls_selfsigned.sh` (CI: the `tls:helm@flux` scope) | helm | v1.37.0 | [51668137997](https://github.com/abhishekpcnair/keelson/actions/runs/51668137997) on `ae2d7da`, job `release tls:helm@flux`; before it [51667774613](https://github.com/abhishekpcnair/keelson/actions/runs/51667774613) (the #395 branch) | 2026-12-24 | `verified` |
+| Flux with the shipped chart: turning off one module, and the suspend commands before an uninstall (ADR 0012 point 3). Both passed in the trial only | `docs/flux.md` | The data-safety check of #395 | helm | | | | `pending-owner-run` |
+| Flux on a cluster other than Kind, `gitops.flux.namespace` other than `flux-system`, an upgrade between two releases, `tls.issuer: letsencrypt` and profile `viewers` under Flux | `docs/flux.md` | Follow `docs/flux.md` with those values | helm | | | | `pending-owner-run` |
+
 ### Release workflow
 
 The `sbom` job runs after the tag is pushed, so a failure on a tag is found after that release. It is fixed by a re-run of the job, and it blocks the next stable tag only if the dry run fails too.
@@ -178,6 +191,23 @@ These checks need a published tag, so they can't block one. Run them on the firs
 | Image-list attestation (`images.json`, `--type custom`) on the chart digest (#229). Checked on `v0.5.0` only | | The image-list command from the README on a released tag from `0.4.1` to `0.5.1`: it returns at least one attestation, and each list equals the release's `images.json`. Post the output on [#229](https://github.com/abhishekpcnair/keelson/issues/229) | n/a | n/a | [49916000098](https://github.com/abhishekpcnair/keelson/actions/runs/49916000098) on `5615e02` (tag `v0.5.0`): [#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-7788445227), one attestation, equal to `images.json` | 2026-12-16 | `verified` |
 | Image-list attestation with Keelson's own predicate type, `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1`, on the chart digest (#229) | | The new-type image-list command from the README on the first tag after `0.5.1`: it returns one attestation whose list equals the release's `images.json`, and `--type custom` returns none. Post the output on [#229](https://github.com/abhishekpcnair/keelson/issues/229) | n/a | n/a | [51598415391](https://github.com/abhishekpcnair/keelson/actions/runs/51598415391) on `4126a96` (tag `v0.5.2`): [#185 comment](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-8036392429) ([commands](https://github.com/abhishekpcnair/keelson/issues/185#issuecomment-8038370866)) and [#229 comment](https://github.com/abhishekpcnair/keelson/issues/229#issuecomment-8036392827) | 2026-12-24 | `verified` |
 | Artifact Hub metadata in the published chart, and after registration the `artifacthub.io` tag, "Signed" and Verified Publisher (#204) | `docs/artifacthub.md`, `docs/release-checklist.md` | The commands in `docs/artifacthub.md`, "After a tag", on the first tag that carries the metadata; after registration, the Artifact Hub page shows the version and "Signed" | n/a | n/a | | | `pending-owner-run` |
+
+## Check the chart signature under Flux
+
+Keelson does not ask Flux to check the chart's cosign signature. Check it yourself before you install or upgrade.
+Put the version you install in place of `0.5.2`:
+
+```sh
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.5.2 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
+```
+
+It exits with an error when no signature matches. It is slow: about 3 minutes for `0.5.2`, with cosign `v3.1.4` on 2026-12-24.
+
+Why Flux does not do this yet: each release attaches more than 100 SBOM attestations to the chart, and Flux's verifier downloads all of them.
+For `0.5.2` that was 337 MB and over 4 minutes, which is more than Flux's default limits allow. The attestations have to move first
+([ADR 0012, point 7](adr/0012-flux-engine.md#7-components-and-chart-sources)). What Flux does pin is the chart version: the `OCIRepository` names one exact tag.
 
 ## Not checks
 

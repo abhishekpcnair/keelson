@@ -1,0 +1,270 @@
+# Flux setup for Keelson
+
+Keelson installs Kubeflow, the machine-learning platform for Kubernetes. It is one Helm chart.
+The chart does not hold the Kubeflow manifests. It renders GitOps objects that point at the official
+Kubeflow manifests, at a pinned release. With `gitops.engine: flux`, those are Flux objects. You need no ArgoCD.
+
+> **Status: experimental.** Flux support comes with Keelson v0.6.0. Older charts reject the `gitops` key.
+> It is tested on Kind only, with Flux 2.10.2 on Kubernetes 1.37. ArgoCD is still the default engine.
+> [What is proven](#what-is-proven) lists what a cluster run has shown and what it has not.
+
+> **Warning: choose the engine at install time.** Never change `gitops.engine` on a running install.
+> There is no supported move from ArgoCD to Flux, or back. Don't rely on an error to stop you.
+> A root ArgoCD Application can have no guard at all: setting `gitops.engine: flux` there makes ArgoCD prune every
+> Keelson Application, while Flux takes over the same workloads.
+
+## Before you start
+
+| You need | Detail |
+|---|---|
+| Flux | 2.10. Tested with 2.10.2. Other minors are not supported while this is experimental |
+| Controllers | `source-controller`, `kustomize-controller` and `helm-controller`, in the namespace `flux-system`. Keelson installs none of them |
+| Kubernetes | Tested on 1.37, the version that upstream Kubeflow tests |
+| Tools | `kubectl`, `helm` v4 and the `flux` CLI |
+| Network | The controllers read `github.com` and `ghcr.io` |
+| Room | Kubeflow is large. Plan for about 16 GB of RAM ([Quickstart](quickstart-kind.md#before-you-start)) |
+
+Check Flux first. Every line must have a check mark:
+
+```sh
+flux check
+```
+
+If your controllers run in another namespace, set `gitops.flux.namespace` and use that name in every command below. This is not yet verified end to end.
+
+No cluster yet? This makes a Kind cluster with Flux 2.10.2 and without ArgoCD:
+
+```sh
+git clone https://github.com/abhishekpcnair/keelson.git && cd keelson
+KEELSON_ENGINE=flux make kind-up
+kubectl config use-context kind-keelson
+```
+
+## Recommended: check dependencies more often
+
+Keelson's modules wait for each other. Flux looks again every 30 seconds by default, so each step can add a wait.
+Set `--requeue-dependency=5s` on kustomize-controller. The flag applies to every Kustomization in the cluster, not only Keelson's.
+
+To try it on a test cluster:
+
+```sh
+kubectl -n flux-system patch deployment kustomize-controller --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--requeue-dependency=5s"}]'
+kubectl -n flux-system rollout status deployment/kustomize-controller
+```
+
+If you installed Flux with `flux bootstrap`, put the same patch in `flux-system/kustomization.yaml` in your repository.
+Otherwise Flux undoes it:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - gotk-components.yaml
+  - gotk-sync.yaml
+patches:
+  - target:
+      kind: Deployment
+      name: kustomize-controller
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --requeue-dependency=5s
+```
+
+How much it helps, on Kind in CI. These are single runs, not a benchmark:
+
+| Install | With `5s` | With the default `30s` |
+|---|---|---|
+| The chart, core modules | 239 s (one run) | 285, 301 and 309 s |
+| The trial before the chart had Flux support, core modules and a profile | 271 and 276 s | 428 and 458 s |
+
+## Install
+
+1. Write `values.yaml`. This one is for Kind:
+
+    ```yaml
+    platform: kind
+    gitops:
+      engine: flux
+    ```
+
+    On another cluster, leave out `platform: kind`. Then set your domain and login:
+    [Domain and TLS](configuration/domain-and-tls.md), [Authentication](configuration/authentication.md). Flux on such a cluster is not yet verified end to end.
+
+2. Install the chart into the namespace of the Flux controllers:
+
+    ```sh
+    helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0 \
+      --namespace flux-system -f values.yaml
+    ```
+
+    To check the chart's signature first, see [Check the chart signature](verification.md#check-the-chart-signature-under-flux).
+
+3. Wait. `helm install` returns at once, and Flux does the work after that:
+
+    ```sh
+    kubectl -n flux-system wait kustomizations.kustomize.toolkit.fluxcd.io \
+      -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=20m
+    ```
+
+    To watch it instead, run `flux get kustomizations --watch`. `dependency ... is not ready` is normal during an install.
+
+4. Open the dashboard:
+
+    ```sh
+    kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80
+    ```
+
+    Go to `http://localhost:8080`. On Kind, log in as `user@example.com` with password `12341234`.
+    This login is public. Never use it on a shared cluster.
+
+## Add a user
+
+A Kubeflow profile is a namespace that one user owns. Add it to `values.yaml`:
+
+```yaml
+platform: kind
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    contributors: [bob@example.com]
+gitops:
+  engine: flux
+```
+
+Then upgrade the release:
+
+```sh
+helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0 \
+  --namespace flux-system -f values.yaml
+kubectl -n flux-system wait helmreleases.helm.toolkit.fluxcd.io \
+  -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=10m
+```
+
+`keelson-profiles-access` can show `InstallFailed` or `UpgradeFailed` at first: it waits for the new namespace. Flux tries again every 30 seconds.
+On a fresh install that already has profiles, both releases do this for a few minutes, until the dashboard module is ready.
+[Profiles](configuration/profiles.md) has every setting.
+
+## What Keelson renders
+
+| Object | How many | Example name |
+|---|---|---|
+| `GitRepository` | One for the pinned Kubeflow release | `keelson-upstream-26-10-0` |
+| `Kustomization` | One for each module | `dashboard` |
+| `OCIRepository` | One for the pinned Keelson chart, only with profiles or Keelson's own TLS certificate | `keelson-chart-0-6-0` |
+| `HelmRelease` | Two for profiles, one for the TLS certificate | `keelson-profiles`, `keelson-profiles-access`, `keelson-tls` |
+
+All of them have the label `app.kubernetes.io/part-of: keelson`. For example, this is part of the `oauth2-proxy` module:
+
+```yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: oauth2-proxy
+  namespace: flux-system
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/oauth2-proxy/overlays/m2m-dex-and-kind
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: istio
+```
+
+- `dependsOn` and `wait: true` give the order: a module starts when the modules it needs are healthy.
+- `deletionPolicy: Orphan` protects your workloads: when a module's Kustomization goes, its workloads and data stay.
+- `dependsOn` can't link a HelmRelease to a Kustomization. Keelson's HelmReleases retry every 30 seconds until what they need exists.
+
+To see the objects without a cluster, run `helm template` with the same arguments as `helm install`.
+
+## Which modules work
+
+| Works under Flux | Modules |
+|---|---|
+| Yes, on by default | `cert-manager`, `cert-manager-kubeflow`, `istio-crds`, `istio-namespace`, `istio`, `dex`, `oauth2-proxy`, `kubeflow-namespace`, `kubeflow-roles`, `kubeflow-istio-resources`, `dashboard`, `pipelines`, `workspaces`, `workspace-kinds` |
+| Yes, when you set `profiles`, or `tls.issuer` to `selfsigned` or `letsencrypt` | `keelson-profiles`, `keelson-tls` |
+| Not yet | `mlflow`, `keelson-mlflow`, `cluster-local-gateway`, `knative-serving`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
+
+A module that does not work yet fails the render, so nothing is half installed. For example:
+
+```text
+modules.katib.enabled: module katib is not ported to gitops.engine: flux yet (ADR 0012 point 14). Turn it off, or use gitops.engine: argocd
+```
+
+## Settings that fail under Flux
+
+These settings are for ArgoCD. Under Flux each one fails the render, and the message names it:
+
+- `advanced.modules.<module>.appSpecOverride`
+- `argocd.extraSourceRepos`
+- `argocd.destinationServer` with a remote cluster. Flux installs into its own cluster only
+- `argocd.pruneProtection.crds`, `.pvcs` or `.namespaces` set to `false`. Under Flux this protection is always on
+
+## Remove Keelson
+
+```sh
+helm uninstall keelson --namespace flux-system
+```
+
+This removes the Flux objects. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
+**The access that Keelson gave to contributors, viewers and groups is deleted.** ArgoCD leaves that access in place.
+To keep it, suspend the HelmReleases first: [ADR 0012, point 3](adr/0012-flux-engine.md#3-data-loss) has the commands.
+
+Remove the Keelson release before you run `flux uninstall`.
+
+## Limits
+
+- **No move from ArgoCD.** Install Keelson with Flux on a cluster that does not have Keelson yet.
+- **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
+- **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
+- **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
+- **`make status` reads ArgoCD only.** Use `flux get kustomizations` and `flux get helmreleases`.
+- **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
+- **One missing profile namespace holds back access changes.** `keelson-profiles-access` can't finish while any profile namespace is missing. Until then, a contributor you removed from another profile keeps access. Fix or remove the broken profile.
+
+### If you wrap the chart yourself
+
+You may still want your own HelmRelease or Kustomization around Keelson. It is untested, so know these two traps:
+
+- Never set `install.remediation.retries` on a HelmRelease that installs the Keelson chart. A slow first install then counts as failed, and Flux uninstalls it before it tries again.
+- A Kustomization of yours that manages Keelson's Flux objects undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
+
+```sh
+flux reconcile kustomization dashboard
+```
+
+## If something is not Ready
+
+```sh
+flux get kustomizations
+flux get helmreleases
+kubectl -n flux-system describe kustomizations.kustomize.toolkit.fluxcd.io dashboard
+```
+
+Start with the first object that has no unready dependency. Its message names the problem.
+[KSN-004](troubleshooting/codes.md) has more steps.
+
+## What is proven
+
+"Proven" means a run on a Kind cluster in CI, with Flux 2.10.2 on Kubernetes 1.37.
+
+| Proven | How |
+|---|---|
+| Every command on this page, from `flux check` to `helm uninstall` | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet |
+| The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
+| Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
+| A self-signed TLS certificate | The TLS checks |
+| `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
+
+| Not yet verified end to end | |
+|---|---|
+| Any cluster other than Kind | AKS and others are untested with Flux |
+| Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
+| Turning off one module, and the commands that keep access on uninstall | They worked in the trial. They have not run with the shipped chart |
+| `tls.issuer: letsencrypt`, and `viewers` in a profile | Only the render is tested |
+
+The [verification ledger](verification.md#kind-v06-scope-flux) links each run. The design and its reasons are in [ADR 0012](adr/0012-flux-engine.md).
