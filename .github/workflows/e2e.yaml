@@ -263,7 +263,7 @@ jobs:
         env:
           PREPULL_TRIES: "7"
           IMAGE_CACHE_DIR: ""
-          FLUX_REQUEUE_DEPENDENCY: ${{ matrix.module == 'flux-core-5s' && '5s' || '' }}
+          FLUX_REQUEUE_DEPENDENCY: ${{ (matrix.module == 'flux-core-5s' || startsWith(matrix.module, 'flux-live-')) && '5s' || '' }}
       - run: make kind-up
         if: ${{ !startsWith(matrix.module, 'flux-') }}
         env:

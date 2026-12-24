@@ -81,6 +81,10 @@ case "$MODULES" in
   flux-core) exec "$E2E_ROOT/hack/spike/e2e.sh" rendered ;;
   flux-core-5s) exec "$E2E_ROOT/hack/spike/e2e.sh" rendered ;;
   flux-core-hr) E2E_TIMEOUT=12m exec "$E2E_ROOT/hack/spike/e2e.sh" helmrelease ;;
+  flux-live-keep) exec "$E2E_ROOT/hack/spike/hr-live.sh" keep ;;
+  flux-live-split) exec "$E2E_ROOT/hack/spike/hr-live.sh" split ;;
+  flux-live-single) exec "$E2E_ROOT/hack/spike/hr-live.sh" single ;;
+  flux-live-uninstall) exec "$E2E_ROOT/hack/spike/hr-live.sh" uninstall ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
   *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, kserve-jwt, katib, trainer, spark, dashboard-links or all)" ;;
 esac
