@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# E2E: install Keelson on the current kube context (which must already run ArgoCD,
-# for example from `make kind-up`), wait until every Keelson Application is Synced
-# and Healthy, then run each enabled module's smoke test.
+# E2E: install Keelson on the current kube context (which must already run the GitOps engine:
+# ArgoCD from `make kind-up`, or Flux from `KEELSON_ENGINE=flux make kind-up`), wait until every
+# Keelson Application is Synced and Healthy (under Flux: every Kustomization and HelmRelease is
+# Ready; the messages below still say Application), then run each enabled module's smoke test.
 # Engine state is read only through the engine_* functions of lib/engine.sh (#383).
 #
 # Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|spark|dashboard-links|all> [extra helm args...]
@@ -10,10 +11,12 @@
 # or waits, check that page too.
 # Environment:
 #   E2E_TIMEOUT  how long to wait for Synced + Healthy (default 30m; s/m/h suffix)
-#   E2E_ENGINE   the GitOps engine under test (default argocd, the only one so far; lib/engine.sh)
+#   E2E_ENGINE   the GitOps engine under test: argocd (default) or flux (lib/engine.sh). This
+#                script never sets gitops.engine: engine_install of the Flux adapter does (#394)
 #   E2E_INSTALL  helm (default): helm upgrade --install. root-app (#22): install through a root
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
+#                ArgoCD only: under Flux a helm install is ordered too, and checked (dependsOn).
 #   E2E_PROOF=1  this is a proof run: fail unless every Kind node is cold (hack/kind-cache-status.sh, #251)
 #   KEEP=1       after success, keep a gateway port-forward on localhost:$GATEWAY_PORT open
 #                (Ctrl-C to stop) so you can look around by hand. It forwards the port the
