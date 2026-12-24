@@ -1,0 +1,14 @@
+# expect: F5 profiles after dashboard: cross-kind edge is not in the edge table
+# hack/test_check_flux_registry.py writes this as module files, an edge table and a component golden (#390).
+modules:
+  dashboard: {source: {type: kustomize}, dependsOn: [], flux: {}}
+  profiles:
+    source: {type: keelson, component: profiles}
+    dependsOn: [dashboard]
+    flux:
+      releases:
+        - {name: profiles, kinds: [Profile], keep: [Profile]}
+        - {name: profiles-access, kinds: [RoleBinding, AuthorizationPolicy], keep: []}
+edges: []
+golden:   # component -> the kinds in its golden
+  profiles: [Profile, RoleBinding, AuthorizationPolicy]
