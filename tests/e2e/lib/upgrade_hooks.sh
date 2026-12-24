@@ -3,8 +3,9 @@
 #   settle           E2E_BEFORE_WAIT: before the Synced and Healthy wait, wait until ArgoCD works on
 #                    the new chart, so the wait can't pass on the old release's status
 #   compare          E2E_BEFORE_SMOKE: write after.json and compare it with before.json; each object
-#                    seed.json names must be in before.json (--require). With MLflow runs in seed.json
-#                    (#373), read each back through the new server (lib/mlflow_upgrade.py read)
+#                    seed.json names must be in before.json (--require). With MODULES=mlflow
+#                    (E2E_UPGRADE_MODULE, #373), read each seeded MLflow run back through the new server, which
+#                    must run the chart version of charts/keelson/modules/mlflow.yaml (lib/mlflow_upgrade.py read)
 #   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON; with seed.json,
 #                    also the Workspaces and the KFP runs of the namespaces it names
 #   seed             on the old release (#236): a pipeline run with upstream's pipeline_v2_test.py and
@@ -126,9 +127,13 @@ compare() {
   for r in $(seed_list); do require+=(--require "$r"); done
   py "$E2E_ROOT/hack/upgrade_check.py" compare "$E2E_UPGRADE_DIR/before.json" "$E2E_UPGRADE_DIR/after.json" \
     --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md" ${require[@]+"${require[@]}"} || rc=1
-  # #373: the seeded MLflow runs, through the new servers. Runs even when the compare failed.
-  if [[ -f "$seed_file" ]] && py -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("mlflow") else 1)' "$seed_file"; then
-    py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" read "$seed_file" || rc=1
+  # #373: the seeded MLflow runs, through the new servers, which must run this commit's chart pin.
+  # Runs even when the compare failed; mlflow_upgrade.py read fails when seed.json has no MLflow runs.
+  if [[ "${E2E_UPGRADE_MODULE:-}" == mlflow ]]; then
+    local expect
+    expect="$(py -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["source"]["helm"]["version"])' \
+      "$E2E_ROOT/charts/keelson/modules/mlflow.yaml")" || fail "compare: no source.helm.version in charts/keelson/modules/mlflow.yaml"
+    ARGOCD_NS="$ns" py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" read "$seed_file" --expect "$expect" || rc=1
   fi
   return "$rc"
 }

@@ -178,6 +178,7 @@ class Build(unittest.TestCase):
 
     def test_upgrade_modules_in_upgrade_sh(self):
         # Every upgrade scope's module is a case of tests/e2e/upgrade.sh, which fails on any other.
+        # The regex depends on that case's layout: two spaces, `<module>) scenario=`.
         with open(os.path.join(ROOT, "tests/e2e/upgrade.sh")) as f:
             text = f.read()
         for module in m.UPGRADE_SCOPES.values():
