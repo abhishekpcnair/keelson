@@ -108,7 +108,9 @@ of an `existing` Secret. The render also fails if you turn off the `keelson-tls`
 `selfsigned` or `letsencrypt`. To bring your own Secret, use `existing`.
 
 When you switch from `selfsigned` or `letsencrypt` to another issuer, the `keelson-tls` Application goes away,
-but ArgoCD keeps what it made. Delete it yourself:
+but ArgoCD keeps what it made. Under Flux (`gitops.engine: flux`, experimental) the `keelson-tls` HelmRelease goes away, and
+every object it made stays too. A ClusterIssuer that a values change drops also stays in the cluster, unused: for example the
+staging one, when you move to `production`. Delete what you no longer need yourself:
 
 ```sh
 kubectl -n istio-system delete certificate keelson-tls

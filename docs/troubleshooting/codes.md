@@ -150,7 +150,8 @@ kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeed
 For an Application that is not ready, the ArgoCD UI, or `kubectl -n argocd describe applications.argoproj.io <name>`, shows which resource is not Healthy.
 `make status` shows the same list, with a code for each Application that has a known problem. It reads ArgoCD only.
 For a Flux object, read the `Ready` condition's message: `kubectl -n flux-system describe kustomizations.kustomize.toolkit.fluxcd.io <name>`.
-It names the dependency that is not ready. While a health check runs, it says only that health checks are running. It names the resource that is not ready only after the health check has timed out (the Kustomization's `spec.timeout`, 5 minutes by default in Keelson).
+It names the dependency that is not ready. While a health check runs, read the `Reconciling` and `Healthy` conditions instead: they say that health checks are running.
+The resource is named once the check has failed: at the timeout (the Kustomization's `spec.timeout`, 5 minutes by default in Keelson), or earlier when a resource has failed.
 Until then, `pods-not-running.txt` shows what the Kustomization waits for.
 
 **Fix.** Fix the cause the diagnostics show, then rerun `make e2e`. It reinstalls in place.

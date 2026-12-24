@@ -941,8 +941,24 @@ class FluxRules(unittest.TestCase):
 
     def test_f3_reads_a_source_that_nothing_uses(self):
         rc, out = self.with_sources("apiVersion: source.toolkit.fluxcd.io/v1\nkind: GitRepository\nmetadata: {name: spare}\n"
-                                    "spec: {url: 'https://example.com/x', ref: {commit: abc}}\n")
+                                    "spec: {url: 'https://github.com/kubeflow/manifests', ref: {commit: abc}}\n")
         self.assertEqual((rc, rules(out)), (1, {"F3"}), out)
+
+    def test_r1_reads_the_url_of_a_source_that_nothing_uses(self):  # #400
+        doc = "apiVersion: source.toolkit.fluxcd.io/v1\nkind: %s\nmetadata: {name: spare-1-0-0}\nspec: {url: '%s', ref: {tag: 1.0.0}}\n"
+        for kind, url, ok in (("GitRepository", "https://github.com/kubeflow/manifests/", True),
+                              ("GitRepository", "https://example.com/x", False), ("GitRepository", "", False),
+                              ("GitRepository", "ghcr.io/abhishekpcnair/charts/keelson", False),
+                              ("OCIRepository", "oci://ghcr.io/abhishekpcnair/charts/keelson", True),
+                              ("OCIRepository", "oci://ghcr.io/mlflow/charts/mlflow", True),
+                              ("OCIRepository", "oci://ghcr.io/abhishekpcnair/charts/other", False),
+                              ("OCIRepository", "oci://ghcr.io/mlflow/charts/keelson", False),
+                              ("OCIRepository", "oci://ghcr.io/evil/charts/keelson", False)):
+            with self.subTest(kind=kind, url=url):
+                rc, out = self.with_sources(doc % (kind, url))
+                self.assertEqual((rc, rules(out)), (0, set()) if ok else (1, {"R1"}), out)
+                if not ok:
+                    self.assertIn(f"flux.yaml:{kind}/spare-1-0-0: url not allowed: {url or '<empty>'}\n", out)
 
     def test_f4_reads_dependson_that_is_not_a_list(self):
         rc, out = self.with_sources(self.changed("dex", dependsOn="istio"))

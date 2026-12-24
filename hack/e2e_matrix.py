@@ -4,7 +4,7 @@
 A scope is a "<module>:<install>" string: <module> is a MODULES value of tests/e2e/run.sh and
 <install> is an E2E_INSTALL value (helm or root-app). Each scope becomes one matrix entry, run on
 a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of hack/kind-up.sh and
-the E2E_ENGINE of the tests (#384). No suffix means argocd. No default list has a Flux scope yet.
+the E2E_ENGINE of the tests (#384). No suffix means argocd.
 A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on checks (#394).
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
@@ -14,7 +14,9 @@ A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on check
     lite:helm and lite:root-app, the profiles scenario with Pipelines off. integration/v0.5.1 adds
     kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6 adds spark:helm and
     spark:root-app (#206). Spark merged into main after v0.5.1, so whichever release branch comes
-    next must list them too, even if it is a v0.5.x patch.
+    next must list them too, even if it is a v0.5.x patch. It also adds the PUSH_FLUX scopes (#395).
+  push (#395, ADR 0012 point 12): the PUSH_FLUX scopes, profiles:helm@flux and tls:helm@flux. The
+    push run of the workflow must pass before tag-release tags, so both gate tags.
 
   pull_request with --changed-files (#394): also the PR_FLUX scopes, when a changed file matches
     PR_FLUX_PATHS. --release-label no leaves the default list out, so a PR without the e2e-release
@@ -47,8 +49,11 @@ _V03 = _V02 + ["mlflow:helm", "mlflow:root-app", "hub:helm", "hub:root-app"]
 _V05 = _V03 + ["katib-external-db:helm", "lite:helm", "lite:root-app", "hub-external-db:helm"]
 # v0.5.1: KServe with the JWT check at cluster-local-gateway (#172); kserve keeps base covered.
 _V051 = _V05 + ["kserve-jwt:helm", "kserve-jwt:root-app"]
-# Next release: the opt-in Spark Operator (#206), merged into main after v0.5.1.
-_V06 = _V051 + ["spark:helm", "spark:root-app"]
+# Flux scopes of a push to main (#395, ADR 0012 point 12). tag-release needs the whole push run of
+# the e2e workflow to pass, so these gate tags.
+PUSH_FLUX = ["profiles:helm@flux", "tls:helm@flux"]
+# Next release: the opt-in Spark Operator (#206), merged into main after v0.5.1, and the Flux engine (#395).
+_V06 = _V051 + ["spark:helm", "spark:root-app"] + PUSH_FLUX
 # Each list ends with the upgrade test (#191), once.
 DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
@@ -204,6 +209,8 @@ def main(argv=None):
                 with open(a.changed_files) as f:
                     changed = f.read().splitlines()
             scopes = pr_scopes(a.base, a.head, a.release_label == "yes", changed)
+        elif a.event == "push":
+            scopes = list(PUSH_FLUX)
         else:
             raise MatrixError(f"event '{a.event}' has no release matrix")
         with open(a.run_sh) as f:

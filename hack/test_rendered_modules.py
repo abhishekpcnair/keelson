@@ -109,7 +109,18 @@ class Patches(unittest.TestCase):
                                             "its patches were not checked"])
                 self.assertEqual((r.modules[0].errors, r.modules[0].patches), (r.errors, []))
 
+    def test_kustomize_that_is_not_a_mapping_fails(self):  # #400
+        hr = "apiVersion: helm.toolkit.fluxcd.io/v2\nkind: HelmRelease\nmetadata: {name: tls}\nspec:\n  postRenderers: [{}, {kustomize: %s}]\n"
+        for bad in ("[{patch: x}]", "text", "[]", "false"):
+            with self.subTest(bad):
+                r = read(APP.split("    kustomize:")[0] + f"    kustomize: {bad}\n", hr % bad)
+                self.assertEqual(r.errors, [f"out.yaml: {what}.kustomize is not a mapping; its patches were not checked".replace("dex.", "dex: ")
+                                            for what in ("Application dex", "HelmRelease tls: spec.postRenderers[1]")])
+                self.assertEqual([m.patches for m in r.modules], [[], []])
+
     def test_missing_or_empty_patches_are_no_error(self):
+        r = read(APP.split("    kustomize:")[0] + "    kustomize:\n")
+        self.assertEqual((r.errors, r.modules[0].patches), ([], []))
         for tail in ("", "      patches:\n", "      patches: []\n"):
             r = read(APP.split("      patches:")[0] + tail)
             self.assertEqual((r.errors, r.modules[0].patches), ([], []))
@@ -246,9 +257,17 @@ class Documents(unittest.TestCase):
         self.assertEqual(len(r.errors), 1)
         self.assertIn("no reader for kind Alert", r.errors[0])
 
-    def test_list_without_items_is_a_plain_resource(self):
-        r = rm.read_docs("l.yaml", [{"apiVersion": "v1", "kind": "List"}, {"apiVersion": "example.com/v1", "kind": "AllowList", "items": "x"}])
-        self.assertEqual((len(r.resources), r.modules, r.errors), (2, [], []))
+    def test_list_whose_items_are_not_a_list_fails(self):  # #400
+        for bad in ({}, {"items": None}, {"items": {"a": 1}}, {"items": "x"}):
+            with self.subTest(bad):
+                r = rm.read_docs("l.yaml", [{"apiVersion": "v1", "kind": "List", **bad}])
+                self.assertEqual((r.errors, r.resources),
+                                 (["l.yaml: a kind: List has items that are not a list; its objects were not checked"], []))
+        self.assertEqual(rm.read_docs("l.yaml", [{"apiVersion": "v1", "kind": "List", "items": []}]).errors, [])
+
+    def test_other_kind_that_ends_in_list_is_a_plain_resource(self):
+        r = rm.read_docs("l.yaml", [{"apiVersion": "example.com/v1", "kind": "AllowList", "items": "x"}])
+        self.assertEqual((len(r.resources), r.modules, r.errors), (1, [], []))
 
     def test_read_walks_a_folder_and_keeps_empty_files(self):
         with tempfile.TemporaryDirectory() as d:

@@ -179,8 +179,12 @@ jobs:
   # file, an engine file of the harness or kind-up (#394; the paths are PR_FLUX_PATHS in
   # hack/e2e_matrix.py). That needs no label, so setup runs on every pull request event and the
   # release job is skipped when the matrix is empty.
+  # On a push to main the same two jobs run profiles:helm@flux and tls:helm@flux (#395, ADR 0012
+  # point 12; PUSH_FLUX in hack/e2e_matrix.py). tag-release.yaml tags a release commit only when the
+  # whole push run of this workflow passed, so a failed Flux scope, or a setup job that fails, blocks
+  # the tag. A push never has an empty matrix: the setup job fails on one.
   setup:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -215,9 +219,15 @@ jobs:
           fi
           matrix="$(python3 hack/e2e_matrix.py --event "$EVENT" --scopes "$SCOPES" --timeout "$TIMEOUT" \
             --base "$BASE" --head "$HEAD" --release-label "$RELEASE" --changed-files "$RUNNER_TEMP/changed-files")"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "scopes=$(jq '.include | length' <<<"$matrix")" >> "$GITHUB_OUTPUT"
+          scopes="$(jq '.include | length' <<<"$matrix")"
           echo "e2e release matrix: $matrix"
+          # A skipped release job counts as passed. On a push that would let a tag through untested (#395).
+          if [ "$EVENT" = push ] && [ "$scopes" = 0 ]; then
+            echo "::error::a push must run the Flux scopes that gate tags, but the matrix is empty"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "scopes=$scopes" >> "$GITHUB_OUTPUT"
 
   release:
     needs: setup

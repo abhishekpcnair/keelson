@@ -7,7 +7,7 @@ A rendered document is one of three things:
   an error           any other kind whose API group ends in an ENGINE_GROUPS entry
 An engine kind without a handler is never skipped: a gate that can't read a render must fail.
 ArgoCD and Flux (#386) give the same record. The rules and the parity check build on it, so a
-new field is added here and nowhere else. A `kind: List` is read as its items.
+new field is added here and nowhere else. A `kind: List` is read as its items; items that are not a list are an error.
 
 The record (Module), one per delivery object that deploys something:
   file       the rendered file it came from
@@ -147,13 +147,21 @@ def _patches(where, value, errors) -> list:
     return value
 
 
+def _kustomize(where, value, errors) -> dict:
+    """The kustomize settings of a source or a post-renderer. A value that is not a mapping is an error, never "no patches"."""
+    if value is not None and not isinstance(value, dict):
+        errors.append(f"{where} is not a mapping; its patches were not checked")
+    return _dict(value)
+
+
 def argocd_application(file, doc) -> Module:
     meta, spec, errors = _dict(doc.get("metadata")), _dict(doc.get("spec")), []
     labels, sources = _dict(meta.get("labels")), []
     for s in spec.get("sources") or ([spec["source"]] if "source" in spec else []):
         s, helm = _dict(s), _dict(_dict(s).get("helm"))
-        kz = _dict(s.get("kustomize"))
-        patches = _patches(f"{file}: Application {meta.get('name', '<unnamed>')}: kustomize.patches", kz.get("patches"), errors)
+        where = f"{file}: Application {meta.get('name', '<unnamed>')}: kustomize"
+        kz = _kustomize(where, s.get("kustomize"), errors)
+        patches = _patches(f"{where}.patches", kz.get("patches"), errors)
         sources.append(Source(
             repo=(s.get("repoURL") or "").rstrip("/"), revision=str(s.get("targetRevision", "")).strip(),
             path=s.get("path"), chart=s.get("chart"), release=helm.get("releaseName"),
@@ -206,7 +214,7 @@ def flux_helmrelease(file, doc) -> Module:
     if renderers is not None and not (isinstance(renderers, list) and all(isinstance(r, dict) for r in renderers)):
         errors.append(f"{where} is not a list of post-renderers; its patches were not checked")
         renderers = []
-    kzs = [_dict(r.get("kustomize")) for r in renderers or []]
+    kzs = [_kustomize(f"{where}[{i}].kustomize", r.get("kustomize"), errors) for i, r in enumerate(renderers or [])]
     patches = [p for i, kz in enumerate(kzs) for p in _patches(f"{where}[{i}].kustomize.patches", kz.get("patches"), errors)]
     images = [kz["images"] for kz in kzs if "images" in kz]
     source = Source(repo="", revision="", release=spec.get("releaseName"), values=_dict(spec.get("values")),
@@ -271,6 +279,8 @@ def read_docs(file, docs, into: Render = None) -> Render:
                 out.origins.append(got)
         elif group.endswith(ENGINE_GROUPS):
             out.errors.append(f"{file}: no reader for kind {kind} ({api}); hack/rendered_modules.py must handle it")
+        elif kind == "List":  # _items replaces every List whose items are a list
+            out.errors.append(f"{file}: a kind: List has items that are not a list; its objects were not checked")
         else:
             out.resources.append((file, doc))
     _resolve(out.modules[first:], out.origins[first_origin:])

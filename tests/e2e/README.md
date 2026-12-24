@@ -27,7 +27,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` only the `core` scope runs so far. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
+| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles` and `tls` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
@@ -112,7 +112,14 @@ The order check (`lib/flux_order.py`) takes each `dependsOn` edge and compares f
 
 ### Flux checks and Flux in CI
 
-`tests/e2e/flux_checks.sh` runs the checks in `tests/e2e/flux/` that are for the job's scope (`E2E_SCOPE`). [`flux/README.md`](flux/README.md) says how to add one. `hack/e2e_matrix.py` puts the script last in the follow-on checks of every `@flux` scope. There is no check yet, so it prints `no Flux checks yet` and passes.
+`tests/e2e/flux_checks.sh` runs the checks in `tests/e2e/flux/` that are for the job's scope (`E2E_SCOPE`). [`flux/README.md`](flux/README.md) says how to add one. `hack/e2e_matrix.py` puts the script last in the follow-on checks of every `@flux` scope. It fails when no check ran for the scope, so a green Flux job means that a check ran.
+
+| Check | Scopes | What it shows |
+|---|---|---|
+| `flux/20-profile-added.sh` | `profiles` | A profile added to a running install settles (ADR 0012 point 6). It suspends `keelson-profiles` first, so the access release must fail and retry. It prints the number of failed tries and the time to Ready. |
+| `flux/90-data-safety.sh` | `core`, `profiles`, `tls` | Every row of the data-loss table (ADR 0012 point 3). It records UIDs, then compares them after each step. It runs the suspend commands as the ADR prints them. It ends with `helm uninstall keelson`, so it runs last. |
+
+A push to `main` runs `profiles:helm@flux` and `tls:helm@flux` (`PUSH_FLUX` in `hack/e2e_matrix.py`), in the same `setup` and `release` jobs. `tag-release.yaml` tags a release commit only when the whole push run of this workflow passed, so both scopes gate tags.
 
 A pull request runs `core:helm@flux` when it changes a Flux template (`charts/keelson/templates/_flux*`, `flux*.yaml`), a module file, `tests/e2e/lib/engine*`, `hack/kind-up.sh`, or the Flux checks and order check. It needs no label. The list is `PR_FLUX_PATHS` in `hack/e2e_matrix.py`. The scope runs in the `release` job of the release matrix, on a fresh runner with no image cache. To run it by hand, start the workflow with scopes `["core:helm@flux"]`.
 

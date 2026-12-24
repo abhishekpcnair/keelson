@@ -1,14 +1,16 @@
 {{- /* Flux objects (ADR 0012 points 1 and 2): only under gitops.engine flux, and only in the parent release.
-       Helm renders this file before applications.yaml, so the check runs here too: its messages come first. */}}
+       Helm renders this file first, before flux-helm.yaml and applications.yaml, so the check and the guards
+       run here: their messages come first. */}}
 {{- if and (eq ((.Values.gitops).engine | default "argocd") "flux") (not .Values.component) }}
 {{- include "keelson.flux.check" . }}
+{{- include "keelson.flux.preflight" . }}
 {{- $ns := ((.Values.gitops).flux).namespace | default "flux-system" }}
 {{- $units := (include "keelson.flux.units" . | fromYaml).units }}
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
   name: {{ include "keelson.flux.upstreamName" . }}
-  namespace: {{ $ns }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/part-of: keelson
 spec:
@@ -28,13 +30,13 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: {{ .appName | default .name }}
-  namespace: {{ $ns }}
+  name: {{ .appName | default .name | quote }}
+  namespace: {{ $ns | quote }}
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: {{ .name }}
     {{- with .instance }}
-    keelson.io/instance: {{ . }}
+    keelson.io/instance: {{ . | quote }}
     {{- end }}
 spec:
   {{- include "keelson.flux.kustomization" (dict "root" $ "module" . "units" $units) | nindent 2 }}

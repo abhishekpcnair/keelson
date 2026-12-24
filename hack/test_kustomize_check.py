@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1277,6 +1279,27 @@ class FluxScenarios(unittest.TestCase):
                 mock.patch.object(kc.kustomize_run, "build", return_value=failed), contextlib.redirect_stdout(out):
             self.assertEqual(self.run_main(), "1")
         self.assertIn("skipped flux: covered by twin argo\nkustomize_check: 1 scenario(s) built, 1 skipped\n", out.getvalue())
+
+    def test_main_runs_the_flux_namespace_guard_on_plain_sources(self):  # #400
+        """An Application with no patches, ignore rules or namespace is built only in the plain source loop."""
+        app = _app("dex", "https://github.com/kubeflow/manifests", "26.10.0")
+        app["spec"]["destination"] = {"namespace": "auth"}
+        self.scenario("argo2", [app])
+        self.assertEqual(list(kc.checked_apps(self.rendered)), [])
+        failed = subprocess.CompletedProcess([], 1, "", "not built")
+        for built, count, want in (("kind: ConfigMap\nmetadata: {name: x}\n", 1, "dex: ConfigMap/x has no namespace; ArgoCD puts it in"),
+                                   (None, 0, "Flux namespace guard (#389): ")):
+            with self.subTest(want=want):
+                out = io.StringIO()
+                shutil.rmtree(self.rendered.parent / "cache", ignore_errors=True)
+                with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                         check_upstream_refs=mock.Mock(return_value=[]), check_dashboard_menu=mock.Mock(return_value=[]),
+                                         check_registry_pointers=mock.Mock(return_value=(1, 1)),
+                                         build=mock.Mock(return_value=(0, built) if built else (1, "not built"))), \
+                        mock.patch.object(kc.kustomize_run, "build", return_value=failed), contextlib.redirect_stdout(out):
+                    self.assertEqual(self.run_main(), "1")
+                self.assertIn(f"kustomize_check: Flux namespace guard: {count} build(s) checked\n", out.getvalue())
+                self.assertRegex(out.getvalue(), "(?m)^FAIL .*" + re.escape(want))
 
     def test_main_runs_the_pointer_guard_and_reports_its_errors(self):  # #390
         seen, out = [], io.StringIO()

@@ -7,8 +7,8 @@ not ported (no `flux:` key, ADR 0012 point 1), has an unknown or bad key under
 `flux:`, or is a `helm` module: this build renders kustomize and `keelson`
 modules only. A `keelson` module must pass keelson.flux.checkReleases (_flux_helm.tpl). Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
 also runs: `auth.clusterLocalGateway.requireJwt` must never be accepted and then do nothing.
-Call it from the parent render only. Three files call it: flux-helm.yaml and flux.yaml, because Helm renders
-those first and these messages must come before a renderer error, and applications.yaml.
+Call it from the parent render only. Three files call it: flux.yaml, which Helm renders first, so these
+messages come before a renderer error, then flux-helm.yaml and applications.yaml.
 */}}
 {{- define "keelson.flux.check" -}}
 {{- $why := "is an ArgoCD setting and has no effect with gitops.engine: flux" -}}

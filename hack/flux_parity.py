@@ -7,7 +7,8 @@ the module records of both expected.yaml files (hack/rendered_modules.py) match.
 module and instance label. These differences are allowed, and no others:
 
   1. the keep annotation of a keep patch (same position, target and rest of the patch; same keep kinds)
-  2. the ignore encoding: `.webhooks[].x` and `/webhooks/0/x` are the same field
+  2. the ignore encoding: `.webhooks[].x` and `/webhooks/0/x` are the same field. Only there does index 0
+     stand for every item: kustomize_check.py proves that such a target has exactly one webhook
   3. `order`: a wave on ArgoCD, nothing on Flux
   4. `edges`: ArgoCD has none, so they are checked against the module files. The edges of a record are the
      records of the same kind whose module is in `dependsOn` or `flux.after`
@@ -18,6 +19,16 @@ module and instance label. These differences are allowed, and no others:
   7. the release name of a HelmRelease that is not named as the Application (F6 again)
 
 A setting that changes the build and has no counterpart on the other engine fails: a port issue rules on it.
+`images` is not allowed on either side, equal or not.
+
+Parity does not read every field. These gates cover the rest:
+  check_rules.py R1 to R5          repos, pins, sync wave, patch headers, images and `valuesFrom`, on both engines
+  check_rules.py F1 and F2         `prune`, `deletionPolicy`, `wait`, `force`, `postBuild`, `retryInterval`, `timeout`;
+                                   install and upgrade strategy, `storageNamespace`
+  check_rules.py F3 and F4         the source objects and their names; `dependsOn` targets and cycles
+  check_flux_registry.py F5, F6    cross-kind edges; post-render patches and `commonMetadata` of a HelmRelease
+  kustomize_check.py               the namespace guard (5), and each ignore pointer against the upstream build
+No gate reads the others, such as `interval` or `suspend`: review them in the golden diff.
 
 Usage:
   hack/flux_parity.py [--golden tests/golden] [--modules charts/keelson/modules]
@@ -59,10 +70,10 @@ def without_engine(values: dict) -> dict:
 
 def field_path(field: str) -> str:
     """One spelling for an ignored field. A plain jq path becomes a JSON pointer, and an "every item" step
-    (`[]` in jq, index 0 in a pointer) becomes `*`. Anything else stays as it is and so matches only itself."""
+    (`[]` in jq, a leading `/webhooks/0/` in a pointer) becomes `*`. Anything else matches only itself."""
     if JQ_PATH.fullmatch(field):
         return re.sub(r"\[\]\??", "/*", field.replace(".", "/"))
-    return re.sub(r"/0(?=/|$)", "/*", field) if field.startswith("/") else field
+    return re.sub(r"^/webhooks/0/", "/webhooks/*/", field)
 
 
 def ignored(module) -> set:
@@ -98,10 +109,14 @@ def compare_source(app, flux, fields) -> list:
     return [f"{f}: {k!r} under Flux, {a!r} in the twin" for f, a, k in pairs if a != k]
 
 
+def check_images(*sides) -> list:
+    """`images` is not allowed on either side, so equal settings fail too."""
+    return [f"images: not allowed on either side (check_rules.py R5), but {m.kind} {m.name} sets it"
+            for m in sides if "images" in m.source.kustomize]
+
+
 def compare_kustomization(app, ks) -> list:
-    out = compare_source(app, ks, ("repo", "revision", "path", "chart")) + compare_patches(app, ks)
-    if diff(app.source.kustomize.get("images"), ks.source.kustomize.get("images")):
-        out.append("images: differ from the twin")
+    out = compare_source(app, ks, ("repo", "revision", "path", "chart")) + compare_patches(app, ks) + check_images(app, ks)
     if set(app.keep) != set(ks.keep):
         out.append(f"keep: {ks.keep} under Flux, {app.keep} in the twin")
     if ignored(app) != ignored(ks):
@@ -119,7 +134,7 @@ def compare_kustomization(app, ks) -> list:
 
 
 def compare_releases(app, releases) -> list:
-    out = []
+    out = check_images(app, *releases)
     if extra := sorted(set(app.source.raw.get("helm") or {}) - {"releaseName", "valuesObject"}):
         out.append(f"helm: the twin sets {', '.join(extra)}, which this check can't compare")
     if app.ignore:
