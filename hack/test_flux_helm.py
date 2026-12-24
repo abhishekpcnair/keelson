@@ -108,6 +108,17 @@ class Releases(unittest.TestCase):
             self.assertEqual(set(spec), {"chartRef", "releaseName", "targetNamespace", "interval", "timeout", "install", "upgrade",
                                          "driftDetection", "values", "postRenderers"}, name)
 
+    def test_flux_timeout_reaches_every_release_of_the_module_only(self):
+        with edited("keelson-profiles.yaml", lambda m: m["flux"].update(timeout="17m")) as chart:
+            hr = by_name(objects(FLUX, PROFILE, TLS, chart=chart), "HelmRelease")
+        self.assertEqual({n: h["spec"]["timeout"] for n, h in hr.items()},
+                         {"keelson-profiles": "17m", "keelson-profiles-access": "17m", "keelson-tls": "5m"})
+
+    def test_a_namespace_that_looks_like_a_number_stays_a_string(self):
+        docs = objects('gitops: {engine: flux, flux: {namespace: "123"}}', PROFILE, TLS)
+        self.assertEqual({d["kind"] for d in docs}, {"GitRepository", "Kustomization", "OCIRepository", "HelmRelease"})
+        self.assertEqual([d["metadata"]["namespace"] for d in docs], ["123"] * len(docs))
+
     def test_patches_split_the_kinds_and_keep_what_the_module_file_says(self):
         access = ["RoleBinding", "AuthorizationPolicy", "RequestAuthentication"]
         self.assertEqual(actions(self.hr["keelson-profiles"]), [("delete", k) for k in access] + [("keep", "Profile")])
@@ -225,6 +236,14 @@ class FailClosed(unittest.TestCase):
             chart = copy_chart(tmp, scratch={**scratch, "flux": {}})
             self.fails("modules/scratch.yaml: flux.releases is missing or empty. A keelson module needs at least one release", PROFILE, chart=chart)
             self.assertEqual(render(PROFILE, chart=chart).returncode, 0, "under argocd the same input renders")
+
+    def test_ignore_differences_on_a_keelson_module_fails(self):
+        """A HelmRelease has no `spec.ignore`, so the rule must not be dropped silently."""
+        rule = {"kind": "Certificate", "group": "cert-manager.io", "name": "x", "jsonPointers": ["/spec/duration"]}
+        with edited("keelson-tls.yaml", lambda m: m.update(ignoreDifferences=[rule])) as chart:
+            self.fails("modules/keelson-tls.yaml: a keelson module with instances or ignoreDifferences cannot be a HelmRelease yet",
+                       TLS, chart=chart)
+            self.assertEqual(render(TLS, chart=chart).returncode, 0, "under argocd the same input renders")
 
     def test_a_release_name_over_53_characters_fails(self):
         def rename(length):

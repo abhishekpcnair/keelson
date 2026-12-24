@@ -152,7 +152,7 @@ wait: true
 {{- with (include "keelson.flux.dependsOn" (dict "module" $m "kind" "Kustomization" "units" .units) | fromYaml).names }}
 dependsOn:
   {{- range . }}
-  - name: {{ . }}
+  - name: {{ . | quote }}
   {{- end }}
 {{- end }}
 {{- with $patches }}
