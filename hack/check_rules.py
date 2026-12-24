@@ -13,7 +13,12 @@ Checks:
       scenario must yield at least one delivery object labelled
       `app.kubernetes.io/part-of: keelson` with `keelson.io/module`, and a
       scenario whose values.yaml sets `component:` (ADR 0004) must yield none.
-      A file with no scenario is read as a parent.
+      A file with no scenario is read as a parent. --rendered with no *.yaml
+      file fails: the rule checks did not run. Run `make golden-check` first.
+  R1 to R5 run on every module record, ArgoCD or Flux (#386). For Flux, the
+      repo and revision are those of the GitRepository or OCIRepository that the
+      object names, and the patches are `spec.patches` (Kustomization) and
+      `spec.postRenderers[].kustomize.patches` (HelmRelease).
   R1  Every ArgoCD Application source points to an allowed repo: the upstream
       repo under either name (UPSTREAM_REPOS: kubeflow/manifests or its new name,
       kubeflow/community-distribution, #201), this chart's own OCI repo, a
@@ -27,7 +32,8 @@ Checks:
       it has no digest form for Helm OCI charts. A third-party chart source
       needs a stable version (X.Y.Z: no -prerelease, no +build, ADR 0005
       point 3). The self-source may be a prerelease (0.1.0-alpha.1).
-  R3  Every Application has an argocd.argoproj.io/sync-wave annotation.
+  R3  Every Application has an argocd.argoproj.io/sync-wave annotation. Flux has
+      no waves: a Flux object passes R3 when its file passes F4.
   R4  Every patch file and inline kustomize patch starts with purpose/upstream/
       remove-when header lines. A strict JSON patch file can't hold # lines,
       so a *.json file in --patches always fails R4. Use YAML.
@@ -43,6 +49,27 @@ Checks:
       (UPSTREAM_REPOS source, row path and target, one JSON6902 `replace` whose JSON
       value is the row's, with an exact vX.Y.Z tag). R4 still runs on it. A new row needs
       its own issue and an Advisor approval (ADR 0007 amendment 2).
+      Flux: `spec.values` is read like valuesObject, `valuesFrom` fails (it
+      can't be read), and `images` fails on a Kustomization or a post-renderer.
+  F1  Flux Kustomization (ADR 0012 points 1 and 3): `deletionPolicy: Orphan`,
+      `prune: true`, `wait: true`, `retryInterval` and `timeout` set, no
+      `postBuild`, and `force` absent or false.
+  F2  Flux HelmRelease (points 3, 4 and 7): `install.strategy.name` and
+      `upgrade.strategy.name` are `RetryOnFailure`, no `remediation.retries`,
+      no `storageNamespace`, and `releaseName` set, at most 53 characters.
+  F3  Flux sources (point 2): `spec.ref` holds only `tag` (GitRepository) or
+      `tag` and `digest` (OCIRepository), the tag is not a floating name, and
+      the object's name ends in `-<pin slug>`: the lower-cased tag (or the
+      digest, when there is no tag) with every run of other characters turned
+      into `-`. An OCIRepository URL starts with `oci://`. Every Kustomization
+      `sourceRef` and HelmRelease `chartRef` names a source in the same file,
+      and a `chartRef` names an OCIRepository.
+  F4  Flux graph (point 4): every `dependsOn` entry names an object of the same
+      kind in the same file and namespace, and there is no cycle.
+  Each of F1 to F4 prints how many objects it checked. When a rendered file
+      is a Flux scenario (it holds a Flux object, or its scenario sets
+      `gitops.engine: flux`), a count of zero fails with "guard did not run".
+      F2 may be zero when no Flux scenario has a top-level `kind: HelmRelease` line.
   R6  No tracked symlinks in the git repo given by --repo (a symlinked .cache
       once leaked a local path). Skipped with a note if git is not installed;
       fails if --repo is not a git repository.
@@ -151,6 +178,10 @@ R5_PINNED_CONFIG = {
     ("applications/kserve/kserve", "ConfigMap", "inferenceservice-config", "/data/explainers"):
         ({"art": {"image": "kserve/art-explainer"}}, ("art", "defaultImageVersion")),
 }
+# Flux (#386). What R2 and R5 call the revision and the values, per engine.
+WORDS = {"argocd": ("targetRevision", "helm.valuesObject"), "flux": ("ref", "spec.values")}
+FLUX_REF_KEYS = {"GitRepository": {"tag"}, "OCIRepository": {"tag", "digest"}}
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
@@ -224,36 +255,45 @@ def pinned_config_exempt(source, entry) -> bool:
 
 def check_app(f, app, allowed, errors):
     """R1 to R5 on one ArgoCD Application document."""
-    check_module(rm.argocd_application(f, app), allowed, errors)
+    mod = rm.argocd_application(f, app)
+    errors += [f"R0 {e}" for e in mod.errors]
+    check_module(mod, allowed, errors)
 
 
 def check_module(mod, allowed, errors):
     """R1 to R5 on one module record (hack/rendered_modules.py)."""
-    where = f"{mod.file}:{mod.name}"
-    if mod.order is None:
+    where, argo = f"{mod.file}:{mod.name}", mod.engine == "argocd"
+    revision, values_key = WORDS[mod.engine]
+    if argo and mod.order is None:  # Flux: R3 is F4 (check_flux)
         errors.append(f"R3 {where}: missing sync-wave annotation")
     if not mod.sources:
         errors.append(f"R1 {where}: no source")
     for s in mod.sources:
         repo, rev, values = s.repo, s.revision, s.values
+        if not argo and s.raw.get("valuesFrom"):
+            errors.append(f"R5 {where}: valuesFrom is not allowed: its values can't be read")
+        if not argo and not s.origin:
+            continue  # F3 reports a Flux object whose source is not rendered; its patches are still checked below
         if not any(repo == a.rstrip("/") for a in allowed):
             errors.append(f"R1 {where}: repo not allowed: {repo or '<empty>'}")
         if rev.lower() in FLOATING:
-            errors.append(f"R2 {where}: floating targetRevision '{rev}'")
+            errors.append(f"R2 {where}: floating {revision} '{rev}'")
         elif s.chart and not EXACT_SEMVER.match(rev):
-            errors.append(f"R2 {where}: chart targetRevision '{rev}' is not an exact SemVer version")
-        if s.chart and (repo.startswith("oci://") or "path" in s.raw):
+            errors.append(f"R2 {where}: chart {revision} '{rev}' is not an exact SemVer version")
+        if argo and s.chart and (repo.startswith("oci://") or "path" in s.raw):
             errors.append(f"R1 {where}: chart source must be Helm OCI form (no oci:// scheme, no path)")
-        if any(k == "image" for k, _ in walk(values)):
-            errors.append(f"R5 {where}: helm.valuesObject sets an image")
         if s.chart and (s.chart != SELF_CHART or repo in CHART_REPOS):
-            check_third_party_chart(where, repo, s.chart, rev, values, errors)
-        kz = s.raw.get("kustomize") or {}
+            check_third_party_chart(where, repo, s.chart, rev, values, errors, revision, values_key)
+    for s in mod.sources:
+        if any(k == "image" for k, _ in walk(s.values)):
+            errors.append(f"R5 {where}: {values_key} sets an image")
+        kz = s.kustomize
         for i, p in enumerate(s.patches):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
         # R5 skips only the patches that match a R5_PINNED_CONFIG row (#223). R4 ran on them above.
         if s.patches:
-            kz = {**kz, "patches": [p for p in s.patches if not pinned_config_exempt(s.raw, p)]}
+            source = {"repoURL": s.repo, "path": s.path}
+            kz = {**kz, "patches": [p for p in s.patches if not pinned_config_exempt(source, p)]}
         for k, v in walk(kz):
             if k == "patch" and isinstance(v, str) and patch_sets_image(v):
                 errors.append(f"R5 {where}: inline patch sets an image")
@@ -261,14 +301,144 @@ def check_module(mod, allowed, errors):
                 errors.append(f"R5 {where}: kustomize.images override is not allowed")
 
 
-def check_third_party_chart(where, repo, chart, rev, values, errors):
+def check_third_party_chart(where, repo, chart, rev, values, errors, revision="targetRevision", values_key="helm.valuesObject"):
     """R1, R2 and R5 for a chart source that is not this chart's own (ADR 0005)."""
     if chart not in CHART_REPOS.get(repo, set()):
         errors.append(f"R1 {where}: chart {repo}/{chart} is not in CHART_REPOS (ADR 0005 point 4)")
     if not STABLE_SEMVER.match(rev):
-        errors.append(f"R2 {where}: third-party chart targetRevision '{rev}' is not a stable X.Y.Z version")
+        errors.append(f"R2 {where}: third-party chart {revision} '{rev}' is not a stable X.Y.Z version")
     for k in sorted({k for k, _ in walk(values) if k in THIRD_PARTY_FORBIDDEN}):
-        errors.append(f"R5 {where}: helm.valuesObject sets '{k}' (not allowed for a third-party chart)")
+        errors.append(f"R5 {where}: {values_key} sets '{k}' (not allowed for a third-party chart)")
+
+
+def _spec(doc, *keys) -> dict:
+    """doc.spec, or a mapping below it. Anything that is not a mapping reads as empty."""
+    node = doc.get("spec")
+    for k in keys:
+        node = node.get(k) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else {}
+
+
+def check_flux_kustomization(mod, errors):
+    """F1 on one Flux Kustomization record."""
+    where, spec = f"{mod.file}:{mod.name}", _spec(mod.doc)
+    for key, want in (("deletionPolicy", "Orphan"), ("prune", True), ("wait", True)):
+        if spec.get(key) is not want and (want is True or spec.get(key) != want):
+            errors.append(f"F1 {where}: {key} must be {'true' if want is True else want}, got {spec.get(key)!r}")
+    for key in ("retryInterval", "timeout"):
+        if not isinstance(spec.get(key), str) or not spec[key].strip():
+            errors.append(f"F1 {where}: {key} is not set")
+    if "postBuild" in spec:
+        errors.append(f"F1 {where}: postBuild is not allowed (upstream objects hold ${{...}} text)")
+    if spec.get("force", False) is not False:
+        errors.append(f"F1 {where}: force is not allowed")
+
+
+def check_flux_helmrelease(mod, errors):
+    """F2 on one Flux HelmRelease record."""
+    where, spec = f"{mod.file}:{mod.name}", _spec(mod.doc)
+    for phase in ("install", "upgrade"):
+        name = _spec(mod.doc, phase, "strategy").get("name")
+        if name != "RetryOnFailure":
+            errors.append(f"F2 {where}: {phase}.strategy.name must be RetryOnFailure, got {name!r}")
+        if "retries" in _spec(mod.doc, phase, "remediation"):
+            errors.append(f"F2 {where}: {phase}.remediation.retries is not allowed (it uninstalls a slow install)")
+    if "storageNamespace" in spec:
+        errors.append(f"F2 {where}: storageNamespace is not allowed (the release record stays in the Flux namespace)")
+    release = spec.get("releaseName")
+    if not isinstance(release, str) or not release:
+        errors.append(f"F2 {where}: releaseName is not set")
+    elif len(release) > 53:
+        errors.append(f"F2 {where}: releaseName has {len(release)} characters; the limit is 53")
+
+
+def pin_slug(pin: str) -> str:
+    """A pin as a Flux source name carries it (ADR 0012 point 2): v1.2.3 -> v1-2-3."""
+    return re.sub(r"[^a-z0-9]+", "-", pin.lower())
+
+
+def check_flux_sources(render, errors) -> int:
+    """F3 on every Flux source of a render, and on every reference to one. Returns the sources checked."""
+    for o in render.origins:
+        where, tag, digest = f"{o.file}:{o.kind}/{o.name}", o.ref.get("tag"), o.ref.get("digest")
+        for key in sorted(set(o.ref) - FLUX_REF_KEYS[o.kind]):
+            errors.append(f"F3 {where}: ref.{key} is not a pin; use ref.tag" + (" or ref.digest" if o.kind == "OCIRepository" else ""))
+        if not o.pin:
+            errors.append(f"F3 {where}: no ref.tag" + (" or ref.digest" if o.kind == "OCIRepository" else ""))
+        elif tag is not None and str(tag).strip().lower() in FLOATING:
+            errors.append(f"F3 {where}: floating ref.tag '{tag}'")
+        elif digest is not None and not DIGEST.fullmatch(str(digest)):
+            errors.append(f"F3 {where}: ref.digest '{digest}' is not sha256:<64 hex digits>")
+        elif not o.name.endswith("-" + pin_slug(o.pin)):
+            errors.append(f"F3 {where}: the name must end in -{pin_slug(o.pin)}, the slug of its pin '{o.pin}'")
+        if o.kind == "OCIRepository" and not o.url.startswith("oci://"):
+            errors.append(f"F3 {where}: url must start with oci://, got '{o.url}'")
+    for mod in (m for m in render.modules if m.engine == "flux"):
+        key, src = "chartRef" if mod.kind == "HelmRelease" else "sourceRef", mod.source
+        if not src.ref:
+            errors.append(f"F3 {mod.file}:{mod.name}: no spec.{key}")
+        elif mod.kind == "HelmRelease" and src.ref[0] != "OCIRepository":
+            errors.append(f"F3 {mod.file}:{mod.name}: chartRef must name an OCIRepository, got {src.ref[0]}")
+        elif not src.origin:
+            errors.append(f"F3 {mod.file}:{mod.name}: {key} {src.ref[0]}/{src.ref[2]} is not a source rendered in this file"
+                          f" (namespace {src.ref[1]})")
+    return len(render.origins)
+
+
+def check_flux_graph(mods, errors):
+    """F4 on the Flux records of a render: `dependsOn` stays inside one kind, file and namespace, with no cycle."""
+    def key(m, d=None):
+        ns = (m.doc.get("metadata") or {}).get("namespace")
+        return (m.file, m.kind, (d or {}).get("namespace") or ns, d.get("name") if d else m.name)
+    graph = {key(m): [] for m in mods}
+    for m in mods:
+        deps = _spec(m.doc).get("dependsOn") or []
+        if not isinstance(deps, list) or not all(isinstance(d, dict) for d in deps):
+            errors.append(f"F4 {m.file}:{m.name}: dependsOn is not a list of {{name}} entries")
+            continue
+        for d in deps:
+            if key(m, d) in graph:
+                graph[key(m)].append(key(m, d))
+            else:
+                other = sorted({k[1] for k in graph if (k[0], k[2], k[3]) == (m.file, key(m, d)[2], d.get("name"))})
+                errors.append(f"F4 {m.file}:{m.name}: dependsOn {d.get('name')} is not a rendered {m.kind} in namespace {key(m, d)[2]}"
+                              + (f" (it is a {other[0]}: dependsOn can't cross kinds)" if other else ""))
+    state = {}  # node -> 1 while on the walk, 2 when done
+
+    def walk_from(node, trail):
+        state[node] = 1
+        for nxt in graph[node]:
+            if state.get(nxt) == 1:
+                names = [n[3] for n in trail[trail.index(nxt):] + [nxt]]
+                errors.append(f"F4 {node[0]}: {node[1]} dependsOn cycle: {' -> '.join(names)}")
+            elif nxt not in state:
+                walk_from(nxt, trail + [nxt])
+        state[node] = 2
+    for node in graph:
+        if node not in state:
+            walk_from(node, [node])
+
+
+def check_flux(render, scenarios, errors):
+    """F1 to F4 on a render, each with its count. A Flux scenario with a count of zero fails (ADR 0012 point 9.6)."""
+    flux = [m for m in render.modules if m.engine == "flux"]
+    ks, hrs = ([m for m in flux if m.kind == k] for k in ("Kustomization", "HelmRelease"))
+    for m in ks:
+        check_flux_kustomization(m, errors)
+    for m in hrs:
+        check_flux_helmrelease(m, errors)
+    check_flux_graph(flux, errors)
+    counts = {"R1 to R5": (len(flux), "Flux module(s)"), "F1": (len(ks), "Kustomization(s)"), "F2": (len(hrs), "HelmRelease(s)"),
+              "F3": (check_flux_sources(render, errors), "source(s)"), "F4": (len(flux), "Flux module(s)")}
+    files = sorted({m.file for m in flux} | {o.file for o in render.origins}
+                   | {f for f in render.files if scenarios and rm.is_flux(scenarios / pathlib.Path(f).stem / "values.yaml")})
+    if not files:
+        return
+    helm = any(re.search(r"^kind:\s*HelmRelease\s*$", pathlib.Path(f).read_text(), re.M) for f in files if pathlib.Path(f).is_file())
+    for rule, (n, what) in counts.items():
+        print(f"check_rules: {rule} checked {n} {what} in {len(files)} Flux scenario(s)")
+        if not n and (rule != "F2" or helm):
+            errors.append(f"{rule} guard did not run: {len(files)} Flux scenario(s), but 0 {what} checked")
 
 
 def check_resource(f, doc, errors):
@@ -655,18 +825,23 @@ def main():
                     help="golden scenarios, for R0's count rule (default: tests/golden under --repo)")
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
-    errors, apps = [], 0
-    if a.rendered and a.rendered.exists():
-        check_kind_cache_rendered(a.rendered, errors)
-        render = rm.read(a.rendered)
+    errors, apps, flux = [], 0, 0
+    if a.rendered:
+        render = rm.read(a.rendered) if a.rendered.exists() else rm.Render()
+        if not render.files:
+            errors.append(f"R0 {a.rendered}: no rendered file (*.yaml), so no rule ran on rendered output; run 'make golden-check' first")
+        else:
+            check_kind_cache_rendered(a.rendered, errors)
         scenarios = a.scenarios or (a.repo / "tests/golden" if a.repo else None)
         errors += [f"R0 {e}" for e in render.errors + rm.count_errors(render, scenarios)]
-        apps = len(render.modules)
+        flux = sum(m.engine == "flux" for m in render.modules)
+        apps = len(render.modules) - flux
         for mod in render.modules:
             check_module(mod, allowed, errors)
         for f, doc in render.resources:
             check_resource(f, doc, errors)
-        print(f"check_rules: R0 read {apps} module(s) from {len(render.files)} rendered file(s)")
+        print(f"check_rules: R0 read {len(render.modules)} module(s) from {len(render.files)} rendered file(s)")
+        check_flux(render, scenarios, errors)
     if a.patches and a.patches.exists():
         check_patches(a.patches, errors)
     if a.repo:
@@ -691,7 +866,7 @@ def main():
         print(f"check_rules: W1 checked {check_workflows(a.workflows, errors)} uses: line(s)")
     for e in errors:
         print(f"FAIL {e}")
-    print(f"check_rules: {apps} Applications checked, {len(errors)} problem(s)")
+    print(f"check_rules: {apps} Applications" + (f" and {flux} Flux modules" if flux else "") + f" checked, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
 
 

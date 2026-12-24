@@ -5,8 +5,10 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import contextlib  # noqa: E402
+import copy  # noqa: E402
 import io  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -17,7 +19,7 @@ import yaml  # noqa: E402
 from check_rules import (  # noqa: E402
     CHART_REPOS, DEFAULT_ALLOWED, THIRD_PARTY_FORBIDDEN, UPSTREAM_REPOS, check_app, check_kind_cache_rendered,
     check_kind_cache_repo, check_ledger, check_upstream_facts, unmarked_facts, check_module_docs, check_modules, check_resource, check_symlinks, check_templates,
-    check_workflows, patch_sets_image, pinned_config_exempt, tracked_markdown,
+    check_workflows, patch_sets_image, pin_slug, pinned_config_exempt, tracked_markdown,
 )
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -819,6 +821,227 @@ class PinnedConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+def rules(out: str) -> set:
+    """The rule ids of the FAIL lines that check_rules.py printed."""
+    return {line.split()[1] for line in out.splitlines() if line.startswith("FAIL ")}
+
+
+def fails(out: str) -> list:
+    """(rule, object, message) of each FAIL line; the object is empty for a line about the whole file."""
+    return [re.fullmatch(r"FAIL (\S+) \S+\.yaml:(\S*?):? (.*)", line).groups() for line in out.splitlines() if line.startswith("FAIL ")]
+
+
+class FluxRules(unittest.TestCase):
+    """#386: F1 to F4, and R1 to R5 on Flux records. The fixtures are hand-written (ADR 0012 point 9.6)."""
+
+    FIXTURES = REPO / "tests/fixtures/flux/rules"
+    DOCS = {d["metadata"]["name"]: d for d in yaml.safe_load_all((FIXTURES / "pass.yaml").read_text())}
+
+    def run_main(self, *docs, values=None, name="flux"):
+        """Run check_rules.py on one rendered file made of docs (mappings or YAML text)."""
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / f"{name}.yaml").write_text("---\n".join(x if isinstance(x, str) else yaml.safe_dump(x) for x in docs))
+            if values is not None:
+                (d / "golden" / name).mkdir(parents=True)
+                (d / "golden" / name / "values.yaml").write_text(values)
+            r = subprocess.run([sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(d / f"{name}.yaml"),
+                                "--scenarios", str(d / "golden")], capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+    def fixture(self, name):
+        r = subprocess.run([sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(self.FIXTURES / name)],
+                           capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def changed(self, name, **spec):
+        """A copy of one object of pass.yaml with spec keys set, or removed with None."""
+        doc = copy.deepcopy(self.DOCS[name])
+        for k, v in spec.items():
+            doc["spec"].pop(k, None) if v is None else doc["spec"].__setitem__(k, v)
+        return doc
+
+    def with_sources(self, *docs, **kw):
+        return self.run_main(self.DOCS["keelson-upstream-26-10-0"], self.DOCS["keelson-chart-0-6-0"], self.DOCS["istio"], *docs, **kw)
+
+    def test_passing_set_passes_and_every_rule_prints_its_count(self):
+        rc, out = self.fixture("pass.yaml")
+        self.assertEqual(rc, 0, out)
+        for line in ("R0 read 7 module(s) from 1 rendered file(s)", "R1 to R5 checked 7 Flux module(s) in 1 Flux scenario(s)",
+                     "F1 checked 4 Kustomization(s) in 1 Flux scenario(s)", "F2 checked 3 HelmRelease(s) in 1 Flux scenario(s)",
+                     "F3 checked 2 source(s) in 1 Flux scenario(s)", "F4 checked 7 Flux module(s) in 1 Flux scenario(s)",
+                     "0 Applications and 7 Flux modules checked, 0 problem(s)"):
+            self.assertIn(f"check_rules: {line}\n", out)
+
+    def test_each_failing_fixture_fails_with_its_rule_and_no_other(self):
+        want = {
+            "f1": [("no-orphan", "deletionPolicy must be Orphan, got None"), ("delete", "deletionPolicy must be Orphan, got 'Delete'"),
+                   ("no-prune", "prune must be true, got False"), ("no-wait", "wait must be true, got None"),
+                   ("wait-string", "wait must be true, got 'true'"), ("post-build", "postBuild is not allowed"),
+                   ("force", "force is not allowed"), ("no-timeouts", "retryInterval is not set"), ("no-timeouts", "timeout is not set")],
+            "f2": [("no-strategy", "install.strategy.name must be RetryOnFailure, got None"),
+                   ("no-strategy", "upgrade.strategy.name must be RetryOnFailure, got None"),
+                   ("remediate", "upgrade.strategy.name must be RetryOnFailure, got 'RemediateOnFailure'"),
+                   ("retries", "install.remediation.retries is not allowed"), ("storage", "storageNamespace is not allowed"),
+                   ("no-release-name", "releaseName is not set"), ("long-name", "releaseName has 54 characters; the limit is 53")],
+            "f3": [("GitRepository/keelson-upstream-main", "ref.branch is not a pin; use ref.tag"),
+                   ("GitRepository/keelson-upstream-main", "no ref.tag"),
+                   ("OCIRepository/keelson-chart-0-x", "ref.semver is not a pin; use ref.tag or ref.digest"),
+                   ("OCIRepository/keelson-chart-0-x", "no ref.tag or ref.digest"),
+                   ("OCIRepository/keelson-chart-latest", "floating ref.tag 'latest'"),
+                   ("GitRepository/keelson-upstream", "the name must end in -26-10-0, the slug of its pin '26.10.0'"),
+                   ("OCIRepository/keelson-chart-0-5-2", "the name must end in -0-6-0, the slug of its pin '0.6.0'"),
+                   ("OCIRepository/mlflow-chart-3-18-0", "ref.digest 'sha256:abc123' is not sha256:<64 hex digits>"),
+                   ("OCIRepository/keelson-chart-0-6-1", "url must start with oci://"),
+                   ("old-source", "sourceRef GitRepository/keelson-upstream-26-03-0 is not a source rendered in this file"),
+                   ("no-source", "no spec.sourceRef"), ("wrong-kind", "chartRef must name an OCIRepository, got GitRepository"),
+                   ("other-namespace", "chartRef OCIRepository/keelson-chart-0-6-0 is not a source rendered in this file (namespace tenant)")],
+            "f4": [("dangling", "dependsOn cert-manager is not a rendered Kustomization in namespace flux-system"),
+                   ("cross-kind", "dependsOn keelson-tls is not a rendered Kustomization in namespace flux-system (it is a HelmRelease"),
+                   ("keelson-profiles", "dependsOn istio is not a rendered HelmRelease in namespace flux-system (it is a Kustomization"),
+                   ("other-namespace", "dependsOn istio is not a rendered Kustomization in namespace tenant"),
+                   ("", "Kustomization dependsOn cycle: a -> c -> b -> a"), ("", "Kustomization dependsOn cycle: self -> self")],
+        }
+        for rule, expected in want.items():
+            with self.subTest(rule):
+                rc, out = self.fixture(f"fail-{rule}.yaml")
+                got = fails(out)
+                self.assertEqual((rc, rules(out)), (1, {rule.upper()}), out)
+                self.assertEqual([g[1] for g in got], [e[0] for e in expected], out)
+                for g, e in zip(got, expected):
+                    self.assertTrue(g[2].startswith(e[1]), (g, e))
+
+    def test_fixture_folder_holds_the_passing_set_and_one_failing_file_per_rule(self):
+        self.assertEqual(sorted(f.name for f in self.FIXTURES.iterdir()), ["fail-f1.yaml", "fail-f2.yaml", "fail-f3.yaml", "fail-f4.yaml", "pass.yaml"])
+
+    def test_f1_allows_force_false_only(self):
+        self.assertEqual(self.with_sources(self.changed("dex", force=False))[0], 0)
+        for bad in (True, "false"):
+            rc, out = self.with_sources(self.changed("dex", force=bad))
+            self.assertEqual((rc, rules(out)), (1, {"F1"}), out)
+
+    def test_f2_upgrade_remediation_retries_fails_too(self):
+        tls = self.changed("keelson-tls", upgrade={"strategy": {"name": "RetryOnFailure"}, "remediation": {"retries": 0}})
+        rc, out = self.with_sources(tls)
+        self.assertEqual((rc, rules(out)), (1, {"F2"}), out)
+        self.assertIn("upgrade.remediation.retries is not allowed", out)
+
+    def test_f3_digest_pins(self):
+        digest = "sha256:" + "ab" * 32
+        chart = copy.deepcopy(self.DOCS["keelson-chart-0-6-0"])
+        for ref, name, ok in (({"tag": "0.6.0", "digest": digest}, "keelson-chart-0-6-0", True),
+                              ({"digest": digest}, "keelson-chart-sha256-" + "ab" * 32, False),  # R2: a chart needs a version
+                              ({"digest": digest}, "keelson-chart-0-6-0", False)):
+            chart["spec"]["ref"], chart["metadata"]["name"] = ref, name
+            tls = self.changed("keelson-tls", chartRef={"kind": "OCIRepository", "name": name})
+            rc, out = self.run_main(self.DOCS["keelson-upstream-26-10-0"], chart, self.DOCS["istio"], tls)
+            self.assertEqual(rc == 0, ok, out)
+        self.assertEqual(rules(out), {"F3", "R2"})
+        self.assertIn(f"the name must end in -sha256-{'ab' * 32}", out)
+
+    def test_f3_reads_a_source_that_nothing_uses(self):
+        rc, out = self.with_sources("apiVersion: source.toolkit.fluxcd.io/v1\nkind: GitRepository\nmetadata: {name: spare}\n"
+                                    "spec: {url: 'https://example.com/x', ref: {commit: abc}}\n")
+        self.assertEqual((rc, rules(out)), (1, {"F3"}), out)
+
+    def test_f4_reads_dependson_that_is_not_a_list(self):
+        rc, out = self.with_sources(self.changed("dex", dependsOn="istio"))
+        self.assertEqual((rc, rules(out)), (1, {"F4"}), out)
+        self.assertIn("dex: dependsOn is not a list", out)
+
+    def test_r3_is_not_asked_of_flux(self):
+        rc, out = self.fixture("pass.yaml")
+        self.assertNotIn("sync-wave", out)
+
+    def test_r1_and_r2_read_the_source_object(self):
+        git = copy.deepcopy(self.DOCS["keelson-upstream-26-10-0"])
+        git["spec"]["url"] = "https://github.com/evil/manifests"
+        rc, out = self.run_main(git, self.DOCS["istio"])
+        self.assertEqual((rc, rules(out)), (1, {"R1"}), out)
+        self.assertIn("flux.yaml:istio: repo not allowed: https://github.com/evil/manifests", out)
+        chart = copy.deepcopy(self.DOCS["keelson-chart-0-6-0"])
+        chart["spec"]["ref"], chart["metadata"]["name"] = {"tag": "0.6"}, "keelson-chart-0-6"
+        rc, out = self.run_main(self.DOCS["keelson-upstream-26-10-0"], self.DOCS["istio"], chart,
+                                self.changed("keelson-tls", chartRef={"kind": "OCIRepository", "name": "keelson-chart-0-6"}))
+        self.assertEqual((rc, rules(out)), (1, {"R2"}), out)
+        self.assertIn("flux.yaml:keelson-tls: chart ref '0.6' is not an exact SemVer version", out)
+
+    def test_third_party_chart_rules_run_on_flux(self):
+        chart = copy.deepcopy(self.DOCS["keelson-chart-0-6-0"])
+        chart["spec"].update(url="oci://ghcr.io/mlflow/charts/other", ref={"tag": "3.18.0-rc1"})
+        chart["metadata"]["name"] = "other-chart-3-18-0-rc1"
+        hr = self.changed("keelson-tls", chartRef={"kind": "OCIRepository", "name": "other-chart-3-18-0-rc1"}, values={"ingress": {}})
+        rc, out = self.run_main(self.DOCS["keelson-upstream-26-10-0"], self.DOCS["istio"], chart, hr)
+        self.assertEqual(rc, 1, out)
+        for text in ("R1 ", "chart ghcr.io/mlflow/charts/other is not in CHART_REPOS", "third-party chart ref '3.18.0-rc1' is not a stable",
+                     "spec.values sets 'ingress'"):
+            self.assertIn(text, out)
+
+    def test_r4_reads_patches_and_post_renderers(self):
+        bare = [{"target": {"kind": "Deployment"}, "patch": "spec: {replicas: 2}"}]
+        for doc in (self.changed("dex", patches=bare), self.changed("keelson-tls", postRenderers=[{"kustomize": {"patches": bare}}])):
+            rc, out = self.with_sources(doc)
+            self.assertEqual((rc, rules(out)), (1, {"R4"}), out)
+            self.assertEqual(out.count("FAIL R4 "), 3, out)
+            self.assertIn(":patches[0]: missing header line '# purpose:'", out)
+
+    def test_r5_reads_patches_post_renderers_values_and_images(self):
+        head = "# purpose: x\n# upstream: none\n# remove-when: never\n"
+        evil = [{"target": {"kind": "Deployment"}, "patch": head + "- op: replace\n  path: /spec/template/spec/containers/0/image\n  value: evil.io/x:1\n"}]
+        for doc, message in (
+                (self.changed("dex", patches=evil), "inline patch sets an image"),
+                (self.changed("keelson-tls", postRenderers=[{"kustomize": {"patches": []}}, {"kustomize": {"patches": evil}}]), "inline patch sets an image"),
+                (self.changed("dex", images=[{"name": "dex", "newTag": "v9"}]), "kustomize.images override is not allowed"),
+                (self.changed("keelson-tls", postRenderers=[{"kustomize": {"images": [{"name": "x", "newName": "evil.io/x"}]}}]),
+                 "kustomize.images override is not allowed"),
+                (self.changed("keelson-tls", values={"a": {"image": "evil.io/x"}}), "spec.values sets an image"),
+                (self.changed("keelson-tls", valuesFrom=[{"kind": "ConfigMap", "name": "v"}]), "valuesFrom is not allowed")):
+            with self.subTest(message=message, kind=doc["kind"]):
+                rc, out = self.with_sources(doc)
+                self.assertEqual((rc, rules(out)), (1, {"R5"}), out)
+                self.assertEqual(out.count("FAIL "), 1, out)
+                self.assertIn(f"flux.yaml:{doc['metadata']['name']}: {message}", out)
+
+    def test_patches_are_checked_when_the_source_is_not_rendered(self):
+        doc = self.changed("dex", patches=[{"target": {"kind": "Deployment"}, "patch": "spec: {image: evil.io/x}"}])
+        rc, out = self.run_main(self.DOCS["keelson-chart-0-6-0"], doc)
+        self.assertEqual((rc, rules(out)), (1, {"F3", "F4", "R4", "R5"}), out)  # F4: istio is not rendered here
+
+    def test_pinned_config_exemption_holds_on_flux(self):
+        entry = {"patch": art_patch(), "target": PinnedConfigTest.TARGET}
+        kserve = self.changed("dex", path="./applications/kserve/kserve", patches=[entry])
+        self.assertEqual(self.with_sources(kserve)[0], 0)
+        rc, out = self.with_sources(self.changed("dex", path="./applications/kserve/kserve-ui", patches=[entry]))
+        self.assertEqual((rc, rules(out)), (1, {"R5"}), out)
+
+    def test_guard_did_not_run(self):
+        # A scenario that asks for Flux and renders none of it: every count is zero.
+        rc, out = self.run_main(TestRenderedReader.APP, values="gitops: {engine: flux}\n")
+        self.assertEqual(rc, 1, out)
+        for rule, what in (("R1 to R5", "Flux module(s)"), ("F1", "Kustomization(s)"), ("F3", "source(s)"), ("F4", "Flux module(s)")):
+            self.assertIn(f"FAIL {rule} guard did not run: 1 Flux scenario(s), but 0 {what} checked\n", out)
+        self.assertNotIn("FAIL F2", out)  # no HelmRelease is rendered
+        self.assertIn("1 Applications checked, 4 problem(s)", out)
+
+    def test_f2_may_be_zero_only_when_no_helmrelease_is_rendered(self):
+        rc, out = self.run_main(self.DOCS["keelson-upstream-26-10-0"], self.DOCS["istio"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("check_rules: F2 checked 0 HelmRelease(s) in 1 Flux scenario(s)\n", out)
+        # A HelmRelease that the reader did not take for a Flux one (another API group).
+        rc, out = self.run_main(self.DOCS["keelson-upstream-26-10-0"], self.DOCS["istio"], "apiVersion: example.com/v1\nkind: HelmRelease\n")
+        self.assertEqual((rc, rules(out)), (1, {"F2"}), out)
+        self.assertIn("FAIL F2 guard did not run: 1 Flux scenario(s), but 0 HelmRelease(s) checked", out)
+
+    def test_argocd_render_prints_no_flux_line(self):
+        rc, out = self.run_main(TestRenderedReader.APP, values="{}\n")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out, "check_rules: R0 read 1 module(s) from 1 rendered file(s)\ncheck_rules: 1 Applications checked, 0 problem(s)\n")
+
+    def test_pin_slug(self):
+        for pin, slug in (("26.10.0", "26-10-0"), ("0.6.0-e2e.1", "0-6-0-e2e-1"), ("V1.2.3_RC", "v1-2-3-rc"), ("a..b", "a-b")):
+            self.assertEqual(pin_slug(pin), slug)
+
+
 class TestRenderedReader(unittest.TestCase):
     """R0 (#380): main reads --rendered with hack/rendered_modules.py and fails closed."""
 
@@ -828,6 +1051,7 @@ class TestRenderedReader(unittest.TestCase):
            "spec: {source: {repoURL: https://github.com/kubeflow/manifests, targetRevision: 26.10.0, path: common/dex/base}}\n")
     PROFILE = "apiVersion: kubeflow.org/v1\nkind: Profile\nmetadata: {name: a, labels: {keelson.io/module: profiles}}\n"
     FLUX = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata: {name: dex}\n"
+    ALERT = "apiVersion: notification.toolkit.fluxcd.io/v1beta3\nkind: Alert\nmetadata: {name: dex}\n"
 
     def run_main(self, renders, values=None, scenarios=True):
         with tempfile.TemporaryDirectory() as d:
@@ -848,15 +1072,64 @@ class TestRenderedReader(unittest.TestCase):
         self.assertIn("check_rules: R0 read 1 module(s) from 2 rendered file(s)\n", out)
         self.assertIn("check_rules: 1 Applications checked, 0 problem(s)\n", out)
 
-    def test_flux_kustomization_fails_with_the_kind_named(self):
-        rc, out = self.run_main({"core": self.APP + "---\n" + self.FLUX}, {"core": "{}\n"})
+    def test_unknown_flux_kind_fails_with_the_kind_named(self):
+        rc, out = self.run_main({"core": self.APP + "---\n" + self.ALERT}, {"core": "{}\n"})
         self.assertEqual(rc, 1, out)
-        self.assertRegex(out, r"FAIL R0 \S+/core\.yaml: no reader for kind Kustomization \(kustomize\.toolkit\.fluxcd\.io/v1\)")
+        self.assertRegex(out, r"FAIL R0 \S+/core\.yaml: no reader for kind Alert \(notification\.toolkit\.fluxcd\.io/v1beta3\)")
 
-    def test_flux_only_render_is_not_zero_problems(self):
-        rc, out = self.run_main({"core": self.FLUX}, {"core": "{}\n"})
+    def test_unread_flux_render_is_not_zero_problems(self):
+        rc, out = self.run_main({"core": self.ALERT}, {"core": "{}\n"})
         self.assertEqual(rc, 1, out)
         self.assertIn("0 Applications checked, 2 problem(s)", out)
+
+    def test_bare_flux_kustomization_fails_the_flux_rules(self):
+        rc, out = self.run_main({"core": self.FLUX}, {"core": "{}\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(rules(out), {"R0", "F1", "F3"})  # R0: it has no Keelson labels
+        self.assertIn("0 Applications and 1 Flux modules checked, ", out)
+
+    def test_no_rendered_file_fails(self):
+        # Amendment after wave 1: `make rules` without a render used to print "0 Applications checked, 0 problem(s)".
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "notes.txt").write_text("not a render")
+            for path in (d, str(pathlib.Path(d) / "missing")):
+                r = subprocess.run([sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", path], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(f"FAIL R0 {path}: no rendered file (*.yaml), so no rule ran on rendered output", r.stdout)
+                self.assertIn("0 Applications checked, 1 problem(s)", r.stdout)
+
+    def test_patches_that_are_not_a_list_fail(self):
+        # Amendment after wave 1: this read as "no patches", so R4 and R5 passed.
+        app = self.APP.replace("path: common/dex/base", "path: common/dex/base, kustomize: {patches: {patch: 'image: x'}}")
+        rc, out = self.run_main({"core": app}, {"core": "{}\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"FAIL R0 \S+/core\.yaml: Application dex: kustomize\.patches is not a list")
+        errors = []
+        check_app("f", yaml.safe_load(app), DEFAULT_ALLOWED, errors)
+        self.assertEqual([e[:3] for e in errors], ["R0 ", "R5 "])  # R5 still reads the text it can find
+
+    def test_engine_object_inside_a_list_is_checked(self):
+        app = yaml.safe_load(self.APP.replace("26.10.0", "main"))
+        rc, out = self.run_main({"core": yaml.safe_dump({"apiVersion": "v1", "kind": "List", "items": [app]})}, {"core": "{}\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("core.yaml:dex: floating targetRevision 'main'", out)
+        self.assertIn("1 Applications checked, 1 problem(s)", out)
+
+    def test_default_scenarios_folder_is_tests_golden_under_repo(self):
+        # Without --scenarios, R0 finds values.yaml in <--repo>/tests/golden: the component render passes only then.
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            for path, text in (("render/comp.yaml", self.PROFILE), ("tests/golden/comp/values.yaml", "component: profiles\n"),
+                               ("charts/keelson/values.yaml", "upstream: {manifestsRef: 26.10.0}\n")):
+                (d / path).parent.mkdir(parents=True, exist_ok=True)
+                (d / path).write_text(text)
+            subprocess.run(["git", "init", "-q", str(d)], check=True)
+            cmd = [sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(d / "render")]
+            with_repo = subprocess.run(cmd + ["--repo", str(d)], capture_output=True, text=True)
+            self.assertEqual(with_repo.returncode, 0, with_repo.stdout + with_repo.stderr)
+            without = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(without.returncode, 1, without.stdout)
+            self.assertIn("comp.yaml: no delivery object", without.stdout)
 
     def test_parent_with_zero_applications_fails(self):
         for text in ("", self.PROFILE):

@@ -1,0 +1,200 @@
+# A Flux render that fails rule F4 and no other rule (#386).
+# The comment above each object says what is wrong with it. An object with no comment is right.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-0
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.0}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: istio
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: istio}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/istio
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-tls
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-tls
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+# dependsOn names an object that is not rendered
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dangling
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dangling}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/a
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}, {name: cert-manager}]
+---
+# dependsOn names a HelmRelease: Flux looks for a Kustomization of that name and waits for ever
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cross-kind
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: cross-kind}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/b
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: keelson-tls}]
+---
+# the same from the other side
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-profiles
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-profiles
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+  dependsOn: [{name: istio}]
+---
+# dependsOn names the right object, but in another namespace
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: other-namespace
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: other-namespace}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/c
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio, namespace: tenant}]
+---
+# a cycle of three: a, c, b
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: a
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: a}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/d
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: c}]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: b
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: b}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/e
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: a}]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: c
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: c}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/f
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: b}]
+---
+# a cycle of one
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: self
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: self}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/g
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: self}]
