@@ -11,13 +11,17 @@ on:
     # manual run did before: profiles through the root Application, then pss.sh.
     inputs:
       scopes:
-        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]'
+        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux (needs kind_up_only for now)'
         type: string
         default: '["profiles:root-app"]'
       timeout:
         description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>)"
         type: string
         default: 30m
+      kind_up_only:
+        description: "Stop each scope after make kind-up and a list of the engine's controllers (#384)"
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read   # the scope step lists a PR's changed files
@@ -261,10 +265,23 @@ jobs:
           # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
           PREPULL_TRIES: "7"
           IMAGE_CACHE_DIR: ""
+          KEELSON_ENGINE: ${{ matrix.engine }}
+      # kind_up_only (#384) ends here: every later step but the diagnostics upload is skipped.
+      # inputs is empty on a pull request, so those runs never stop here.
+      - name: Engine controllers
+        if: inputs.kind_up_only
+        env:
+          NS: ${{ matrix.engine == 'flux' && 'flux-system' || 'argocd' }}
+        run: |
+          kubectl version
+          kubectl -n "$NS" wait --for=condition=Available deployment --all --timeout=120s
+          kubectl -n "$NS" get deployment,statefulset -o wide
       - name: Check the kind-up health apply (#70)
+        if: ${{ !inputs.kind_up_only && matrix.engine == 'argocd' }}
         run: tests/e2e/check_kind_up_health.sh
       # An upgrade scope (#191) installs the last release tag, then upgrades to this commit.
       - name: make e2e
+        if: ${{ !inputs.kind_up_only }}
         run: |
           if [ "$UPGRADE" = true ]; then make e2e-upgrade MODULES="$MODULE"; else make e2e MODULES="$MODULE"; fi
         env:
@@ -272,14 +289,16 @@ jobs:
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
+          E2E_ENGINE: ${{ matrix.engine }}
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
       # with helm also auth_oidc.sh and groups.sh; lite runs pss.sh; tls:helm runs tls_selfsigned.sh.
       # The helm-only scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
       - name: Follow-on checks
-        if: matrix.checks != ''
+        if: ${{ !inputs.kind_up_only && matrix.checks != '' }}
         env:
           CHECKS: ${{ matrix.checks }}
           E2E_INSTALL: ${{ matrix.install }}
+          E2E_ENGINE: ${{ matrix.engine }}
         # Run every script, so one failure does not hide the others' results.
         run: |
           failed=()

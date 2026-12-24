@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Create a local Kind cluster that matches upstream Kubeflow's CI shape, then
-# install a pinned ArgoCD and metrics-server. For Kind, dev and CI only (ADR 0003). Safe to rerun.
+# install a pinned ArgoCD (or Flux) and metrics-server. For Kind, dev and CI only (ADR 0003). Safe to rerun.
 #
 # The Kind cluster config (1 control-plane, 2 workers, kubeadm
 # service-account-issuer patch) is adapted from kubeflow/manifests
@@ -12,8 +12,10 @@
 #   KIND_NODE_IMAGE  override the node image (tag@sha256:digest)
 #   KIND_EXPERIMENTAL_PROVIDER  set to "podman" to use Podman instead of Docker
 #   CLUSTER_NAME     default: keelson
+#   KEELSON_ENGINE   argocd (default) or flux: the GitOps engine to install, never both (#384).
+#                    flux is for tests of the coming Flux support; Keelson can't install on it yet.
 #   PREPULL_TRIES    pull tries per image and node (default 5; hack/lib/prepull.sh)
-#   IMAGE_CACHE_DIR  absolute path of the ArgoCD image cache, for CI (default empty: off;
+#   IMAGE_CACHE_DIR  absolute path of the engine image cache, for CI (default empty: off;
 #                    hack/lib/image_cache.sh, #250)
 #   KIND_CACHE       1: use a local pull-through image cache, for a developer's laptop (default
 #                    empty: off). Never for a proof run. hack/lib/kind_cache.sh, #251
@@ -25,6 +27,10 @@ ARGOCD_VERSION="v3.6.7"
 # sha256 of manifests/install.yaml at ARGOCD_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://raw.githubusercontent.com/argoproj/argo-cd/<version>/manifests/install.yaml | sha256sum
 ARGOCD_INSTALL_SHA256="d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04"
+FLUX_VERSION="v2.10.2"
+# sha256 of the install.yaml release asset at FLUX_VERSION. Bump both together; get the hash from
+#   curl -fsSL https://github.com/fluxcd/flux2/releases/download/<version>/install.yaml | sha256sum
+FLUX_INSTALL_SHA256="428a968ef6b2bcb3c2b9b99ec03add8cf2384374c2df3fedb2e8c32e3c8fc374"
 METRICS_SERVER_VERSION="v0.9.2"
 # sha256 of the components.yaml release asset at METRICS_SERVER_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://github.com/kubernetes-sigs/metrics-server/releases/download/<version>/components.yaml | sha256sum
@@ -40,6 +46,20 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # ksn KSN-NNN "<message>": error codes, documented in docs/troubleshooting/codes.md (#212).
 # shellcheck source=hack/lib/ksn.sh
 source "$ROOT/hack/lib/ksn.sh"
+
+engine="${KEELSON_ENGINE:-argocd}"
+case "$engine" in
+  argocd)
+    engine_title="ArgoCD $ARGOCD_VERSION" engine_ns=argocd engine_sha256="$ARGOCD_INSTALL_SHA256"
+    engine_url="https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml"
+    other_crd=customresourcedefinition/kustomizations.kustomize.toolkit.fluxcd.io ;;
+  flux)
+    engine_title="Flux $FLUX_VERSION" engine_ns=flux-system engine_sha256="$FLUX_INSTALL_SHA256"
+    engine_url="https://github.com/fluxcd/flux2/releases/download/${FLUX_VERSION}/install.yaml"
+    PREPULL_LABEL="Flux images"
+    other_crd=customresourcedefinition/applications.argoproj.io ;;
+  *) die "KEELSON_ENGINE must be argocd or flux, not '$engine'" ;;
+esac
 
 # 1. Prerequisites. We never download binaries or use sudo.
 provider="${KIND_EXPERIMENTAL_PROVIDER:-docker}"
@@ -165,6 +185,9 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
   if [[ "$apiserver_cmd" != *'"--service-account-issuer=https://kubernetes.default.svc"'* ]]; then
     die "existing cluster '$CLUSTER_NAME' lacks the service-account-issuer patch (not created by this script?). Run 'make kind-down && make kind-up'."
   fi
+  # One engine per cluster (#384): a test of one engine proves nothing when the other also runs.
+  other="$(kq get "$other_crd" --ignore-not-found -o name)" || die "could not check which GitOps engine cluster '$CLUSTER_NAME' has"
+  [[ -z "$other" ]] || die "cluster '$CLUSTER_NAME' already has another GitOps engine ($other), and KEELSON_ENGINE is $engine. Run 'make kind-down' first."
 else
   # 3. Node image, read from the pinned upstream test script.
   if [[ -z "${KIND_NODE_IMAGE:-}" ]]; then
@@ -213,28 +236,34 @@ elif (( cluster_existed )); then
   fi
 fi
 
-# 4. ArgoCD, pinned. Server-side apply because the CRDs exceed the client-side annotation limit.
-log "Installing ArgoCD $ARGOCD_VERSION"
-k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
+# 4. The GitOps engine (ArgoCD, or Flux #384), pinned. Server-side apply because the CRDs exceed the client-side annotation limit.
+log "Installing $engine_title"
+k create namespace "$engine_ns" --dry-run=client -o yaml | k apply -f - >/dev/null
 # One temp dir for every verified download, so one EXIT trap removes all of them.
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
-argocd_tmp="$tmp_dir/argocd-install.yaml"
-curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/install.yaml" -o "$argocd_tmp" \
-  || die "$(ksn KSN-003 "could not download ArgoCD $ARGOCD_VERSION install.yaml from raw.githubusercontent.com (curl error above). Check the network and rerun.")"
-got="$(sha256 "$argocd_tmp")"
-[[ "$got" == "$ARGOCD_INSTALL_SHA256" ]] \
-  || die "ArgoCD $ARGOCD_VERSION install.yaml sha256 is $got, expected $ARGOCD_INSTALL_SHA256. The tag may have moved, or ARGOCD_INSTALL_SHA256 wasn't bumped with ARGOCD_VERSION."
+engine_tmp="$tmp_dir/$engine-install.yaml"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 20 --max-time 300 "$engine_url" -o "$engine_tmp" \
+  || die "$(ksn KSN-003 "could not download $engine_title install.yaml from $engine_url (curl error above). Check the network and rerun.")"
+got="$(sha256 "$engine_tmp")"
+[[ "$got" == "$engine_sha256" ]] \
+  || die "$engine_title install.yaml sha256 is $got, expected $engine_sha256. The tag or release asset may have changed, or its sha256 pin wasn't bumped with its version pin."
 # public.ecr.aws rate-limits anonymous pulls (429), so pull with retries in each node first (#228).
-prepull_images "$argocd_tmp" "$CLUSTER_NAME" \
+prepull_images "$engine_tmp" "$CLUSTER_NAME" \
   || die "$(ksn KSN-002 "could not pull $PREPULL_FAILED_IMAGE after $PREPULL_TRIES tries on node $PREPULL_FAILED_NODE (often a registry rate limit, such as HTTP 429 from public.ecr.aws; the pull error is above). Wait a few minutes and rerun 'make kind-up'; it is safe to rerun.")"
-prefer_local_images "$argocd_tmp"
-k apply --server-side --force-conflicts -n argocd -f "$argocd_tmp" >/dev/null
-for r in $(k -n argocd get deployment,statefulset -o name); do
+prefer_local_images "$engine_tmp"
+k apply --server-side --force-conflicts -n "$engine_ns" -f "$engine_tmp" >/dev/null
+# Keelson needs three of Flux's controllers; for ArgoCD, wait for all of it.
+if [[ "$engine" == flux ]]; then
+  workloads="deployment/source-controller deployment/kustomize-controller deployment/helm-controller"
+else
+  workloads="$(k -n argocd get deployment,statefulset -o name)"
+fi
+for r in $workloads; do
   # Keep the rollout's exit code, as rollout_or_diagnose does (hack/test_kind_up_diagnostics.sh).
-  rollout_or_diagnose argocd "$r" 600s || {
+  rollout_or_diagnose "$engine_ns" "$r" 600s || {
     rc=$?
-    printf 'error: %s\n' "$(ksn KSN-002 "$r in namespace argocd did not become ready in 600s. The diagnostics are printed above.")" >&2
+    printf 'error: %s\n' "$(ksn KSN-002 "$r in namespace $engine_ns did not become ready in 600s. The diagnostics are printed above.")" >&2
     exit "$rc"
   }
 done
@@ -285,9 +314,11 @@ else
   (( rc == 0 )) || log "warning: the Workspace test images are not pre-pulled; tests/e2e/workspaces.sh waits while the kubelet pulls them"
 fi
 
-# 5. Health customisations from #2, if present.
+# 5. ArgoCD health customisations from #2, if present.
 health="$ROOT/hack/argocd/argocd-cm-health.yaml"
-if [[ -f "$health" ]]; then
+if [[ "$engine" != argocd ]]; then
+  log "Skipping the ArgoCD health customisations (KEELSON_ENGINE=$engine)"
+elif [[ -f "$health" ]]; then
   log "Applying $health"
   # Own field manager, so re-applying ArgoCD install.yaml (default manager) doesn't remove these keys.
   k apply --server-side --force-conflicts --field-manager=keelson-kind-up-health -n argocd -f "$health"
@@ -296,14 +327,24 @@ else
 fi
 
 # 6. Next steps. Keep these hints in step with docs/quickstart-kind.md ("What make demo does" > "Install Keelson").
-cat <<EOF
+if [[ "$engine" == flux ]]; then
+  cat <<EOF
 
-Kind cluster '$CLUSTER_NAME' is ready with ArgoCD $ARGOCD_VERSION and metrics-server $METRICS_SERVER_VERSION.
+Kind cluster '$CLUSTER_NAME' is ready with $engine_title and metrics-server $METRICS_SERVER_VERSION, without ArgoCD.
+  kubectl context:  $CONTEXT
+  Keelson can't install on Flux yet: 'make demo' and 'make e2e' need ArgoCD.
+  delete cluster:   make kind-down
+EOF
+else
+  cat <<EOF
+
+Kind cluster '$CLUSTER_NAME' is ready with $engine_title and metrics-server $METRICS_SERVER_VERSION.
   kubectl context:  $CONTEXT
   install Keelson:  make demo, or docs/quickstart-kind.md "What make demo does" > "Install Keelson"
   e2e smoke tests:  make e2e MODULES=core   (installs your local folder with plain Helm)
   delete cluster:   make kind-down
 EOF
+fi
 if (( cache_on && KIND_CACHE_NODES > 0 )); then
   echo "  image cache:      on (KIND_CACHE=1). Not a proof run. Delete it with 'make kind-cache-down'."
 elif (( cache_on )); then

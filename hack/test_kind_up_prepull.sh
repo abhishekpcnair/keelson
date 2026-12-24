@@ -245,4 +245,85 @@ out=$(set -e; kubectl() { echo kind-test; }; E2E_ROOT=$PWD E2E_VENV=$tmp/none WT
   PREPULL_TRIES=x; source "$tmp/step2b.sh" 2>&1; echo "went on") || true
 grep -q '^==> WARN: the Workspace test image of v0.0.0 is not pre-pulled' <<<"$out" && [ "$(tail -n1 <<<"$out")" = "went on" ] || fail "step 2b: $out"
 
+# KEELSON_ENGINE (#384): the whole of kind-up.sh in a copy of the tree, with stub tools. The stub curl
+# writes a one-image manifest per download, and the pins in the copy match those files.
+e="$tmp/engine"; mkdir -p "$e/bin" "$e/hack/argocd"
+cp hack/kind-up.sh hack/image_cache_key.sh "$e/hack/"; cp -r hack/lib "$e/hack/lib"; cp hack/argocd/argocd-cm-health.yaml "$e/hack/argocd/"
+manifest_for() {   # <url>
+  case "$1" in
+    */argoproj/argo-cd/*) echo "image: example.org/argocd:v1" ;;
+    */fluxcd/flux2/releases/download/*/install.yaml) echo "image: example.org/flux:v1" ;;
+    */metrics-server/*) echo "image: example.org/metrics:v1" ;;
+    *) echo "unexpected download: $1" >&2; return 2 ;;
+  esac
+}
+for pin in ARGOCD_INSTALL_SHA256=x/argoproj/argo-cd/x FLUX_INSTALL_SHA256=x/fluxcd/flux2/releases/download/v/install.yaml METRICS_SERVER_SHA256=x/metrics-server/x; do
+  h="$(manifest_for "${pin#*=}" | sha256sum | cut -d' ' -f1)"
+  sed -i "s|^${pin%%=*}=.*|${pin%%=*}=\"$h\"|" "$e/hack/kind-up.sh"
+done
+{ echo '#!/usr/bin/env bash'; declare -f manifest_for; cat <<'STUB'
+[ "$1" != --help ] || { echo " --retry-all-errors"; exit 0; }
+while [ $# -gt 0 ]; do case "$1" in https://*) url="$1" ;; -o) out="$2"; shift ;; esac; shift; done
+echo "curl $url" >> "$CALLS"; manifest_for "$url" > "$out"
+STUB
+} > "$e/bin/curl"
+cat > "$e/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+echo "kubectl $*" >> "$CALLS"
+case "$*" in
+  *"get pod -l component=kube-apiserver"*) echo '["--service-account-issuer=https://kubernetes.default.svc"]' ;;
+  *"get customresourcedefinition/"*) for a in "$@"; do [ "$a" != "customresourcedefinition/${HAS_CRD:-none}" ] || echo "$a"; done ;;
+  *"-n argocd get deployment,statefulset -o name"*) echo deployment.apps/argocd-server ;;
+esac
+STUB
+cat > "$e/bin/kind" <<'STUB'
+#!/usr/bin/env bash
+echo "kind $*" >> "$CALLS"
+case "$*" in "get clusters") echo "${CLUSTERS:-}" ;; "get nodes"*) echo test-worker ;; esac
+STUB
+printf '#!/usr/bin/env bash\necho "docker $*" >> "$CALLS"\ncase "$*" in *inspecti*) exit 1 ;; esac\n' > "$e/bin/docker"
+chmod +x "$e/bin"/*
+kind_up() {   # [VAR=value ...]: sets out and rc
+  : > "$e/calls"; rc=0
+  out="$(env -i HOME="$HOME" TMPDIR="$tmp" PATH="$e/bin:$PATH" CALLS="$e/calls" CLUSTER_NAME=test KIND_EXPERIMENTAL_PROVIDER=docker \
+    KIND_NODE_IMAGE=kindest/node:v1@sha256:0 UPSTREAM_TAG=none KIND_UP_WORKSPACE_IMAGES=0 KIND_UP_ALLOW_LOW_INOTIFY=1 "$@" "$e/hack/kind-up.sh" 2>&1)" || rc=$?
+}
+kind_up; argo_calls="$(cat "$e/calls")"
+(( rc == 0 )) || fail "kind-up with no engine set: $out"
+grep -q '^curl .*/argo-cd/' <<<"$argo_calls" && ! grep -qi 'flux' <<<"$argo_calls" || fail "the default engine must be ArgoCD alone: $argo_calls"
+grep -q 'field-manager=keelson-kind-up-health -n argocd' <<<"$argo_calls" || fail "ArgoCD: health customisations not applied"
+grep -q "^Kind cluster 'test' is ready with ArgoCD v" <<<"$out" || fail "ArgoCD: closing message: $out"
+kind_up KEELSON_ENGINE=argocd
+norm() { sed 's|/[^ ]*/tmp\.[^/ ]*/|TMP/|g' | sort; }   # sorted: `k create | k apply` runs both at once
+[ "$(norm < "$e/calls")" = "$(norm <<<"$argo_calls")" ] || fail "KEELSON_ENGINE=argocd must equal the default"
+kind_up KEELSON_ENGINE=flux
+(( rc == 0 )) || fail "kind-up with flux: $out"
+! grep -qi 'argo' "$e/calls" || fail "flux must install nothing of ArgoCD: $(cat "$e/calls")"
+grep -q 'crictl pull example.org/flux:v1$' "$e/calls" || fail "flux: images not pre-pulled: $(cat "$e/calls")"
+grep -q 'apply --server-side --force-conflicts -n flux-system -f .*flux-install.yaml' "$e/calls" || fail "flux: install.yaml not applied"
+for c in source kustomize helm; do
+  grep -q -- "-n flux-system rollout status deployment/$c-controller " "$e/calls" || fail "flux: no wait for $c-controller"
+done
+grep -q 'rollout status deployment/metrics-server' "$e/calls" || fail "flux: metrics-server missing"
+grep -q '^==> Flux images, image cache: off (cold run); 1 pulled' <<<"$out" || fail "flux: summary line: $out"
+# An unknown engine stops before anything runs. So does a cluster that has the other engine.
+kind_up KEELSON_ENGINE=argo
+(( rc != 0 )) && [ ! -s "$e/calls" ] && grep -q "must be argocd or flux, not 'argo'" <<<"$out" || fail "unknown engine: $out"
+for pair in flux:applications.argoproj.io argocd:kustomizations.kustomize.toolkit.fluxcd.io; do
+  kind_up CLUSTERS=test KEELSON_ENGINE="${pair%%:*}" HAS_CRD="${pair#*:}"
+  (( rc != 0 )) && grep -q 'already has another GitOps engine' <<<"$out" && ! grep -q '^curl\| apply ' "$e/calls" || fail "$pair: $out"
+done
+kind_up CLUSTERS=test KEELSON_ENGINE=flux HAS_CRD=kustomizations.kustomize.toolkit.fluxcd.io
+(( rc == 0 )) || fail "a rerun on a Flux cluster must work: $out"
+# The image cache key follows the engine, and a Flux pin bump changes the Flux key only.
+key() { KEELSON_ENGINE="$1" IMAGE_CACHE_HOST_ARCH=x86_64 PATH="$e/bin:$PATH" CALLS="$e/calls" "$e/hack/image_cache_key.sh"; }
+ka="$(key argocd)" kf="$(key flux)" fsha="$(sed -n 's/^FLUX_INSTALL_SHA256="\(.*\)"$/\1/p' "$e/hack/kind-up.sh")"
+[[ "$ka" == kind-up-argocd-images-v1-* && "$kf" == kind-up-flux-images-v1-*-"$fsha"-* ]] || fail "cache keys: $ka $kf"
+rc=0; key argo >/dev/null 2>&1 || rc=$?; (( rc != 0 )) || fail "cache key: an unknown engine must fail"
+# A manifest that does not match its pin is never applied.
+sed -i 's/^FLUX_INSTALL_SHA256=.*/FLUX_INSTALL_SHA256="0"/' "$e/hack/kind-up.sh"
+[ "$(key argocd)" = "$ka" ] || fail "a Flux pin must not change the ArgoCD key"
+kind_up KEELSON_ENGINE=flux
+(( rc != 0 )) && grep -q 'install.yaml sha256 is' <<<"$out" && ! grep -q 'apply --server-side' "$e/calls" || fail "flux: wrong sha256: $out"
+
 echo "test_kind_up_prepull: ok"

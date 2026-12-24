@@ -109,12 +109,26 @@ class Build(unittest.TestCase):
         self.assertEqual(got[0], {"scope": "profiles:helm", "module": "profiles", "install": "helm",
                                   "checks": "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh",
                                   "free_disk": False, "timeout": "30m", "upgrade": False,
-                                  "fetch_depth": 1, "name": "profiles-helm"})
+                                  "fetch_depth": 1, "name": "profiles-helm", "engine": "argocd"})
         self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
         self.assertEqual(got[2]["checks"], "tests/e2e/tls_selfsigned.sh")
         self.assertTrue(got[3]["free_disk"])
         self.assertEqual(got[3]["checks"], "")
         self.assertEqual(got[4]["checks"], "")
+
+    def test_engine_suffix(self):
+        # #384: "@flux" changes the engine and the names only. No suffix is the same as "@argocd".
+        plain, flux = m.build(["profiles:helm", "profiles:helm@flux"], self.mods)["include"]
+        self.assertEqual((flux["module"], flux["install"], flux["engine"]), ("profiles", "helm", "flux"))
+        self.assertEqual((flux["scope"], flux["name"]), ("profiles:helm@flux", "profiles-helm-flux"))
+        same = {k: v for k, v in flux.items() if k not in ("scope", "name", "engine")}
+        self.assertEqual(same, {k: plain[k] for k in same})
+        self.assertEqual(m.build(["profiles:helm@argocd"], self.mods)["include"], [plain])
+
+    def test_no_flux_scope_by_default(self):
+        for branch, scopes in m.DEFAULTS.items():
+            with self.subTest(branch=branch):
+                self.assertFalse([s for s in scopes if "@" in s])
 
     def test_hub_helm_runs_the_profile_move(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
@@ -134,14 +148,14 @@ class Build(unittest.TestCase):
         got = m.build(["lite:helm", "lite:root-app"], self.mods)["include"]
         self.assertEqual(got[0], {"scope": "lite:helm", "module": "lite", "install": "helm",
                                   "checks": "tests/e2e/pss.sh", "free_disk": False, "timeout": "30m",
-                                  "upgrade": False, "fetch_depth": 1, "name": "lite-helm"})
+                                  "upgrade": False, "fetch_depth": 1, "name": "lite-helm", "engine": "argocd"})
         self.assertEqual(got[1]["checks"], "tests/e2e/pss.sh")
 
     def test_upgrade(self):
         got = m.build(["upgrade:root-app", "profiles:root-app"], self.mods, "45m")["include"]
         self.assertEqual(got[0], {"scope": "upgrade:root-app", "module": "profiles", "install": "root-app",
                                   "checks": "", "free_disk": False, "timeout": "45m", "upgrade": True,
-                                  "fetch_depth": 0, "name": "upgrade-root-app"})
+                                  "fetch_depth": 0, "name": "upgrade-root-app", "engine": "argocd"})
         self.assertEqual((got[1]["upgrade"], got[1]["fetch_depth"]), (False, 1))
         self.assertNotEqual(got[0]["name"], got[1]["name"])   # distinct diagnostics artifacts
 
@@ -155,7 +169,7 @@ class Build(unittest.TestCase):
         got = m.build(["upgrade-mlflow:helm", "upgrade-mlflow:root-app", "mlflow:helm"], self.mods, "45m")["include"]
         self.assertEqual(got[0], {"scope": "upgrade-mlflow:helm", "module": "mlflow", "install": "helm",
                                   "checks": "", "free_disk": True, "timeout": "45m", "upgrade": True,
-                                  "fetch_depth": 0, "name": "upgrade-mlflow-helm"})
+                                  "fetch_depth": 0, "name": "upgrade-mlflow-helm", "engine": "argocd"})
         self.assertEqual((got[1]["module"], got[1]["install"], got[1]["upgrade"], got[1]["free_disk"]),
                          ("mlflow", "root-app", True, True))
         self.assertEqual((got[2]["upgrade"], got[2]["fetch_depth"]), (False, 1))
@@ -195,6 +209,12 @@ class Build(unittest.TestCase):
             (["profiles"], "is not <module>"),
             (["profiles:kustomize"], "is not <module>"),
             (["profiles:helm; rm -rf /"], "is not <module>"),
+            (["profiles:helm@argo"], "is not <module>"),
+            (["profiles:helm@"], "is not <module>"),
+            (["profiles@flux:helm"], "is not <module>"),
+            (["profiles:helm@flux@flux"], "is not <module>"),
+            (["profiles:helm@flux\n"], "is not <module>"),
+            (["profiles:helm", "profiles:helm@argocd"], "listed twice"),
             (["profiles:helm", "profiles:helm"], "listed twice"),
             (["katib:helm"], "not a MODULES value"),
             (["all:helm"], "not a MODULES value"),
