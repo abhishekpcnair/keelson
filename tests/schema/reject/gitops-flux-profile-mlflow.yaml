@@ -1,0 +1,9 @@
+# expect: module keelson-mlflow is not ported to gitops.engine: flux yet
+# MLflow is not ported to Flux, so a profile that opts in fails the render (ADR 0012 point 14, #393).
+gitops:
+  engine: flux
+modules:
+  mlflow:
+    enabled: true
+profiles:
+  - {name: team-a, owner: a@example.com, mlflow: {enabled: true}}

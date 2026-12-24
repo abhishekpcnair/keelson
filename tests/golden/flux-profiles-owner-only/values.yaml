@@ -1,0 +1,8 @@
+# flux-profiles-owner-only: profiles-owner-only under Flux (ADR 0012, #393). The values equal profiles-owner-only's plus gitops.engine; `twin` names it.
+# One profile with only an owner: the access release still renders, and its manifest is empty after its patches.
+platform: kind
+profiles:
+  - name: team-solo
+    owner: alice@example.com
+gitops:
+  engine: flux
