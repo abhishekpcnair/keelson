@@ -1,0 +1,43 @@
+{{- /* Flux objects (ADR 0012 points 1 and 2): only under gitops.engine flux, and only in the parent release.
+       Helm renders this file before applications.yaml, so the check runs here too: its messages come first. */}}
+{{- if and (eq ((.Values.gitops).engine | default "argocd") "flux") (not .Values.component) }}
+{{- include "keelson.flux.check" . }}
+{{- $ns := ((.Values.gitops).flux).namespace | default "flux-system" }}
+{{- $units := (include "keelson.flux.units" . | fromYaml).units }}
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: {{ include "keelson.flux.upstreamName" . }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: keelson
+spec:
+  interval: 60m
+  timeout: 5m
+  url: {{ .Values.upstream.manifestsRepo }}
+  ref:
+    tag: {{ .Values.upstream.manifestsRef | quote }}
+  # Keep only the two folders that modules read. Any non-empty list also stops Flux from dropping *.tar.gz.
+  ignore: |
+    /*
+    !/applications
+    !/common
+{{- range (include "keelson.enabledModules" . | fromYaml).modules }}
+{{- if eq .source.type "kustomize" }}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: {{ .appName | default .name }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: {{ .name }}
+    {{- with .instance }}
+    keelson.io/instance: {{ . }}
+    {{- end }}
+spec:
+  {{- include "keelson.flux.kustomization" (dict "root" $ "module" . "units" $units) | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

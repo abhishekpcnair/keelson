@@ -1,0 +1,7 @@
+# expect: modules.katib.enabled: module katib is not ported to gitops.engine: flux yet
+# A module with no flux: key is not ported: the render fails and names it (ADR 0012, #392).
+gitops:
+  engine: flux
+modules:
+  katib:
+    enabled: true

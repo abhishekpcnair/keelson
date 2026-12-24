@@ -1,0 +1,7 @@
+# flux-core: kind-core under Flux (ADR 0012). The values equal kind-core's plus gitops.engine; `twin` names it.
+platform: kind
+# Exercise profileNamespaceLabels; tests/e2e/pss.sh checks the label on the profile namespace.
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+gitops:
+  engine: flux

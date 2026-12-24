@@ -321,7 +321,9 @@ class Goldens(unittest.TestCase):
             r.modules += sub.modules
         components = [d.name for d in sorted(golden.iterdir()) if rm.is_component(d / "values.yaml")]
         self.assertEqual(len(components), 8, components)
-        self.assertTrue(all(m.counted and m.order is not None and m.source and m.engine == "argocd" for m in r.modules))
+        flux = [m for m in r.modules if m.engine == "flux"]  # the first Flux golden is flux-core (#392)
+        self.assertTrue(all(m.counted and m.order is not None and m.source and m.engine == "argocd" for m in r.modules if m not in flux))
+        self.assertTrue(flux and all(m.counted and m.order is None and m.source.origin and m.file.startswith("flux-") for m in flux))
 
 
 if __name__ == "__main__":

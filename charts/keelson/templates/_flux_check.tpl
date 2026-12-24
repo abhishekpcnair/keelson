@@ -2,7 +2,10 @@
 keelson.flux.check: fail the parent render under `gitops.engine: flux` when an
 ArgoCD-only setting is set (ADR 0012 §8). Each message names its key. The Flux
 engine has no equivalent for these, so a silent ignore would change what the
-user asked for. Call it once, from the parent render only.
+user asked for. It also fails, and names the module, when an enabled module is
+not ported (no `flux:` key, ADR 0012 point 1), has an unknown or bad key under
+`flux:`, or is a `helm` or `keelson` module: this build renders kustomize
+modules only. Call it once, from the parent render only.
 */}}
 {{- define "keelson.flux.check" -}}
 {{- $why := "is an ArgoCD setting and has no effect with gitops.engine: flux" -}}
@@ -23,6 +26,28 @@ user asked for. Call it once, from the parent render only.
 {{- fail (printf "argocd.pruneProtection.%s: false is not allowed with gitops.engine: flux. Under Flux, Keelson always keeps CRDs, PVCs and Namespaces; remove it" $kind) -}}
 {{- end -}}
 {{- end -}}
-{{- /* Last. The Kustomization renderer issue removes this line: until then flux would render no objects at all. */ -}}
-{{- fail "gitops.engine: flux is not available in this build yet. This chart version has no Flux renderer, so it would install nothing. Use gitops.engine: argocd (the default)" -}}
+{{- $all := (include "keelson.modules" . | fromYaml).modules -}}
+{{- $names := list -}}
+{{- range $all -}}{{- $names = append $names .name -}}{{- end -}}
+{{- range $m := $all -}}
+{{- if $m.enabled -}}
+{{- $file := printf "modules/%s.yaml" $m.name -}}
+{{- if not (hasKey $m "flux") -}}
+{{- fail (printf "modules.%s.enabled: module %s is not ported to gitops.engine: flux yet (ADR 0012 point 14). Turn it off, or use gitops.engine: argocd" $m.name $m.name) -}}
+{{- end -}}
+{{- if not (kindIs "map" $m.flux) -}}{{- fail (printf "%s: flux must be a map" $file) -}}{{- end -}}
+{{- include "keelson.checkKeys" (dict "where" (printf "%s: flux" $file) "obj" $m.flux "allowed" (list "after" "ignore" "releases" "timeout")) -}}
+{{- if and (hasKey $m.flux "after") (not (kindIs "slice" $m.flux.after)) -}}{{- fail (printf "%s: flux.after must be a list of module names" $file) -}}{{- end -}}
+{{- range $m.flux.after -}}
+{{- if not (has . $names) -}}{{- fail (printf "%s: flux.after: %q is not a module" $file (toString .)) -}}{{- end -}}
+{{- end -}}
+{{- if and (hasKey $m.flux "ignore") (not (kindIs "slice" $m.flux.ignore)) -}}{{- fail (printf "%s: flux.ignore must be a list" $file) -}}{{- end -}}
+{{- if and (hasKey $m.flux "timeout") (not (and (kindIs "string" $m.flux.timeout) (regexMatch `^([0-9]+(s|m|h))+$` $m.flux.timeout))) -}}
+{{- fail (printf "%s: flux.timeout must be a duration such as 5m" $file) -}}
+{{- end -}}
+{{- if ne $m.source.type "kustomize" -}}
+{{- fail (printf "module %s is not available yet with gitops.engine: flux: this build renders kustomize modules only, and %s is a %s module. Remove the values that turn it on, or use gitops.engine: argocd" $m.name $m.name $m.source.type) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
