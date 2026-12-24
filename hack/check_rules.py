@@ -26,6 +26,7 @@ Checks:
       chart source (ADR 0005: any chart source except this chart's own `keelson`
       chart) must be a repo and chart listed in CHART_REPOS. A module file can't
       add one: a new chart needs a change here and a row in ADR 0005 point 4.
+      The URL of a Flux source that no object names is checked too (#400).
   R2  No floating revisions (HEAD, master, main, latest, empty) in Applications.
       A Helm chart source (`chart:` set, e.g. keelson.selfSource) needs an exact
       SemVer version: ArgoCD resolves anything else as a semver constraint, and
@@ -383,6 +384,19 @@ def check_flux_sources(render, errors) -> int:
             errors.append(f"F3 {mod.file}:{mod.name}: {key} {src.ref[0]}/{src.ref[2]} is not a source rendered in this file"
                           f" (namespace {src.ref[1]})")
     return len(render.origins)
+
+
+def check_unused_sources(render, allowed, errors):
+    """R1 on the URL of each Flux source that no module record names; check_module reads the others.
+    An OCIRepository holds a chart, so its URL is read as oci://<repo>/<chart>."""
+    used = {id(m.source.origin) for m in render.modules if m.engine == "flux"}
+    for o in (o for o in render.origins if id(o) not in used):
+        repo, chart = o.url, None
+        if o.kind == "OCIRepository":
+            repo, _, chart = o.url.removeprefix("oci://").rpartition("/")  # F3 asks for the oci:// scheme
+        charts = CHART_REPOS.get(repo, {SELF_CHART})
+        if repo not in {a.rstrip("/") for a in allowed} or (chart is not None and chart not in charts):
+            errors.append(f"R1 {o.file}:{o.kind}/{o.name}: url not allowed: {o.url or '<empty>'}")
 
 
 def check_flux_graph(mods, errors):
@@ -838,6 +852,7 @@ def main():
         apps = len(render.modules) - flux
         for mod in render.modules:
             check_module(mod, allowed, errors)
+        check_unused_sources(render, allowed, errors)
         for f, doc in render.resources:
             check_resource(f, doc, errors)
         print(f"check_rules: R0 read {len(render.modules)} module(s) from {len(render.files)} rendered file(s)")
