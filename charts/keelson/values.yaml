@@ -108,6 +108,7 @@ keelson:
     repoURL: ghcr.io/abhishekpcnair/charts   # Helm OCI form: no oci:// scheme
     chart: keelson
     targetRevision: ""                       # empty = this chart's version; or an exact version
+    insecure: false                          # Flux only: true reads the chart over plain HTTP (a test registry)
 # Internal: set only by the engine in component Applications. Never set it.
 component: ""
 # Extra labels on every profile namespace, e.g. {cost-center: ml}. Upstream's

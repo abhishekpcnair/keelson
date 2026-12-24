@@ -1,0 +1,6 @@
+# profiles-owner-only: one profile with only an owner (#393). The profiles component then renders a Profile and
+# nothing else. It is the ArgoCD twin of flux-profiles-owner-only, whose access release is empty.
+platform: kind
+profiles:
+  - name: team-solo
+    owner: alice@example.com

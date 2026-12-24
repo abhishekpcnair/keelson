@@ -1,0 +1,7 @@
+# flux-tls-selfsigned: tls-selfsigned under Flux (ADR 0012, #393). The values equal tls-selfsigned's plus gitops.engine; `twin` names it.
+# keelson-tls is one HelmRelease that keeps every object.
+domain: kubeflow.example.com
+tls:
+  issuer: selfsigned
+gitops:
+  engine: flux

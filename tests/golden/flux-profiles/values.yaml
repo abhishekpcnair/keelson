@@ -1,0 +1,11 @@
+# flux-profiles: profiles under Flux (ADR 0012, #393). The values equal profiles's plus gitops.engine; `twin` names it.
+# keelson-profiles is two HelmReleases of the Keelson chart: Profiles (kept) and access objects.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    contributors: [bob@example.com]
+gitops:
+  engine: flux
