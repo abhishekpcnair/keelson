@@ -66,7 +66,7 @@ The root Application renders the new chart and updates the module Applications.
 - **Removed objects are deleted, except Profiles, CRDs, PVCs and Namespaces.** With `prune: true`, ArgoCD deletes an
   object that the new release no longer renders. Keelson protects `Profile`s and, from v0.5, every CRD,
   PVC and Namespace of a kustomize module (`Prune=false`, [What ArgoCD never prunes](argocd.md#what-argocd-never-prunes)).
-  If a new upstream release (for example 27.03 in v0.6) drops or renames a CRD or a PVC, the old one stays.
+  If a new upstream release (for example 27.03 in v0.7) drops or renames a CRD or a PVC, the old one stays.
   A PVC's Application shows it as requiring a prune and stays OutOfSync. A CRD just drops out of its
   Application, because ArgoCD never puts its tracking annotation on a CRD. Delete either by hand with `kubectl delete`
   when you no longer need it. The `mlflow` PVC is not protected. Back up first.
@@ -83,6 +83,38 @@ The root Application renders the new chart and updates the module Applications.
 
 Overrides in `advanced.modules.<name>.appSpecOverride` are not supported and can break on an upgrade.
 Check them against the new release.
+
+## What Flux does
+
+This section is for `gitops.engine: flux` (experimental). The first Flux release supports fresh installs only. No upgrade
+of a Flux install has been tested yet. The behaviour below is by design ([ADR 0012](adr/0012-flux-engine.md)).
+
+Skip step 2 above: the health checks are for ArgoCD. In step 3, use Helm, with the namespace you installed into:
+
+```sh
+helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <new version> -f values.yaml
+```
+
+- **A new upstream tag is a new source object.** Its name holds the tag, for example `keelson-upstream-26-10-0`.
+  Each Kustomization moves to the new source, path and patches in one step. New patches never meet the old tag.
+- **Kustomizations wait for each other.** `dependsOn` orders them, and Ready means healthy.
+- **There is no enforced order between Kustomizations and HelmReleases.** `keelson-profiles`, `keelson-profiles-access` and
+  `keelson-tls` can change before the modules they need. If that fails, they retry every 30 seconds.
+  This is weaker than ArgoCD with a root Application, which orders all modules by wave.
+- **An unhealthy dependency holds back later changes to its dependents.** For example, while `istio` is not Ready,
+  a change to `dashboard` waits.
+- **Platform health does not hold back access changes.** The two profile releases wait for no other Flux object.
+- **A profile without a namespace does hold them back.** `keelson-profiles-access` then cannot finish an upgrade. A
+  contributor you removed from **any** profile keeps access until you fix it
+  ([how to see and clear it](operations/failed-upgrade.md#a-profile-namespace-is-missing)).
+- **There is no automatic Helm rollback.** A failed release stays failed and retries.
+- **Removed objects are deleted, except `Profile`s, TLS objects, CRDs, PVCs and Namespaces.** You cannot turn this protection off under Flux.
+
+After the upgrade, every row must show `True` under `READY`:
+
+```sh
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson
+```
 
 ## Notes per release
 
