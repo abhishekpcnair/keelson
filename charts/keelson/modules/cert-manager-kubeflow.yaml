@@ -12,3 +12,4 @@ docs: docs/modules/core.md
 translations: []
 smokeTest: none  # Healthy is the check: no user-facing endpoint
 upstreamHelmChart: common/cert-manager/helm
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

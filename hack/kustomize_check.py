@@ -11,6 +11,12 @@ ignoreDifferences guard: each entry must name a resource (group, kind, name) in 
 unpatched upstream build. An upstream rename then fails here instead of silently
 disabling the rule. A `/rules` entry on a ClusterRole also needs `aggregationRule`.
 
+Flux pointer guard (#387, ADR 0012 point 5): Flux ignores fields by JSON pointer only. For each module
+file with `flux.ignore` or a `jsonPointers` entry in ignoreDifferences, the unpatched build has each target
+exactly once, and each pointer resolves there or is listed in `injected` (upstream ships no such key; a
+controller adds it). An `injected` pointer that does resolve is stale and fails. A `/webhooks/0/` target has
+exactly one webhook. A run that checks no pointer is an error.
+
 Dex drift guard: when a patch replaces the Dex config.yaml, every key except
 DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
 the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
@@ -546,6 +552,9 @@ def twin_error(golden: pathlib.Path, twin: str):
         return f"twin names '{twin}', but {golden / twin / 'expected.yaml'} does not exist"
     if (golden / twin / "twin").exists():
         return f"twin names '{twin}', which is a Flux scenario too; name an ArgoCD scenario"
+    if not any(isinstance(d, dict) and d.get("kind") == "Application"
+               for d in load_all((golden / twin / "expected.yaml").read_text())):
+        return f"twin names '{twin}', whose expected.yaml holds no ArgoCD Application, so it covers nothing"
     return None
 
 
@@ -770,6 +779,79 @@ def check_ignore_differences(where, built: str, entries, errors, path=None):
             fixed = [d["metadata"].get("name") for d in found if not d.get("aggregationRule")]
             if fixed:
                 errors.append(f"{where}: ignoreDifferences[{i}] ignores /rules, but {', '.join(map(str, fixed))} has no aggregationRule")
+
+
+def pointer_resolves(doc, pointer: str):
+    """True when the JSON pointer (RFC 6901) names an existing field below the root of doc, even an empty one."""
+    if not pointer.startswith("/"):
+        return False
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(doc, dict) and token in doc:
+            doc = doc[token]
+        elif isinstance(doc, list) and token.isdecimal() and int(token) < len(doc):
+            doc = doc[int(token)]
+        else:
+            return False
+    return True
+
+
+def flux_pointers(module):
+    """(label, target, paths, injected) for each flux.ignore entry and each jsonPointers entry of a module file."""
+    for i, e in enumerate((module.get("flux") or {}).get("ignore") or []):
+        yield f"flux.ignore[{i}]", e.get("target") or {}, e.get("paths") or [], e.get("injected") or []
+    for i, e in enumerate(module.get("ignoreDifferences") or []):
+        if e.get("jsonPointers"):
+            yield f"ignoreDifferences[{i}]", e, e["jsonPointers"], []
+
+
+def check_flux_pointers(where, module, built: str, errors):
+    """Flux pointer guard (#387) on one build; see the module docstring. Returns the number of pointers checked."""
+    count = 0
+    for label, target, paths, injected in flux_pointers(module):
+        want = (target.get("group", ""), target.get("kind"), target.get("name"))
+        label = f"{where}: {label} ({want[1]} {want[2]})"
+        found = [d for d in _docs(built) if (str(d.get("apiVersion", "")).rpartition("/")[0], d.get("kind"),
+                                             (d.get("metadata") or {}).get("name")) == want]
+        if not paths:
+            errors.append(f"{label} has no paths")
+        errors += [f"{label}: {p} is in injected but not in paths" for p in injected if p not in paths]
+        if len(found) != 1:
+            errors.append(f"{label}: target in group '{want[0]}' found {len(found)} times in the build, want 1")
+            continue
+        hooks = len(found[0].get("webhooks") or [])
+        if hooks != 1 and any(p.startswith("/webhooks/0/") for p in paths):
+            errors.append(f"{label} has {hooks} webhooks; a /webhooks/0/ pointer needs exactly 1")
+            continue
+        for p in paths:
+            count += 1
+            resolves = pointer_resolves(found[0], p)
+            if resolves and p in injected:
+                errors.append(f"{label}: {p} is in injected, but upstream ships it; remove the marker")
+            elif not resolves and p not in injected:
+                errors.append(f"{label}: {p} does not resolve in the build")
+    return count
+
+
+def check_registry_pointers(chart: pathlib.Path, build_path, errors):
+    """Run the Flux pointer guard on every module file, for source.path and each platform path.
+    build_path(path) returns (rc, output). Returns (pointers checked, builds read)."""
+    count = builds = 0
+    for f in sorted((chart / "modules").glob("*.yaml")):
+        module = yaml.safe_load(f.read_text()) or {}
+        if not any(flux_pointers(module)):
+            continue
+        source = module.get("source") or {}
+        for path in dict.fromkeys([source.get("path"), *(source.get("platformPaths") or {}).values()]):
+            rc, out = build_path(path) if path else (1, "no source.path")
+            if rc:
+                errors.append(f"modules/{f.name}: {path}: build fails: {out.strip()}")
+                continue
+            builds += 1
+            count += check_flux_pointers(f"modules/{f.name}: {path}", module, out, errors)
+    if not count:
+        errors.append("Flux pointer guard (#387): no pointer in any module file was checked")
+    return count, builds
 
 
 class VersionError(Exception):
@@ -1339,6 +1421,9 @@ def main():
             errors.append(f"{dash_path}: build fails: {rd[1].strip()}")
         else:
             errors += check_dashboard_menu(a.chart, rd[1], dash_path)
+        # Also through build(): the unpatched builds below reuse these.
+        pointers, pointer_builds = check_registry_pointers(a.chart, lambda p: build(tree_for(tag), p, []), errors)
+        print(f"kustomize_check: {pointers} ignore pointer(s) checked in {pointer_builds} build(s)")
 
         for where, src, patches, ignore in checked_apps(a.rendered):
             tree = tree_for(str(src["targetRevision"]))

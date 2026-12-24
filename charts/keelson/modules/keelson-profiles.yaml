@@ -17,3 +17,12 @@ docs: docs/configuration/profiles.md
 translations: []
 smokeTest: tests/e2e/profiles.sh
 upstreamHelmChart: none  # Keelson-owned; no upstream chart
+# Two Flux releases (ADR 0012 point 3): Profiles are kept. Access is not, so a removed contributor loses it.
+flux:
+  releases:
+    - name: keelson-profiles
+      kinds: [Profile]
+      keep: [Profile]
+    - name: keelson-profiles-access
+      kinds: [RoleBinding, AuthorizationPolicy, RequestAuthentication]
+      keep: []

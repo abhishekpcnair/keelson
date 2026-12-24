@@ -20,3 +20,4 @@ ignoreDifferences:
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-workspaces-view, jsonPointers: [/rules]}
 smokeTest: tests/e2e/workspaces.sh
 upstreamHelmChart: applications/workspaces/helm
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

@@ -25,3 +25,9 @@ ignoreDifferences:
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: poddefaults-webhook-kubeflow-poddefaults-edit, jsonPointers: [/rules]}
 smokeTest: tests/e2e/dashboard.sh
 upstreamHelmChart: applications/dashboard/helm
+# Flux form of the jqPathExpressions entry above (ADR 0012). ArgoCD orders dex first by wave; Flux needs the edge.
+flux:
+  after: [dex]
+  ignore:
+    - target: {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: poddefaults-webhook-mutating-webhook-configuration}
+      paths: [/webhooks/0/clientConfig/caBundle]

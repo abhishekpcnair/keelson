@@ -21,3 +21,9 @@ ignoreDifferences:
     jqPathExpressions:
       - .webhooks[]?.clientConfig.caBundle
       - .webhooks[]?.failurePolicy
+# Flux form of the two jqPathExpressions above (ADR 0012). Upstream ships no caBundle key; istiod adds it.
+flux:
+  ignore:
+    - target: {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration, name: istio-validator-istio-system}
+      paths: [/webhooks/0/failurePolicy, /webhooks/0/clientConfig/caBundle]
+      injected: [/webhooks/0/clientConfig/caBundle]

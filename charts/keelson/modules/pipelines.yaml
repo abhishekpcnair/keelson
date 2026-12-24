@@ -23,3 +23,4 @@ upstreamHelmChart: applications/pipeline/helm   # Draft; ADR 0002
 ignoreDifferences:
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-pipelines-edit, jsonPointers: [/rules]}
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-pipelines-view, jsonPointers: [/rules]}
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)
