@@ -109,8 +109,12 @@ module it names has a file in modules/. A bump that adds, moves or drops a menu 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
+Flux scenarios (#381): this tool builds ArgoCD Applications only. A golden scenario with a `twin` file is a
+Flux scenario; the file names the ArgoCD scenario that covers it, and the tool skips it. A Flux object or
+`gitops.engine: flux` in any other scenario is an error, and so is a run that builds no scenario.
+
 Usage:
-  hack/kustomize_check.py --rendered <file-or-dir> [--cache .cache/upstream]
+  hack/kustomize_check.py --rendered <file-or-dir> [--cache .cache/upstream] [--golden tests/golden]
 The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
@@ -531,6 +535,60 @@ def stale_render(rendered: pathlib.Path, tag: str):
     return [f"{rendered} was rendered at {rev}, upstream.manifestsRef is {tag} ({len(apps)} source(s), "
             f"first {apps[0]}); run 'make clean golden-check' first (golden-check does not delete the render "
             "of a removed scenario)" for rev, apps in sorted(stale.items())]
+
+
+FLUX_GROUP = "toolkit.fluxcd.io"  # the end of every Flux API group
+
+
+def twin_error(golden: pathlib.Path, twin: str):
+    """Why golden scenario `twin` can't cover a Flux scenario, or None (#381)."""
+    if not twin or not (golden / twin / "expected.yaml").is_file():
+        return f"twin names '{twin}', but {golden / twin / 'expected.yaml'} does not exist"
+    if (golden / twin / "twin").exists():
+        return f"twin names '{twin}', which is a Flux scenario too; name an ArgoCD scenario"
+    return None
+
+
+def flux_scenarios(rendered: pathlib.Path, golden: pathlib.Path):
+    """(errors, {Flux scenario: twin}) for the rendered scenarios (#381); see the module docstring.
+    A skipped scenario holds no Application, so the readers of Applications need no filter."""
+    errors, skipped = [], {}
+    for f in sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]:
+        docs = [d for d in load_all(f.read_text()) if isinstance(d, dict)]
+        twin_file, values = golden / f.stem / "twin", golden / f.stem / "values.yaml"
+        if twin_file.is_file():
+            twin = twin_file.read_text().strip()
+            apps = [d["metadata"]["name"] for d in docs if d.get("kind") == "Application"]
+            if problem := twin_error(golden, twin):
+                errors.append(f"{f.name}: {problem}")
+            elif apps:
+                errors.append(f"{f.name}: has a twin file, but renders ArgoCD Application {apps[0]}, "
+                              "which would go unchecked")
+            else:
+                skipped[f.stem] = twin
+            continue
+        flux = [d for d in docs if str(d.get("apiVersion")).split("/")[0].endswith(FLUX_GROUP)]
+        gitops = ((yaml.safe_load(values.read_text()) or {}).get("gitops") or {}) if values.is_file() else {}
+        if flux:
+            errors.append(f"{f.name}: renders Flux {flux[0].get('kind')}/{(flux[0].get('metadata') or {}).get('name')}, "
+                          f"which this check does not read; name an ArgoCD scenario in {twin_file}")
+        elif gitops.get("engine") == "flux":
+            errors.append(f"{f.name}: values set gitops.engine: flux; name an ArgoCD scenario in {twin_file}")
+    return errors, skipped
+
+
+def report_scenarios(tool: str, built: int, skipped: dict):
+    """Print the scenario counts and each skipped Flux scenario (#381)."""
+    for name, twin in sorted(skipped.items()):
+        print(f"skipped {name}: covered by twin {twin}")
+    print(f"{tool}: {built} scenario(s) built, {len(skipped)} skipped")
+
+
+def built_scenarios(rendered: pathlib.Path):
+    """Names of the rendered files with an Application that has a kustomize path (#381)."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    return {f.name for f in files for d in load_all(f.read_text()) if isinstance(d, dict)
+            and d.get("kind") == "Application" and ((d.get("spec") or {}).get("source") or {}).get("path")}
 
 
 def unguarded(guarded):
@@ -1207,6 +1265,7 @@ def main():
     ap.add_argument("--rendered", type=pathlib.Path, required=True)
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
+    ap.add_argument("--golden", type=pathlib.Path, default=pathlib.Path("tests/golden"))
     a = ap.parse_args()
     errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
     art_checked = ingress_checked = False
@@ -1216,6 +1275,12 @@ def main():
     stale = stale_render(a.rendered, tag)
     if stale:
         sys.exit("kustomize_check: " + "\nkustomize_check: ".join(stale))
+    flux_errors, skipped = flux_scenarios(a.rendered, a.golden)
+    scenarios = len(built_scenarios(a.rendered))
+    if not scenarios:
+        flux_errors.append(f"{a.rendered}: no scenario to build")
+    if flux_errors:  # before the builds, which take minutes
+        sys.exit("kustomize_check: " + "\nkustomize_check: ".join(flux_errors))
     errors += check_restated(a.chart, a.cache / tag)
     errors += check_upstream_refs(a.cache / tag)
     kfp_path = yaml.safe_load((a.chart / "modules/pipelines.yaml").read_text())["source"]["path"]
@@ -1365,6 +1430,7 @@ def main():
             check_dex_issuers(file, i["dex"], i.get("proxy"), errors)
     for e in errors:
         print(f"FAIL {e}")
+    report_scenarios("kustomize_check", scenarios, skipped)
     print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "
           f"for the image guard, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
