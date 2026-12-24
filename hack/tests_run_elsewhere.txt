@@ -1,0 +1,9 @@
+# Test files that hack/run_tests.py skips, because another make target runs them: <file> <target>
+hack/test_artifacthub_meta.py artifacthub-check
+hack/test_check_error_codes.py error-codes
+hack/test_check_namespaces.py namespaces
+hack/test_golden_compat.py golden-compat
+hack/test_health.sh health-check
+hack/test_helm_check.py helm-check
+hack/test_kustomize_check_restated.py kustomize-check
+hack/test_schema_compat.py schema-compat

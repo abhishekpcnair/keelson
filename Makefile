@@ -12,7 +12,7 @@ KUBECONFORM_SCHEMAS := -schema-location default \
 .PHONY: help verify lint schema golden golden-check kubeconform helm-check chart-cache rules kustomize-check namespaces health-check values-ref values-ref-check schema-compat golden-compat error-codes artifacthub-check status e2e e2e-upgrade doctor demo demo-stop print-tag docs docs-serve docs-requirements kind-up kind-down kind-cache-down kind-cache-registries kind-cache-registries-check upstream-cache upstream-watch image-sizes clean
 
 help: ## Show targets
-	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-28s %s\n", $$1, $$2}'
 
 verify: lint schema golden-check kubeconform helm-check rules kustomize-check namespaces health-check values-ref-check schema-compat golden-compat error-codes artifacthub-check ## All local gates (required before a PR)
 
@@ -57,56 +57,10 @@ helm-check: ## Render third-party chart Applications from the chart cache and ch
 	python3 -m unittest hack/test_helm_check.py
 	python3 hack/helm_check.py check --rendered $(RENDER_DIR) --cache .cache/charts
 
+# A new test_*.py or test_*.sh in hack/ or tests/e2e/ runs by itself (#379).
 rules: ## Check design rules on rendered output and patches
-	python3 -m unittest hack/test_check_rules.py
-	python3 -m unittest hack/test_gen_values_ref.py
-	python3 -m unittest hack/test_upstream_watch.py
-	python3 -m unittest hack/test_list_images.py
-	python3 -m unittest hack/test_image_digests.py
-	python3 -m unittest hack/test_unpublished_images.py
-	python3 -m unittest hack/test_config_images.py
-	python3 -m unittest hack/test_image_watch.py
-	python3 -m unittest hack/test_release_notes.py
-	python3 -m unittest hack/test_release_workflow.py
-	python3 -m unittest hack/test_deploykf_convert.py
-	python3 -m unittest hack/test_deploykf_package.py
-	python3 -m unittest hack/test_e2e_matrix.py
-	python3 -m unittest hack/test_upgrade_check.py
-	python3 -m unittest hack/test_bump_report.py
-	python3 -m unittest hack/test_workspace_images.py
-	python3 -m unittest hack/test_image_sizes.py
-	hack/test_sbom.sh
-	hack/test_cosign_retry.sh
-	hack/test_sbom_attest.sh
-	hack/test_kind_up_diagnostics.sh
-	tests/e2e/test_gateway_values.sh
-	tests/e2e/test_db_mysql_check.sh
-	hack/test_kind_up_prepull.sh
-	hack/test_image_cache.sh
-	python3 -m unittest hack/test_kind_cache.py
-	hack/test_kind_cache.sh
-	hack/test_doctor.sh
-	hack/test_demo.sh
-	hack/test_print_tag.sh
-	hack/test_install_kind_tools.sh
-	hack/test_prereqs.sh
-	python3 -m unittest hack/test_kustomize_check.py
-	python3 -m unittest hack/test_kustomize_run.py
-	python3 -m unittest hack/test_engine_guard.py
-	python3 -m unittest tests/e2e/test_dashboard_retry.py
-	python3 -m unittest tests/e2e/test_no_sidecar.py
-	python3 -m unittest tests/e2e/test_app_info.py
-	python3 -m unittest tests/e2e/test_workspace_state.py
-	python3 -m unittest tests/e2e/test_mlflow_upgrade.py
-	python3 -m unittest hack/test_check_downloads.py
-	python3 -m unittest hack/test_app_status.py
-	python3 -m unittest hack/test_sidecar_check.py
-	hack/test_status.sh
+	python3 hack/run_tests.py
 	python3 hack/check_downloads.py --repo .
-	tests/e2e/test_lib_exit.sh
-	tests/e2e/test_kserve_classify.sh
-	tests/e2e/test_dex_login.sh
-	tests/e2e/test_kserve_art.sh
 	python3 hack/check_rules.py --rendered $(RENDER_DIR) --patches $(CHART)/patches --repo . --templates $(CHART)/templates --modules $(CHART)/modules --ledger docs/verification.md --workflows .github/workflows
 
 namespaces: upstream-cache ## Check module namespaces: lists against upstream kustomize build output (pinned kustomize)
@@ -229,3 +183,8 @@ upstream-watch: ## Is there a newer upstream release?
 
 clean:
 	rm -rf $(RENDER_DIR) site
+
+# Gates that ship as one file each (#379, hack/mk/README.md). Last, so "help" stays the default target.
+VERIFY_EXTRA :=
+-include hack/mk/*.mk
+verify: $(VERIFY_EXTRA)
