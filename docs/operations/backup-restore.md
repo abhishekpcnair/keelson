@@ -58,6 +58,31 @@ kubectl -n argocd patch application keelson --type merge -p '{"spec":{"syncPolic
 With plain Helm and no root Application, patch only `pipelines`, and resume it with `helm upgrade` and the same values.
 If another tool manages your root Application, pause it there.
 
+## Pause Flux
+
+With `gitops.engine: flux`, use this section where this page says to pause or resume ArgoCD. Where it says `Synced` and
+`Healthy`, check that every Flux object shows `READY` `True`. Not yet verified end to end.
+
+Flux undoes a manual `kubectl scale` the next time it reconciles, every 10 minutes or sooner. To pause it:
+
+1. Suspend the HelmReleases with the [two commands on the uninstall page](../uninstall.md#keep-access-suspend-first).
+2. Suspend the Kustomizations the same way:
+
+   ```sh
+   kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io \
+     -l app.kubernetes.io/part-of=keelson -o name \
+     | xargs -r -n1 kubectl -n flux-system patch --type merge -p '{"spec":{"suspend":true}}'
+   kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io \
+     -l app.kubernetes.io/part-of=keelson \
+     -o custom-columns=NAME:.metadata.name,SUSPEND:.spec.suspend
+   ```
+
+Continue only when every row of both lists shows `true`. A GitOps parent may undo the patch, so pause the parent first.
+While Flux is paused, no change in your values reaches the cluster. That includes a contributor you remove.
+
+To resume, run the same commands with `"suspend":false`, and check that every row shows `false`. `helm upgrade` does not
+resume them: the chart does not set `spec.suspend`. Flux then sets SeaweedFS back to 1 replica. Start MySQL yourself, as with ArgoCD.
+
 ## Pipelines database
 
 KFP uses three databases: `mlpipeline`, `cachedb` and `metadb` (or the names in `database.external.databases`).
