@@ -7,6 +7,10 @@
 # with the old name counts as lost data. `track` compares, after every step:
 #   - every PVC, Namespace, CRD, Deployment, StatefulSet, DaemonSet, Profile and Certificate of the cluster;
 #   - every object in the inventory of a Keelson Kustomization, whatever its kind.
+# One case is not a loss, and `track` prints it as "pruned": an object of the second group that left the
+# inventory of its Kustomization while that Kustomization is still there. The object left the source
+# (the table's second row): a values change gave a generated ConfigMap a new name, say. An object of
+# the first group is never excused, and neither is one whose Kustomization is gone.
 # The scope decides the steps: core has no HelmRelease, so it runs steps 1, 2 and 8; tls runs the
 # keelson-tls steps and step 8; profiles runs steps 1 to 9.
 # Usage: E2E_ENGINE=flux E2E_SCOPE=profiles:helm@flux tests/e2e/flux/90-data-safety.sh  (after `make e2e`)
@@ -66,6 +70,7 @@ for ks in kustomizations:
         name, group, kind = rest.rsplit("_", 2)
         inventory["|".join((kind, group, namespace, name.replace("__", ":")))] = ks["metadata"]["name"]
         state["resources"].setdefault(kind + "|" + group, kind + "." + e["v"] + "." + group if group else kind)
+present = {ks["metadata"]["name"] for ks in kustomizations}
 columns = "custom-columns=NS:.metadata.namespace,NAME:.metadata.name,UID:.metadata.uid,DEL:.metadata.deletionTimestamp"
 def rows(item):
     kg, resource = item
@@ -76,20 +81,23 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:
         for kg, (namespace, name, uid, deleting) in found:
             live[kg + "|" + ("" if namespace == "<none>" else namespace) + "|" + name] = (uid, deleting != "<none>")
 bad, new, table, kept = [], 0, [], {}
-for key, old in sorted(objects.items()):
+for key, (old, owner) in sorted(objects.items()):
     kind, _, namespace, name = key.split("|")
     uid, deleting = live.get(key, ("-", False))
     verdict = "LOST" if uid == "-" else "DELETING" if deleting else "kept" if uid == old else "REPLACED"
-    if verdict != "kept":
+    if verdict != "kept" and key.rsplit("|", 2)[0] not in DATA and owner in present and key not in inventory:
+        verdict = "pruned"   # it left the source of a Kustomization that is still there
+        del objects[key]
+    elif verdict != "kept":
         bad.append(key)
     kept.setdefault(kind, [0, 0])
     kept[kind][0] += verdict == "kept"
     kept[kind][1] += 1
     if verdict != "kept" or kind in SHOW:
-        table.append((verdict, kind, (namespace + "/" if namespace else "") + name, old, uid))
+        table.append((verdict, kind, (namespace + "/" if namespace else "") + name, old, uid + (" (Kustomization " + owner + ")" if verdict == "pruned" else "")))
 for key, (uid, deleting) in live.items():
     if key not in objects and not deleting and (key.rsplit("|", 2)[0] in DATA or key in inventory):
-        objects[key] = uid
+        objects[key] = (uid, inventory.get(key))
         new += 1
 absent = sorted(k for k in inventory if k not in live)
 print(f"== UIDs {label}: {len(objects) - new} tracked, {len(bad)} lost or replaced, {new} new, "
@@ -112,8 +120,12 @@ gone() { local u; u="$(uid "$@")" || fail "could not read $1 ${2:+$2/}$3"; [[ -z
 # uids <file>: the "<resource> <namespace> <name> <uid>" lines of <file> with the UIDs of now ("-": not there)
 uids() { local r n name u; while read -r r n name _; do u="$(uid "$r" "$n" "$name")" || true; echo "$r $n $name ${u:--}"; done <"$1"; }
 BASE=()   # the values files of the scope, after the installed values
-upgrade() { helm upgrade --install "$RELEASE" "$CHART" -n "$NS" -f "$W/installed.yaml" "${BASE[@]}" "$@" >/dev/null || fail "helm upgrade failed ($*)"; }
-ready() { engine_ready "$1" "${2:-300}" || fail "$1 is not Ready after ${2:-300}s"; }
+# upgrade [helm args...]: helm upgrade with the installed values, then wait until every object of the release is Ready
+upgrade() {
+  helm upgrade --install "$RELEASE" "$CHART" -n "$NS" -f "$W/installed.yaml" "${BASE[@]}" "$@" >/dev/null || fail "helm upgrade failed ($*)"
+  all_ready "$SETTLE"
+}
+SETTLE=1200
 wait_until() {  # wait_until <seconds> <what> <command...>
   local end=$(( SECONDS + $1 )) what="$2"; shift 2
   until "$@" >/dev/null 2>&1; do (( SECONDS < end )) || fail "$what: not true in time"; sleep 5; done
@@ -169,14 +181,13 @@ helm get values "$RELEASE" -n "$NS" -o yaml >"$W/installed.yaml" || fail "could 
 # An earlier check may still be deleting its test namespaces (groups.sh). Start from a cluster at rest.
 no_terminating() { local p; p="$(k get namespaces -o jsonpath='{.items[*].status.phase}')" && [[ "$p" != *Terminating* ]]; }
 wait_until 600 "no namespace is being deleted" no_terminating
-all_ready 900
+all_ready "$SETTLE"
 
 if [[ "$SCOPE" == profiles:* ]]; then
   log "0. Two profiles with access entries, and a PVC of a user in each namespace"
   profiles_values "$W/base.yaml" p1 p2
   BASE=(-f "$W/base.yaml")
   upgrade
-  ready keelson-profiles; ready keelson-profiles-access
   for n in "$P1" "$P2"; do
     printf 'apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: keelson-e2e-user-data, namespace: %s}\nspec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Mi}}}\n' "$n" \
       | k apply -f - >/dev/null || fail "could not create a PVC in $n"
@@ -190,10 +201,9 @@ if [[ "$SCOPE" != tls:* ]]; then
   before="$(entries)"
   (( before > 0 )) || fail "the pipelines Kustomization has an empty inventory: the step would prove nothing"
   upgrade --set modules.pipelines.enabled=false
-  wait_until 180 "Kustomization pipelines is gone" no_object "$KS" pipelines
+  no_object "$KS" pipelines || fail "Kustomization pipelines is still there"
   track "after pipelines was disabled ($before objects in its inventory)"
   upgrade
-  ready pipelines 900
   [[ "$(entries)" == "$before" ]] || fail "pipelines has $(entries) inventory entries after it came back, $before before"
   track "after pipelines was enabled again"
 
@@ -201,7 +211,6 @@ if [[ "$SCOPE" != tls:* ]]; then
   k -n "$NS" delete "$KS" dashboard --timeout=180s >/dev/null || fail "could not delete Kustomization dashboard"
   track "after Kustomization dashboard was deleted"
   upgrade
-  all_ready 900
   track "after helm upgrade brought dashboard back"
 fi
 
@@ -211,13 +220,12 @@ if [[ "$SCOPE" == tls:* ]]; then
   [[ -n "$cert" && -n "$secret" ]] || fail "Certificate or Secret keelson-tls is not there before the step"
   no_object secrets -l owner=helm,name=keelson-tls && fail "release keelson-tls has no Helm record in $NS: the step would prove nothing"
   upgrade --set tls.issuer=none
-  wait_until 300 "HelmRelease keelson-tls is gone" no_object "$HR" keelson-tls
+  no_object "$HR" keelson-tls || fail "HelmRelease keelson-tls is still there"
   no_object secrets -l owner=helm,name=keelson-tls || fail "HelmRelease keelson-tls is gone, but its Helm record is not: no uninstall ran"
   track "after TLS was turned off"
   [[ "$(uid secrets istio-system keelson-tls)" == "$secret" ]] || fail "Secret istio-system/keelson-tls was lost or replaced"
   log "T2. Turn TLS on again: the release adopts the Certificate"
   upgrade
-  all_ready 900
   track "after TLS was turned on again"
 fi
 
@@ -227,7 +235,6 @@ if [[ "$SCOPE" == profiles:* ]]; then
   present "$RB" "$P1" "$BOB"; present "$AP" "$P1" "$BOB"; [[ -n "$alice" ]] || fail "$ALICE is not there before the step"
   profiles_values "$W/v.yaml" p1-no-bob p2
   upgrade -f "$W/v.yaml"
-  ready keelson-profiles-access
   gone "$RB" "$P1" "$BOB"; gone "$AP" "$P1" "$BOB"
   [[ "$(uid "$RB" "$P1" "$ALICE")" == "$alice" ]] || fail "the binding of the contributor who stays was lost or replaced"
   track "after a contributor was removed"
@@ -237,7 +244,6 @@ if [[ "$SCOPE" == profiles:* ]]; then
   [[ "$(grep -vc ' -$' "$W/p2-access")" == 5 ]] || fail "want 5 access objects in $P2 before the step (2 for the contributor, 3 for the group)"
   profiles_values "$W/v.yaml" p1-no-bob
   upgrade -f "$W/v.yaml"
-  ready keelson-profiles; ready keelson-profiles-access
   while read -r r n name _; do gone "$r" "$n" "$name"; done <"$W/p2-access"
   [[ "$(uid "$RB" "$P1" "$ALICE")" == "$alice" ]] || fail "the binding in the profile that stays was lost or replaced"
   track "after profile $P2 left values"
@@ -250,14 +256,12 @@ if [[ "$SCOPE" == profiles:* ]]; then
   gone "$RB" "$P1" "$ALICE"; gone "$AP" "$P1" "$ALICE"
   track "after HelmRelease keelson-profiles-access was deleted"
   upgrade -f "$W/v.yaml"
-  ready keelson-profiles; ready keelson-profiles-access
   present "$RB" "$P1" "$ALICE"; present "$AP" "$P1" "$ALICE"
   track "after helm upgrade brought both releases back"
 
   log "6. An owner-only profile as the only profile: the access release has nothing to apply and is Ready"
   profiles_values "$W/v.yaml" p3
   upgrade -f "$W/v.yaml"
-  ready keelson-profiles; ready keelson-profiles-access
   access_objects "$W/none"
   [[ ! -s "$W/none" ]] || fail "the access release still has objects: the empty case was not tested"
   present profiles.kubeflow.org "" "$P3"
@@ -275,7 +279,6 @@ if [[ "$SCOPE" == profiles:* ]]; then
 
   log "7. Suspend with the commands of ADR 0012, then helm uninstall: access stays too"
   upgrade
-  ready keelson-profiles; ready keelson-profiles-access
   access_objects "$W/access"
   [[ "$(grep -vc ' -$' "$W/access")" == 9 ]] || fail "want 9 access objects before the uninstall (4 in $P1, 5 in $P2)"
   track "before the suspended uninstall"
@@ -297,7 +300,6 @@ fi
 
 log "8. Reinstall, then helm uninstall without a suspend: everything stays but access"
 upgrade
-all_ready 1500
 track "after the reinstall"
 if [[ "$SCOPE" == profiles:* ]]; then
   diff "$W/access" <(uids "$W/access") || fail "an access object was lost or replaced by the reinstall"
