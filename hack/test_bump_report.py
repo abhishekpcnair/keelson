@@ -177,6 +177,17 @@ class Report(unittest.TestCase):
         self.assertIn("- `dex.yaml`: `common/dex/kind` not built at old, so compare its objects by hand: no such path",
                       self.moves(("", ""), ("", "")))
 
+    def test_objects_of_an_option_path_are_compared(self):
+        cm = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: opt, namespace: auth}\n"
+        (self.chart / "modules/dex.yaml").write_text(
+            "source:\n  type: kustomize\n  path: common/dex/base\n  optionPaths: [common/dex/opt]\n")
+        for tag in ("old", "new"):
+            (self.cache / tag / "common/dex/opt").mkdir()
+        (self.cache / "old/applications/kserve/kserve-ui").mkdir(parents=True)
+        out = self.built(br.step_moves, self.cache / "old", self.cache / "new", "old", "new",
+                         old={"common/dex/opt": cm}, new={"applications/kserve/kserve-ui": cm})
+        self.assertIn("- `ConfigMap` `auth/opt`: `dex` → `kserve-ui` **CAN BE PRUNED**", out)
+
     def test_flux_ignore_targets(self):
         entry = "    - target: {{group: g.io, kind: Hook, name: {}}}\n      paths: [{}]\n      injected: [{}]\n"
         (self.chart / "modules/dex.yaml").write_text(

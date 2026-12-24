@@ -1,6 +1,7 @@
 """The two in-cluster guards of `gitops.engine: flux` (#397, ADR 0012 point 8). `lookup` needs an API server, so
-most cases run `helm install --dry-run=server` against a small stub; tests/e2e/flux/50-engine-guard.sh runs the
-engine-change guard on a real cluster. Run: python3 -m unittest hack/test_flux_guard.py (needs helm)"""
+most cases run `helm install --dry-run=server` against a small stub. No case here is a `helm upgrade`. Only
+tests/e2e/flux/50-engine-guard.sh covers that path, on a real cluster and for the engine-change guard only: nothing
+runs the old-Flux guard on an upgrade. Run: python3 -m unittest hack/test_flux_guard.py (needs helm)"""
 import http.server
 import json
 import os

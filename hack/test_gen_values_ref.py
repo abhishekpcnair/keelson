@@ -20,6 +20,8 @@ SCHEMA = {
     },
 }
 DOCS = f"# Modules\n\nBefore.\n\n{g.BEGIN}\nold table\n{g.END}\n\nAfter.\n"
+FLUX = f"\n{g.FLUX_BEGIN}\nold lists\n{g.FLUX_END}\n"
+DOCS += FLUX
 
 
 class Tree:
@@ -98,8 +100,22 @@ class ModuleTable(unittest.TestCase):
         out, _ = run(Tree(TWO))
         docs = next(t for p, t in out.items() if p.name == "README.md")
         self.assertTrue(docs.startswith("# Modules\n\nBefore.\n\n" + g.BEGIN + "\n| Module |"))
-        self.assertTrue(docs.endswith(g.END + "\n\nAfter.\n"))
+        self.assertIn(g.END + "\n\nAfter.\n\n" + g.FLUX_BEGIN + "\n| Works", docs)
+        self.assertTrue(docs.endswith("|\n" + g.FLUX_END + "\n"))
         self.assertNotIn("old table", docs)
+
+    def test_flux_lists_follow_the_flux_key(self):
+        # An empty map counts: it says "ported, no Flux-only data".
+        out, err = run(Tree({**TWO, "beta.yaml": TWO["alpha.yaml"].replace("alpha", "beta") + "flux: {}\n"}))
+        self.assertIsNone(err)
+        docs = next(t for p, t in out.items() if p.name == "README.md")
+        self.assertIn("| Yes | `beta` |\n| Not yet | `alpha`, `zeta` |\n", docs)
+        self.assertNotIn("old lists", docs)
+        self.assertIn("| Yes | none |", next(t for p, t in run(Tree(TWO))[0].items() if p.name == "README.md"))
+
+    def test_missing_flux_markers_fail(self):
+        _, err = run(Tree(TWO, docs=DOCS.replace(FLUX, "")))
+        self.assertIn(f"needs the markers '{g.FLUX_BEGIN}'", err)
 
     def test_values_section_follows_modules_section(self):
         out, _ = run(Tree(TWO))
@@ -144,6 +160,17 @@ class Check(unittest.TestCase):
             self.assertNotIn("values.md", str(code))
             self.assertIn("-old table", out)
             self.assertIn("+| `alpha` | on | `experimental` |", out)
+        finally:
+            tree.close()
+
+    def test_check_fails_when_a_module_is_ported_and_the_list_is_old(self):
+        tree = Tree(TWO)
+        try:
+            self.main(tree, "--write")
+            (tree.root / "modules/zeta.yaml").write_text(TWO["zeta.yaml"] + "flux: {}\n")
+            code, out = self.main(tree, "--check")
+            self.assertIn("stale: README.md", str(code))
+            self.assertIn("+| Yes | `zeta` |", out)
         finally:
             tree.close()
 

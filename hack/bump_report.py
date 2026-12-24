@@ -214,10 +214,11 @@ def step_5a_flux(n, new, chart):
 
 def module_objects(tree, tag, chart):
     """({object: modules that build it}, a line for each module that can't be built) at one tag. A module with
-    source.platformPaths has the objects of every path."""
+    source.platformPaths or source.optionPaths has the objects of every path."""
     index, missing = {}, []
     for name, path, module in modules(chart):
-        for p in dict.fromkeys([path, *((module["source"].get("platformPaths") or {}).values())]):
+        src = module["source"]
+        for p in dict.fromkeys([path, *(src.get("platformPaths") or {}).values(), *(src.get("optionPaths") or [])]):
             error, docs = build(tree / p) if (tree / p).is_dir() else ("no such path", [])
             if error:
                 missing.append(f"- `{name}`: `{p}` not built at {tag}, so compare its objects by hand: {error}")
