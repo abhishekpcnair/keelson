@@ -97,6 +97,71 @@ class Parity(unittest.TestCase):
             with self.subTest(want=want):
                 self.assertIn(want, self.edited((file, old, new)))
 
+    def test_each_source_field_is_compared(self):  # #400
+        """Each message comes from one comparison only, so a removed one fails here."""
+        flux, argo = "pass/expected.yaml", "argo/expected.yaml"
+        path = "    path: common/dex/overlays/oauth2-proxy\n"
+        chart = "    chart: keelson\n    targetRevision: 0.6.0\n    helm:\n      valuesObject:\n        component: tls\n"
+        for file, old, new, want in (
+                (flux, "https://github.com/kubeflow/manifests", "https://github.com/x/y", "module dex: repo: 'https://github.com/x/y' under Flux"),
+                (flux, "path: ./common/dex/overlays/oauth2-proxy", "path: ./common/dex/base", "module dex: path: 'common/dex/base' under Flux"),
+                (flux, "oci://ghcr.io/abhishekpcnair/charts/", "oci://ghcr.io/x/", "HelmRelease keelson-tls: repo: 'ghcr.io/x' under Flux"),
+                (flux, "/charts/keelson,", "/charts/other,", "HelmRelease keelson-tls: chart: 'other' under Flux"),
+                (argo, chart, "    path: p\n" + chart, "HelmRelease keelson-tls: path: None under Flux, 'p' in the twin")):
+            with self.subTest(want=want):
+                self.assertIn(want, self.edited((file, old, new)))
+
+    def test_images_fail_on_either_side_also_when_equal(self):  # #400
+        flux = ("pass/expected.yaml", "  path: ./common/dex/overlays/oauth2-proxy\n", "  path: ./common/dex/overlays/oauth2-proxy\n  images: [{name: a}]\n")
+        argo = ("argo/expected.yaml", "    path: common/dex/overlays/oauth2-proxy\n",
+                "    path: common/dex/overlays/oauth2-proxy\n    kustomize: {images: [{name: a}]}\n")
+        release = ("pass/expected.yaml", "    - kustomize:\n", "    - kustomize:\n        images: [{name: a}]\n")
+        msg = "images: not allowed on either side (check_rules.py R5), but "
+        for edits, want in (((flux,), ["module dex: " + msg + "Kustomization dex sets it"]),
+                            ((argo,), ["module dex: " + msg + "Application dex sets it"]),
+                            ((argo, flux), ["module dex: " + msg + "Application dex sets it", "module dex: " + msg + "Kustomization dex sets it"]),
+                            ((release,), ["module keelson-tls: " + msg + "HelmRelease keelson-tls sets it"])):
+            with self.subTest(want=want):
+                fails = [line for line in self.edited(*edits).splitlines() if line.startswith("FAIL")]
+                self.assertEqual(fails, [f"FAIL pass: {w}" for w in want])
+
+    def test_patch_count_fails(self):  # #400
+        """The first patches are equal, so only the count can tell."""
+        self.add("pass")
+        f = self.golden / "pass/expected.yaml"
+        docs = list(yaml.safe_load_all(f.read_text()))
+        spec = next(d for d in docs if d["metadata"]["name"] == "dashboard")["spec"]
+        spec["patches"].append(spec["patches"][0])
+        f.write_text(yaml.safe_dump_all(docs))
+        self.assertIn("module dashboard: patches: 3 under Flux, 2 in the twin", run_main(self.golden)[1])
+
+    def test_missing_module_label_fails(self):  # #400
+        out = self.edited(*((f, ", keelson.io/module: dex}", "}") for f in ("argo/expected.yaml", "pass/expected.yaml")))
+        self.assertIn("module None: dex, dex has no keelson.io/module label", out)
+
+    def test_several_sources_or_applications_fail(self):  # #400
+        argo = "argo/expected.yaml"
+        text = (FIXTURES / argo).read_text()
+        dex = next(d for d in text.split("---\n") if "  name: dex\n" in d)
+        source = dex.partition("  source:\n")[2]
+        sources = "  sources:\n  -" + source[3:] + "  - {repoURL: x, targetRevision: y, path: z}\n"
+        self.assertIn("module dex: source: 2 sources in the twin, want exactly one", self.edited((argo, "  source:\n" + source, sources)))
+        self.assertIn("module dex: 2 Applications in the twin, want exactly one", self.edited((argo, dex, dex + "---\n" + dex)))
+
+    def test_twin_chart_that_ignores_fields_fails(self):  # #400
+        ignore = "  ignoreDifferences: [{kind: Secret, name: s, jsonPointers: [/data]}]\n"
+        out = self.edited(("argo/expected.yaml", "        component: tls\n        domain: kubeflow.example.com\n",
+                           "        component: tls\n        domain: kubeflow.example.com\n" + ignore))
+        self.assertIn("module keelson-tls: ignore: the twin ignores fields", out)
+
+    def test_no_module_compared_fails(self):  # #400
+        self.add("pass")
+        for f in ("argo/expected.yaml", "pass/expected.yaml"):
+            (self.golden / f).write_text("")
+        with mock.patch.object(fp, "twin_error", return_value=None):  # it would report the empty twin first
+            code, out = run_main(self.golden)
+        self.assertEqual((code, out), (1, "FAIL pass: no module compared\nflux-parity: 1 scenarios, 0 modules compared, 1 problem(s)\n"))
+
     def test_patches_in_another_order_fail(self):
         self.add("pass")
         f = self.golden / "pass/expected.yaml"
@@ -161,12 +226,12 @@ class Parity(unittest.TestCase):
 
 class FieldPath(unittest.TestCase):
     def test_both_encodings_give_one_path(self):
-        for jq, pointer in ((".webhooks[]?.failurePolicy", "/webhooks/0/failurePolicy"), (".a.b", "/a/b"), (".a[]", "/a/0")):
+        for jq, pointer in ((".webhooks[]?.failurePolicy", "/webhooks/0/failurePolicy"), (".a.b", "/a/b")):
             with self.subTest(jq=jq):
                 self.assertEqual(fp.field_path(jq), fp.field_path(pointer))
 
     def test_anything_else_matches_only_itself(self):
-        for field in ('.webhooks[] | select(.name == "a")', "kube-controller-manager", "/webhooks/10/a"):
+        for field in ('.webhooks[] | select(.name == "a")', "kube-controller-manager", "/webhooks/10/a", "/webhooks/1/a", "/a/0", "/a/0/b", "/a/webhooks/0/b", "/webhooks/0"):
             self.assertEqual(fp.field_path(field), field)
 
 

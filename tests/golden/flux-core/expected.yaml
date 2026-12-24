@@ -4,7 +4,7 @@ apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
   name: keelson-upstream-26-10-0
-  namespace: flux-system
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
 spec:
@@ -24,8 +24,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: cert-manager
-  namespace: flux-system
+  name: "cert-manager"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: cert-manager
@@ -74,8 +74,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: cert-manager-kubeflow
-  namespace: flux-system
+  name: "cert-manager-kubeflow"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: cert-manager-kubeflow
@@ -91,15 +91,15 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: cert-manager
+    - name: "cert-manager"
 
 ---
 # Source: keelson/templates/flux.yaml
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: istio-crds
-  namespace: flux-system
+  name: "istio-crds"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: istio-crds
@@ -135,8 +135,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: istio-namespace
-  namespace: flux-system
+  name: "istio-namespace"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: istio-namespace
@@ -171,8 +171,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: kubeflow-namespace
-  namespace: flux-system
+  name: "kubeflow-namespace"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: kubeflow-namespace
@@ -207,8 +207,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: istio
-  namespace: flux-system
+  name: "istio"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: istio
@@ -224,9 +224,9 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: istio-crds
-    - name: istio-namespace
-    - name: kubeflow-namespace
+    - name: "istio-crds"
+    - name: "istio-namespace"
+    - name: "kubeflow-namespace"
   ignore:
     - paths:
       - /webhooks/0/failurePolicy
@@ -241,8 +241,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: dex
-  namespace: flux-system
+  name: "dex"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: dex
@@ -258,7 +258,7 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: istio
+    - name: "istio"
   patches:
     - patch: |-
         # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
@@ -293,8 +293,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: oauth2-proxy
-  namespace: flux-system
+  name: "oauth2-proxy"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: oauth2-proxy
@@ -310,7 +310,7 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: istio
+    - name: "istio"
   patches:
     - patch: |-
         # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
@@ -331,8 +331,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: kubeflow-istio-resources
-  namespace: flux-system
+  name: "kubeflow-istio-resources"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: kubeflow-istio-resources
@@ -348,8 +348,8 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: istio
-    - name: kubeflow-namespace
+    - name: "istio"
+    - name: "kubeflow-namespace"
   ignore:
     - paths:
       - /rules
@@ -363,8 +363,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: kubeflow-roles
-  namespace: flux-system
+  name: "kubeflow-roles"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: kubeflow-roles
@@ -404,8 +404,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: dashboard
-  namespace: flux-system
+  name: "dashboard"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: dashboard
@@ -421,13 +421,13 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: cert-manager-kubeflow
-    - name: istio
-    - name: kubeflow-namespace
-    - name: kubeflow-roles
-    - name: kubeflow-istio-resources
-    - name: oauth2-proxy
-    - name: dex
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-namespace"
+    - name: "kubeflow-roles"
+    - name: "kubeflow-istio-resources"
+    - name: "oauth2-proxy"
+    - name: "dex"
   patches:
     - patch: |-
         # purpose: add profileNamespaceLabels to every profile namespace
@@ -485,8 +485,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: pipelines
-  namespace: flux-system
+  name: "pipelines"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: pipelines
@@ -502,12 +502,12 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: dashboard
-    - name: cert-manager-kubeflow
-    - name: istio
-    - name: kubeflow-istio-resources
-    - name: kubeflow-namespace
-    - name: kubeflow-roles
+    - name: "dashboard"
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-istio-resources"
+    - name: "kubeflow-namespace"
+    - name: "kubeflow-roles"
   patches:
     - patch: |-
         # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
@@ -555,8 +555,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: workspaces
-  namespace: flux-system
+  name: "workspaces"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: workspaces
@@ -572,11 +572,11 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: cert-manager-kubeflow
-    - name: istio
-    - name: kubeflow-istio-resources
-    - name: kubeflow-roles
-    - name: dashboard
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-istio-resources"
+    - name: "kubeflow-roles"
+    - name: "dashboard"
   patches:
     - patch: |-
         # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
@@ -630,8 +630,8 @@ spec:
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
-  name: workspace-kinds
-  namespace: flux-system
+  name: "workspace-kinds"
+  namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
     keelson.io/module: workspace-kinds
@@ -647,7 +647,7 @@ spec:
   deletionPolicy: Orphan
   wait: true
   dependsOn:
-    - name: workspaces
+    - name: "workspaces"
   patches:
     - patch: |-
         # purpose: drop upstream sample PersistentVolumeClaim/workspace-home-pvc; it is not part of a Keelson install

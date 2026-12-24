@@ -84,6 +84,10 @@ spec:
     automated: { prune: true, selfHeal: true }
 ```
 
+> **Warning:** never set `gitops.engine: flux` in these values. ArgoCD would prune every Keelson Application, and Flux
+> would take over the same workloads. This move is not supported, and nothing can stop it here: ArgoCD renders the chart
+> without looking at the cluster. Choose the engine at install time. To use Flux, start from a new cluster: [Flux setup](flux.md).
+
 The first Keelson release is `v0.1.0`. Use a release tag or a commit SHA for `targetRevision`.
 To upgrade, change `targetRevision` ([Upgrade](upgrade.md)). To remove Keelson, see [Uninstall](uninstall.md).
 

@@ -30,6 +30,9 @@ rc=1"
 for scope in $(python3 -c 'import sys; sys.path.insert(0, "hack"); import e2e_matrix as m; print(*m.PR_FLUX, *m.PUSH_FLUX)'); do
   expect "a real check names $scope" "$(grep -lE "^# scopes:.* $scope( |\$)" tests/e2e/flux/*.sh | wc -l | awk '{print ($1 > 0) ? "yes" : "no"}')" yes
 done
+# A scope with no check runs none of the real files, but the runner still reads each one's mode and header.
+expect "every real check is executable and names its scopes" \
+  "$(unset FLUX_CHECKS_DIR; checks none@flux | grep -E 'not executable|header line')" ""
 expect "a scope that is not a Flux scope" "$(checks core:helm)" \
   "e2e: FAIL: E2E_SCOPE must be a Flux scope like core:helm@flux, got 'core:helm'
 rc=1"

@@ -8,6 +8,7 @@ The runner fails when no check ran for the scope of the job. So every `@flux` sc
 | Check | Scopes | What it shows |
 |---|---|---|
 | `20-profile-added.sh` | `profiles:helm@flux` | A profile added to a running install settles, with a forced retry of the access release (ADR 0012 point 6). |
+| `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster (#397). |
 | `90-data-safety.sh` | `core:helm@flux`, `profiles:helm@flux`, `tls:helm@flux` | No workload or data is deleted when a Flux object goes (ADR 0012 point 3). It ends with `helm uninstall keelson`. |
 
 ## Add a check

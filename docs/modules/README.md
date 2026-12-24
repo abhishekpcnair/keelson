@@ -163,12 +163,26 @@ Some Keelson components are on but render nothing until their values are set (`p
 | `workspaces` | on | `experimental` |
 <!-- END module-stability -->
 
+## Modules that work under Flux
+
+With `gitops.engine: flux` (experimental), a kustomize module becomes a Flux Kustomization, and a Keelson component becomes HelmReleases.
+Turning on a module that is not ported fails the render and names the module.
+
+| Works under Flux | Modules |
+|---|---|
+| Yes | `cert-manager`, `cert-manager-kubeflow`, `dashboard`, `dex`, `istio`, `istio-crds`, `istio-namespace`, `keelson-profiles`, `keelson-tls`, `kubeflow-istio-resources`, `kubeflow-namespace`, `kubeflow-roles`, `oauth2-proxy`, `pipelines`, `workspace-kinds`, `workspaces` |
+| Not yet | `cluster-local-gateway`, `katib`, `keelson-mlflow`, `knative-serving`, `kserve`, `kserve-ui`, `mlflow`, `model-catalog`, `model-registry`, `spark-operator`, `trainer` |
+
+So a profile with `mlflow.enabled: true` fails the render under Flux.
+
 ## Turning a module off leaves its resources running
 
 Applications have no `resources-finalizer.argocd.argoproj.io`. When you disable a module,
 ArgoCD deletes the Application but keeps what it deployed. This is on purpose: deleting CRDs
 or namespaces by accident would delete user data. To remove a module's resources, delete them
 yourself.
+
+Flux does the same: every Kustomization has `deletionPolicy: Orphan`. The one exception is access from `profiles[]` ([Uninstall under Flux](../uninstall.md#under-flux)).
 
 ## Override an Application spec (unsupported)
 
