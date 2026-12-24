@@ -1,0 +1,4 @@
+name: keelson-profiles
+source: {type: keelson}
+dependsOn: [dashboard]
+flux: {}

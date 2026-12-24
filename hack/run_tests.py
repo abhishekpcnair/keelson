@@ -5,7 +5,8 @@ Runs every hack/test_* and tests/e2e/test_* file ending in .py (with python3 -m 
 (directly), from the repo root. hack/tests_run_elsewhere.txt lists the files that another make target
 runs, one "<file> <target>" per line; those are skipped here. Every test runs, also after a failure.
 Exit 1 when a test fails, when no test is found, or when a listed file does not exist, its target does
-not name it in the Makefile or hack/mk/*.mk, or `make verify` does not reach that target (#409).
+not name it in the Makefile or hack/mk/*.mk, or `make verify` does not reach that target (#409). Also exit 1 when a hack/mk/*.mk file does
+anything but `VERIFY_EXTRA +=` with that variable: a plain `=` drops the gates of earlier files (#389).
 
 Usage:
   hack/run_tests.py [--repo .]
@@ -60,6 +61,19 @@ def verify_targets(repo: pathlib.Path) -> set[str]:
     return reached
 
 
+def reset_errors(repo: pathlib.Path) -> list[str]:
+    """An error per hack/mk/*.mk line that names VERIFY_EXTRA and is not `VERIFY_EXTRA += ...` (#389)."""
+    errors = []
+    for mk in sorted(repo.glob("hack/mk/*.mk")):
+        for n, line in enumerate(mk.read_text().splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if (not line.startswith("\t") and re.search(r"(?<![$][({])\bVERIFY_EXTRA\b", code)
+                    and not re.match(r"VERIFY_EXTRA\s*\+=", code)):
+                errors.append(f"{mk.relative_to(repo).as_posix()}:{n}: want 'VERIFY_EXTRA += <target>', got '{line}'; "
+                              "anything else can drop the gates of earlier files from make verify")
+    return errors
+
+
 def elsewhere(repo: pathlib.Path) -> tuple[set[str], list[str]]:
     """Return the listed files and the errors in the list."""
     listed, errors, by_target, reached = set(), [], recipes(repo), verify_targets(repo)
@@ -86,6 +100,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", type=pathlib.Path, default=pathlib.Path("."))
     repo = ap.parse_args(argv).repo.resolve()
     skip, errors = elsewhere(repo)
+    errors += reset_errors(repo)
     found = discover(repo)
     run = [f for f in found if f not in skip]
     if not run:

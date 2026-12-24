@@ -76,6 +76,12 @@ scenario built the kserve module with its patches.
 Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
 ClusterRoleBinding subject in the build is in that namespace.
 
+Flux namespace guard (#389): a Flux Kustomization sets no `targetNamespace` (ADR 0012 point 1), so nothing places
+an object that has no namespace; ArgoCD puts it in the destination namespace. In the final build of every Application
+of a ported module (modules/<module>.yaml has `flux:` and `source.type: kustomize`), each object without a namespace
+must be of a kind in CLUSTER_KINDS. It fails closed: any other kind counts as namespaced. A run that checks no build
+of a ported module is an error. hack/flux_parity.py relies on this guard.
+
 Hub registry guard (#162): for model-registry, every VirtualService route host and DestinationRule
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
@@ -1139,12 +1145,13 @@ def check_kserve_art(where, base: str, patched: str, errors):
             errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} still names art-explainer with latest")
 
 
-# Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
-# missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
-# "in namespace None". Add kinds when a new module uses kustomize.namespace.
+# Cluster-scoped kinds for the namespace guard (#162) and the Flux namespace guard (#389). Hand-kept and
+# fails closed: a cluster-scoped kind missing here (for example ClusterServingRuntime, IngressClass) is
+# reported as having no namespace. Add kinds when a new module uses kustomize.namespace or gets a `flux:`
+# key, and only a kind that is built in as cluster-scoped or whose CRD says `scope: Cluster`.
 CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
                  "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
-                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer"}
+                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer", "WorkspaceKind"}
 REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 
@@ -1168,6 +1175,36 @@ def check_namespace(where, built: str, ns: str, errors):
                 if s.get("kind") == "ServiceAccount" and s.get("namespace") != ns:
                     errors.append(f"{where}: {_id(d)} subject {s.get('name')} is in namespace "
                                   f"{s.get('namespace')!r}, not {ns}")
+
+
+def check_flux_namespaces(where, built: str, destination, errors):
+    """Flux namespace guard (#389) on one build; see the module docstring."""
+    for d in _docs(built):
+        if not (d.get("metadata") or {}).get("namespace") and d.get("kind") not in CLUSTER_KINDS:
+            errors.append(f"{where}: {_id(d)} has no namespace; ArgoCD puts it in {destination}, but a Flux Kustomization sets "
+                          "no targetNamespace. Set the namespace in a patch, or add the kind to CLUSTER_KINDS if it is cluster-scoped (#389)")
+
+
+class FluxNamespaces:
+    """Runs the Flux namespace guard (#389) on the builds of ported kustomize modules and counts them."""
+
+    def __init__(self, chart: pathlib.Path, rendered: pathlib.Path):
+        files = {f.stem: yaml.safe_load(f.read_text()) or {} for f in sorted((chart / "modules").glob("*.yaml"))}
+        self.ported = {name for name, m in files.items() if "flux" in m and (m.get("source") or {}).get("type") == "kustomize"}
+        self.modules, self.checked = app_modules(rendered), 0
+        self.destinations = {f"{f.name}:{d['metadata']['name']}": (d["spec"].get("destination") or {}).get("namespace")
+                             for f in (sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered])
+                             for d in load_all(f.read_text()) if isinstance(d, dict) and d.get("kind") == "Application"}
+
+    def check(self, where, built: str, errors):
+        if self.modules.get(where) in self.ported:
+            self.checked += 1
+            check_flux_namespaces(where, built, self.destinations.get(where), errors)
+
+    def report(self, errors):
+        print(f"kustomize_check: Flux namespace guard: {self.checked} build(s) checked")
+        if self.ported and not self.checked:
+            errors.append(f"Flux namespace guard (#389): {len(self.ported)} ported kustomize module(s), but no build of one was checked")
 
 
 def check_model_registry(where, built: str, ns: str, errors):
@@ -1261,9 +1298,10 @@ def check_registry_pvc(where, base: str, patched: str, errors, patches=()):
                       f"{sorted(REGISTRY_PVC_OPTIONS)} (update keelson.translate.hub.registryPvc)")
 
 
-def check_final(where, src, built: str, errors):
+def check_final(where, src, built: str, errors, flux_namespaces):
     """Checks on the final build (patched, or unpatched when there are no patches)."""
     check_untagged_images(where, built, errors)
+    flux_namespaces.check(where, built, errors)
     ns = (src.get("kustomize") or {}).get("namespace")
     if ns:
         check_namespace(where, built, ns, errors)
@@ -1393,7 +1431,8 @@ def main():
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     dash_path = (yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text()).get("source") or {}).get("path")
     plain, plain_built = plain_sources(a.rendered), 0
-    modules = app_modules(a.rendered)
+    flux_namespaces = FluxNamespaces(a.chart, a.rendered)
+    modules = flux_namespaces.modules
 
     def keep_of(where):
         m = modules.get(where, where.split(":")[-1])
@@ -1443,7 +1482,7 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
-                check_final(where, src, base, errors)
+                check_final(where, src, base, errors, flux_namespaces)
                 if where.split(":")[-1] == "model-registry":
                     check_registry_pvc(where, base, base, errors)  # fails closed: the PVC patch is missing
                 check_keep(where, *keep_of(where), base, base, patches, errors)
@@ -1491,7 +1530,7 @@ def main():
                     check_kserve_art(where, base, out, errors)
                     art_checked = True
             if rc == 0:
-                check_final(where, src, out, errors)
+                check_final(where, src, out, errors, flux_namespaces)
                 check_keep(where, *keep_of(where), base, out, patches, errors)
                 check_unpublished(where, out, errors, guarded)
             checked += 1
@@ -1502,6 +1541,7 @@ def main():
                 errors.append(f"{where}: build fails: {out.strip()}")
                 continue
             check_untagged_images(where, out, errors)
+            flux_namespaces.check(where, out, errors)
             check_keep(where, *keep_of(where), out, out, [], errors)
             plain_built += 1
     if not art_checked:
@@ -1509,6 +1549,7 @@ def main():
                       "so its guard did not run")
     if not ingress_checked:
         errors.append("KServe ingress guard (#164): no scenario changed the KServe ingress, so its guard did not run")
+    flux_namespaces.report(errors)
     errors += unguarded(guarded)
     for file, i in sorted(issuers.items()):
         if "dex" in i:
