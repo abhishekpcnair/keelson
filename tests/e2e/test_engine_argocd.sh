@@ -74,7 +74,7 @@ printf '{"items": [%s, %s, %s, {"metadata": {"name": "new"}}]}' "$(app istio ist
 # engine.sh
 expect "E2E_ENGINE defaults to argocd and is exported" "$(bash -c 'echo "$E2E_ENGINE"')" argocd
 expect "an unknown E2E_ENGINE is an error" "$(E2E_ENGINE=pigeon bash -c 'source tests/e2e/lib.sh' 2>&1)" \
-  "e2e: FAIL: unknown E2E_ENGINE 'pigeon' (use argocd)"
+  "e2e: FAIL: unknown E2E_ENGINE 'pigeon' (use argocd or flux)"
 expect "engine_ported: argocd runs a listed script" "$(rc engine_ported tests/e2e/katib.sh)" 0
 E2E_ENGINE=other
 expect "engine_ported: another engine refuses a listed script" "$(rc engine_ported tests/e2e/katib.sh)" 1

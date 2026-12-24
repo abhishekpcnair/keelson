@@ -10,7 +10,10 @@ case "$E2E_ENGINE" in
   argocd)
     # shellcheck source=tests/e2e/lib/engine_argocd.sh
     source "$(dirname "${BASH_SOURCE[0]}")/engine_argocd.sh" ;;
-  *) fail "unknown E2E_ENGINE '$E2E_ENGINE' (use argocd)" ;;
+  flux)
+    # shellcheck source=tests/e2e/lib/engine_flux.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/engine_flux.sh" ;;
+  *) fail "unknown E2E_ENGINE '$E2E_ENGINE' (use argocd or flux)" ;;
 esac
 export E2E_ENGINE
 
