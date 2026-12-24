@@ -4,11 +4,11 @@ ArgoCD-only setting is set (ADR 0012 §8). Each message names its key. The Flux
 engine has no equivalent for these, so a silent ignore would change what the
 user asked for. It also fails, and names the module, when an enabled module is
 not ported (no `flux:` key, ADR 0012 point 1), has an unknown or bad key under
-`flux:`, or is a `helm` or `keelson` module: this build renders kustomize
-modules only. Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
+`flux:`, or is a `helm` module: this build renders kustomize and `keelson`
+modules only. A `keelson` module must pass keelson.flux.checkReleases (_flux_helm.tpl). Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
 also runs: `auth.clusterLocalGateway.requireJwt` must never be accepted and then do nothing.
-Call it from the parent render only. Two files call it: flux.yaml, because Helm renders that
-file first and these messages must come before a renderer error, and applications.yaml.
+Call it from the parent render only. Three files call it: flux-helm.yaml and flux.yaml, because Helm renders
+those first and these messages must come before a renderer error, and applications.yaml.
 */}}
 {{- define "keelson.flux.check" -}}
 {{- $why := "is an ArgoCD setting and has no effect with gitops.engine: flux" -}}
@@ -52,8 +52,10 @@ file first and these messages must come before a renderer error, and application
 {{- if and (hasKey $m.flux "timeout") (not (and (kindIs "string" $m.flux.timeout) (regexMatch `^([0-9]+(s|m|h))+$` $m.flux.timeout))) -}}
 {{- fail (printf "%s: flux.timeout must be a duration such as 5m" $file) -}}
 {{- end -}}
-{{- if ne $m.source.type "kustomize" -}}
-{{- fail (printf "module %s is not available yet with gitops.engine: flux: this build renders kustomize modules only, and %s is a %s module. Remove the values that turn it on, or use gitops.engine: argocd" $m.name $m.name $m.source.type) -}}
+{{- if eq $m.source.type "helm" -}}
+{{- fail (printf "module %s is not available yet with gitops.engine: flux: this build renders kustomize and keelson modules only, and %s is a helm module. Remove the values that turn it on, or use gitops.engine: argocd" $m.name $m.name) -}}
+{{- else if eq $m.source.type "keelson" -}}
+{{- include "keelson.flux.checkReleases" $m -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
