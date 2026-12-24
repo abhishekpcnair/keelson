@@ -1,0 +1,103 @@
+# The ArgoCD twin of every Flux scenario in this folder, written by hand (#389). Not a golden scenario.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: istio
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "-70"}
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: istio}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: istio-system}
+  source:
+    repoURL: https://github.com/kubeflow/manifests
+    targetRevision: 26.10.0
+    path: common/istio/istio-install/overlays/oauth2-proxy
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dex
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "-60"}
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: auth}
+  source:
+    repoURL: https://github.com/kubeflow/manifests
+    targetRevision: 26.10.0
+    path: common/dex/overlays/oauth2-proxy
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dashboard
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "0"}
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dashboard}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: kubeflow}
+  source:
+    repoURL: https://github.com/kubeflow/manifests
+    targetRevision: 26.10.0
+    path: applications/dashboard/overlays/istio
+    kustomize:
+      patches:
+        - target: {kind: Deployment, name: dashboard}
+          patch: |-
+            # purpose: two dashboard replicas
+            # upstream: none
+            # remove-when: never; Keelson policy
+            - op: replace
+              path: /spec/replicas
+              value: 2
+        - target: {group: apiextensions.k8s.io, version: v1, kind: CustomResourceDefinition}
+          patch: |-
+            # purpose: keep every CRD
+            # upstream: none
+            # remove-when: never; Keelson policy
+            apiVersion: apiextensions.k8s.io/v1
+            kind: CustomResourceDefinition
+            metadata:
+              name: keelson-prune-protection
+              annotations:
+                argocd.argoproj.io/sync-options: Prune=false
+  ignoreDifferences:
+    - {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: poddefaults-webhook, jqPathExpressions: [".webhooks[]?.clientConfig.caBundle"]}
+    - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-admin, jsonPointers: [/rules]}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-tls
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "-50"}
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: istio-system}
+  source:
+    repoURL: ghcr.io/abhishekpcnair/charts
+    chart: keelson
+    targetRevision: 0.6.0
+    helm:
+      valuesObject:
+        component: tls
+        domain: kubeflow.example.com
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: keelson-profiles
+  namespace: argocd
+  annotations: {argocd.argoproj.io/sync-wave: "10"}
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: kubeflow}
+  source:
+    repoURL: ghcr.io/abhishekpcnair/charts
+    chart: keelson
+    targetRevision: 0.6.0
+    helm:
+      valuesObject:
+        component: profiles
+        profiles:
+          - {name: team-a, owner: alice@example.com, contributors: [bob@example.com]}

@@ -1,0 +1,4 @@
+name: istio
+source: {type: kustomize}
+dependsOn: []
+flux: {}

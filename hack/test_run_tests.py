@@ -90,6 +90,17 @@ class RunTests(unittest.TestCase):
         makefile.write_text(makefile.read_text().replace("verify: $(VERIFY_EXTRA)\n", ""))
         self.assertEqual(self.run_it()[0], 1)
 
+    def test_verify_extra_may_only_be_appended_to(self):  # #389
+        for line in ("VERIFY_EXTRA := gate", "VERIFY_EXTRA = gate", "VERIFY_EXTRA ?= gate", "override VERIFY_EXTRA = gate",
+                     "verify: VERIFY_EXTRA = gate", "VERIFY_EXTRA := $(VERIFY_EXTRA) gate"):
+            with self.subTest(line=line):
+                self.write("hack/mk/gate.mk", f"# VERIFY_EXTRA := x\n{line}\ngate:\n\ttrue\n")
+                code, _, err = self.run_it()
+                self.assertEqual(code, 1)
+                self.assertIn(f"hack/mk/gate.mk:2: want 'VERIFY_EXTRA += <target>', got '{line}'", err)
+        self.write("hack/mk/gate.mk", "VERIFY_EXTRA+=gate\ngate:\n\techo VERIFY_EXTRA = x\nshow: $(VERIFY_EXTRA)\n")
+        self.assertEqual(self.run_it()[0], 0)
+
     def test_no_tests_fails(self):
         (self.repo / "hack/test_a.py").unlink()
         self.assertEqual(self.run_it()[0], 1)

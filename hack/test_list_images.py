@@ -151,7 +151,9 @@ class RenderedModules(unittest.TestCase):
         self.assertIn(one, self.APP)
         for spec, want in (("sources: [{repoURL: r, path: a}, {repoURL: r, path: b}]", "dex: 2 sources"),
                            ("project: x", "dex: 0 sources"),
-                           ("source: {repoURL: r}", "dex: its source has no path and no chart")):
+                           ("source: {repoURL: r}", "dex: its source has no path and no chart"),
+                           ("source: {repoURL: r, path: ''}", "dex: its source has no path and no chart"),  # #389
+                           ("source: {repoURL: r, chart: ''}", "dex: its source has no path and no chart")):
             with self.subTest(spec=spec), self.assertRaises(SystemExit) as e:
                 self.run_with(self.APP.replace(one, spec))
             self.assertIn(f"list_images: {want}", str(e.exception))

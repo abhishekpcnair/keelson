@@ -1,0 +1,155 @@
+# pass with one change: dashboard does not wait for dex (#389). Twin: argo. Not a golden scenario.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: keelson-upstream-26-10-0, namespace: flux-system}
+spec: {url: https://github.com/kubeflow/manifests, ref: {tag: 26.10.0}}
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata: {name: keelson-chart-0-6-0, namespace: flux-system}
+spec: {url: oci://ghcr.io/abhishekpcnair/charts/keelson, ref: {tag: 0.6.0}}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: istio
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: istio}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/istio/istio-install/overlays/oauth2-proxy
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dex
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/dex/overlays/oauth2-proxy
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dashboard
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dashboard}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./applications/dashboard/overlays/istio
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}]
+  patches:
+    - target: {kind: Deployment, name: dashboard}
+      patch: |-
+        # purpose: two dashboard replicas
+        # upstream: none
+        # remove-when: never; Keelson policy
+        - op: replace
+          path: /spec/replicas
+          value: 2
+    - target: {group: apiextensions.k8s.io, version: v1, kind: CustomResourceDefinition}
+      patch: |-
+        # purpose: keep every CRD
+        # upstream: none
+        # remove-when: never; Keelson policy
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+  ignore:
+    - target: {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: poddefaults-webhook}
+      paths: [/webhooks/0/clientConfig/caBundle]
+    - target: {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-admin}
+      paths: [/rules]
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-tls
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-tls
+  targetNamespace: istio-system
+  values:
+    component: tls
+    domain: kubeflow.example.com
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: ".*"}
+            patch: |-
+              # purpose: keep patch of this release
+              # upstream: none
+              # remove-when: never; Keelson policy
+              apiVersion: v1
+              kind: ignored
+              metadata: {name: ignored, annotations: {helm.sh/resource-policy: keep}}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-profiles
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-profiles
+  targetNamespace: kubeflow
+  values:
+    component: profiles
+    profiles:
+      - {name: team-a, owner: alice@example.com, contributors: [bob@example.com]}
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: RoleBinding}
+            patch: |-
+              # purpose: delete patch of this release
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: v1
+              kind: RoleBinding
+              metadata: {name: ignored}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-profiles-access
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-profiles-access
+  targetNamespace: kubeflow
+  values:
+    component: profiles
+    profiles:
+      - {name: team-a, owner: alice@example.com, contributors: [bob@example.com]}
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: Profile}
+            patch: |-
+              # purpose: delete patch of this release
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: v1
+              kind: Profile
+              metadata: {name: ignored}
