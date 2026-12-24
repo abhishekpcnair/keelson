@@ -1,5 +1,103 @@
 # Changelog
 
+## v0.5.2
+
+2026-12-24. The second patch release after v0.5.0, still on upstream Kubeflow Community Distribution `26.10.0`. What you will notice:
+
+- **MLflow moves to 3.19.0, with a one-way database migration (#367).** If a profile has MLflow on, back up that profile's MLflow database **before** you upgrade Keelson. The migration runs as soon as ArgoCD syncs the new release, and MLflow 3.18.1 does not start on a migrated database. A Git revert does not undo it. Follow [Upgrade: v0.5.1 to v0.5.2](docs/upgrade.md#v051-to-v052).
+- **A new opt-in module, Spark Operator, marked experimental (#206).** It is off until you turn it on. See [Spark Operator](docs/modules/spark.md).
+- **The image-list attestation has a new predicate type (#229).** `cosign verify-attestation --type custom` finds nothing on this release. Use `--type https://abhishekpcnair.github.io/keelson/attestation/image-list/v1`; the [README](README.md#install) has the full command.
+- **A new page, [Recover from a failed upgrade](docs/operations/failed-upgrade.md) (#368).** It covers a new CRD that is applied while its controller fails. The full recovery is not yet verified end to end.
+
+No values change is needed. With MLflow off and no new module turned on, only the chart version and the links built from it change. Most other entries below are tooling and docs.
+
+What ran on this tree:
+
+- **Release e2e matrix**: **PENDING**. This line is replaced with the run and its result before the merge.
+- **The `release` workflow's chart dry run, and `ci`**: **PENDING**. This line is replaced with the runs and their results before the merge.
+
+SBOM: **PENDING**. The `sbom` dry run's result goes here before the merge.
+
+What ran before this tree, on the pull requests:
+
+- **MLflow upgrade from v0.5.1**, scope `upgrade-mlflow` (#373), on 45cb18d: through the root Application ([run 51567771432](https://github.com/abhishekpcnair/keelson/actions/runs/51567771432)) and with `helm upgrade` ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)). Both profiles went from `3.18.1` to `3.19.0`, and every MLflow run made before the upgrade read back after it. The first run's `helm` job failed in the Pipelines smoke test on v0.5.1, before the upgrade; the second run is its repeat.
+- **Spark Operator**, scopes `spark:helm` and `spark:root-app`, on 5e35b82 ([run 50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289)).
+- **Laptop runs on Kind**, after v0.5.1: the quickstart install with a git source (#143), `make kind-up` diagnostics (#145), prune protection for CRDs and PVCs (#166), the stop on low inotify limits (#182) and the client tools guide (#219). The [ledger](docs/verification.md) links each run.
+
+### Features
+
+- opt-in `spark-operator` module, experimental: Kubeflow Spark Operator 2.5.2 from upstream's `applications/spark/spark-operator/overlays/kubeflow`, in namespace `kubeflow` (#206)
+- the image-list attestation uses its own predicate type, `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1`, in place of `custom`; the README shows how to verify it for each release range (#229)
+- the e2e scope `upgrade-mlflow:<install>` upgrades from the last release with MLflow on, and reads an MLflow run seeded on the old release back through the new server (#373)
+- `hack/bump_report.py <old> <new>` prints the mechanical `/upstream-bump` checks for two upstream tags, and lists golden diff lines other than `targetRevision` (#282)
+
+### Fixes
+
+- `make kind-up` reads upstream's pinned `KIND_NODE_IMAGE` line with or without the `${KIND_NODE_IMAGE:-...}` default (#284)
+- `make kustomize-check` stops when `.cache/render` was rendered at another upstream tag than `upstream.manifestsRef`, instead of checking a stale render; run `make clean golden-check` to render again (#283)
+- e2e only: the kserve test waits up to 2 minutes for KServe's webhook before the ART dry run, so a controller restart just before it no longer fails the test (#351)
+
+### Upstream
+
+- MLflow chart 3.19.0. MLflow migrates its tracking database on start, and the migration is one-way: back up each profile's MLflow database before you upgrade (#367)
+- ArgoCD v3.6.7 and metrics-server v0.9.2 for `make kind-up`, and the v3.6.7 `argocd` CLI in CI. ArgoCD v3.6.7 reports an HPA with a metrics-fetch failure as Progressing for 2 minutes before Degraded (#366)
+- Keelson still pins Kubeflow Community Distribution `26.10.0`.
+
+### Docs
+
+- new page: recover from a failed upgrade, when a new CRD is applied and its controller does not come up (#368)
+- `MAINTENANCE.md` and the factory give one target for following an upstream release: a Keelson release within 4 weeks of the tag, aiming for 2 (#293)
+- the design doc says an upstream release opens a bump issue, not an automated bump PR (#294)
+- the design doc names its author by GitHub handle, as the factory does (#280)
+- comments that state an upstream fact at the pinned tag carry `upstream-fact:`, `/upstream-bump` lists them for re-checking, and `make rules` (U1) fails on a new unmarked one (#285)
+- `hack/deploykf-convert` is now a small package under `hack/deploykf/`; its usage and output do not change (#176)
+- CLAUDE.md rule 5 reads "one issue per branch"; a milestone PR only packages reviewed issues (#237)
+- CLAUDE.md rule 5 also names PR mode, an issue's own PR into `main` outside a milestone (#350)
+
+### Not yet verified
+
+These rows of the [verification ledger](docs/verification.md) are not `verified`. Each needs a run before its docs drop the note.
+
+- Profile viewers, `profiles[].viewers` (#9): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The local pull-through image cache for Kind, dev only (#251): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- KServe Standard mode (#157): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Hub on external PostgreSQL through the root Application, and its TLS modes `require` and `verify-full` (#169): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Module page notes that no smoke test covers (#157, #159, #161, #173), now with the kept `mysql-pv-claim` and the Model Registry upgrade-first rule (#166): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The move from deployKF (#160, #171): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- `helm upgrade` in the `profiles` upgrade test, the snapshot upload when the upgrade test fails, and the upgrade on AKS (#187, #191): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Uninstall (#187): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Backup and restore (#189): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- The `KSN` error codes of `make kind-up`, `make e2e` and `make status` (#212, #213): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Prune protection for upstream Namespaces (#289): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The Dex login gates (#265 part 2): cause documented upstream, not reproduced: [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ART explainer tag of an InferenceService made before the upgrade (#223): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The KServe controller restart after a plain `helm install` (#265 part 2b): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- Route `Ready`, path routing and host-based URLs on `domain` (#164): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The upstream bump drill, step 7 (#209): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch from bundled Katib MySQL (#167): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The memory figure of the Kind lite profile (#205): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch to the renamed upstream repo (#201): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ArgoCD UI look at the `spec.info` rows (#214): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- The dashboard menu look: hidden entries and an external link in a new tab (#216): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- Recovery from a failed upgrade: the API server part on Kind, and the full drill with ArgoCD and KServe (#368): [Kind (v0.5.2 scope)](docs/verification.md#kind-v052-scope)
+- The `sbom` job's attestations on a tag, checked with `cosign verify-attestation` (#278): [Release workflow](docs/verification.md#release-workflow)
+
+The AKS, Scheduled workflows and After a tag tables are exempt; they run after a release. The new image-list predicate type (#229) is in the After a tag table, and is first checked on this tag.
+
+### Known issues
+
+- A member of a profile group gets `403` on Workspaces through the gateway (#260). [Ledger](docs/verification.md#kind-v01-scope).
+- The external object store `weed` proof gate failed, so remote sync for Pipelines artifacts is deferred with no target release (#38, ADR 0007). [Ledger](docs/verification.md#kind-v02-and-v03-modules).
+- KServe after a plain `helm install`: InferenceServices may not start until the KServe controller restarts (#265). See [v0.5.0](#v050).
+- With `auth.clusterLocalGateway.requireJwt`, a request with a token gets `404` from `cluster-local-gateway` in the e2e runs (no route on that port, #262), so the runs show that a request with no token is denied, not that namespace isolation works (#172).
+
+### Known limits
+
+- MLflow has no supported downgrade from 3.19.0. To go back to v0.5.1 you restore each profile's MLflow database from a backup. Those steps are in [the upgrade notes](docs/upgrade.md#v051-to-v052), and nobody has run them yet (#367).
+- `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). **PENDING**: the `REFERENCE:` lines of this release's `sbom` dry run go here before the merge.
+
 ## v0.5.1
 
 2026-12-19. The first patch release after v0.5.0, still on upstream Kubeflow Community Distribution `26.10.0`. It adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. Nothing changes until you opt in, apart from the Info rows and the chart version. Read [Upgrade: v0.5.0 to v0.5.1](docs/upgrade.md#v050-to-v051) before you upgrade. #242, #322 and #328 merged after the v0.5.0 release commit and are already in the `v0.5.0` tag. The v0.5.0 notes don't name them, so they are listed here.

@@ -6,7 +6,7 @@ Keelson will say so.
 
 ## Status
 
-**Status: active.** Last reviewed: 2026-12-01.
+**Status: active.** Last reviewed: 2026-12-24.
 
 The status is one of these:
 

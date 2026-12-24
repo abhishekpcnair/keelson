@@ -2,7 +2,7 @@ apiVersion: v2
 name: keelson
 description: GitOps-first Kubeflow distribution. Renders ArgoCD Applications for pinned upstream Kubeflow manifests.
 type: application
-version: 0.5.1
+version: 0.5.2
 appVersion: "26.10.0"
 home: https://github.com/abhishekpcnair/keelson
 sources:
@@ -17,72 +17,97 @@ annotations:
   artifacthub.io/prerelease: 'false'
   artifacthub.io/links: |
     - name: Documentation
-      url: https://github.com/abhishekpcnair/keelson/tree/v0.5.1/docs
+      url: https://github.com/abhishekpcnair/keelson/tree/v0.5.2/docs
     - name: Support matrix
-      url: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/support-matrix.md
+      url: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/support-matrix.md
     - name: Upstream Kubeflow manifests
       url: https://github.com/kubeflow/manifests/tree/26.10.0
   artifacthub.io/changes: |
     - kind: added
-      description: 'opt-in JWT check at `cluster-local-gateway` with upstream''s `m2m-auth` overlay (`auth.clusterLocalGateway.requireJwt`): in-cluster callers with no valid service-account JWT get `403`'
+      description: 'opt-in `spark-operator` module, experimental: Kubeflow Spark Operator 2.5.2 from upstream''s `applications/spark/spark-operator/overlays/kubeflow`, in namespace `kubeflow`'
       links:
-      - name: 'Issue #172'
-        url: https://github.com/abhishekpcnair/keelson/issues/172
+      - name: 'Issue #206'
+        url: https://github.com/abhishekpcnair/keelson/issues/206
     - kind: added
-      description: opt-in dashboard menu links that open in a new tab (`dashboard.externalLinks`), and hiding the menu entries of modules that are off (`dashboard.hideDisabledModules`)
+      description: the image-list attestation uses its own predicate type, `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1`, in place of `custom`; the README shows how to verify it for each release range
       links:
-      - name: 'Issue #216'
-        url: https://github.com/abhishekpcnair/keelson/issues/216
+      - name: 'Issue #229'
+        url: https://github.com/abhishekpcnair/keelson/issues/229
     - kind: added
-      description: ArgoCD shows Docs, Troubleshooting and Stability rows on each Keelson Application (`spec.info`), linked at the installed release
+      description: the e2e scope `upgrade-mlflow:<install>` upgrades from the last release with MLflow on, and reads an MLflow run seeded on the old release back through the new server
       links:
-      - name: 'Issue #214'
-        url: https://github.com/abhishekpcnair/keelson/issues/214
+      - name: 'Issue #373'
+        url: https://github.com/abhishekpcnair/keelson/issues/373
     - kind: added
-      description: the chart carries Artifact Hub metadata (licence, category, links, icon, prerelease flag and a changelog from `CHANGELOG.md`), and the release workflow can push `artifacthub-repo.yml` once the repository is registered
+      description: '`hack/bump_report.py <old> <new>` prints the mechanical `/upstream-bump` checks for two upstream tags, and lists golden diff lines other than `targetRevision`'
       links:
-      - name: 'Issue #204'
-        url: https://github.com/abhishekpcnair/keelson/issues/204
-    - kind: added
-      description: the upgrade test checks that a pipeline run and a workspace made before the upgrade are still there after it, with the same state and volume
-      links:
-      - name: 'Issue #236'
-        url: https://github.com/abhishekpcnair/keelson/issues/236
-    - kind: added
-      description: '`tests/e2e/prune_protection.sh` checks that ArgoCD keeps a CRD and a PVC that leave a module source, with codes KSN-011 and KSN-012; CI runs it on pull requests'
-      links:
-      - name: 'Issue #166'
-        url: https://github.com/abhishekpcnair/keelson/issues/166
-    - kind: added
-      description: the `tag-release` workflow tags a merged release commit once its CI passes and starts the release on the tag, so releases no longer wait for a hand-pushed tag
-      links:
-      - name: 'Issue #328'
-        url: https://github.com/abhishekpcnair/keelson/issues/328
+      - name: 'Issue #282'
+        url: https://github.com/abhishekpcnair/keelson/issues/282
     - kind: fixed
-      description: the weekly upstream-watch image check fetches the third-party Helm charts first, so it runs again
+      description: '`make kind-up` reads upstream''s pinned `KIND_NODE_IMAGE` line with or without the `${KIND_NODE_IMAGE:-...}` default'
       links:
-      - name: 'Issue #322'
-        url: https://github.com/abhishekpcnair/keelson/issues/322
+      - name: 'Issue #284'
+        url: https://github.com/abhishekpcnair/keelson/issues/284
+    - kind: fixed
+      description: '`make kustomize-check` stops when `.cache/render` was rendered at another upstream tag than `upstream.manifestsRef`, instead of checking a stale render; run `make clean golden-check` to render again'
+      links:
+      - name: 'Issue #283'
+        url: https://github.com/abhishekpcnair/keelson/issues/283
+    - kind: fixed
+      description: 'e2e only: the kserve test waits up to 2 minutes for KServe''s webhook before the ART dry run, so a controller restart just before it no longer fails the test'
+      links:
+      - name: 'Issue #351'
+        url: https://github.com/abhishekpcnair/keelson/issues/351
     - kind: changed
-      description: ArgoCD v3.6.4 for `make kind-up` and the CI `argocd` CLI
+      description: 'MLflow chart 3.19.0. MLflow migrates its tracking database on start, and the migration is one-way: back up each profile''s MLflow database before you upgrade'
       links:
-      - name: 'Issue #321'
-        url: https://github.com/abhishekpcnair/keelson/issues/321
+      - name: 'Issue #367'
+        url: https://github.com/abhishekpcnair/keelson/issues/367
     - kind: changed
-      description: MLflow chart 3.18.1
+      description: ArgoCD v3.6.7 and metrics-server v0.9.2 for `make kind-up`, and the v3.6.7 `argocd` CLI in CI. ArgoCD v3.6.7 reports an HPA with a metrics-fetch failure as Progressing for 2 minutes before Degraded
       links:
-      - name: 'Issue #327'
-        url: https://github.com/abhishekpcnair/keelson/issues/327
+      - name: 'Issue #366'
+        url: https://github.com/abhishekpcnair/keelson/issues/366
     - kind: changed
       description: Keelson still pins Kubeflow Community Distribution `26.10.0`.
     - kind: changed
-      description: the factory names GitHub's default `good first issue` label; the duplicate `good-first-issue` label is deleted
+      description: 'new page: recover from a failed upgrade, when a new CRD is applied and its controller does not come up'
       links:
-      - name: 'Issue #242'
-        url: https://github.com/abhishekpcnair/keelson/issues/242
+      - name: 'Issue #368'
+        url: https://github.com/abhishekpcnair/keelson/issues/368
     - kind: changed
-      description: 'ADR 0011 says why CRDs are kept today: ArgoCD never tracks CRDs, so `Prune=false` is a guard for later ArgoCD versions; `docs/argocd.md` and `docs/upgrade.md` no longer say an orphaned CRD makes its Application OutOfSync'
+      description: '`MAINTENANCE.md` and the factory give one target for following an upstream release: a Keelson release within 4 weeks of the tag, aiming for 2'
       links:
-      - name: 'Issue #334'
-        url: https://github.com/abhishekpcnair/keelson/issues/334
-icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.1/docs/assets/logo.svg
+      - name: 'Issue #293'
+        url: https://github.com/abhishekpcnair/keelson/issues/293
+    - kind: changed
+      description: the design doc says an upstream release opens a bump issue, not an automated bump PR
+      links:
+      - name: 'Issue #294'
+        url: https://github.com/abhishekpcnair/keelson/issues/294
+    - kind: changed
+      description: the design doc names its author by GitHub handle, as the factory does
+      links:
+      - name: 'Issue #280'
+        url: https://github.com/abhishekpcnair/keelson/issues/280
+    - kind: changed
+      description: comments that state an upstream fact at the pinned tag carry `upstream-fact:`, `/upstream-bump` lists them for re-checking, and `make rules` (U1) fails on a new unmarked one
+      links:
+      - name: 'Issue #285'
+        url: https://github.com/abhishekpcnair/keelson/issues/285
+    - kind: changed
+      description: '`hack/deploykf-convert` is now a small package under `hack/deploykf/`; its usage and output do not change'
+      links:
+      - name: 'Issue #176'
+        url: https://github.com/abhishekpcnair/keelson/issues/176
+    - kind: changed
+      description: CLAUDE.md rule 5 reads "one issue per branch"; a milestone PR only packages reviewed issues
+      links:
+      - name: 'Issue #237'
+        url: https://github.com/abhishekpcnair/keelson/issues/237
+    - kind: changed
+      description: CLAUDE.md rule 5 also names PR mode, an issue's own PR into `main` outside a milestone
+      links:
+      - name: 'Issue #350'
+        url: https://github.com/abhishekpcnair/keelson/issues/350
+icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.2/docs/assets/logo.svg

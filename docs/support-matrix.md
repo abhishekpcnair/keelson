@@ -17,7 +17,7 @@ What each e2e run has proven, module by module, is in the [verification ledger](
 | Platform | Status |
 |---|---|
 | Kind | Tested in CI (`e2e` workflow). |
-| AKS | Manual checklist in [`release-checklist.md`](release-checklist.md). **Not yet validated.** It is validated before `0.1.0`. |
+| AKS | Manual checklist in [`release-checklist.md`](release-checklist.md). **Not yet validated.** It is a check after a release, not a gate for a tag. |
 
 ## Policy
 

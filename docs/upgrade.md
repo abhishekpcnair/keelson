@@ -26,7 +26,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.1/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.2/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -36,7 +36,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.5.1"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.5.2"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -45,7 +45,7 @@ An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a comm
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.1 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.2 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -150,17 +150,22 @@ Check them against the new release.
 - `hack/argocd/argocd-cm-health.yaml` changed only in a comment (it names ArgoCD v3.6.4), so re-applying it
   (step 2 above) changes nothing.
 
-### Image-list attestation type, after v0.5.1
+### v0.5.1 to v0.5.2
 
-- Releases after `0.5.1` attest the image list with Keelson's own predicate type,
-  `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1` (#229). A tool that verifies the image
-  list passes that `--type` and reads `.predicate` directly. `--type custom` finds nothing on these releases.
-  Older releases keep their `custom` attestation; the README has the command for each.
-- Not yet verified on a tagged release.
+- **If a profile has MLflow on, back up its MLflow database before you change the Keelson version**
+  ([below](#mlflow-3190-back-up-first), #367). The migration to MLflow `3.19.0` is one-way.
+- No values change is needed, and no new Application appears by itself. Both releases pin upstream `26.10.0`.
+  The new `spark-operator` module is opt-in and experimental ([Spark Operator](modules/spark.md), #206).
+- With MLflow off, the only change in the rendered Applications is the chart version: in the links in
+  `spec.info` and in the version that Keelson components pull (`0.5.1` becomes `0.5.2`).
+- `hack/argocd/argocd-cm-health.yaml` changed only in comments, so re-applying it (step 2 above) changes nothing.
+- If a tool of yours verifies the image list, change its `--type`
+  ([below](#image-list-attestation-type), #229).
+- If the upgrade fails, read [Recover from a failed upgrade](operations/failed-upgrade.md) (#368).
 
-### MLflow 3.19, after v0.5.1
+#### MLflow 3.19.0: back up first
 
-Releases after `0.5.1` pin MLflow's chart `3.19.0` (#367). Each `mlflow-<profile>` moves to MLflow `3.19.0` on
+`v0.5.2` pins MLflow's chart `3.19.0` (#367); `v0.5.1` had `3.18.1`. Each `mlflow-<profile>` moves to MLflow `3.19.0` on
 its next sync. On start, MLflow `3.19.0` migrates the tracking database in place: it adds the table
 `scorer_tags` and the column `endpoints.exclude_content`. After that, MLflow `3.18.1` refuses to start on the
 database (`Detected out-of-date database schema`). A Git revert does not undo the migration.
@@ -194,6 +199,14 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
      `/mlflow/mlflow.db-shm` if they exist. Delete the helper pod. For an external database, restore it instead.
   5. Roll Keelson back to v0.5.1, then turn sync back on.
 - Verified in CI from `v0.5.1` to `main`, in both install modes: the `upgrade-mlflow` scope (#373, [verification ledger](verification.md)). The rollback steps above are not yet run.
+
+#### Image-list attestation type
+
+- Releases from `v0.5.2` on attest the image list with Keelson's own predicate type,
+  `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1` (#229). A tool that verifies the image
+  list passes that `--type` and reads `.predicate` directly. `--type custom` finds nothing on these releases.
+  Older releases keep their `custom` attestation; the README has the command for each.
+- Not yet verified on a tagged release.
 
 ### Switch to the renamed upstream repo
 

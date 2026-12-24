@@ -5,7 +5,8 @@ jobs, described as `SparkApplication` objects, in profile namespaces. It uses
 `applications/spark/spark-operator/overlays/kubeflow` from `kubeflow/manifests` at the pinned tag.
 It is off by default: add-on modules are opt-in ([ADR 0008](../adr/0008-add-on-modules-are-opt-in.md)).
 
-The module is `experimental`. Not yet verified end to end ([verification ledger](../verification.md)).
+The module is `experimental`. Its e2e test (`make e2e MODULES=spark`) passed on Kind in both install modes
+([verification ledger](../verification.md)).
 
 ## What it installs
 
