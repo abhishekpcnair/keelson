@@ -8,8 +8,9 @@ previous release tag, upgrades to the new chart with the same values, and reruns
 It also checks that a pipeline run and a workspace made before the upgrade are still there after it,
 with the same state and volume (#236, not yet verified end to end).
 An upgrade through the root Application passes on Kind in CI: `v0.2.0` to a commit of the `0.3.0` chart
-([verification ledger](verification.md)). An upgrade with plain `helm upgrade`, and an upgrade on AKS, are
-**not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
+([verification ledger](verification.md)). An upgrade with plain `helm upgrade` passes there with MLflow on:
+`v0.5.1` to a commit of the `0.5.1` chart ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)).
+The `profiles` test with `helm upgrade`, and an upgrade on AKS, are **not yet verified end to end**. The AKS upgrade is on the release checklist ("Upgrade from the previous minor release").
 
 ## How to upgrade
 
@@ -181,6 +182,16 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
   kubectl -n team-a cp -c mlflow "$pod:/tmp/backup.db" ./mlflow-team-a.db
   ```
 
+  Then check the copy on your machine:
+
+  ```sh
+  python3 -c "import sqlite3; c = sqlite3.connect('file:mlflow-team-a.db?mode=ro', uri=True); print(c.execute('pragma integrity_check').fetchone()[0], c.execute('select version_num from alembic_version').fetchone()[0])"
+  ```
+
+  It must print `ok` and a schema revision. **If it prints anything else or fails, stop: do not upgrade.** Copy
+  the file again and repeat the check. The check was tested on a good, a truncated and an empty SQLite file.
+  The backup commands above it have not been run on a cluster.
+
 - **External database:** back it up with `pg_dump`, `mysqldump` or a snapshot. On MySQL, DDL is not
   transactional, so a failed migration can leave the schema half changed.
   - With both the backend and the artifacts external, there is no PVC and the chart uses a `RollingUpdate`
@@ -198,7 +209,8 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
   4. Copy the backup to `/mlflow/mlflow.db` in the helper pod, and remove `/mlflow/mlflow.db-wal` and
      `/mlflow/mlflow.db-shm` if they exist. Delete the helper pod. For an external database, restore it instead.
   5. Roll Keelson back to v0.5.1, then turn sync back on.
-- Verified in CI from `v0.5.1` to `main`, in both install modes: the `upgrade-mlflow` scope (#373, [verification ledger](verification.md)). The rollback steps above are not yet run.
+- Verified in CI from `v0.5.1` to `main`, in both install modes, on SQLite only: the `upgrade-mlflow` scope (#373,
+  [verification ledger](verification.md)). An external database is not yet tested. The rollback steps above are not yet run.
 
 #### Image-list attestation type
 

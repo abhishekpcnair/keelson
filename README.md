@@ -21,7 +21,7 @@ Keelson is an independent project. It is not affiliated with the Kubeflow projec
 
 ## Status
 
-Checked on 2026-12-08 against the tags, releases and CI runs of this repository.
+Checked on 2026-12-24 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|

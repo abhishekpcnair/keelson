@@ -16,11 +16,11 @@ What ran on this tree:
 - **Release e2e matrix**: **PENDING**. This line is replaced with the run and its result before the merge.
 - **The `release` workflow's chart dry run, and `ci`**: **PENDING**. This line is replaced with the runs and their results before the merge.
 
-SBOM: **PENDING**. The `sbom` dry run's result goes here before the merge.
+SBOM: the `sbom` dry run is on `main` at 2476b7f ([run 51582664561](https://github.com/abhishekpcnair/keelson/actions/runs/51582664561)), the commit this release was cut from, with chart version `0.5.1`. It is not on this tree. **PENDING**: its result goes here before the merge.
 
 What ran before this tree, on the pull requests:
 
-- **MLflow upgrade from v0.5.1**, scope `upgrade-mlflow` (#373), on 45cb18d: through the root Application ([run 51567771432](https://github.com/abhishekpcnair/keelson/actions/runs/51567771432)) and with `helm upgrade` ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)). Both profiles went from `3.18.1` to `3.19.0`, and every MLflow run made before the upgrade read back after it. The first run's `helm` job failed in the Pipelines smoke test on v0.5.1, before the upgrade; the second run is its repeat.
+- **MLflow upgrade from v0.5.1**, scope `upgrade-mlflow` (#373), on 45cb18d: through the root Application ([run 51567771432](https://github.com/abhishekpcnair/keelson/actions/runs/51567771432)) and with `helm upgrade` ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)). Both profiles went from `3.18.1` to `3.19.0`, and the one MLflow run that the test makes in each profile before the upgrade read back after it. Both databases are SQLite. The migration of an external database has not been run. The first run's `helm` job failed in the Pipelines smoke test on v0.5.1, before the upgrade; the second run is its repeat.
 - **Spark Operator**, scopes `spark:helm` and `spark:root-app`, on 5e35b82 ([run 50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289)).
 - **Laptop runs on Kind**, after v0.5.1: the quickstart install with a git source (#143), `make kind-up` diagnostics (#145), prune protection for CRDs and PVCs (#166), the stop on low inotify limits (#182) and the client tools guide (#219). The [ledger](docs/verification.md) links each run.
 
@@ -96,7 +96,7 @@ The AKS, Scheduled workflows and After a tag tables are exempt; they run after a
 
 - MLflow has no supported downgrade from 3.19.0. To go back to v0.5.1 you restore each profile's MLflow database from a backup. Those steps are in [the upgrade notes](docs/upgrade.md#v051-to-v052), and nobody has run them yet (#367).
 - `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
-- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). **PENDING**: the `REFERENCE:` lines of this release's `sbom` dry run go here before the merge.
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). **PENDING**: the `REFERENCE:` lines of the `sbom` dry run on 2476b7f go here before the merge.
 
 ## v0.5.1
 

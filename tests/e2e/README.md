@@ -355,14 +355,14 @@ Limits:
 - An `upgrade-mlflow` run pulls both MLflow `-full` images (the old pin and the new one) next to Kubeflow, so a full disk (`DiskPressure`, evicted pods, `ImagePullBackOff`) is a likely cause of a failure. Check the node conditions and events first. Such a failure is not a finding against the MLflow upgrade (#367).
 - On a Kind cluster, it pre-pulls the old release's test Workspace image into the worker nodes before the old install, because that release's `workspaces.sh` allows only 180s of `Error` (#276). It does this in CI too, whatever `KIND_UP_WORKSPACE_IMAGES` says: the release matrix's upgrade scopes pull about 2.4 GiB there, one copy more than the test alone pulls. A failed pull only warns.
 
-The data check (#236) is not yet verified end to end. It checks that the run and the volume are kept, not the files in the volume. The MLflow read-back (#373) is not yet verified end to end either:
+The data check (#236) is not yet verified end to end. It checks that the run and the volume are kept, not the files in the volume. The MLflow read-back (#373) passes in CI in both install modes, on SQLite ([verification ledger](../../docs/verification.md)):
 
 ```sh
 make kind-up && E2E_TIMEOUT=45m make e2e-upgrade MODULES=mlflow
 gh workflow run e2e.yaml --ref <branch> -f scopes='["upgrade-mlflow:helm","upgrade-mlflow:root-app"]' -f timeout=45m
 ```
 
-On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
+On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application, and with `helm` for `upgrade-mlflow`. The upload on a failure, and the `profiles` upgrade with `helm`, are not yet verified end to end.
 
 ## When it fails
 
