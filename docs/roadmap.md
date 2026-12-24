@@ -2,7 +2,7 @@
 
 **Release dates:** the dates for v0.4, launch and v0.5 now follow [issue #273](https://github.com/abhishekpcnair/keelson/issues/273) (owner, 2026-12-01). Dates are fixed and scope moves.
 
-**Wedge:** the most trustworthy way to run the current upstream Kubeflow release under ArgoCD: every module claim has a public green e2e row, and the first upstream bump ships within 4 weeks of its tag.
+**Wedge:** the most trustworthy way to run the current upstream Kubeflow release under ArgoCD: every module claim has a public green e2e row, and the first upstream bump ships within 4 weeks of its tag. ArgoCD stays the default engine; Flux is experimental ([ADR 0012](adr/0012-flux-engine.md)).
 
 This is the release train after `v0.3.0`. It replaces the `v0.4+` line in [design §16](design/0001-architecture.md).
 Scope per release is a candidate list. An issue still needs `plan-approved` before anyone builds it.
@@ -25,11 +25,12 @@ Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issu
 |---|---|---|---|
 | v0.4 | Proof and day-2 safety | 3 weeks after the `v0.3.0` tag (about January 2027) | 26.10.x |
 | v0.5 | Production add-ons | 2026-12-15 at the latest ([#273](https://github.com/abhishekpcnair/keelson/issues/273)); release commit made 2026-12-08 | 26.10.x |
-| v0.6 | First upstream bump. Nothing else | Within 4 weeks of the `27.03.0` tag (expected spring 2027) | 27.03.x |
-| v1.0 | Stability promise | `1.0.0-rc.1` 2 weeks after v0.6; `1.0.0` 2 weeks after the last rc with no blocker | 27.03.x |
+| v0.6 | Flux engine (experimental) | Before the `27.03.0` tag; no date set | 26.10.x |
+| v0.7 | First upstream bump. Nothing else | Within 4 weeks of the `27.03.0` tag (expected spring 2027) | 27.03.x |
+| v1.0 | Stability promise | `1.0.0-rc.1` 2 weeks after v0.7; `1.0.0` 2 weeks after the last rc with no blocker | 27.03.x |
 
-Feature releases run every 2 to 3 weeks. Bug-fix releases (`x.y.Z`) ship when needed. If `27.03.0` lands before v0.5 ships, the bump takes the next free minor number and the others move down one.
-If `26.10.1` lands first, it ships as a patch release of the current minor with `/upstream-bump`. That is the rehearsal for v0.6.
+Feature releases run every 2 to 3 weeks. Bug-fix releases (`x.y.Z`) ship when needed. If `27.03.0` is tagged before Flux is ready, the bump takes the next number and Flux follows. The two never share a release.
+If `26.10.1` lands first, it ships as a patch release of the current minor with `/upstream-bump`. That is the rehearsal for v0.7.
 
 ### v0.4: proof and day-2 safety
 
@@ -66,7 +67,19 @@ Exit criteria: every module's smoke test is green in the release matrix. The upg
 
 Exit criteria: each new key has a golden scenario, a reject case and a docs page. The upgrade test passes from v0.4. No add-on enabled by default (ADR 0008).
 
-### v0.6: first upstream bump
+### v0.6: Flux engine (experimental)
+
+One value, `gitops.engine: argocd | flux`, picks the engine at install time. The default is `argocd`, and its output does not change. The tracking issue is #369. The decision and the acceptance list are in [ADR 0012](adr/0012-flux-engine.md).
+
+| Scope | Detail |
+|---|---|
+| Modules | The 14 default kustomize modules, `keelson-profiles` and `keelson-tls`. Any other module fails the render under Flux |
+| Installs | Fresh installs with `helm install` only. No move from ArgoCD |
+| Versions | The pinned Flux minor only |
+
+Exit criteria: the acceptance list in ADR 0012 point 14.
+
+### v0.7: first upstream bump
 
 One issue: `/upstream-bump 27.03.x`, opened by `upstream-watch` when the tag lands. No feature merges into this release.
 
@@ -74,10 +87,10 @@ One issue: `/upstream-bump 27.03.x`, opened by `upstream-watch` when the tag lan
 |---|---|
 | Bump | `upstream.manifestsRef`, module paths, golden diffs, every patch re-applied, rewritten or deleted |
 | Re-check blocked items | #40 (PostgreSQL overlay), #146 (MySQL TLS), Profile conditions (#33), draft Helm charts |
-| Branch | Cut `release-0.5` first. It carries fixes for the `26.10` line |
+| Branch | Cut `release-0.6` first. It carries fixes for the `26.10` line |
 | Docs | Support matrix, upgrade notes from upstream's `26.10 -> 27.03` section |
 
-Exit criteria: the release ships within 4 weeks of the upstream tag. The full matrix is green on `27.03`. The upgrade test passes from v0.5 on a cluster with every GA module on. No patch re-states an upstream object.
+Exit criteria: the release ships within 4 weeks of the upstream tag. The full matrix is green on `27.03`. The upgrade test passes from v0.6 on a cluster with every GA module on. No patch re-states an upstream object.
 
 ### v1.0: stability promise
 
@@ -120,7 +133,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Kubernetes | The version upstream CI tests at the pinned tag, plus the AKS default at release time |
 | ArgoCD | The two newest minors |
 | Kubeflow | Current and previous base release. The previous one gets critical and security fixes only |
-| Still non-goals | ARM64, installs without ArgoCD, Airflow, Keycloak or Authentik |
+| Still non-goals | ARM64, Airflow, Keycloak or Authentik |
 
 **Security posture**
 - Chart signed with cosign. One SBOM per image, scanned by digest, attested to the chart, or a signed reference for an SBOM over 16 MiB.
@@ -139,6 +152,7 @@ These are not scheduled. One enters a release only on real demand: three separat
 | Dashboard, profiles as code, group bindings | `storage.remoteSync` |
 | Pipelines with bundled storage or external MySQL | deployKF converter (best effort tool) |
 | Workspaces; KServe with Knative, Katib, Trainer, if each meets the graduation rule | Per-module overrides (unsupported) |
+| | Flux engine (`gitops.engine: flux`, [ADR 0012](adr/0012-flux-engine.md)) |
 
 MLflow, `model-registry` and the deployKF converter are outside the "current within 4 weeks" promise.
 
@@ -173,8 +187,9 @@ The limits are proof (e2e runs) and owner-only steps (tags, AKS, upstream filing
 3. #190, then the bump drill (#209), the upgrade test (#191) and the schema check (#186), all in v0.4.
 4. AKS validated once (v0.4).
 5. Project name decided (v0.5).
-6. Upstream tags `27.03.0`. This date is outside our control.
-7. v0.6 ships within 4 weeks, with the upgrade test green.
-8. Schema freeze, graduation, `1.0.0-rc.1`, 2-week soak, `1.0.0`.
+6. v0.6 ships the Flux engine. If step 7 comes first, the bump goes first and Flux follows.
+7. Upstream tags `27.03.0`. This date is outside our control.
+8. v0.7 ships within 4 weeks, with the upgrade test green.
+9. Schema freeze, graduation, `1.0.0-rc.1`, 2-week soak, `1.0.0`.
 
 If `27.03.0` is late, v1.0 waits. Keelson does not promise stability before it has shipped one bump.

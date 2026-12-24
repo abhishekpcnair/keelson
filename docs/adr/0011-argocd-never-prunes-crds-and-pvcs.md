@@ -18,10 +18,10 @@ An object leaves the source when an upstream bump drops or renames it, when a tr
 ## Decision
 1. The engine adds `argocd.argoproj.io/sync-options: Prune=false` to every CRD and PVC that a `kustomize` module ships. It adds one inline patch per kind, with a `target` and no name, after the translation patches. No upstream file is copied.
 2. A new registry field, `keep: [crds, pvcs]`, says which of the two kinds a module ships. `make kustomize-check` fails when the list does not match the build, when a later patch drops the annotation, and when upstream already sets `argocd.argoproj.io/sync-options` on one of these objects.
-3. Two values switch it: `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs`, both `true` by default. With both `false`, the render is the v0.4 render.
+3. Two values switch it: `argocd.pruneProtection.crds` and `argocd.pruneProtection.pvcs`, both `true` by default. With both `false`, the render is the v0.4 render. Under Flux this differs; see [ADR 0012](0012-flux-engine.md) point 15.
 4. Keelson does not set `Delete=false`. ArgoCD never deletes a CRD on a cascade delete, and the uninstall procedure needs to delete PVCs (`docs/uninstall.md`).
 5. Keelson does not set `IgnoreExtraneous`. A kept object stays visible: its Application shows it as requiring a prune (OutOfSync) until someone deletes it.
-6. `helm` modules (ADR 0005) are not covered. The `mlflow` chart has no value for PVC annotations, and Keelson uses no post-renderer.
+6. `helm` modules (ADR 0005) are not covered. The `mlflow` chart has no value for PVC annotations, and Keelson uses no post-renderer. Under Flux this differs; see [ADR 0012](0012-flux-engine.md) point 15.
 
 ## Consequences (including the effect on upstream bumps)
 - Defaults now differ from upstream's render (principle 6): every CRD and PVC of a kustomize module carries one extra annotation.
