@@ -1,0 +1,6 @@
+name: dashboard
+source: {type: kustomize}
+# keelson-tls is a HelmRelease under Flux, so that edge is dropped there.
+dependsOn: [istio, keelson-tls]
+flux:
+  after: [dex]

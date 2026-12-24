@@ -1,0 +1,5 @@
+platform: kind
+domain: other.example.com
+gitops:
+  engine: flux
+  flux: {namespace: flux-system}

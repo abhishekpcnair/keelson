@@ -1,0 +1,4 @@
+name: keelson-tls
+source: {type: keelson}
+dependsOn: [istio]
+flux: {}
