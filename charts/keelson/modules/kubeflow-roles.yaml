@@ -18,3 +18,4 @@ ignoreDifferences:
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-admin, jsonPointers: [/rules]}
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-edit, jsonPointers: [/rules]}
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-view, jsonPointers: [/rules]}
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

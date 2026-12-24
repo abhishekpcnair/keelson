@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -74,6 +75,86 @@ class IgnoreDifferences(unittest.TestCase):
         kc.check_ignore_differences("w", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n",
                                     [{"kind": "ConfigMap", "name": "c", "namespace": "kubeflow"}], errors)
         self.assertEqual(errors, [])
+
+
+class FluxPointers(unittest.TestCase):
+    """#387: every ignore pointer hits a field in the build, or is marked `injected`."""
+    HOOK = {"name": "a.example.com", "failurePolicy": "Ignore", "clientConfig": {"service": {"name": "a"}}}
+    TARGET = {"group": "admissionregistration.k8s.io", "kind": "ValidatingWebhookConfiguration", "name": "v"}
+    POLICY, CA = "/webhooks/0/failurePolicy", "/webhooks/0/clientConfig/caBundle"
+
+    def check(self, entry=None, hooks=None, **module):
+        built = yaml.safe_dump_all([
+            {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingWebhookConfiguration",
+             "metadata": {"name": "v"}, "webhooks": [self.HOOK] if hooks is None else hooks},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "r"}, "rules": []}])
+        if entry:
+            module["flux"] = {"ignore": [{"target": self.TARGET, **entry}]}
+        errors = []
+        self.count = kc.check_flux_pointers("m", module, built, errors)
+        return errors
+
+    def assertFails(self, errors, text):
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(text, errors[0])
+
+    def test_resolved_and_injected_pointers_pass(self):
+        self.assertEqual(self.check({"paths": [self.POLICY, self.CA], "injected": [self.CA]}), [])
+        self.assertEqual(self.count, 2)
+
+    def test_empty_value_resolves(self):
+        hook = {**self.HOOK, "clientConfig": {"caBundle": ""}}
+        self.assertEqual(self.check({"paths": [self.CA]}, [hook]), [])
+
+    def test_unresolved_pointer_fails(self):
+        self.assertFails(self.check({"paths": [self.CA]}), f"{self.CA} does not resolve")
+
+    def test_stale_injected_marker_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY], "injected": [self.POLICY]}), "is in injected, but upstream ships it")
+
+    def test_injected_outside_paths_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY], "injected": [self.CA]}), "is in injected but not in paths")
+
+    def test_second_or_no_webhook_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY]}, [self.HOOK, self.HOOK]), "has 2 webhooks")
+        self.assertIn("has 0 webhooks", self.check({"paths": [self.POLICY]}, [])[0])
+
+    def test_missing_target_fails(self):
+        for key in ("group", "kind", "name"):
+            with self.subTest(key=key):
+                self.assertFails(self.check({"target": {**self.TARGET, key: "x"}, "paths": [self.POLICY]}), "found 0 times")
+
+    def test_entry_without_paths_fails(self):
+        self.assertFails(self.check({"paths": []}), "has no paths")
+
+    def test_json_pointers_entry(self):
+        role = {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "r"}
+        self.assertEqual(self.check(ignoreDifferences=[{**role, "jsonPointers": ["/rules"]}]), [])
+        self.assertFails(self.check(ignoreDifferences=[{**role, "jsonPointers": ["/gone"]}]), "/gone does not resolve")
+        self.assertEqual((self.check(ignoreDifferences=[{**role, "jqPathExpressions": [".x"]}]), self.count), ([], 0))
+
+    def test_pointer_syntax(self):
+        doc = {"a/b": {"c~d": [1]}, "s": "text"}
+        for pointer, want in (("/a~1b/c~0d/0", True), ("/a~1b/c~0d/1", False), ("/a~1b/c~0d/-", False),
+                              ("/s/0", False), ("a", False), ("", False)):
+            with self.subTest(pointer=pointer):
+                self.assertEqual(kc.pointer_resolves(doc, pointer), want)
+
+    def test_registry_builds_every_path_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = pathlib.Path(tmp) / "modules"
+            modules.mkdir()
+            errors = []
+            self.assertEqual(kc.check_registry_pointers(pathlib.Path(tmp), lambda p: (0, ""), errors), (0, 0))
+            self.assertFails(errors, "no pointer")
+            entry = {"target": self.TARGET, "paths": [self.POLICY]}
+            (modules / "m.yaml").write_text(yaml.safe_dump(
+                {"name": "m", "source": {"path": "a", "platformPaths": {"kind": "b"}}, "flux": {"ignore": [entry]}}))
+            built, errors = [], []
+            kc.check_registry_pointers(pathlib.Path(tmp), lambda p: built.append(p) or (1, "boom"), errors)
+            self.assertEqual(built, ["a", "b"])
+            self.assertEqual([e for e in errors if "build fails: boom" in e], errors[:2])
+            self.assertIn("no pointer", errors[2])
 
 
 class ExternalDb(unittest.TestCase):
@@ -1095,6 +1176,11 @@ class FluxScenarios(unittest.TestCase):
         self.scenario("flux", [self.FLUX], twin="flux")
         self.assertFails("which is a Flux scenario too")
 
+    def test_twin_without_an_application_fails(self):
+        self.scenario("component", [{"kind": "ConfigMap"}], values="component: profiles")
+        self.scenario("flux", [self.FLUX], twin="component")
+        self.assertFails("holds no ArgoCD Application")
+
     def test_twin_file_does_not_hide_an_application(self):
         self.scenario("flux", [_app("istio", "https://github.com/kubeflow/manifests", "26.10.0")], twin="argo")
         self.assertFails("renders ArgoCD Application istio")
@@ -1115,6 +1201,15 @@ class FluxScenarios(unittest.TestCase):
         self.scenario("flux", [self.FLUX], twin="argo")
         (self.rendered / "argo.yaml").unlink()
         self.assertIn("no scenario to build", self.run_main())
+
+    def test_main_prints_the_scenario_counts(self):
+        self.scenario("flux", [self.FLUX], twin="argo")
+        failed, out = subprocess.CompletedProcess([], 1, "", "not built"), io.StringIO()
+        with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                 check_upstream_refs=mock.Mock(return_value=[]), build=mock.Mock(return_value=(1, "not built"))), \
+                mock.patch.object(kc.kustomize_run, "build", return_value=failed), contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), "1")
+        self.assertIn("skipped flux: covered by twin argo\nkustomize_check: 1 scenario(s) built, 1 skipped\n", out.getvalue())
 
 
 if __name__ == "__main__":
