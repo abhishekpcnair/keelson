@@ -1149,7 +1149,7 @@ spec:
         storage:
           enabled: false
     repoURL: ghcr.io/mlflow/charts
-    targetRevision: 3.18.1
+    targetRevision: 3.19.0
   syncPolicy:
     automated:
       prune: true

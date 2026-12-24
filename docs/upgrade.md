@@ -152,6 +152,25 @@ Check them against the new release.
   Older releases keep their `custom` attestation; the README has the command for each.
 - Not yet verified on a tagged release.
 
+### MLflow 3.19, after v0.5.1
+
+- Releases after `0.5.1` pin MLflow's chart `3.19.0` (#367). Each `mlflow-<profile>` moves to MLflow `3.19.0`
+  on its next sync.
+- On start, MLflow `3.19.0` migrates the tracking database in place: it adds the table `scorer_tags` and the
+  column `endpoints.exclude_content`. This applies to SQLite on the `mlflow` PVC and to an external database.
+- After that, MLflow `3.18.1` refuses to start on the database (`Detected out-of-date database schema`). A Git
+  revert does not undo the migration. To go back, restore the database from a backup, then pin `3.18.1` again.
+- Back up before you upgrade. For SQLite, copy the file out of each profile's pod:
+
+  ```sh
+  kubectl -n team-a exec deploy/mlflow -c mlflow -- python -c \
+    "import sqlite3; sqlite3.connect('/mlflow/mlflow.db').backup(sqlite3.connect('/mlflow/backup.db'))"
+  pod=$(kubectl -n team-a get pod -l app.kubernetes.io/name=mlflow -o jsonpath='{.items[0].metadata.name}')
+  kubectl -n team-a cp -c mlflow "$pod:/mlflow/backup.db" ./mlflow-team-a.db
+  ```
+
+- Not yet verified on a tagged release.
+
 ### Switch to the renamed upstream repo
 
 Upstream renamed `kubeflow/manifests` to `kubeflow/community-distribution` (#201). The default is still the old
@@ -189,7 +208,7 @@ upstream:
      -o custom-columns=NAME:.metadata.name,REVISION:.spec.source.targetRevision
    ```
 
-   Upstream modules show the upstream tag (`26.10.0`). MLflow shows its chart version (`3.18.1`).
+   Upstream modules show the upstream tag (`26.10.0`). MLflow shows its chart version (`3.19.0`).
    Keelson components show the new chart version.
 
 3. Log in to the dashboard and open a workspace and a pipeline run in a profile.

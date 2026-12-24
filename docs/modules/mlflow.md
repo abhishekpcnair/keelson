@@ -1,8 +1,8 @@
 # MLflow
 
-Each profile can have its own MLflow tracking server. Keelson installs it from the MLflow project's own Helm chart, `oci://ghcr.io/mlflow/charts/mlflow` version `3.18.1`, with its default image `ghcr.io/mlflow/mlflow:v3.18.1-full` (ADR 0005). Each server is one ArgoCD Application, `mlflow-<profile>`, in the profile's namespace (ADR 0009).
+Each profile can have its own MLflow tracking server. Keelson installs it from the MLflow project's own Helm chart, `oci://ghcr.io/mlflow/charts/mlflow` version `3.19.0`, with its default image `ghcr.io/mlflow/mlflow:v3.19.0-full` (ADR 0005). Each server is one ArgoCD Application, `mlflow-<profile>`, in the profile's namespace (ADR 0009).
 
-The e2e test (`make e2e MODULES=mlflow`) passes on Kind in both install modes ([verification ledger](../verification.md)). Chart 3.18.0 was checked against a package built from MLflow's `v3.18.0` source tag, and `make chart-cache helm-check` passed on the owner's machine ([#249 comment](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7314357406)). Chart 3.18.1 has the same templates and values as 3.18.0; only `version` and `appVersion` change (#327). `make chart-cache helm-check` checks the published chart archive.
+The e2e test (`make e2e MODULES=mlflow`) passes on Kind in both install modes ([verification ledger](../verification.md)). Chart 3.18.0 was checked against a package built from MLflow's `v3.18.0` source tag, and `make chart-cache helm-check` passed on the owner's machine ([#249 comment](https://github.com/abhishekpcnair/keelson/issues/249#issuecomment-7314357406)). Chart 3.18.1 has the same templates and values as 3.18.0; only `version` and `appVersion` change (#327). Chart 3.19.0 adds no values; it changes only the garbage-collection job and its NetworkPolicy, which Keelson leaves off (#367). `make chart-cache helm-check` checks the published chart archive.
 
 ## Turn it on for a profile
 
@@ -95,6 +95,8 @@ The sidecar matters: without it, the AuthorizationPolicies do nothing. `make hel
 ## With an empty `domain`
 
 MLflow checks the `Host` header. Keelson allows `<domain>` (when set), `localhost`, and the Service names (`mlflow`, `mlflow.<profile>`, `mlflow.<profile>.svc`, `mlflow.<profile>.svc.cluster.local`), each with any port.
+
+From 3.19, MLflow's own default list also allows `*.svc.cluster.local`. Keelson's list replaces that default, so only the Service names above are allowed.
 
 With `domain: ""`, a request through the gateway with any other `Host` is refused by MLflow. Use a port-forward to the gateway, so the host is `localhost`:
 
