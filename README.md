@@ -34,7 +34,7 @@ Checked on 2026-12-24 against the tags, releases and CI runs of this repository.
 | `v0.4.2` | Released 2026-12-07 (tag on `9a28f16`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.2). The launch release: adds `make doctor` and `make demo`, the docs site, governance docs and the [verification ledger](docs/verification.md). The chart is the same as `v0.4.1` apart from its version. Its `sbom` job passed and attached `sbom.tar.gz` ([run 47841327749](https://github.com/abhishekpcnair/keelson/actions/runs/47841327749), #278). |
 | `v0.5.0` | Released 2026-12-16 (tag on `5615e02`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.0). Adds external databases for Katib and the Hub, prune protection, a Kind lite profile, an opt-in MLflow link from Pipelines and SLSA Build L3 provenance. What it was tested with, the known issues, and what is not yet verified, are in the [changelog](CHANGELOG.md#v050) and the ledger. |
 | `v0.5.1` | Released 2026-12-19 (tag on `c1b8f0f`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.1). Adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v051) and the ledger. |
-| `v0.5.2` | Release commit made 2026-12-24 (tag pending). Adds an opt-in, experimental Spark Operator module, MLflow 3.19.0 with a one-way database migration ([back up first](docs/upgrade.md#v051-to-v052)), a new predicate type for the image-list attestation, and a page on recovering from a failed upgrade. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v052) and the ledger. |
+| `v0.5.2` | Released 2026-12-24 (tag on `4126a96`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.2). Adds an opt-in, experimental Spark Operator module, MLflow 3.19.0 with a one-way database migration ([back up first](docs/upgrade.md#v051-to-v052)), a new predicate type for the image-list attestation, and a page on recovering from a failed upgrade. The release run attached the chart archive, the image list, `sbom.tar.gz`, one SBOM reference file and the L3 provenance file ([run 51598415391](https://github.com/abhishekpcnair/keelson/actions/runs/51598415391)). What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v052) and the ledger. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
@@ -102,8 +102,6 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
-> The commands below work once `v0.5.2` is tagged and published. Until then, use `0.5.1`.
-
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
@@ -145,7 +143,7 @@ cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
 
-An SBOM over 16 MiB is not attested in full, because the public transparency log refuses an entry that large. For such an SBOM, the release attests a signed reference: the file's sha256 and its download URL. The file is on the release (`sbom-ref-<name>.<sha256 prefix>.cdx.json`) and in `sbom.tar.gz`. Today that is the SBOM of `lmsysorg/sglang:v0.5.14`. This starts with `0.4.2` and is not yet verified end to end. Check the reference and the file (with the same identity flags):
+An SBOM over 16 MiB is not attested in full, because the public transparency log refuses an entry that large. For such an SBOM, the release attests a signed reference: the file's sha256 and its download URL. The file is on the release (`sbom-ref-<name>.<sha256 prefix>.cdx.json`) and in `sbom.tar.gz`. Today that is the SBOM of `lmsysorg/sglang:v0.5.14`. This starts with `0.4.2`. Check the reference and the file (with the same identity flags):
 
 ```sh
 cosign verify-attestation --type https://in-toto.io/attestation/reference/v0.1 ghcr.io/abhishekpcnair/charts/keelson:<version> \
@@ -161,7 +159,7 @@ Every line should print `OK`. A re-run of the `sbom` job scans again and adds a 
 
 Each release also attests its image list (`images.json`) to the chart digest. Check it and print the list (with the same identity flags). The predicate type depends on the release; [the image-list attestation page](https://abhishekpcnair.github.io/keelson/attestation/image-list/v1) describes it.
 
-After `0.5.1`, the type is Keelson's own, and the predicate is the list itself. Not yet verified on a tagged release:
+After `0.5.1`, the type is Keelson's own, and the predicate is the list itself:
 
 ```sh
 cosign verify-attestation --type https://abhishekpcnair.github.io/keelson/attestation/image-list/v1 ghcr.io/abhishekpcnair/charts/keelson:<version> \
@@ -172,7 +170,7 @@ gh release download v<version> -R abhishekpcnair/keelson -p images.json -O relea
 diff <(jq -S . attested.json) <(jq -S . released.json) && echo same
 ```
 
-Up to `0.5.1`, the type is `custom`, and cosign wraps the list as a string. Not yet verified on a tagged release:
+Up to `0.5.1`, the type is `custom`, and cosign wraps the list as a string:
 
 ```sh
 cosign verify-attestation --type custom ghcr.io/abhishekpcnair/charts/keelson:<version> \
@@ -191,7 +189,7 @@ Releases carry SLSA v1 build provenance as follows:
 |---|---|
 | `0.1.0` to `0.3.x` | none (cosign signature and SBOMs only) |
 | `0.4.x` | SLSA v1, Build L2 (`gh attestation verify`) |
-| from `0.5.0` | SLSA v1, Build L3 (`slsa-verifier`), not yet verified on a tagged release; the L2 attestations are also kept |
+| from `0.5.0` | SLSA v1, Build L3 (`slsa-verifier`); the L2 attestations are also kept |
 
 From `0.4.0`, each provenance level covers two subjects: the chart archive on the GitHub release and the chart digest on ghcr.io. From `0.5.0`, the L3 archive provenance is the release asset `keelson-<version>.tgz.intoto.jsonl`.
 
@@ -221,7 +219,7 @@ gh attestation verify oci://ghcr.io/abhishekpcnair/charts/keelson:<version> \
   --signer-workflow abhishekpcnair/keelson/.github/workflows/release.yaml
 ```
 
-For the archive on the GitHub release, download it and pass the file in place of the `oci://` reference: `gh release download v<version> -R abhishekpcnair/keelson -p 'keelson-*.tgz'`, then `gh attestation verify keelson-<version>.tgz` with the same flags. Without a GitHub login, add `--bundle-from-oci` to the `oci://` command: it reads the provenance from ghcr.io, not from the GitHub API. These commands are not yet checked on a tagged release.
+For the archive on the GitHub release, download it and pass the file in place of the `oci://` reference: `gh release download v<version> -R abhishekpcnair/keelson -p 'keelson-*.tgz'`, then `gh attestation verify keelson-<version>.tgz` with the same flags. Without a GitHub login, add `--bundle-from-oci` to the `oci://` command: it reads the provenance from ghcr.io, not from the GitHub API. The `--bundle-from-oci` form is not yet checked on a tagged release.
 
 To try Keelson on a laptop, follow the [Kind quickstart](docs/quickstart-kind.md). For production on AKS, see the [AKS guide](docs/guides/aks.md). To work on Keelson, see [Local Kind cluster](CONTRIBUTING.md#local-kind-cluster). What each release is tested with is in the [support matrix](docs/support-matrix.md), and what each e2e run has proven is in the [verification ledger](docs/verification.md). To move to a newer release, see [Upgrade](docs/upgrade.md), and [Recover from a failed upgrade](docs/operations/failed-upgrade.md) if a controller does not come up after it; to remove Keelson, see [Uninstall](docs/uninstall.md). To back up and restore your data, see [Backup and restore](docs/operations/backup-restore.md). If a command prints an error code such as `KSN-001`, see [Error codes](docs/troubleshooting/codes.md). Moving from deployKF? [`hack/deploykf-convert`](docs/guides/from-deploykf.md) converts your domain, Dex connectors, profiles and external MySQL settings.
 

@@ -218,7 +218,6 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
   `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1` (#229). A tool that verifies the image
   list passes that `--type` and reads `.predicate` directly. `--type custom` finds nothing on these releases.
   Older releases keep their `custom` attestation; the README has the command for each.
-- Not yet verified on a tagged release.
 
 ### Switch to the renamed upstream repo
 
