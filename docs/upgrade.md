@@ -193,7 +193,7 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
   4. Copy the backup to `/mlflow/mlflow.db` in the helper pod, and remove `/mlflow/mlflow.db-wal` and
      `/mlflow/mlflow.db-shm` if they exist. Delete the helper pod. For an external database, restore it instead.
   5. Roll Keelson back to v0.5.1, then turn sync back on.
-- Not yet verified on a tagged release.
+- Verified in CI from `v0.5.1` to `main`, in both install modes: the `upgrade-mlflow` scope (#373, [verification ledger](verification.md)). The rollback steps above are not yet run.
 
 ### Switch to the renamed upstream repo
 
