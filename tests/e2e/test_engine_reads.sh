@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Engine state is read only through tests/e2e/lib/engine.sh (#383). This test fails when a file under
 # tests/e2e/ reads ArgoCD Applications or the ArgoCD namespace variable directly, unless it is the
-# adapter (lib/engine_argocd.sh), the adapter's test, or a file listed in lib/argocd_only.txt. It
+# adapter (lib/engine_argocd.sh), the adapter's test, the guard check (flux/50-engine-guard.sh), or a file listed in lib/argocd_only.txt. It
 # also fails when a listed file no longer has such a read: then remove its line. Markdown is not checked.
 # It knows the full resource name anywhere, and the short names (applications, application, apps, app)
 # after a verb that starts the line or is quoted, or on a line with a kubectl call. A command split over several lines with only
@@ -17,6 +17,8 @@ pattern="applications?\.([a-z0-9]+\.)?argoproj\.io|ARGOCD_NS"
 pattern+="|(^|[^\`a-z])(kubectl|kd)[(\"', ][^|;&\`]*$short"   # after a backtick it is prose, not a call
 pattern+="|(^ *|[\"'])(get|patch|annotate|label|delete|describe|edit|wait|watch)[\"']?,?$short"
 allowed="tests/e2e/lib/engine_argocd.sh tests/e2e/test_engine_argocd.sh tests/e2e/test_engine_reads.sh $list"
+# The engine-change guard check (#397) reads no engine state: it plants a fake Application on a Flux cluster.
+allowed+=" tests/e2e/flux/50-engine-guard.sh"
 found="$(grep -rlE --exclude='*.md' --exclude-dir=__pycache__ "$pattern" tests/e2e | LC_ALL=C sort || true)"
 listed="$(grep -v '^#' "$list" | LC_ALL=C sort)"
 fails=0

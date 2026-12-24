@@ -26,7 +26,7 @@ apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
   name: {{ include "keelson.flux.chartName" . }}
-  namespace: {{ ((.Values.gitops).flux).namespace | default "flux-system" }}
+  namespace: {{ ((.Values.gitops).flux).namespace | default "flux-system" | quote }}
   labels:
     app.kubernetes.io/part-of: keelson
 spec:
@@ -129,8 +129,8 @@ Call with (dict "root" $ "module" $m "release" $r "units" $units).
 chartRef:
   kind: OCIRepository
   name: {{ include "keelson.flux.chartName" .root }}
-releaseName: {{ .release.name }}
-targetNamespace: {{ $m.namespace }}
+releaseName: {{ .release.name | quote }}
+targetNamespace: {{ $m.namespace | quote }}
 interval: 10m
 timeout: {{ ($m.flux).timeout | default "5m" }}
 install:
@@ -146,7 +146,7 @@ driftDetection:
 {{- with (include "keelson.flux.dependsOn" (dict "module" $m "kind" "HelmRelease" "units" .units) | fromYaml).names }}
 dependsOn:
   {{- range . }}
-  - name: {{ . }}
+  - name: {{ . | quote }}
   {{- end }}
 {{- end }}
 values:

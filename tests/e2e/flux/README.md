@@ -3,7 +3,9 @@
 Checks that run only under Flux, after `make e2e`, on the same cluster (ADR 0012 point 12).
 `tests/e2e/flux_checks.sh` runs them. `hack/e2e_matrix.py` adds that script to the follow-on checks of every `@flux` scope.
 
-There is no check here yet. The runner then prints `no Flux checks yet` and passes. #395 adds the first ones.
+| Check | Shows |
+|---|---|
+| `50-engine-guard.sh` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster (#397) |
 
 ## Add a check
 
