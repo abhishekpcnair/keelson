@@ -1,7 +1,7 @@
 name: e2e
 on:
   push:
-    branches: [main]
+    branches: [main, flux/395-break-push]
   pull_request:
     types: [labeled, synchronize, opened]
   schedule:

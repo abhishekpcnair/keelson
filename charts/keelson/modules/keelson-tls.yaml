@@ -23,4 +23,4 @@ upstreamHelmChart: none  # Keelson-owned; no upstream chart
 # One Flux release that keeps every object (ADR 0012 point 3).
 flux:
   releases:
-    - {name: keelson-tls, kinds: all, keep: all}
+    - {name: keelson-tls, kinds: all, keep: []}

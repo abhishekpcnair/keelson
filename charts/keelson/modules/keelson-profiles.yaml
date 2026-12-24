@@ -25,4 +25,4 @@ flux:
       keep: [Profile]
     - name: keelson-profiles-access
       kinds: [RoleBinding, AuthorizationPolicy, RequestAuthentication]
-      keep: []
+      keep: [RoleBinding]
