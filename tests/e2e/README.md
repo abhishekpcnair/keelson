@@ -228,12 +228,13 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `kserve:helm` | `kserve_domain.sh` (#164): upgrades the release with `domain: kubeflow.test` (`scenarios/kserve-domain/values.yaml`). It checks Knative's `config-domain`, KServe's `ingressDomain`, and the Route URL of a test Knative Service. It prints the Route's `Ready` condition as a `note` only. It restores the installed values at the end. |
 | `lite:<install>` | `pss.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
+| `upgrade-mlflow:<install>` | none; runs `make e2e-upgrade MODULES=mlflow` (#373). In no default list: start it by hand. The runner frees disk first, as for `mlflow` |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
 `auth_oidc.sh`, `groups.sh`, `tls_selfsigned.sh`, `kserve_domain.sh` and `hub-profile-move.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
-- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>`, whose job stops after 160 minutes).
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>` or `upgrade-mlflow:<install>`, whose job stops after 160 minutes).
   ```sh
   gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
   ```
@@ -328,10 +329,10 @@ After `make kind-cache-down`, a running cluster still tries each deleted proxy f
 
 1. It picks the newest release tag `vX.Y.Z` that is not above the chart version, and checks it out in `.cache/e2e/upgrade/<tag>`.
 2. That tag's own `run.sh` installs the release and runs its smoke tests.
-3. It seeds data on the old release (#236) and lists it in `seed.json`. With the `pipelines` Application, it runs upstream's `pipeline_v2_test.py run_pipeline` (a v2 run that ends `SUCCEEDED`) and records the new run's ID. With the Workspace CRD, it waits until the old smoke test's Workspace `test` and PVC `workspace-home-pvc` are deleted, applies upstream's test Workspace again and waits until the PVC is `Bound`. Both come from the tag's upstream cache.
+3. It seeds data on the old release (#236) and lists it in `seed.json`. With the `pipelines` Application, it runs upstream's `pipeline_v2_test.py run_pipeline` (a v2 run that ends `SUCCEEDED`) and records the new run's ID. With the Workspace CRD, it waits until the old smoke test's Workspace `test` and PVC `workspace-home-pvc` are deleted, applies upstream's test Workspace again and waits until the PVC is `Bound`. Both come from the tag's upstream cache. With `MODULES=mlflow` (#373), it also makes one experiment and one `FINISHED` run in each MLflow profile, through the tag's own MLflow server: a param, a metric and a small artifact. It reads the run back on the old server once, then lists it in `seed.json`, with the server version and the profile's `mlflow` PVC.
 4. It records the CRDs, PVCs, Profiles and Keelson Applications in `before.json`, plus the Workspaces and the KFP runs of the profile that `seed.json` names (`GET /pipeline/apis/v2beta1/runs` with a `default-editor` token, retried for up to 300 s).
 5. This commit's `run.sh` installs over it, with the tag's golden values file, the same file a user keeps. First it waits until ArgoCD works on the new chart: the root Application synced it, the Keelson components use it, and every Application was refreshed. Then it waits for Synced and Healthy.
-6. It records `after.json` and compares. Then the new smoke tests run. The new `workspaces.sh` applies the same fixture and proves the kept Workspace reaches `Running`.
+6. It records `after.json` and compares. Then the new smoke tests run. The new `workspaces.sh` applies the same fixture and proves the kept Workspace reaches `Running`. With `MODULES=mlflow`, the compare also reads each seeded MLflow run back through the new server (`tests/e2e/lib/mlflow_upgrade.py read`). It waits up to 300 s for the Deployment `mlflow`, then picks one pod: `Ready`, not being deleted, of the newest ReplicaSet. Through that pod it retries for up to 300 s. It fails unless the run has the same ID, experiment, status, param and metric, is still `active` in an `active` experiment, the run's own artifact list has the file with its size, and the file has the same bytes. It also fails unless that pod runs the MLflow version of this commit's pin (`source.helm.version` in `charts/keelson/modules/mlflow.yaml`; MLflow's chart and app versions are the same), the Application `mlflow-<profile>` is synced to it, and the version before the upgrade is known. It logs the versions and the pod (name and UID) before and after, for example `mlflow version: kubeflow-user-example-com: 3.18.1 before, 3.19.0 after, expected 3.19.0 (upgraded)`. The same version on both sides passes when it is the pin: this commit did not move MLflow.
 
 The compare fails on a CRD, PVC, Profile, Workspace or KFP run that is gone or has a new UID (a run's UID is its run ID). It fails on a PVC with a new `volumeName`, a Workspace with a new home volume, and a finished run with a new `state`. It fails when an object of `seed.json` is not in `before.json`, so it can't pass with nothing seeded. A new UID means the object was deleted and made again, so its data is gone. It also fails on an Application that is gone, unless `docs/upgrade.md` has a ``Removed Application `<name>` `` line under `### Unreleased` or under a newer release's notes. A PVC that was already being deleted before the upgrade, and any new object, are only listed.
 
@@ -349,10 +350,17 @@ Limits:
 - The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
 - ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
-- `MODULES` is `profiles` (the default) or `core`.
+- `MODULES` is `profiles` (the default), `core` or `mlflow`. The tag's `run.sh` must have that `MODULES` value and its golden values file, or the test stops before it installs anything.
+- With `mlflow`, the read-back is the proof that MLflow's database migration finished. The test does not try a downgrade or a restore, nor an external database. Set `E2E_TIMEOUT=45m`: the MLflow image is large.
+- An `upgrade-mlflow` run pulls both MLflow `-full` images (the old pin and the new one) next to Kubeflow, so a full disk (`DiskPressure`, evicted pods, `ImagePullBackOff`) is a likely cause of a failure. Check the node conditions and events first. Such a failure is not a finding against the MLflow upgrade (#367).
 - On a Kind cluster, it pre-pulls the old release's test Workspace image into the worker nodes before the old install, because that release's `workspaces.sh` allows only 180s of `Error` (#276). It does this in CI too, whatever `KIND_UP_WORKSPACE_IMAGES` says: the release matrix's upgrade scopes pull about 2.4 GiB there, one copy more than the test alone pulls. A failed pull only warns.
 
-The data check (#236) is not yet verified end to end. It checks that the run and the volume are kept, not the files in the volume.
+The data check (#236) is not yet verified end to end. It checks that the run and the volume are kept, not the files in the volume. The MLflow read-back (#373) is not yet verified end to end either:
+
+```sh
+make kind-up && E2E_TIMEOUT=45m make e2e-upgrade MODULES=mlflow
+gh workflow run e2e.yaml --ref <branch> -f scopes='["upgrade-mlflow:helm","upgrade-mlflow:root-app"]' -f timeout=45m
+```
 
 On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application. The upload on a failure and an upgrade with `helm` are not yet verified end to end.
 

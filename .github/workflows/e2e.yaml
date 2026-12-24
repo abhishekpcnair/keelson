@@ -15,7 +15,7 @@ on:
         type: string
         default: '["profiles:root-app"]'
       timeout:
-        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install>)"
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>)"
         type: string
         default: 30m
 permissions:

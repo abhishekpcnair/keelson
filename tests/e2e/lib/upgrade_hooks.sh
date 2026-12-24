@@ -3,13 +3,17 @@
 #   settle           E2E_BEFORE_WAIT: before the Synced and Healthy wait, wait until ArgoCD works on
 #                    the new chart, so the wait can't pass on the old release's status
 #   compare          E2E_BEFORE_SMOKE: write after.json and compare it with before.json; each object
-#                    seed.json names must be in before.json (--require)
+#                    seed.json names must be in before.json (--require). With MODULES=mlflow
+#                    (E2E_UPGRADE_MODULE, #373), read each seeded MLflow run back through the new server, which
+#                    must run the chart version of charts/keelson/modules/mlflow.yaml (lib/mlflow_upgrade.py read)
 #   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON; with seed.json,
 #                    also the Workspaces and the KFP runs of the namespaces it names
 #   seed             on the old release (#236): a pipeline run with upstream's pipeline_v2_test.py and
-#                    upstream's test Workspace with its PVC, from E2E_SEED_UPSTREAM; writes seed.json
+#                    upstream's test Workspace with its PVC, from E2E_SEED_UPSTREAM; with
+#                    E2E_UPGRADE_MODULE=mlflow, also an MLflow run in each MLflow profile (#373);
+#                    writes seed.json
 # Environment: ARGOCD_NS, E2E_CHART_VERSION, E2E_REG_REPO (from run.sh), E2E_INSTALL,
-# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM, E2E_SEED_UPSTREAM (the old tag's upstream cache; from upgrade.sh),
+# E2E_UPGRADE_DIR, E2E_UPGRADE_FROM, E2E_UPGRADE_MODULE, E2E_SEED_UPSTREAM (the old tag's upstream cache; from upgrade.sh),
 # E2E_SETTLE_TIMEOUT (default 20m, whole minutes, one budget for all of settle).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -118,11 +122,20 @@ settle() {
 }
 
 compare() {
-  local r; local -a require=()
+  local r rc=0; local -a require=()
   snapshot "$E2E_UPGRADE_DIR/after.json"
   for r in $(seed_list); do require+=(--require "$r"); done
   py "$E2E_ROOT/hack/upgrade_check.py" compare "$E2E_UPGRADE_DIR/before.json" "$E2E_UPGRADE_DIR/after.json" \
-    --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md" ${require[@]+"${require[@]}"}
+    --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md" ${require[@]+"${require[@]}"} || rc=1
+  # #373: the seeded MLflow runs, through the new servers, which must run this commit's chart pin.
+  # Runs even when the compare failed; mlflow_upgrade.py read fails when seed.json has no MLflow runs.
+  if [[ "${E2E_UPGRADE_MODULE:-}" == mlflow ]]; then
+    local expect
+    expect="$(py -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["source"]["helm"]["version"])' \
+      "$E2E_ROOT/charts/keelson/modules/mlflow.yaml")" || fail "compare: no source.helm.version in charts/keelson/modules/mlflow.yaml"
+    ARGOCD_NS="$ns" py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" read "$seed_file" --expect "$expect" || rc=1
+  fi
+  return "$rc"
 }
 
 # wait_secs <seconds> <what> <command...>: rerun the command every 5s until it succeeds, or fail.
@@ -180,8 +193,23 @@ print(" ".join(sorted(ids[1] - ids[0])))' "$d/runs-before.json" "$d/runs-after.j
     require+=("Workspace/$PROFILE/test" "PersistentVolumeClaim/$PROFILE/workspace-home-pvc")
     log "seed: Workspace test with the Bound PVC workspace-home-pvc in $PROFILE"
   fi
+  local mlflow_list mns; local -a mlflow_ns=()
+  if [[ "${E2E_UPGRADE_MODULE:-}" == mlflow ]]; then
+    # #373: one MLflow run per MLflow profile, through the old release's own servers.
+    mlflow_list="$(kd -n "$ns" get applications.argoproj.io -l keelson.io/module=mlflow \
+      -o jsonpath='{.items[*].spec.destination.namespace}')" || fail "seed: could not list the mlflow Applications"
+    read -r -a mlflow_ns <<<"$mlflow_list"
+    (( ${#mlflow_ns[@]} )) || fail "seed: MODULES=mlflow, but no Application has the label keelson.io/module=mlflow"
+    py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" seed "$d/mlflow.json" "${mlflow_ns[@]}" \
+      || fail "seed: could not seed an MLflow run on $E2E_UPGRADE_FROM"
+    for mns in "${mlflow_ns[@]}"; do require+=("PersistentVolumeClaim/$mns/mlflow"); done
+  fi
   (( ${#require[@]} )) || fail "seed: nothing to seed (no pipelines Application, no Workspace CRD)"
-  py -c 'import json, sys; json.dump({"require": sys.argv[1:]}, sys.stdout, indent=1)' "${require[@]}" >"$seed_file"
+  py -c 'import json, os, sys
+seed = {"require": sys.argv[2:]}
+if os.path.isfile(sys.argv[1]):
+    seed["mlflow"] = json.load(open(sys.argv[1]))
+json.dump(seed, sys.stdout, indent=1)' "$d/mlflow.json" "${require[@]}" >"$seed_file"
 }
 
 case "${1:-}" in

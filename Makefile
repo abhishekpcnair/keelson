@@ -97,6 +97,7 @@ rules: ## Check design rules on rendered output and patches
 	python3 -m unittest tests/e2e/test_no_sidecar.py
 	python3 -m unittest tests/e2e/test_app_info.py
 	python3 -m unittest tests/e2e/test_workspace_state.py
+	python3 -m unittest tests/e2e/test_mlflow_upgrade.py
 	python3 -m unittest hack/test_check_downloads.py
 	python3 -m unittest hack/test_app_status.py
 	python3 -m unittest hack/test_sidecar_check.py
@@ -171,7 +172,7 @@ status: ## Read-only summary of the Keelson Applications on the current kube con
 e2e: upstream-cache ## Install Keelson, wait for Healthy, run smoke tests (MODULES=core|profiles|lite|tls|external-mysql|knative|kserve|katib|trainer|spark|hub|hub-external-db|mlflow|all; needs make kind-up)
 	tests/e2e/run.sh $(MODULES)
 
-e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag, upgrade to this commit (MODULES=profiles|core, E2E_UPGRADE_FROM=<tag>)
+e2e-upgrade: upstream-cache ## Upgrade test (#191): install the last release tag, upgrade to this commit (MODULES=profiles|core|mlflow, E2E_UPGRADE_FROM=<tag>)
 	E2E_UPGRADE_FROM="$(E2E_UPGRADE_FROM)" tests/e2e/upgrade.sh $(if $(filter all,$(MODULES)),profiles,$(MODULES))
 
 doctor: ## Check the prerequisites for kind-up and e2e (tools, Docker memory, disk, port 8080, inotify, WSL)

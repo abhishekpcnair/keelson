@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -148,6 +149,41 @@ class Build(unittest.TestCase):
         with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade:helm': it waits twice"):
             m.build(["upgrade:helm"], self.mods, "46m")
         m.build(["profiles:helm"], self.mods, "46m")   # other scopes keep the 100m limit
+
+    def test_upgrade_mlflow(self):
+        # #373: the upgrade test on the mlflow module, with the free-disk step of the mlflow rows.
+        got = m.build(["upgrade-mlflow:helm", "upgrade-mlflow:root-app", "mlflow:helm"], self.mods, "45m")["include"]
+        self.assertEqual(got[0], {"scope": "upgrade-mlflow:helm", "module": "mlflow", "install": "helm",
+                                  "checks": "", "free_disk": True, "timeout": "45m", "upgrade": True,
+                                  "fetch_depth": 0, "name": "upgrade-mlflow-helm"})
+        self.assertEqual((got[1]["module"], got[1]["install"], got[1]["upgrade"], got[1]["free_disk"]),
+                         ("mlflow", "root-app", True, True))
+        self.assertEqual((got[2]["upgrade"], got[2]["fetch_depth"]), (False, 1))
+        self.assertEqual(len({e["name"] for e in got}), 3)   # distinct diagnostics artifacts
+
+    def test_upgrade_mlflow_timeout(self):
+        with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade-mlflow:root-app': it waits twice"):
+            m.build(["upgrade-mlflow:root-app"], self.mods, "46m")
+
+    def test_upgrade_mlflow_needs_the_module(self):
+        mods = self.mods - {"mlflow"}
+        with self.assertRaisesRegex(m.MatrixError, "module 'mlflow' is not a MODULES value"):
+            m.build(["upgrade-mlflow:helm"], mods)
+
+    def test_upgrade_mlflow_not_a_default(self):
+        # #373 step 6: dispatch only until one green run shows how long it takes.
+        for branch, scopes in m.DEFAULTS.items():
+            with self.subTest(branch=branch):
+                self.assertFalse([s for s in scopes if s.startswith("upgrade-mlflow:")])
+
+    def test_upgrade_modules_in_upgrade_sh(self):
+        # Every upgrade scope's module is a case of tests/e2e/upgrade.sh, which fails on any other.
+        # The regex depends on that case's layout: two spaces, `<module>) scenario=`.
+        with open(os.path.join(ROOT, "tests/e2e/upgrade.sh")) as f:
+            text = f.read()
+        for module in m.UPGRADE_SCOPES.values():
+            with self.subTest(module=module):
+                self.assertTrue(re.search(rf"(?m)^  {module}\) scenario=", text), f"no '{module})' case in upgrade.sh")
 
     def test_checks_exist(self):
         for scripts in m.CHECKS.values():
