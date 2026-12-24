@@ -1,0 +1,6 @@
+# expect: argocd.destinationServer: "https://10.0.0.1:6443" is an ArgoCD setting
+# Flux installs into its own cluster only (ADR 0012).
+gitops:
+  engine: flux
+argocd:
+  destinationServer: https://10.0.0.1:6443

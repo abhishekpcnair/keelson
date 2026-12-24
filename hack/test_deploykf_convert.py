@@ -239,6 +239,12 @@ class Cli(unittest.TestCase):
         self.assertEqual(run(["-f", bad], validator=ok)[0], 0)
         self.assertEqual(run(["-f", p, "--owner", "not-an-email"], validator=ok)[0], 1)
 
+    def test_flux_namespace_is_a_system_namespace(self):  # #385: the chart rejects it under engine flux
+        p = self.write("in.yaml", "deploykf_core:\n  deploykf_profiles_generator:\n    profiles:\n      - name: flux-system\n      - name: t\n")
+        _, out, rep = run(["-f", p, "--owner", OWNER], validator=ok)
+        self.assertEqual([x["name"] for x in yaml.safe_load(out)["profiles"]], ["t"])
+        self.assertTrue(any("profiles[0].name: flux-system is a system namespace" in l for l in rep), rep)
+
     def test_members_merge_case_insensitive(self):
         p = self.write("in.yaml", "deploykf_core:\n  deploykf_profiles_generator:\n"
                        "    users: [{id: a, email: A@example.com}, {id: b, email: a@EXAMPLE.com}, {id: o, email: Boss@example.com}]\n"
