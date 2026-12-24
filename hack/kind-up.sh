@@ -21,14 +21,14 @@
 #                    Unset: on (off when CI=true), and a missing cache or PyYAML only warns.
 set -euo pipefail
 
-ARGOCD_VERSION="v3.6.4"
+ARGOCD_VERSION="v3.6.7"
 # sha256 of manifests/install.yaml at ARGOCD_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://raw.githubusercontent.com/argoproj/argo-cd/<version>/manifests/install.yaml | sha256sum
-ARGOCD_INSTALL_SHA256="e26d1a14dac27b38af2929a6936954da00f00d4b9721acae37d2fd1c59b2f88d"
-METRICS_SERVER_VERSION="v0.9.1"
+ARGOCD_INSTALL_SHA256="d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebebcfbb04"
+METRICS_SERVER_VERSION="v0.9.2"
 # sha256 of the components.yaml release asset at METRICS_SERVER_VERSION. Bump both together; get the hash from
 #   curl -fsSL https://github.com/kubernetes-sigs/metrics-server/releases/download/<version>/components.yaml | sha256sum
-METRICS_SERVER_SHA256="3c7f57cdbee0f57fb0259a150e8f6d6cb4f29d72d1aa5dce8803151dd6d4c2a1"
+METRICS_SERVER_SHA256="2c8b89d78dadd8e0b73c8d00a684d5e5e067f622616ef0f6af9b0278638cf504"
 CLUSTER_NAME="${CLUSTER_NAME:-keelson}"
 CONTEXT="kind-${CLUSTER_NAME}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

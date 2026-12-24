@@ -121,7 +121,7 @@ kubectl config use-context kind-keelson
 ```
 
 This creates a Kind cluster named `keelson` with 1 control-plane node and 2 workers.
-It installs ArgoCD `v3.6.4`, metrics-server, and the ArgoCD health checks that Keelson needs.
+It installs ArgoCD `v3.6.7`, metrics-server, and the ArgoCD health checks that Keelson needs.
 The kubectl context is `kind-keelson`.
 The first run also fetches the upstream Kubeflow manifests into `.cache/upstream/`.
 It pulls the ArgoCD images inside each Kind node first, one at a time, and retries each pull for a few minutes when a registry limits pulls.
