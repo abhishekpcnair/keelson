@@ -58,7 +58,7 @@ restart_without_sidecar() {
   deploys="$(deploys_without_sidecar "$ns")"
   [[ -n "$deploys" ]] || return 0
   [[ -n "${E2E_INSTALL:-}" ]] || fail "E2E_INSTALL is not set (run.sh exports it; set helm or root-app when you run this script alone)"
-  if [[ "$E2E_INSTALL" != helm ]]; then
+  if engine_ordered; then
     fail "Deployments in $ns have no istio-proxy sidecar although the sync waves order the install: $deploys"
   fi
   log "restarting Deployments in $ns with no istio-proxy sidecar (helm install, no wave order): $deploys"
@@ -164,7 +164,7 @@ dex_login_diagnostics() {
 
 # gateway_values: set how the smoke tests reach the gateway, from the installed values (#230).
 # The values come from release keelson (helm mode) or, with no release, from the root Application
-# keelson-root (root-app mode, tests/e2e/lib/root-app.sh). With E2E_INSTALL=root-app and neither
+# keelson-root (root-app mode, engine_root_values). With E2E_INSTALL=root-app and neither
 # readable, it fails. Otherwise, with no values, it falls back to http://localhost.
 #
 # With `domain` set, the Gateway serves only that domain (_translate_domain.tpl), so http://localhost
@@ -181,7 +181,8 @@ dex_login_diagnostics() {
 # GATEWAY_BASE=http://localhost:$GATEWAY_PORT, GATEWAY_CURL=() (no extra options).
 # GATEWAY_CURL is an array, so it is not exported; use it as: curl ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"}
 gateway_values() {
-  local ns="${ARGOCD_NS:-argocd}" src=release values parsed domain issuer
+  local ns src=release values parsed domain issuer
+  ns="$(engine_namespace)"
   GATEWAY_TLS=0
   GATEWAY_LOCALHOST=1
   GATEWAY_TARGET_PORT=80
@@ -189,7 +190,7 @@ gateway_values() {
   GATEWAY_CURL=()
   if ! values="$(helm get values keelson -n "$ns" -o yaml 2>/dev/null)"; then
     src=root-app
-    if ! values="$(kubectl -n "$ns" get applications.argoproj.io keelson-root -o json 2>/dev/null)"; then
+    if ! values="$(engine_root_values 2>/dev/null)"; then
       [[ "${E2E_INSTALL:-}" != root-app ]] \
         || fail "E2E_INSTALL=root-app, but the root Application keelson-root in $ns could not be read"
       log "could not read the values of release keelson or of the root Application keelson-root; reaching the gateway at $GATEWAY_BASE"
@@ -200,10 +201,8 @@ gateway_values() {
   parsed="$(printf '%s\n' "$values" | py -c '
 import sys, yaml
 v = yaml.safe_load(sys.stdin) or {}
-if sys.argv[1] == "root-app":
-    v = (((v.get("spec") or {}).get("source") or {}).get("helm") or {}).get("valuesObject") or {}
 print(v.get("domain") or "-", (v.get("tls") or {}).get("issuer") or "none")
-' "$src")" || fail "could not parse the values from the $src"
+')" || fail "could not parse the values from the $src"
   read -r domain issuer <<<"$parsed"
   if [[ "$domain" != - ]]; then
     GATEWAY_LOCALHOST=0
@@ -303,3 +302,7 @@ keep_gateway_forward() {
   gateway_keep_hint
   exec kubectl port-forward -n istio-system "svc/$svc" "$GATEWAY_PORT:$GATEWAY_TARGET_PORT"
 }
+
+# The engine interface: engine_namespace, engine_status and the rest (#383). Last, so it can use the helpers above.
+# shellcheck source=tests/e2e/lib/engine.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/engine.sh"

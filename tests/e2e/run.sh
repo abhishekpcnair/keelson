@@ -2,6 +2,7 @@
 # E2E: install Keelson on the current kube context (which must already run ArgoCD,
 # for example from `make kind-up`), wait until every Keelson Application is Synced
 # and Healthy, then run each enabled module's smoke test.
+# Engine state is read only through the engine_* functions of lib/engine.sh (#383).
 #
 # Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|spark|dashboard-links|all> [extra helm args...]
 #
@@ -9,6 +10,7 @@
 # or waits, check that page too.
 # Environment:
 #   E2E_TIMEOUT  how long to wait for Synced + Healthy (default 30m; s/m/h suffix)
+#   E2E_ENGINE   the GitOps engine under test (default argocd, the only one so far; lib/engine.sh)
 #   E2E_INSTALL  helm (default): helm upgrade --install. root-app (#22): install through a root
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
@@ -22,7 +24,8 @@
 #   E2E_SKIP_WAVE_ORDER=1 skip the root-app wave-order check
 #   E2E_BEFORE_SMOKE      command run after the wait, before the smoke tests
 #   A command is a script path with optional arguments, split on spaces and run without eval, so
-#   the path must not contain spaces. It gets ARGOCD_NS, E2E_CHART_VERSION and E2E_REG_REPO. If it fails, the run fails.
+#   the path must not contain spaces. It gets E2E_ENGINE_NS (the namespace of the release), E2E_CHART_VERSION and
+#   E2E_REG_REPO. If it fails, the run fails.
 # On failure, diagnostics are written to .cache/e2e/diagnostics/.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -136,15 +139,9 @@ if [[ -n "${E2E_SCENARIO:-}" ]]; then
   SCENARIO="$E2E_SCENARIO"
 fi
 
-ARGOCD_NS="$(py - "$CHART/values.yaml" "$SCENARIO" <<'EOF'
-import sys, yaml
-ns = (yaml.safe_load(open(sys.argv[1])).get("argocd") or {}).get("namespace")
-ns = ((yaml.safe_load(open(sys.argv[2])) or {}).get("argocd") or {}).get("namespace", ns)
-print(ns)
-EOF
-)"
-kubectl -n "$ARGOCD_NS" get deployment argocd-server >/dev/null 2>&1 \
-  || fail "ArgoCD not found (no argocd-server in namespace '$ARGOCD_NS'); run 'make kind-up' (#3)"
+E2E_ENGINE_NS="$(engine_namespace "$CHART/values.yaml" "$SCENARIO")"
+export E2E_ENGINE_NS   # engine_namespace answers with it from here on, in hooks and Python tests too
+engine_preflight
 
 # 6. Diagnostics on any failure from here on.
 DIAG="$E2E_CACHE/diagnostics"
@@ -153,13 +150,12 @@ kd() { kubectl --request-timeout=20s "$@"; }
 collect_diagnostics() {
   rm -rf "$DIAG"; mkdir -p "$DIAG"
   log "Collecting diagnostics into $DIAG"
-  kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o wide >"$DIAG/applications.txt" 2>&1 || true
-  kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o yaml >"$DIAG/applications.yaml" 2>&1 || true
+  local engine_table
+  engine_table="$(engine_diagnostics "$DIAG" 2>&1)" || true
   kd get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded -o wide >"$DIAG/pods-not-running.txt" 2>&1 || true
   kd get events -A --sort-by=.lastTimestamp >"$DIAG/events.txt" 2>&1 || true
   kd -n auth logs -l app=dex --all-containers --tail=500 >"$DIAG/dex.log" 2>&1 || true
   kd -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --all-containers --tail=500 >"$DIAG/oauth2-proxy.log" 2>&1 || true
-  kd -n "$ARGOCD_NS" logs statefulset/argocd-application-controller --tail=500 >"$DIAG/argocd-application-controller.log" 2>&1 || true
   # The external MySQL of MODULES=external-mysql (#234), and pods killed or evicted on the runner.
   if [[ "$MODULES" == external-mysql || "$MODULES" == katib-external-db ]]; then
     kd -n e2e-db get pods -o yaml >"$DIAG/e2e-db-pods.yaml" 2>&1 || true
@@ -196,7 +192,7 @@ collect_diagnostics() {
     kd -n istio-system exec "$pod" -c istio-proxy -- pilot-agent request GET stats 2>&1 \
       | grep -E 'rbac|error|Error' >"$DIAG/gateway-stats-${pod#pod/}.txt" || true
   done
-  sed 's/^/  /' "$DIAG/applications.txt" >&2 || true
+  sed 's/^/  /' <<<"$engine_table" >&2 || true
 }
 run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi   # registry port-forward (#129)
@@ -207,8 +203,9 @@ on_exit run_exit_diagnostics
 run_hook() {   # run_hook <variable name> <command>
   local -a cmd
   read -r -a cmd <<<"$2"
+  engine_ported "${cmd[0]}" || fail "$1: ${cmd[0]} is not ported to engine $E2E_ENGINE"
   log "$1: ${cmd[*]}"
-  ARGOCD_NS="$ARGOCD_NS" E2E_CHART_VERSION="${E2E_CHART_VERSION:-}" E2E_REG_REPO="$E2E_REG_REPO" "${cmd[@]}" \
+  E2E_CHART_VERSION="${E2E_CHART_VERSION:-}" E2E_REG_REPO="$E2E_REG_REPO" "${cmd[@]}" \
     || fail "$1 failed: ${cmd[*]}"
 }
 
@@ -226,19 +223,18 @@ if [[ "$MODULES" == katib-external-db ]]; then
 fi
 if [[ "$E2E_INSTALL" == root-app ]]; then
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) through a root Application (#22)"
-  root_app_install
-  expected="$(helm template "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$SCENARIO" "$@" | grep -c '^kind: Application$' || true)"
+  engine_install
 else
-  log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$ARGOCD_NS'"
+  log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$E2E_ENGINE_NS'"
   self_source=()
   if [[ "$MODULES" == profiles || "$MODULES" == lite || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub || "$MODULES" == hub-external-db ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
-    e2e_registry_push
-    self_source=(--set "keelson.selfSource.repoURL=$E2E_REG_REPO" --set "keelson.selfSource.targetRevision=$E2E_CHART_VERSION")
+    e2e_registry_push   # it also registers the registry with the engine
+    mapfile -t self_source < <(engine_self_source_args)
   fi
-  helm upgrade --install "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$SCENARIO" ${self_source[@]+"${self_source[@]}"} "$@" >/dev/null
-  expected="$(helm get manifest "$RELEASE" -n "$ARGOCD_NS" | grep -c '^kind: Application$' || true)"
+  engine_install ${self_source[@]+"${self_source[@]}"} "$@"
 fi
+expected="$(engine_expected "$@")"
 (( expected > 0 )) || fail "the release rendered no Applications"
 # The registry Secret goes in the profile namespace, which exists only after the install (#169).
 if [[ "$MODULES" == hub-external-db ]]; then
@@ -251,24 +247,15 @@ log "Waiting up to $E2E_TIMEOUT for $expected Applications to be Synced and Heal
 start=$SECONDS
 while :; do
   # A failed or timed-out read counts as "API not answering" and is retried until the deadline.
-  status="$({ kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json 2>/dev/null || true; } \
-    | py -c '
-import json, sys
-try:
-    items = json.load(sys.stdin)["items"]
-except ValueError:
-    print(0, "(API server not answering)")
-    sys.exit(0)
-not_ready = []
-for a in sorted(items, key=lambda a: a["metadata"]["name"]):
-    st = a.get("status", {})
-    sync = st.get("sync", {}).get("status", "Unknown")
-    health = st.get("health", {}).get("status", "Unknown")
-    if (sync, health) != ("Synced", "Healthy"):
-        not_ready.append(a["metadata"]["name"] + "=" + sync + "/" + health)
-print(len(items), " ".join(not_ready))
-')"
-  read -r present not_ready <<<"$status" || true
+  present=0 not_ready="(API server not answering)"
+  if status="$(engine_status 2>/dev/null)"; then
+    not_ready=""
+    while read -r name _ state _ detail; do
+      [[ -n "$name" ]] || continue
+      present=$(( present + 1 ))
+      [[ "$state" == ready ]] || not_ready+="${not_ready:+ }$name=$detail"
+    done <<<"$status"
+  fi
   if (( present == expected )) && [[ -z "${not_ready:-}" ]]; then
     break
   fi
@@ -281,10 +268,9 @@ print(len(items), " ".join(not_ready))
 done
 log "All $expected Applications Synced and Healthy after $(( SECONDS - start ))s"
 # Every Application shows its Docs, Troubleshooting and Stability rows in ArgoCD (#214).
-kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json \
-  | py "$E2E_ROOT/tests/e2e/lib/app_info.py" || fail "spec.info check failed"
-if [[ "$E2E_INSTALL" == root-app && "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
-  assert_wave_order
+engine_info_check || fail "spec.info check failed"
+if [[ "${E2E_SKIP_WAVE_ORDER:-0}" != 1 ]]; then
+  engine_order_check
 fi
 # The database check runs right after Healthy, before the smoke tests load the cluster (#234).
 if [[ "$MODULES" == external-mysql ]]; then
@@ -302,9 +288,7 @@ if [[ -n "${E2E_BEFORE_SMOKE:-}" ]]; then run_hook E2E_BEFORE_SMOKE "$E2E_BEFORE
 # 5. Smoke tests: the distinct smokeTest paths of the enabled modules, in wave order.
 # Capture the list first. With `done < <(...)`, a failure inside the substitution is silent,
 # and the run would pass with no smoke tests.
-smoke_list="$(kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson \
-  -o jsonpath='{range .items[*]}{.metadata.labels.keelson\.io/module}{"\n"}{end}' \
-  | py -c '
+smoke_list="$(engine_modules | py -c '
 import sys, yaml, pathlib
 root = pathlib.Path(sys.argv[1])
 mods = []
@@ -322,6 +306,9 @@ while IFS= read -r t; do [[ -n "$t" ]] && smoke_tests+=("$t"); done <<<"$smoke_l
 if (( ${#smoke_tests[@]} == 0 )); then
   log "No smoke tests for the enabled modules; Healthy is the check"
 fi
+for t in ${smoke_tests[@]+"${smoke_tests[@]}"}; do   # before the first one runs
+  engine_ported "$t" || fail "smoke test $t is not ported to engine $E2E_ENGINE"
+done
 for t in ${smoke_tests[@]+"${smoke_tests[@]}"}; do
   [[ -f "$E2E_ROOT/$t" ]] || fail "smokeTest '$t' not found"
   log "Smoke test: $t"
