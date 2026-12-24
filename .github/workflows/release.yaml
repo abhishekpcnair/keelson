@@ -300,10 +300,9 @@ jobs:
     services: *publish-services
     steps: *publish-steps
 
-  # SLSA v1 provenance, Build L3 (#243). Two isolated jobs
-  # from slsa-github-generator sign it: the release job's steps can't reach their signing
-  # identity. They run only on a tag (a push, or a manual run on it), because they always write
-  # to the public Rekor log.
+  # SLSA v1 provenance, Build L3 (#243). Two isolated jobs from slsa-github-generator sign it:
+  # the release job's steps can't reach their signing identity. They run only on a tag (a push,
+  # or a manual run on it), because they always write to the public Rekor log.
   # The generators MUST be called by an exact vX.Y.Z tag (their README; W1 exempts only these
   # two lines, and only in release.yaml). The publish job checks the tag's commit first. No
   # other job needs these jobs, so a generator failure does not block the sbom job or change
