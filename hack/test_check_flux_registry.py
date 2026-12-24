@@ -161,6 +161,16 @@ class Releases(Case):
                 self.data["modules"]["profiles"]["flux"] = {"releases": releases} if releases is not None else {}
                 self.assertOneFail(text)
 
+    def test_keep_all_covers_every_data_kind_a_release_holds(self):
+        """keelson-tls depends on this branch (#393): `keep: all` keeps a must-keep kind without naming it."""
+        self.data["golden"]["profiles"] = ["Profile", "Deployment", "PersistentVolumeClaim", "RoleBinding"]
+        for kinds in ("all", ["Profile", "Deployment", "PersistentVolumeClaim", "RoleBinding"]):
+            with self.subTest(kinds=kinds):
+                self.data["modules"]["profiles"]["flux"]["releases"] = [{"name": "profiles", "kinds": kinds, "keep": "all"}]
+                code, out = self.run_data()
+                self.assertEqual((code, fails(out)), (0, []), out)
+                self.assertIn("F6 profiles: 1 release(s), 4 kind(s)", out)
+
     def test_every_data_kind_must_be_kept(self):
         # Written out, not read from ALWAYS_KEEP: this is the data-loss rule of ADR 0012 point 3.
         for kind in ("PersistentVolumeClaim", "StatefulSet", "Deployment", "Namespace", "Profile", "CustomResourceDefinition"):

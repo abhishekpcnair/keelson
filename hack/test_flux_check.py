@@ -309,11 +309,6 @@ class FailClosed(unittest.TestCase):
             (chart / "templates/zz-probe.yaml").write_text(call % '"kustomizeNamespace" "team-a"')
             self.fails("module dex: its translation moves it to namespace team-a, which gitops.engine: flux cannot do yet", chart=chart)
 
-    def test_helm_and_keelson_modules_are_not_available_yet(self):
-        for values, module in (("profiles: [{name: team-a, owner: a@example.com}]", "keelson-profiles"),
-                               ("domain: kubeflow.example.com\ntls: {issuer: selfsigned}", "keelson-tls")):
-            self.fails(f"module {module} is not available yet with gitops.engine: flux", values)
-
     def test_unknown_or_bad_flux_keys_fail(self):
         self.edit_fails("modules/dashboard.yaml: flux.afterr: not allowed (allowed: after, ignore, releases, timeout)",
                         "dashboard.yaml", lambda m: m["flux"].update(afterr=m["flux"].pop("after")))
