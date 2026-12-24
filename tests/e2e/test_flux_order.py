@@ -30,9 +30,10 @@ def hr(name, history, after=()):
             "spec": {"dependsOn": [{"name": n} for n in after]}, "status": {"history": history}}
 
 
-def release(first, status="deployed", version=1):
-    return {"version": version, "status": status, "firstDeployed": f"2026-01-01T10:{first:02}:00Z",
-            "lastDeployed": f"2026-01-01T10:{first:02}:00Z"}
+def release(last, status="deployed", version=1, first=None):
+    """One status.history release of a HelmRelease. Helm copies firstDeployed from the first try."""
+    return {"version": version, "status": status, "firstDeployed": f"2026-01-01T10:{first or last:02}:00Z",
+            "lastDeployed": f"2026-01-01T10:{last:02}:00Z"}
 
 
 def run(*items):
@@ -92,9 +93,9 @@ class FluxOrder(unittest.TestCase):
         self.assertIn("ORDER FAIL: Kustomization/dex depends on Kustomization/istio, which is not among the objects", r.stdout)
 
     def test_helmreleases(self):
-        # dependsOn names an object of the same kind. A HelmRelease's time is firstDeployed of a
-        # release that Helm deployed (deployed, or superseded by a later one).
-        good = [hr("profiles", [release(6, "superseded"), release(9, version=2)]), hr("access", [release(7)], after=["profiles"]),
+        # dependsOn names an object of the same kind. A HelmRelease's time is lastDeployed of the
+        # release with status deployed.
+        good = [hr("profiles", [release(6)]), hr("access", [release(7)], after=["profiles"]),
                 ks("istio", [entry(1)]), ks("profiles", [entry(30)])]   # a Kustomization of the same name is another object
         r = run(*good)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -104,6 +105,32 @@ class FluxOrder(unittest.TestCase):
                       "HelmRelease/profiles (10:08:00)", r.stdout)
         r = run(hr("profiles", [release(6, "failed")]), hr("access", [release(7)], after=["profiles"]))
         self.assertIn("ORDER FAIL: HelmRelease/profiles has no successful entry in status.history", r.stdout)
+
+    def test_helmrelease_that_failed_first(self):
+        # What Helm writes when the first try fails and a retry works: version 1 failed at 10:06,
+        # version 2 deployed at 10:09 with firstDeployed copied from version 1. The first success is
+        # 10:09, so a dependent that deployed at 10:07 broke the order.
+        profiles = hr("profiles", [release(9, version=2, first=6), release(6, "failed")])
+        r = run(profiles, hr("access", [release(7)], after=["profiles"]))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ORDER FAIL: HelmRelease/access first succeeded at 10:07:00, before its dependency "
+                      "HelmRelease/profiles (10:09:00)", r.stdout)
+        self.assertEqual(run(profiles, hr("access", [release(9)], after=["profiles"])).returncode, 0)
+        # superseded is no proof of success: Helm also marks a release it replaced after a failure
+        r = run(hr("profiles", [release(6, "superseded"), release(9, "failed", version=2, first=6)]),
+                hr("access", [release(7)], after=["profiles"]))
+        self.assertIn("ORDER FAIL: HelmRelease/profiles has no successful entry in status.history", r.stdout)
+
+    def test_time_after_install(self):
+        # the table shows each first success in seconds after the oldest object was created
+        istio, dex = ks("istio", [entry(1)]), ks("dex", [entry(3)], after=["istio"])
+        for o in (istio, dex):
+            o["metadata"]["creationTimestamp"] = "2026-01-01T09:59:30Z"
+        r = run(istio, dex)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"10:01:00 +90s +Kustomization/istio")
+        self.assertRegex(r.stdout, r"10:03:00 +210s +Kustomization/dex")
+        self.assertRegex(run(ks("istio", [entry(1)]), ks("dex", [entry(3)], after=["istio"])).stdout, r"10:01:00 +- +Kustomization/istio")
 
     def test_other_namespace(self):
         dep = ks("istio", [entry(1)])
