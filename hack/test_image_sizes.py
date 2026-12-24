@@ -119,6 +119,17 @@ class ScopeImages(unittest.TestCase):
         self.assertEqual(read.call_args, mock.call("chart", [pathlib.Path("values.yaml")], tool="image_sizes"))
         self.assertEqual(build.call_args.args[1:], ("common/dex/base", src["kustomize"]["patches"]))
 
+    def test_module_with_two_sources_fails(self):
+        """#409: the size of a second source's images must not go missing."""
+        from unittest import mock
+        app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\n"
+               "metadata: {name: dex, labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}}\n"
+               "spec: {sources: [{repoURL: r, chart: a}, {repoURL: r, chart: b}]}\n")
+        with mock.patch.object(s.li.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=app)), \
+                self.assertRaises(SystemExit) as e:
+            s.scope_images(pathlib.Path("values.yaml"), "chart", pathlib.Path("/nope"), pathlib.Path("/nope"), {})
+        self.assertIn("image_sizes: dex: 2 sources", str(e.exception))
+
 
 class Budget(unittest.TestCase):
     def test_budget_and_proposal(self):

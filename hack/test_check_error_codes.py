@@ -187,6 +187,12 @@ class Repo(unittest.TestCase):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("E7 Makefile:2", errors[0])
 
+    def test_hack_mk_files_are_scanned(self):
+        root = self.make_repo(docs={"hack/mk/gate.mk": 'gate:\n\t@echo "KSN-001: x"\n'})
+        errors = check(root)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("E7 hack/mk/gate.mk:2", errors[0])
+
     def test_no_catalogue(self):
         root = self.make_repo()
         (root / "docs/troubleshooting/codes.md").unlink()

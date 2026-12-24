@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -186,6 +187,16 @@ class ChartsOutput(unittest.TestCase):
             self.assertEqual(gh_out.read_text().strip(), "charts_newer=true")
             self.assertIn(f"| `mlflow` | `ghcr.io/mlflow/charts/mlflow` | `3.17.2` | `3.18.0` (newer) | `{DIGEST}` |",
                           (root / "charts.md").read_text())
+
+
+class BumpText(unittest.TestCase):
+    def test_pins_issue_names_every_sha256_pin(self):
+        """#409: the issue tells the reader which checksums to bump with a version."""
+        root = pathlib.Path(__file__).resolve().parent.parent
+        pins = re.findall(r"^([A-Z_]+_SHA256)=", (root / "hack/kind-up.sh").read_text(), re.M)
+        self.assertIn("FLUX_INSTALL_SHA256", pins)
+        text = (root / ".github/workflows/upstream-watch.yaml").read_text()
+        self.assertEqual([p for p in pins if p not in text], [])
 
 
 class CheckRepo(unittest.TestCase):

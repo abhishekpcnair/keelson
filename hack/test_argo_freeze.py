@@ -140,6 +140,37 @@ class ArgoFreeze(unittest.TestCase):
         self.write("charts/keelson/values.schema.json", json.dumps(schema))
         self.check(1, "no `gitops.properties.engine`")
 
+    def test_baseline_with_no_scenario_fails(self):
+        for name in "ab":
+            shutil.rmtree(self.root / "tests/golden" / name)
+        self.tag("v0.0.2")
+        self.check(1, "v0.0.2 has no scenario under tests/golden", args=("--baseline", "v0.0.2"))
+
+    def test_helm_never_reads_the_callers_kubeconfig(self):
+        real, seen = subprocess.run, []
+
+        def spy(cmd, **kw):
+            if cmd[0] == "helm":
+                seen.append((kw.get("env") or os.environ).get("KUBECONFIG"))
+            return real(cmd, **kw)
+        with mock.patch.dict(os.environ, {"KUBECONFIG": "/caller/config"}), mock.patch.object(af.subprocess, "run", spy):
+            self.check(0)
+        self.assertEqual(set(seen), {os.devnull})
+
+    def test_chart_without_exactly_one_version_line_fails(self):
+        for key, chart in (("version", CHART + "version: 0.0.1\n"), ("appVersion", CHART.replace("appVersion", "x"))):
+            with self.subTest(key=key):
+                self.write("charts/keelson/Chart.yaml", chart)
+                self.check(1, f"exactly one `{key}:` line")  # wrong at head only
+                self.tag(f"v0.1.{len(key)}")
+                self.write("charts/keelson/Chart.yaml", CHART)
+                self.check(1, f"exactly one `{key}:` line", args=("--baseline", f"v0.1.{len(key)}"))
+
+    def test_empty_notes_on_both_sides_fails(self):
+        self.write("charts/keelson/templates/NOTES.txt", "\n  {{ .Values.none }}\n")
+        self.tag("v0.0.2")
+        self.check(1, "no NOTES", args=("--baseline", "v0.0.2"))
+
     def test_missing_helm_fails(self):
         real = subprocess.run
 
