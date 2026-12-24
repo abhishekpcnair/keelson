@@ -5,6 +5,7 @@ A scope is a "<module>:<install>" string: <module> is a MODULES value of tests/e
 <install> is an E2E_INSTALL value (helm or root-app). Each scope becomes one matrix entry, run on
 a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of hack/kind-up.sh and
 the E2E_ENGINE of the tests (#384). No suffix means argocd. No default list has a Flux scope yet.
+A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on checks (#394).
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
@@ -14,6 +15,10 @@ the E2E_ENGINE of the tests (#384). No suffix means argocd. No default list has 
     kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6 adds spark:helm and
     spark:root-app (#206). Spark merged into main after v0.5.1, so whichever release branch comes
     next must list them too, even if it is a v0.5.x patch.
+
+  pull_request with --changed-files (#394): also the PR_FLUX scopes, when a changed file matches
+    PR_FLUX_PATHS. --release-label no leaves the default list out, so a PR without the e2e-release
+    label gets only those. The matrix can then be empty: {"include":[]}.
 
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
 branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is
@@ -62,6 +67,15 @@ CHECKS = {
     "lite:helm": ["tests/e2e/pss.sh"],
     "lite:root-app": ["tests/e2e/pss.sh"],
 }
+# Every Flux scope ends with the Flux checks (#394): the tests/e2e/flux/ scripts for that scope.
+FLUX_CHECKS = "tests/e2e/flux_checks.sh"
+# Flux scopes of a pull request (#394, ADR 0012 point 12), and the changed files that ask for them:
+# the Flux templates, the module files, the engine files of the harness, kind-up, and the Flux
+# checks and order check.
+PR_FLUX = ["core:helm@flux"]
+PR_FLUX_PATHS = re.compile(r"^(charts/keelson/templates/(_flux[^/]*|flux[^/]*\.yaml)|charts/keelson/modules/.+"
+                           r"|tests/e2e/lib/(engine[^/]*|flux_order\.py)|tests/e2e/flux_checks\.sh|tests/e2e/flux/.+"
+                           r"|hack/kind-up\.sh)\Z")
 # Modules whose images don't fit the runner's free disk next to Kubeflow.
 FREE_DISK = ("mlflow", "hub", "hub-external-db")
 
@@ -97,6 +111,14 @@ def default_scopes(base, head=""):
         return list(DEFAULTS[base])
     raise MatrixError(f"no default e2e-release scope list for base branch '{base}'; "
                       "run the workflow by hand with a scopes input")
+
+
+def pr_scopes(base, head, release=True, changed=None):
+    """The scopes of a pull request: the default list (release), then PR_FLUX when a changed file asks."""
+    scopes = default_scopes(base, head) if release else []
+    if any(PR_FLUX_PATHS.match(f.strip()) for f in changed or []):
+        scopes += [s for s in PR_FLUX if s not in scopes]
+    return scopes
 
 
 def parse_scopes(raw):
@@ -149,7 +171,7 @@ def build(scopes, modules, timeout="30m"):
             "scope": s,
             "module": module,
             "install": install,
-            "checks": " ".join(CHECKS.get(base, [])),
+            "checks": " ".join(CHECKS.get(base, []) + ([FLUX_CHECKS] if engine == "flux" else [])),
             "free_disk": module in FREE_DISK,
             "timeout": timeout,
             "upgrade": upgrade,
@@ -166,6 +188,9 @@ def main(argv=None):
     p.add_argument("--scopes", default="", help="JSON list (workflow_dispatch)")
     p.add_argument("--base", default="", help="pull request base branch")
     p.add_argument("--head", default="", help="pull request head branch")
+    p.add_argument("--release-label", choices=("yes", "no"), default="yes",
+                   help="pull request: no leaves out the default list of the branch")
+    p.add_argument("--changed-files", default="", help="pull request: file with its changed paths, one per line")
     p.add_argument("--timeout", default="30m", help="E2E_TIMEOUT to check")
     p.add_argument("--run-sh", default="tests/e2e/run.sh")
     a = p.parse_args(argv)
@@ -174,7 +199,11 @@ def main(argv=None):
         if a.event == "workflow_dispatch":
             scopes = parse_scopes(a.scopes)
         elif a.event == "pull_request":
-            scopes = default_scopes(a.base, a.head)
+            changed = []
+            if a.changed_files:
+                with open(a.changed_files) as f:
+                    changed = f.read().splitlines()
+            scopes = pr_scopes(a.base, a.head, a.release_label == "yes", changed)
         else:
             raise MatrixError(f"event '{a.event}' has no release matrix")
         with open(a.run_sh) as f:

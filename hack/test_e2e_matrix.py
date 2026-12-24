@@ -100,6 +100,51 @@ class Defaults(unittest.TestCase):
             m.default_scopes("integration/v0.9", "feat/z")
 
 
+class PullRequestFlux(unittest.TestCase):
+    """#394: core:helm@flux on a pull request that changes a Flux template, a module file, an engine
+    file of the harness, kind-up or the Flux checks."""
+    ASK = ["charts/keelson/templates/_flux.tpl", "charts/keelson/templates/_flux_check.tpl",
+           "charts/keelson/templates/flux.yaml", "charts/keelson/templates/flux-sources.yaml",
+           "charts/keelson/modules/istio.yaml", "charts/keelson/modules/sub/dir.yaml",
+           "tests/e2e/lib/engine.sh", "tests/e2e/lib/engine_flux.sh", "tests/e2e/lib/engine_cli.sh",
+           "tests/e2e/lib/flux_order.py", "tests/e2e/flux_checks.sh", "tests/e2e/flux/20-profile-added.sh",
+           "hack/kind-up.sh"]
+    DO_NOT = ["charts/keelson/templates/applications.yaml", "charts/keelson/templates/_engine.tpl",
+              "charts/keelson/templates/sub/_flux.tpl", "charts/keelson/values.yaml", "tests/e2e/run.sh",
+              "tests/e2e/lib/wave_order.py", "tests/e2e/lib/sub/engine.sh", "hack/kind-up.sh.bak", "hack/kind-down.sh",
+              "docs/charts/keelson/modules/istio.yaml", "tests/golden/flux-core/expected.yaml", "README.md"]
+
+    def test_paths_that_ask(self):
+        for f in self.ASK:
+            with self.subTest(file=f):
+                self.assertEqual(m.pr_scopes("integration/v0.6", "fix/1", release=False, changed=["README.md", f]),
+                                 ["core:helm@flux"])
+
+    def test_paths_that_do_not(self):
+        self.assertEqual(m.pr_scopes("integration/v0.6", "fix/1", release=False, changed=self.DO_NOT), [])
+        self.assertEqual(m.pr_scopes("integration/v0.6", "fix/1", release=False, changed=[]), [])
+        self.assertEqual(m.pr_scopes("integration/v0.6", "fix/1", release=False), [])
+
+    def test_with_the_release_list(self):
+        # The e2e-release label and a Flux file: the branch's list, then the Flux scope, once.
+        got = m.pr_scopes("main", "fix/1", changed=["hack/kind-up.sh"])
+        self.assertEqual(got, m.DEFAULTS["main"] + ["core:helm@flux"])
+        self.assertEqual(m.DEFAULTS["main"][-1], "upgrade:root-app")   # the list itself is not changed
+        self.assertEqual(m.pr_scopes("main", "fix/1", changed=["README.md"]), m.DEFAULTS["main"])
+        self.assertEqual(m.pr_scopes("main", "fix/1"), m.default_scopes("main", "fix/1"))
+
+    def test_no_release_list_needs_no_known_base(self):
+        # A PR into a branch with no default list still gets the Flux scope.
+        self.assertEqual(m.pr_scopes("feat/x", "fix/1", release=False, changed=["hack/kind-up.sh"]), ["core:helm@flux"])
+        with self.assertRaises(m.MatrixError):
+            m.pr_scopes("feat/x", "fix/1", changed=["hack/kind-up.sh"])
+
+    def test_scopes_build_on_this_repo(self):
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            mods = m.run_sh_modules(f.read())
+        self.assertEqual([e["engine"] for e in m.build(m.PR_FLUX, mods)["include"]], ["flux"])
+
+
 class Build(unittest.TestCase):
     mods = m.run_sh_modules(RUN_SH)
 
@@ -117,13 +162,32 @@ class Build(unittest.TestCase):
         self.assertEqual(got[4]["checks"], "")
 
     def test_engine_suffix(self):
-        # #384: "@flux" changes the engine and the names only. No suffix is the same as "@argocd".
+        # #384: "@flux" changes the engine and the names. No suffix is the same as "@argocd".
+        # #394: a Flux scope also runs the Flux checks, after the scope's own follow-on checks.
         plain, flux = m.build(["profiles:helm", "profiles:helm@flux"], self.mods)["include"]
         self.assertEqual((flux["module"], flux["install"], flux["engine"]), ("profiles", "helm", "flux"))
         self.assertEqual((flux["scope"], flux["name"]), ("profiles:helm@flux", "profiles-helm-flux"))
-        same = {k: v for k, v in flux.items() if k not in ("scope", "name", "engine")}
+        self.assertEqual(flux["checks"], plain["checks"] + " tests/e2e/flux_checks.sh")
+        same = {k: v for k, v in flux.items() if k not in ("scope", "name", "engine", "checks")}
         self.assertEqual(same, {k: plain[k] for k in same})
         self.assertEqual(m.build(["profiles:helm@argocd"], self.mods)["include"], [plain])
+
+    def test_every_flux_scope_runs_the_flux_checks(self):
+        scopes = [f"{mod}:{i}@flux" for mod in sorted(self.mods) for i in m.INSTALLS]
+        for e in m.build(scopes, self.mods)["include"]:
+            with self.subTest(scope=e["scope"]):
+                self.assertEqual(e["checks"].split()[-1], m.FLUX_CHECKS)
+        core = m.build(["core:helm@flux"], self.mods)["include"][0]
+        self.assertEqual((core["checks"], core["engine"], core["module"]), ("tests/e2e/flux_checks.sh", "flux", "core"))
+        self.assertTrue(os.access(os.path.join(ROOT, m.FLUX_CHECKS), os.X_OK))
+
+    def test_argocd_scopes_keep_their_checks(self):
+        # No ArgoCD entry changed with #394: none runs the Flux checks.
+        scopes = [f"{mod}:{i}" for mod in sorted(self.mods) for i in m.INSTALLS]
+        for e in m.build(scopes, self.mods)["include"]:
+            with self.subTest(scope=e["scope"]):
+                self.assertEqual(e["checks"], " ".join(m.CHECKS.get(e["scope"], [])))
+                self.assertEqual(e["engine"], "argocd")
 
     def test_no_flux_scope_by_default(self):
         for branch, scopes in m.DEFAULTS.items():
@@ -283,6 +347,35 @@ class Main(unittest.TestCase):
                                    "--timeout", "45m")
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(out)["include"][0]["timeout"], "45m")
+
+    def changed(self, *files):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write("".join(x + "\n" for x in files))
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    def test_pr_flux_only(self):
+        # #394: no e2e-release label, a Flux file changed: the one Flux scope.
+        rc, out, _ = self.run_main("--event", "pull_request", "--base", "integration/v0.6", "--head", "flux/1",
+                                   "--release-label", "no", "--changed-files", self.changed("docs/a.md", "hack/kind-up.sh"))
+        self.assertEqual(rc, 0)
+        entry, = json.loads(out)["include"]
+        self.assertEqual((entry["scope"], entry["engine"], entry["checks"], entry["timeout"]),
+                         ("core:helm@flux", "flux", "tests/e2e/flux_checks.sh", "30m"))
+
+    def test_pr_nothing_to_run(self):
+        # No label and no Flux file: an empty matrix, which the workflow reads as "skip".
+        for extra in ([], ["--changed-files", self.changed("docs/a.md")]):
+            rc, out, _ = self.run_main("--event", "pull_request", "--base", "main", "--release-label", "no", *extra)
+            self.assertEqual((rc, out), (0, '{"include":[]}\n'))
+
+    def test_pr_release_output_is_unchanged(self):
+        # The old call, and the new flags with no Flux file, print the same matrix.
+        old = self.run_main("--event", "pull_request", "--base", "main", "--head", "fix/1")
+        new = self.run_main("--event", "pull_request", "--base", "main", "--head", "fix/1",
+                            "--release-label", "yes", "--changed-files", self.changed("docs/a.md"))
+        self.assertEqual(old[0], 0)
+        self.assertEqual(old[:2], new[:2])
 
     def test_other_event(self):
         rc, _, _ = self.run_main("--event", "push")
