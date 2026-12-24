@@ -21,7 +21,7 @@ Keelson borrows ideas from deployKF and from TheCodingSheikh's chart, and credit
 - You want the reference install, and you are happy to run `kustomize` and `kubectl`: use **upstream Kustomize**.
 - You want one supported product, with a vendor to call: look at **Charmed Kubeflow**, or at another [packaged distribution](https://www.kubeflow.org/docs/started/installing-kubeflow/) listed by the Kubeflow project.
 - You already run ArgoCD, you want one `values.yaml` for the whole platform, and you can accept a young project with one maintainer: try **Keelson**.
-- You run Flux, not ArgoCD: Keelson v0.6.0 adds Flux support, but it is experimental and covers the core modules only ([Flux setup][k-flux]).
+- You run Flux, not ArgoCD: Keelson v0.6.0 adds Flux support, but it is experimental and covers only the default modules, profiles and TLS ([Flux setup][k-flux]).
 - You want the thinnest possible ArgoCD wrapper with no configuration layer: look at **TheCodingSheikh's chart**, or write your own ApplicationSet.
 - You run deployKF today: its last release is `v0.1.5` (2024-05-27), on Kubeflow 1.8 ([repo][d-repo]). See [deployKF#256][d-256] for its status.
 

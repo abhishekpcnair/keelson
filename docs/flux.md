@@ -77,7 +77,7 @@ How much it helps, on Kind in CI. These are single runs, not a benchmark:
 | Install | With `5s` | With the default `30s` |
 |---|---|---|
 | The chart, core modules | 239 s (one run) | 285, 301 and 309 s |
-| The trial before the chart had Flux support, core modules and a profile | 271 and 276 s | 428 and 458 s |
+| A trial before the chart had Flux support, core modules and a profile | 271 and 276 s | 428 and 458 s |
 
 ## Install
 
@@ -245,8 +245,8 @@ flux get helmreleases
 kubectl -n flux-system describe kustomizations.kustomize.toolkit.fluxcd.io dashboard
 ```
 
-Start with the first object that has no unready dependency. Its message names the problem.
-[KSN-004](troubleshooting/codes.md) has more steps.
+Start with an object whose dependencies are all ready. Read all its conditions, not only `Ready`: while a health check runs, the detail is in `Reconciling` and `Healthy`.
+[KSN-004](troubleshooting/codes.md#ksn-004-applications-did-not-become-synced-and-healthy-in-time) has more steps.
 
 ## What is proven
 
@@ -254,7 +254,7 @@ Start with the first object that has no unready dependency. Its message names th
 
 | Proven | How |
 |---|---|
-| Every command on this page, from `flux check` to `helm uninstall` | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet |
+| The commands on this page, from `flux check` to `helm uninstall` | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
@@ -262,9 +262,11 @@ Start with the first object that has no unready dependency. Its message names th
 
 | Not yet verified end to end | |
 |---|---|
+| `helm install` of 0.6.0 from the registry | It can run only after the release |
+| The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
-| Turning off one module, and the commands that keep access on uninstall | They worked in the trial. They have not run with the shipped chart |
-| `tls.issuer: letsencrypt`, and `viewers` in a profile | Only the render is tested |
+| Turning off one module, and the commands that keep access on uninstall | They worked in a trial, before the chart had Flux support. They have not run with this chart |
+| `tls.issuer: letsencrypt`, and `viewers` in a profile | Not run on a cluster with Flux |
 
 The [verification ledger](verification.md#kind-v06-scope-flux) links each run. The design and its reasons are in [ADR 0012](adr/0012-flux-engine.md).
