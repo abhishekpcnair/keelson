@@ -1,0 +1,3 @@
+# The values of the ArgoCD twin.
+platform: kind
+domain: kubeflow.example.com
