@@ -5,7 +5,10 @@ engine has no equivalent for these, so a silent ignore would change what the
 user asked for. It also fails, and names the module, when an enabled module is
 not ported (no `flux:` key, ADR 0012 point 1), has an unknown or bad key under
 `flux:`, or is a `helm` or `keelson` module: this build renders kustomize
-modules only. Call it once, from the parent render only.
+modules only. Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
+also runs: `auth.clusterLocalGateway.requireJwt` must never be accepted and then do nothing.
+Call it from the parent render only. Two files call it: flux.yaml, because Helm renders that
+file first and these messages must come before a renderer error, and applications.yaml.
 */}}
 {{- define "keelson.flux.check" -}}
 {{- $why := "is an ArgoCD setting and has no effect with gitops.engine: flux" -}}
@@ -33,6 +36,10 @@ modules only. Call it once, from the parent render only.
 {{- if $m.enabled -}}
 {{- $file := printf "modules/%s.yaml" $m.name -}}
 {{- if not (hasKey $m "flux") -}}
+{{- /* A keelson module is turned on by its values, not by its own switch: name those values. */ -}}
+{{- if and (eq $m.source.type "keelson") (not (dig $m.name "enabled" false $.Values.modules)) -}}
+{{- fail (printf "module %s is not ported to gitops.engine: flux yet (ADR 0012 point 14). Values under %s turn it on (%s). Remove the values that turn it on, or use gitops.engine: argocd" $m.name (join ", " $m.source.values) $m.docs) -}}
+{{- end -}}
 {{- fail (printf "modules.%s.enabled: module %s is not ported to gitops.engine: flux yet (ADR 0012 point 14). Turn it off, or use gitops.engine: argocd" $m.name $m.name) -}}
 {{- end -}}
 {{- if not (kindIs "map" $m.flux) -}}{{- fail (printf "%s: flux must be a map" $file) -}}{{- end -}}
@@ -50,4 +57,6 @@ modules only. Call it once, from the parent render only.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* Shared with the ArgoCD renderer: a security setting is never accepted and then ignored (ADR 0012 point 1). */ -}}
+{{- include "keelson.clusterLocalGateway.check" . -}}
 {{- end -}}

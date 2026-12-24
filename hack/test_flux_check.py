@@ -170,6 +170,28 @@ class Renderer(unittest.TestCase):
                 off = by_name(objects(FLUX, values, chart=chart), "Kustomization")["workspaces"]["spec"]["dependsOn"]
                 self.assertEqual([d["name"] for d in off][-2:], ["dashboard", "pipelines"], values)
 
+    def test_patch_order_is_translation_then_keep_then_after_keep(self):
+        cm = lambda name: {"target": {"kind": "ConfigMap", "name": name}, "patch": "- {op: remove, path: /data/%s}" % name}
+        with edited("dex.yaml", lambda m: m["translations"].append("probe"), probe={"patches": [cm("first")], "afterKeep": [cm("last")]}) as chart:
+            got = by_name(objects(FLUX, chart=chart), "Kustomization")["dex"]["spec"]["patches"]
+            argo = by_name(objects(chart=chart), "Application")["dex"]["spec"]["source"]["kustomize"]["patches"]
+        self.assertEqual([p["target"] for p in got], [p["target"] for p in argo])
+        keep = [i for i, p in enumerate(got) if KEEP_FLUX in p["patch"]]
+        self.assertEqual(len(keep), 2)  # dex keeps CRDs and Namespaces
+        self.assertEqual((got[keep[0] - 1], got[-1]), (cm("first"), cm("last")))
+        self.assertEqual(keep[-1], len(got) - 2)
+
+    def test_an_edge_to_a_unit_of_another_kind_is_dropped(self):
+        """Flux orders inside one kind only (ADR 0012 point 4). No HelmRelease renders yet, so the helper is called directly."""
+        call = ('{{ include "keelson.flux.dependsOn" (dict "kind" "%s" "module" (dict "dependsOn" (list "a" "b" "gone") "flux" (dict "after" (list "c" "a")))'
+                ' "units" (list (dict "name" "a" "kind" "Kustomization" "module" "a") (dict "name" "b-1" "kind" "HelmRelease" "module" "b")'
+                ' (dict "name" "c-x" "kind" "Kustomization" "module" "c") (dict "name" "c-y" "kind" "Kustomization" "module" "c"))) | fromYaml | toJson }}')
+        with edited("dex.yaml", lambda m: None) as chart:
+            (chart / "templates/zz-probe.yaml").write_text("ks: %s\nhr: %s\n" % (call % "Kustomization", call % "HelmRelease"))
+            r = render(FLUX, chart=chart)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('ks: {"names":["a","c-x","c-y"]}\nhr: {"names":["b-1"]}\n', r.stdout)
+
     def test_ignore_is_the_json_pointers_by_rule_and_flux_ignore_for_jq(self):
         hook = {"group": "admissionregistration.k8s.io", "kind": "MutatingWebhookConfiguration",
                 "name": "poddefaults-webhook-mutating-webhook-configuration"}
@@ -206,8 +228,8 @@ class Renderer(unittest.TestCase):
 class edited:
     """A copy of the chart with one module file changed by `change(module)`; the context value is the copy's path."""
 
-    def __init__(self, file, change):
-        self.file, self.change = file, change
+    def __init__(self, file, change, probe=None):
+        self.file, self.change, self.probe = file, change, probe
 
     def __enter__(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -216,6 +238,15 @@ class edited:
         module = yaml.safe_load((chart / "modules" / self.file).read_text())
         self.change(module)
         (chart / "modules" / self.file).write_text(yaml.safe_dump(module))
+        if self.probe is not None:  # a `probe` translation that returns this dict; it alone may return afterKeep
+            engine = chart / "templates/_engine.tpl"
+            text = engine.read_text()
+            for old, new in (('"clusterLocalGateway" -}}', '"clusterLocalGateway" "probe" -}}'), ('(ne . "hub")', '(ne . "probe")')):
+                assert text.count(old) == 1, old
+                text = text.replace(old, new)
+            engine.write_text(text)
+            (chart / "templates/_translate_probe.tpl").write_text(
+                '{{- define "keelson.translate.probe" -}}\n{{ `%s` }}\n{{- end -}}\n' % yaml.safe_dump(self.probe))
         return chart
 
     def __exit__(self, *exc):
@@ -240,6 +271,43 @@ class FailClosed(unittest.TestCase):
         self.edit_fails("module dex is not ported", "dex.yaml", lambda m: m.pop("flux"))
         self.edit_fails("module dex is not ported", "dex.yaml", lambda m: m.update(flux=None))
         self.edit_fails("modules/dex.yaml: flux must be a map", "dex.yaml", lambda m: m.update(flux=["after"]))
+
+    def test_a_module_that_values_turn_on_does_not_name_its_switch(self):
+        r = render(FLUX, "profiles: [{name: team-a, owner: a@example.com, mlflow: {enabled: true}}]")
+        self.assertIn("module keelson-mlflow is not ported to gitops.engine: flux yet (ADR 0012 point 14). Values under profiles turn it on "
+                      "(docs/modules/mlflow.md). Remove the values that turn it on", r.stderr)
+        self.assertNotIn("modules.keelson-mlflow.enabled", r.stderr)
+
+    def test_require_jwt_is_checked_under_flux_too(self):
+        """A security setting for a module that is not ported must not be accepted and then ignored (ADR 0012 point 1)."""
+        jwt = "auth: {clusterLocalGateway: {requireJwt: true}}"
+        for values in ((FLUX, jwt), (FLUX, jwt, "platform: kind"), (jwt,)):
+            r = render(*values)
+            self.assertNotEqual(r.returncode, 0, values)
+            self.assertIn("auth.clusterLocalGateway.requireJwt needs modules.cluster-local-gateway.enabled: true", r.stderr)
+        r = render(FLUX, jwt, "modules: {cluster-local-gateway: {enabled: true}}")
+        self.assertIn("module cluster-local-gateway is not ported to gitops.engine: flux", r.stderr)
+        self.assertEqual(objects(FLUX, "auth: {clusterLocalGateway: {requireJwt: false}}"), objects(FLUX))
+
+    def test_a_patch_flux_cannot_carry_fails(self):
+        target = {"kind": "ConfigMap", "name": "dex"}
+        for patch, want in (({"target": target, "patch": "- {op: remove, path: /data/x}", "options": {"allowNameChange": True}},
+                             "module dex: patch 0 under gitops.engine: flux.options: not allowed (allowed: patch, target)"),
+                            ({"target": target, "patch": "metadata: {annotations: {argocd.argoproj.io/sync-options: Replace=true}}"},
+                             "module dex: patch 0 writes an argocd.argoproj.io annotation")):
+            with edited("dex.yaml", lambda m: m.update(translations=["probe"]), probe={"patches": [patch]}) as chart:
+                self.fails(want, chart=chart)
+
+    def test_a_translated_namespace_fails(self):
+        """It would need targetNamespace. Only model-registry does this, and it needs profiles, so the helper is called directly."""
+        call = ('{{- if eq ((.Values.gitops).engine | default "argocd") "flux" }}{{- range (include "keelson.enabledModules" . | fromYaml).modules }}'
+                '{{- if eq .name "dex" }}\nprobe: {{ include "keelson.flux.kustomization" (dict "root" $ "module" (merge (dict %s) .) "units" list) | fromYaml | toJson }}'
+                '{{- end }}{{- end }}{{- end }}\n')
+        with edited("dex.yaml", lambda m: None) as chart:
+            (chart / "templates/zz-probe.yaml").write_text(call % "")
+            self.assertIn('\nprobe: {"deletionPolicy":"Orphan"', render(FLUX, chart=chart).stdout)  # the probe itself renders
+            (chart / "templates/zz-probe.yaml").write_text(call % '"kustomizeNamespace" "team-a"')
+            self.fails("module dex: its translation moves it to namespace team-a, which gitops.engine: flux cannot do yet", chart=chart)
 
     def test_helm_and_keelson_modules_are_not_available_yet(self):
         for values, module in (("profiles: [{name: team-a, owner: a@example.com}]", "keelson-profiles"),
