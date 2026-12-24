@@ -27,9 +27,10 @@ restore() {   # three tries: a cluster left with the old CRD would break every l
   rm -rf "$tmp"
 }
 on_exit restore
-# state: what a failed helm call must not change: Helm's releases, and the spec of every Keelson Flux object.
+# state: what a failed helm call must not change, as two JSON documents: Helm's releases in every status (the
+# default of helm list), and the spec of every Keelson Flux object.
 state() {
-  helm list -n "$ns" --all -o json | jq -c '[.[] | [.name, .revision, .status]] | sort'
+  helm list -n "$ns" -o json | jq -c '[.[] | [.name, .revision, .status]] | sort'
   kubectl -n "$ns" get "$kinds" -l app.kubernetes.io/part-of=keelson -o json \
     | jq -S '[.items[] | {kind, name: .metadata.name, uid: .metadata.uid, generation: .metadata.generation, spec}]'
 }
@@ -44,7 +45,7 @@ helm get values keelson -n "$ns" -o yaml >"$tmp/values.yaml"
 kubectl get crd "$crd" -o json | jq 'del(.metadata.resourceVersion, .metadata.managedFields, .status)' >"$tmp/crd.json"
 jq -e "$has_ignore" "$tmp/crd.json" >/dev/null || fail "CRD $crd has no spec.ignore before the check"
 state >"$tmp/before.json"
-jq -e '.[] | select(.kind == "Kustomization" and .spec.ignore)' "$tmp/before.json" >/dev/null || fail "no Keelson Kustomization has spec.ignore: the check would show nothing"
+jq -es '.[1][] | select(.kind == "Kustomization" and .spec.ignore)' "$tmp/before.json" >/dev/null || fail "no Keelson Kustomization has spec.ignore: the check would show nothing"
 
 swapped=1
 jq '(.spec.versions[] | select(.name == "v1") | .schema.openAPIV3Schema.properties.spec) |= (del(.properties.ignore) | .["x-kubernetes-preserve-unknown-fields"] = true)' \
@@ -62,4 +63,4 @@ engine_sync istio 300 || fail "reconcile of istio, which sets spec.ignore, faile
 kubectl -n "$ns" wait "$crd" -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=300s >/dev/null
 state >"$tmp/after.json"
 diff "$tmp/before.json" "$tmp/after.json" || fail "the restore lost a stored field of the install (diff above)"
-log "old-Flux guard: OK ($(jq '[.[] | select(.kind == "Kustomization")] | length' "$tmp/after.json") Kustomizations Ready, every spec as before)"
+log "old-Flux guard: OK ($(jq -s '[.[1][] | select(.kind == "Kustomization")] | length' "$tmp/after.json") Kustomizations Ready, every spec as before)"
