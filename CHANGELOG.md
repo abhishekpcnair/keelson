@@ -13,14 +13,15 @@ No values change is needed. With MLflow off and no new module turned on, only th
 
 What ran on this tree:
 
-- **Release e2e matrix**: **PENDING**. This line is replaced with the run and its result before the merge.
-- **The `release` workflow's chart dry run, and `ci`**: **PENDING**. This line is replaced with the runs and their results before the merge.
+- **Release e2e matrix**, 25 scopes, in CI on the release PR #375 at 92ef48d ([run 51587384456](https://github.com/abhishekpcnair/keelson/actions/runs/51587384456)): profiles, tls, external MySQL, the upgrade from v0.5.1, knative, kserve, `kserve-jwt`, katib, Katib on external MySQL, trainer, mlflow, hub, Hub on external PostgreSQL, lite and the new `spark`, by `helm install` and through the root Application where the matrix has both. Every job passed on its first run. In both `kserve-jwt` jobs, upstream `kserve_test.sh` passed tests 1 to 7 on the second of its two allowed attempts: the first got `403` in test 2b, the known race of #262. In both `kserve` jobs it needed no second attempt. In both `mlflow` jobs, checks 7 to 10 printed `ok`. In `kserve:helm`, the domain check printed `kserve-domain: OK`.
+- **MLflow upgrade from v0.5.1**, scope `upgrade-mlflow` (#373), at 92ef48d ([run 51588232624](https://github.com/abhishekpcnair/keelson/actions/runs/51588232624)): through the root Application and with `helm upgrade`. In both, both profiles went from `3.18.1` to `3.19.0`, and the one MLflow run that the test makes in each profile before the upgrade read back after it. Both databases are SQLite. The migration of an external database has not been run.
+- **The `release` workflow's chart dry run** passed on 92ef48d ([run 51587314158](https://github.com/abhishekpcnair/keelson/actions/runs/51587314158)), and `ci` passed on the same commit ([run 51587313677](https://github.com/abhishekpcnair/keelson/actions/runs/51587313677)). After 92ef48d only docs and this changelog changed.
 
-SBOM: the `sbom` dry run is on `main` at 2476b7f ([run 51582664561](https://github.com/abhishekpcnair/keelson/actions/runs/51582664561)), the commit this release was cut from, with chart version `0.5.1`. It is not on this tree. **PENDING**: its result goes here before the merge.
+SBOM: the `sbom` dry run passed on `main` at 2476b7f ([run 51582664561](https://github.com/abhishekpcnair/keelson/actions/runs/51582664561)), the commit this release was cut from, with chart version `0.5.1`. It is not on this tree. It took 41 minutes. The first pass attested 108 SBOMs in full and 1 by reference (`attested=108 referenced=1`). The second pass attested none: `sbom: attested=0 referenced=0 skipped=109 failed=0 not-tried=0`. That is one image more than in v0.5.1: the Spark operator. The dry run uses a throwaway key and does not write to the public transparency log.
 
 What ran before this tree, on the pull requests:
 
-- **MLflow upgrade from v0.5.1**, scope `upgrade-mlflow` (#373), on 45cb18d: through the root Application ([run 51567771432](https://github.com/abhishekpcnair/keelson/actions/runs/51567771432)) and with `helm upgrade` ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)). Both profiles went from `3.18.1` to `3.19.0`, and the one MLflow run that the test makes in each profile before the upgrade read back after it. Both databases are SQLite. The migration of an external database has not been run. The first run's `helm` job failed in the Pipelines smoke test on v0.5.1, before the upgrade; the second run is its repeat.
+- **MLflow upgrade from v0.5.1**, the same scope, on 45cb18d: root Application ([run 51567771432](https://github.com/abhishekpcnair/keelson/actions/runs/51567771432)) and `helm upgrade` ([run 51574310531](https://github.com/abhishekpcnair/keelson/actions/runs/51574310531)). The first run's `helm` job failed in the Pipelines smoke test on v0.5.1, before the upgrade; the second run is its repeat.
 - **Spark Operator**, scopes `spark:helm` and `spark:root-app`, on 5e35b82 ([run 50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289)).
 - **Laptop runs on Kind**, after v0.5.1: the quickstart install with a git source (#143), `make kind-up` diagnostics (#145), prune protection for CRDs and PVCs (#166), the stop on low inotify limits (#182) and the client tools guide (#219). The [ledger](docs/verification.md) links each run.
 
@@ -96,7 +97,13 @@ The AKS, Scheduled workflows and After a tag tables are exempt; they run after a
 
 - MLflow has no supported downgrade from 3.19.0. To go back to v0.5.1 you restore each profile's MLflow database from a backup. Those steps are in [the upgrade notes](docs/upgrade.md#v051-to-v052), and nobody has run them yet (#367).
 - `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
-- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). **PENDING**: the `REFERENCE:` lines of the `sbom` dry run on 2476b7f go here before the merge.
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The dry run on 2476b7f had one, the same image as in `v0.5.1`:
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:36ef1f53eff624236a27d8ea67794f8e7ca07ec56b3e45833417d2a3cdaf7db8 sbom-ref-lmsysorg_sglang_v0.5.14.36ef1f53eff6.cdx.json
+```
+
+The tag run makes the SBOM again, so the sha256 on the release differs.
 
 ## v0.5.1
 
