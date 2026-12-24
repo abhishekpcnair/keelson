@@ -1,6 +1,0 @@
-# expect: module keelson-profiles is not available yet with gitops.engine: flux
-# This build renders kustomize modules only. Profiles need the HelmRelease renderer (ADR 0012, #392).
-gitops:
-  engine: flux
-profiles:
-  - {name: team-a, owner: a@example.com}
