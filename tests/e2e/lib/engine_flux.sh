@@ -15,8 +15,9 @@ _flux_get() { _flux_k get "$_FLUX_KS,$_FLUX_HR" "$@"; }
 # _flux_py <command> [args...]: the Python part. Reads a `kubectl get -o json` list on stdin.
 #   status [name]             the lines of engine_status
 #   patches <module>          the JSON of engine_module_patches
-#   mark <name>               "<kind> <busy|idle> <mark>". The mark names the newest status.history
-#                             entry and changes whenever a reconcile gets as far as an apply.
+#   mark <name>               "<kind> <busy|idle> <mark> <detail>". The mark names the newest
+#                             status.history entry and changes whenever a reconcile gets as far as an
+#                             apply. busy: a reconcile is running now. detail: as in engine_status.
 #   synced <name> <request> <mark>   "done", "wait <why>" or "failed <why>" for engine_sync
 # shellcheck disable=SC2016  # Python, not shell
 _FLUX_PY='import json, sys
@@ -66,7 +67,10 @@ elif cmd == "patches":
     print(json.dumps([p for o in items if o["kind"] == "Kustomization" for p in (o.get("spec") or {}).get("patches") or []]))
 elif cmd == "mark":
     o = one(args[0])
-    print(o["kind"], "busy" if cond(o, "Reconciling").get("status") == "True" else "idle", mark(o))
+    # ProgressingWithRetry: the last try failed and the controller waits for the next one. Nothing runs.
+    rec = cond(o, "Reconciling")
+    busy = rec.get("status") == "True" and rec.get("reason") != "ProgressingWithRetry"
+    print(o["kind"], "busy" if busy else "idle", mark(o), state(o)[1])
 elif cmd == "synced":
     o, request, before = one(args[0]), args[1], args[2]
     now, detail = state(o)
@@ -169,16 +173,18 @@ _flux_request_id() { printf '%s-%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$RANDOM"
 #   reconcile.fluxcd.io/forceAt, which forces one upgrade.
 # - The field manager is not kubectl's: a parent Kustomization removes what a manager named
 #   kubectl* wrote to its children.
-# It first waits for a reconcile that is running, so that one cannot be taken for this request.
+# It first waits for a reconcile that is running, so that one cannot be taken for this request. An
+# object that waits for its next try after a failure (Reconciling with reason ProgressingWithRetry)
+# is not running one.
 engine_sync() {
-  local name="$1" deadline=$((SECONDS + $2)) json kind busy before request res
+  local name="$1" deadline=$((SECONDS + $2)) json kind busy before detail request res
   local -a annotations
   while :; do
     json="$(_flux_get -o json)" || return 1
-    read -r kind busy before <<<"$(_flux_py mark "$name" <<<"$json" || echo FAILED)"
+    read -r kind busy before detail <<<"$(_flux_py mark "$name" <<<"$json" || echo FAILED)"
     [[ "$kind" != FAILED ]] || return 1
     [[ "$busy" == busy ]] || break
-    (( SECONDS < deadline )) || { echo "engine_sync $name: an earlier reconcile was still running after $2s" >&2; return 1; }
+    (( SECONDS < deadline )) || { echo "engine_sync $name: an earlier reconcile was still running after $2s (Ready: $detail)" >&2; return 1; }
     sleep 5
   done
   request="$(_flux_request_id)"
