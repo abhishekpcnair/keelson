@@ -524,6 +524,73 @@ class Namespace(unittest.TestCase):
             self.assertIn("namespace: old", (d / "kustomization.yaml").read_text())
 
 
+class FluxNamespaceGuard(unittest.TestCase):
+    """#389: a ported module's build leaves no namespaced object without a namespace."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.chart, self.rendered = pathlib.Path(tmp.name) / "chart", pathlib.Path(tmp.name) / "render"
+        (self.chart / "modules").mkdir(parents=True)
+        self.rendered.mkdir()
+        self.module("dex", "{name: dex, source: {type: kustomize}, flux: {}}")
+        app = _app("dex", "https://github.com/kubeflow/manifests", "26.10.0")
+        app["spec"]["destination"] = {"namespace": "auth"}
+        (self.rendered / "s.yaml").write_text(yaml.safe_dump(app))
+
+    def module(self, name, text):
+        (self.chart / f"modules/{name}.yaml").write_text(text)
+
+    def run_check(self, kind, namespace=None):
+        """(guard, errors) after check_final on a build with one object."""
+        meta = {"name": "x", **({"namespace": namespace} if namespace else {})}
+        built, errors = yaml.safe_dump({"apiVersion": "v1", "kind": kind, "metadata": meta}), []
+        guard = kc.FluxNamespaces(self.chart, self.rendered)
+        kc.check_final("s.yaml:dex", {}, built, errors, guard)
+        return guard, errors
+
+    def report(self, guard):
+        errors, out = [], io.StringIO()
+        with contextlib.redirect_stdout(out):
+            guard.report(errors)
+        return errors, out.getvalue()
+
+    def test_namespaced_object_without_a_namespace_fails(self):
+        for kind in ("ConfigMap", "SomeNewKind"):  # an unknown kind counts as namespaced
+            with self.subTest(kind=kind):
+                _, errors = self.run_check(kind)
+                self.assertEqual(len(errors), 1)
+                for text in ("s.yaml:dex: ", f"{kind}/x has no namespace", "ArgoCD puts it in auth", "CLUSTER_KINDS"):
+                    self.assertIn(text, errors[0])
+
+    def test_placed_and_cluster_scoped_objects_pass(self):
+        for kind, ns in (("ConfigMap", "auth"), ("ClusterRole", None), ("WorkspaceKind", None)):
+            with self.subTest(kind=kind):
+                guard, errors = self.run_check(kind, ns)
+                self.assertEqual((errors, guard.checked), ([], 1))
+                self.assertEqual(self.report(guard), ([], "kustomize_check: Flux namespace guard: 1 build(s) checked\n"))
+
+    def test_module_that_is_not_ported_is_not_checked(self):
+        for text in ("{name: dex, source: {type: kustomize}}", "{name: dex, source: {type: helm}, flux: {}}"):
+            with self.subTest(text=text):
+                self.module("dex", text)
+                guard, errors = self.run_check("ConfigMap")
+                self.assertEqual((errors, guard.checked), ([], 0))
+                self.assertEqual(self.report(guard)[0], [])  # no ported kustomize module, so zero is fine
+
+    def test_zero_builds_with_a_ported_module_fails(self):
+        errors, out = self.report(kc.FluxNamespaces(self.chart, self.rendered))
+        self.assertIn("0 build(s) checked", out)
+        self.assertIn("no build of one was checked", errors[0])
+
+    def test_workspacekind_is_cluster_scoped_upstream(self):
+        crds = list((pathlib.Path(__file__).parent.parent / ".cache/upstream").glob("*/applications/workspaces/**/*workspacekinds.yaml"))
+        if not crds:
+            self.skipTest("no upstream cache")
+        for f in crds:
+            self.assertEqual(yaml.safe_load(f.read_text())["spec"]["scope"], "Cluster", f)
+
+
 class ModelRegistry(unittest.TestCase):
     def run_check(self, built, ns="ml-team"):
         errors = []

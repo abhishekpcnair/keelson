@@ -1,0 +1,4 @@
+name: dex
+source: {type: kustomize}
+dependsOn: [istio]
+flux: {}

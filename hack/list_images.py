@@ -107,13 +107,13 @@ def workspacekind_images(doc) -> set:
 
 
 def source_errors(modules) -> list:
-    """An error per module without exactly one source that names a path or a chart (#409). Only the first
+    """An error per module without exactly one source that names a path or a chart (#409); an empty string names none (#389). Only the first
     source is read, so the images of another one would be missing from the list."""
     errors = []
     for m in modules:
         if len(m.sources) != 1:
             errors.append(f"{m.name}: {len(m.sources)} sources; want exactly one")
-        elif m.source.path is None and m.source.chart is None:
+        elif not m.source.path and not m.source.chart:
             errors.append(f"{m.name}: its source has no path and no chart")
     return errors
 
