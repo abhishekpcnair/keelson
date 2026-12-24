@@ -24,6 +24,8 @@ Two commands:
             AuthorizationPolicies only work with the Istio sidecar)
       A missing cache file prints `SKIP helm-check: ...` and passes, except with CI=true,
       where it fails. Run `make chart-cache` first.
+      Flux scenarios (#381) are skipped or rejected by kustomize_check.flux_scenarios. No
+      scenario built is an error, except when the missing cache above is the reason.
 $HELM and $KUBECONFORM override the tool names.
 """
 import argparse
@@ -39,6 +41,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from check_rules import CHART_REPOS  # noqa: E402
+from kustomize_check import flux_scenarios, report_scenarios  # noqa: E402
 
 HELM = os.environ.get("HELM", "helm")
 KUBECONFORM = os.environ.get("KUBECONFORM", "kubeconform")
@@ -226,6 +229,12 @@ def check(rendered: pathlib.Path, cache: pathlib.Path, ci: bool) -> tuple:
     return errors, checked, skipped
 
 
+def built_scenarios(rendered: pathlib.Path, cache: pathlib.Path) -> set:
+    """Names of the rendered files with a chart Application whose chart is in the cache (#381)."""
+    return {where.split(":")[0] for where, _, src, _ in chart_apps(rendered)
+            if cache_file(cache, src["chart"], str(src.get("targetRevision"))).exists()}
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -235,6 +244,7 @@ def main():
     c = sub.add_parser("check")
     c.add_argument("--rendered", type=pathlib.Path, required=True)
     c.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/charts"))
+    c.add_argument("--golden", type=pathlib.Path, default=pathlib.Path("tests/golden"))
     a = ap.parse_args()
     if a.cmd == "pull":
         errors = pull(a.modules, a.out)
@@ -242,8 +252,14 @@ def main():
             print(f"FAIL {e}")
         sys.exit(1 if errors else 0)
     errors, checked, skipped = check(a.rendered, a.cache, os.environ.get("CI") == "true")
+    flux_errors, flux_skipped = flux_scenarios(a.rendered, a.golden)
+    errors += flux_errors
+    scenarios = len(built_scenarios(a.rendered, a.cache))
+    if not scenarios and not skipped:
+        errors.append(f"{a.rendered}: no scenario with a chart Application was built")
     for e in errors:
         print(f"FAIL {e}")
+    report_scenarios("helm_check", scenarios, flux_skipped)
     print(f"helm_check: {checked} chart Application(s) rendered, {skipped} skipped, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)
 

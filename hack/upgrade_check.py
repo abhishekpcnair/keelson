@@ -7,13 +7,15 @@
   snapshot FILE... [--runs NAMESPACE=FILE]...
       Read kubectl `-o json` output (a List or one object) from each FILE. Print one compact JSON
       list: kind, namespace, name, uid, deletionTimestamp and ownerReferences of each object, plus
-      volumeName and phase of a PVC and the home volume of a Workspace. --runs reads a KFP v2beta1
+      volumeName and phase of a PVC, the home volume of a Workspace, and apiVersion and partOf (the
+      app.kubernetes.io/part-of label) of a Flux object. --runs reads a KFP v2beta1
       runs list of NAMESPACE: each run is a PipelineRun named by its run_id, with its state.
   compare BEFORE AFTER --from TAG [--notes docs/upgrade.md] [--require KIND/NAMESPACE/NAME]...
       Fail on a CRD, PVC, Profile, Workspace or PipelineRun that is gone or has a new UID (a lost
       volume, run or custom resources), on a PVC with a new volumeName, a Workspace with a new home
       volume or a finished run with a new state (#236), on a --require object missing from BEFORE,
       and on an Application that is gone without a note in docs/upgrade.md.
+      Also fail on a Keelson Flux object in either snapshot: this check does not read them yet (#381).
       A PVC that was already being deleted before the upgrade is information. New objects are
       information. Prints one line per finding, then a summary table.
 
@@ -32,6 +34,7 @@ import sys
 KEPT = ("CustomResourceDefinition", "PersistentVolumeClaim", "Profile", "Workspace", "PipelineRun")
 # Set before and changed after: fail (#236).
 CHECKED = {"PersistentVolumeClaim": "volumeName", "Workspace": "home", "PipelineRun": "state"}
+FLUX_GROUP = "toolkit.fluxcd.io"  # the end of every Flux API group (#381)
 UNFINISHED = ("", "RUNTIME_STATE_UNSPECIFIED", "PENDING", "RUNNING", "CANCELING")   # a KFP run still going
 VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$")
 
@@ -54,6 +57,10 @@ def from_tag(tags, chart_version):
     return max(final, key=version_key) if final else None
 
 
+def is_flux(o):
+    return (o.get("apiVersion") or "").split("/")[0].endswith(FLUX_GROUP)
+
+
 def snapshot(docs, runs=()):
     """docs: kubectl JSON documents. runs: (namespace, KFP v2beta1 runs list) pairs."""
     out = []
@@ -73,6 +80,9 @@ def snapshot(docs, runs=()):
                             phase=(o.get("status") or {}).get("phase", ""))
             elif item["kind"] == "Workspace":
                 item["home"] = (((o.get("spec") or {}).get("podTemplate") or {}).get("volumes") or {}).get("home", "")
+            if is_flux(o):
+                item.update(apiVersion=o["apiVersion"],
+                            partOf=(md.get("labels") or {}).get("app.kubernetes.io/part-of", ""))
             out.append(item)
     for namespace, doc in runs:
         if doc.get("next_page_token"):  # one page of 100; a fresh Kind cluster has a few runs
@@ -110,6 +120,11 @@ def compare(before, after, from_version, notes_text, require=()):
     old, new = {key(o): o for o in before}, {key(o): o for o in after}
     noted = noted_removals(notes_text, from_version) if notes_text is not None else set()
     fails, infos, counts = [], [], {}
+    for when, objs in (("before", before), ("after", after)):
+        flux = [o for o in objs if is_flux(o) and o.get("partOf") == "keelson"]
+        if flux:
+            fails.append(f"{when}: {flux[0]['kind']} {flux[0]['namespace']}/{flux[0]['name']}: "
+                         "upgrade check does not read Flux objects yet")
     for r in require:
         kind, namespace, name = r.split("/", 2)
         if (kind, namespace, name) not in old:

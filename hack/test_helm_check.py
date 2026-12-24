@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import yaml
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import helm_check  # noqa: E402
 
@@ -218,6 +220,72 @@ class Pull(unittest.TestCase):
         self.module(digest="3.18.0")
         errors = self.run_pull(DIGEST)
         self.assertTrue(errors and "sha256:<64 hex>" in errors[0], errors)
+
+
+class FluxScenarios(unittest.TestCase):
+    """#381: a Flux scenario is skipped only when it names an ArgoCD twin."""
+    FLUX = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "dex"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.rendered, self.golden = pathlib.Path(tmp.name) / "render", pathlib.Path(tmp.name) / "golden"
+        self.rendered.mkdir()
+        self.scenario("argo", list(yaml.safe_load_all(APP)))
+
+    def scenario(self, name, docs, twin=None, values="{}"):
+        d = self.golden / name
+        d.mkdir(parents=True)
+        text = yaml.safe_dump_all(docs)
+        (self.rendered / f"{name}.yaml").write_text(text)
+        (d / "expected.yaml").write_text(text)
+        (d / "values.yaml").write_text(values)
+        if twin is not None:
+            (d / "twin").write_text(twin + "\n")
+
+    def run_main(self, ci=True):
+        charts = self.rendered.parent / "charts"
+        charts.mkdir(exist_ok=True)
+        if ci:
+            (charts / "mlflow-3.18.0.tgz").write_text("")
+        argv = ["h", "check", "--rendered", str(self.rendered), "--cache", str(charts), "--golden", str(self.golden)]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), mock.patch.dict("os.environ", {"CI": str(ci).lower()}), \
+                mock.patch.object(helm_check, "render_chart", return_value=(0, GOOD)), \
+                mock.patch.object(helm_check, "kubeconform", return_value=[]), \
+                contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as e:
+            helm_check.main()
+        return e.exception.code, out.getvalue()
+
+    def test_flux_kind_without_twin_fails(self):
+        self.scenario("flux", [self.FLUX])
+        rc, out = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL flux.yaml: renders Flux Kustomization/dex", out)
+
+    def test_valid_twin_is_skipped_and_counted(self):
+        self.scenario("flux", [self.FLUX], twin="argo", values="gitops: {engine: flux}")
+        rc, out = self.run_main()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("skipped flux: covered by twin argo\nhelm_check: 1 scenario(s) built, 1 skipped\n", out)
+
+    def test_missing_twin_fails(self):
+        self.scenario("flux", [self.FLUX], twin="nope")
+        rc, out = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("twin names 'nope'", out)
+
+    def test_zero_built_fails(self):
+        self.scenario("flux", [self.FLUX], twin="argo")
+        (self.rendered / "argo.yaml").unlink()
+        rc, out = self.run_main()
+        self.assertEqual(rc, 1)
+        self.assertIn("no scenario with a chart Application was built", out)
+
+    def test_missing_cache_still_passes_locally(self):
+        rc, out = self.run_main(ci=False)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("helm_check: 0 scenario(s) built, 0 skipped", out)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,11 @@
+import contextlib
+import io
 import json
 import pathlib
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -1015,6 +1019,102 @@ class StaleRender(unittest.TestCase):
         errors = kc.stale_render(d, "26.10.0")
         self.assertEqual(len(errors), 2)
         self.assertIn("(2 source(s), first a.yaml:dex)", errors[1])
+
+
+class FluxScenarios(unittest.TestCase):
+    """#381: a Flux scenario is skipped only when it names an ArgoCD twin."""
+    FLUX = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "dex"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.rendered, self.golden = pathlib.Path(tmp.name) / "render", pathlib.Path(tmp.name) / "golden"
+        self.rendered.mkdir()
+        self.scenario("argo", [_app("dex", "https://github.com/kubeflow/manifests", "26.10.0")])
+
+    def scenario(self, name, docs, twin=None, values="{}"):
+        d = self.golden / name
+        d.mkdir(parents=True)
+        text = yaml.safe_dump_all(docs)
+        (self.rendered / f"{name}.yaml").write_text(text)
+        (d / "expected.yaml").write_text(text)
+        (d / "values.yaml").write_text(values)
+        if twin is not None:
+            (d / "twin").write_text(twin + "\n")
+
+    def check(self):
+        return kc.flux_scenarios(self.rendered, self.golden)
+
+    def assertFails(self, text):
+        errors, skipped = self.check()
+        self.assertEqual((len(errors), skipped), (1, {}), errors)
+        self.assertIn(text, errors[0])
+
+    def test_argocd_scenarios_pass(self):
+        self.scenario("component", [{"kind": "ConfigMap"}], values="component: profiles")
+        self.assertEqual(self.check(), ([], {}))
+        self.assertEqual(kc.built_scenarios(self.rendered), {"argo.yaml"})
+
+    def test_flux_kind_without_twin_fails(self):
+        self.scenario("flux", [self.FLUX])
+        self.assertFails("flux.yaml: renders Flux Kustomization/dex")
+
+    def test_every_flux_group_without_golden_directory_fails(self):
+        for api in ("helm.toolkit.fluxcd.io/v2", "source.toolkit.fluxcd.io/v1"):
+            with self.subTest(api=api):
+                (self.rendered / "gone.yaml").write_text(yaml.safe_dump({**self.FLUX, "apiVersion": api}))
+                self.assertFails("gone.yaml: renders Flux")
+
+    def test_other_kustomization_group_passes(self):
+        self.scenario("other", [{**self.FLUX, "apiVersion": "kustomize.config.k8s.io/v1beta1"}])
+        self.assertEqual(self.check(), ([], {}))
+
+    def test_engine_flux_without_twin_fails(self):
+        self.scenario("flux", [{"kind": "ConfigMap"}], values="gitops: {engine: flux}")
+        self.assertFails("flux.yaml: values set gitops.engine: flux")
+
+    def test_valid_twin_is_skipped_and_counted(self):
+        self.scenario("flux", [self.FLUX], twin="argo", values="gitops: {engine: flux}")
+        errors, skipped = self.check()
+        self.assertEqual((errors, skipped), ([], {"flux": "argo"}))
+        built = kc.built_scenarios(self.rendered)
+        self.assertEqual(built, {"argo.yaml"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kc.report_scenarios("t", len(built), skipped)
+        self.assertEqual(out.getvalue(), "skipped flux: covered by twin argo\nt: 1 scenario(s) built, 1 skipped\n")
+
+    def test_missing_or_empty_twin_fails(self):
+        for twin in ("nope", ""):
+            with self.subTest(twin=twin):
+                self.scenario("flux" + twin, [self.FLUX], twin=twin)
+                self.assertFails(f"twin names '{twin}'")
+                (self.rendered / f"flux{twin}.yaml").unlink()
+
+    def test_twin_that_is_a_flux_scenario_fails(self):
+        self.scenario("flux", [self.FLUX], twin="flux")
+        self.assertFails("which is a Flux scenario too")
+
+    def test_twin_file_does_not_hide_an_application(self):
+        self.scenario("flux", [_app("istio", "https://github.com/kubeflow/manifests", "26.10.0")], twin="argo")
+        self.assertFails("renders ArgoCD Application istio")
+
+    def run_main(self):
+        cache = self.rendered.parent / "cache"
+        (cache / "26.10.0").mkdir(parents=True)
+        argv = ["kc", "--rendered", str(self.rendered), "--golden", str(self.golden), "--cache", str(cache)]
+        with mock.patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as e:
+            kc.main()
+        return str(e.exception)
+
+    def test_main_stops_on_flux_before_any_build(self):
+        self.scenario("flux", [self.FLUX])
+        self.assertIn("flux.yaml: renders Flux Kustomization/dex", self.run_main())
+
+    def test_main_fails_when_nothing_is_built(self):
+        self.scenario("flux", [self.FLUX], twin="argo")
+        (self.rendered / "argo.yaml").unlink()
+        self.assertIn("no scenario to build", self.run_main())
 
 
 if __name__ == "__main__":
