@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SPIKE (#369) adapter: put first on PATH so the existing smoke tests run unchanged. A call that names
+# applications.argoproj.io goes to argo_shim.py, which answers from the Flux objects. Everything else is real kubectl.
+for a in "$@"; do
+  if [[ "$a" == applications.argoproj.io* ]]; then exec python3 "$(dirname "${BASH_SOURCE[0]}")/../argo_shim.py" "$@"; fi
+done
+exec "$REAL_KUBECTL" "$@"

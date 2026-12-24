@@ -77,6 +77,10 @@ case "$MODULES" in
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
+  # SPIKE #369: Flux, no Argo CD. Needs a cluster from hack/spike/flux-up.sh.
+  flux-core) exec "$E2E_ROOT/hack/spike/e2e.sh" rendered ;;
+  flux-core-5s) exec "$E2E_ROOT/hack/spike/e2e.sh" rendered ;;
+  flux-core-hr) E2E_TIMEOUT=12m exec "$E2E_ROOT/hack/spike/e2e.sh" helmrelease ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
   *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, kserve-jwt, katib, trainer, spark, dashboard-links or all)" ;;
 esac

@@ -256,12 +256,22 @@ jobs:
       # Cold on purpose (#250, condition 7): this matrix is the release's do-not-tag proof, so it
       # shows that the upstream registries serve every image. No image cache here; kind-up logs
       # and the step summary say "image cache: off (cold run)".
+      # SPIKE #369 (this branch only): flux-* scopes get Flux in place of Argo CD.
+      - name: Flux cluster (spike)
+        if: startsWith(matrix.module, 'flux-')
+        run: make upstream-cache && hack/spike/flux-up.sh
+        env:
+          PREPULL_TRIES: "7"
+          IMAGE_CACHE_DIR: ""
+          FLUX_REQUEUE_DEPENDENCY: ${{ matrix.module == 'flux-core-5s' && '5s' || '' }}
       - run: make kind-up
+        if: ${{ !startsWith(matrix.module, 'flux-') }}
         env:
           # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
           PREPULL_TRIES: "7"
           IMAGE_CACHE_DIR: ""
       - name: Check the kind-up health apply (#70)
+        if: ${{ !startsWith(matrix.module, 'flux-') }}
         run: tests/e2e/check_kind_up_health.sh
       # An upgrade scope (#191) installs the last release tag, then upgrades to this commit.
       - name: make e2e
@@ -272,6 +282,9 @@ jobs:
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
+      - name: Memory of Argo CD (spike, for comparison)
+        if: ${{ !startsWith(matrix.module, 'flux-') }}
+        run: kubectl top pods -n argocd --sum; kubectl top nodes
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
       # with helm also auth_oidc.sh and groups.sh; lite runs pss.sh; tls:helm runs tls_selfsigned.sh.
       # The helm-only scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
