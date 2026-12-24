@@ -93,22 +93,22 @@ def merge(into: dict, found: dict) -> None:
 def scope_images(values: pathlib.Path, chart: str, cache: pathlib.Path, charts: pathlib.Path, trees: dict) -> dict:
     """{image: category} of one scenario."""
     out = {}
-    for app in li.rendered_applications(chart, [values]):
-        name, src = app["metadata"]["name"], li.upstream_source(app)
+    for mod in li.rendered_modules(chart, [values], tool="image_sizes"):
+        name, src = mod.name, li.upstream_source(mod)
         if src is None:
-            images, err = li.chart_images(app, charts) if app["spec"]["source"].get("chart") else (None, None)
+            images, err = li.chart_images(mod, charts) if mod.source and mod.source.chart else (None, None)
             if err:
                 sys.exit(f"image_sizes: {name}: {err}")
             merge(out, {i: "deployed" for i in images or []})
             continue
-        tag = str(src["targetRevision"])
+        tag = src.revision
         if tag not in trees:
             if not (cache / tag).is_dir():
                 sys.exit(f"image_sizes: {cache / tag} missing; run 'make upstream-cache TAG={tag}'")
             kc.check_version(cache / tag)
             trees[tag] = pathlib.Path(tempfile.mkdtemp()) / tag
             shutil.copytree(cache / tag, trees[tag], ignore=shutil.ignore_patterns(".git"))
-        rc, built = kc.build(trees[tag], src["path"], (src.get("kustomize") or {}).get("patches") or [])
+        rc, built = kc.build(trees[tag], src.path, src.patches)
         if rc:
             sys.exit(f"image_sizes: {name}: build fails: {built.strip()}")
         docs = list(yaml.safe_load_all(built))

@@ -819,6 +819,66 @@ class PinnedConfigTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class TestRenderedReader(unittest.TestCase):
+    """R0 (#380): main reads --rendered with hack/rendered_modules.py and fails closed."""
+
+    APP = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: dex\n"
+           "  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}\n"
+           "  annotations: {argocd.argoproj.io/sync-wave: '10'}\n"
+           "spec: {source: {repoURL: https://github.com/kubeflow/manifests, targetRevision: 26.10.0, path: common/dex/base}}\n")
+    PROFILE = "apiVersion: kubeflow.org/v1\nkind: Profile\nmetadata: {name: a, labels: {keelson.io/module: profiles}}\n"
+    FLUX = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata: {name: dex}\n"
+
+    def run_main(self, renders, values=None, scenarios=True):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "render").mkdir()
+            for name, text in renders.items():
+                (d / "render" / f"{name}.yaml").write_text(text)
+            for name, text in (values or {}).items():
+                (d / "golden" / name).mkdir(parents=True)
+                (d / "golden" / name / "values.yaml").write_text(text)
+            cmd = [sys.executable, str(REPO / "hack/check_rules.py"), "--rendered", str(d / "render")]
+            r = subprocess.run(cmd + (["--scenarios", str(d / "golden")] if scenarios else []), capture_output=True, text=True)
+            return r.returncode, r.stdout
+
+    def test_parent_and_component_pass_and_the_count_is_printed(self):
+        rc, out = self.run_main({"core": self.APP, "comp": self.PROFILE}, {"comp": "component: profiles\n", "core": "{}\n"})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("check_rules: R0 read 1 module(s) from 2 rendered file(s)\n", out)
+        self.assertIn("check_rules: 1 Applications checked, 0 problem(s)\n", out)
+
+    def test_flux_kustomization_fails_with_the_kind_named(self):
+        rc, out = self.run_main({"core": self.APP + "---\n" + self.FLUX}, {"core": "{}\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertRegex(out, r"FAIL R0 \S+/core\.yaml: no reader for kind Kustomization \(kustomize\.toolkit\.fluxcd\.io/v1\)")
+
+    def test_flux_only_render_is_not_zero_problems(self):
+        rc, out = self.run_main({"core": self.FLUX}, {"core": "{}\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("0 Applications checked, 2 problem(s)", out)
+
+    def test_parent_with_zero_applications_fails(self):
+        for text in ("", self.PROFILE):
+            rc, out = self.run_main({"core": text}, {"core": "domain: example.com\n"})
+            self.assertEqual(rc, 1, out)
+            self.assertRegex(out, r"FAIL R0 \S+/core\.yaml: no delivery object")
+
+    def test_component_with_an_application_fails(self):
+        rc, out = self.run_main({"comp": self.APP}, {"comp": "component: profiles\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("the scenario sets component: and must yield none", out)
+
+    def test_file_without_a_scenario_is_a_parent(self):
+        self.assertEqual(self.run_main({"comp": self.PROFILE}, scenarios=False)[0], 1)
+        self.assertEqual(self.run_main({"core": self.APP}, scenarios=False)[0], 0)
+
+    def test_component_resource_with_an_image_still_fails_r5(self):
+        rc, out = self.run_main({"comp": self.PROFILE + "spec: {image: x}\n"}, {"comp": "component: profiles\n"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("Keelson-owned resource sets an image", out)
+
+
 class TestUpstreamRepos(unittest.TestCase):
     """R1 accepts kubeflow/manifests and its new name, kubeflow/community-distribution, exactly (#201)."""
 
