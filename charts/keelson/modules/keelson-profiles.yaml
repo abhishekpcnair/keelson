@@ -22,7 +22,7 @@ flux:
   releases:
     - name: keelson-profiles
       kinds: [Profile]
-      keep: [Profile]
+      keep: []
     - name: keelson-profiles-access
       kinds: [RoleBinding, AuthorizationPolicy, RequestAuthentication]
       keep: []
