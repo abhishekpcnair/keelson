@@ -15,23 +15,26 @@ mkdir "$tmp/bin" "$tmp/diag"
 export LOG="$tmp/calls.log" STUB_DIR="$tmp"
 export E2E_REG_REPO   # from lib/root-app.sh; the stub prints it
 # stub kubectl: logs "kubectl <args>" and answers from $STUB_DIR. apps.json is the Application list,
-# one.json a single Application. After a patch, the operation is a new one by keelson-e2e in $STUB_PHASE.
+# one.json a single Application. The files phases and ops hold one answer per line for the operation
+# reads of engine_sync: phases before the patch, ops ("user start phase") after it.
 cat > "$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "kubectl $*" >>"$LOG"
+# next <file>: print the first line and drop it; the last line stays.
+next() { head -n 1 "$1"; [ "$(wc -l <"$1")" -le 1 ] || sed -i 1d "$1"; }
 [ -z "${STUB_FAIL:-}" ] || { echo "stub: the API server does not answer" >&2; exit 1; }
 case "$*" in
   *"get deployment argocd-server") exit "${STUB_NO_ARGOCD:-0}" ;;
   *"jsonpath={range .items[*]}{.metadata.labels"*) printf 'istio\ndashboard\n' ;;
   *"jsonpath={range .items[*]}{.metadata.name}"*) printf 'keelson-profiles %s %s\n' "$E2E_REG_REPO" "${STUB_COMPONENT_VERSION:-}" ;;
   *"keelson-root -o jsonpath="*) printf '%s' "${STUB_ROOT_SYNC:-}" ;;
-  *"jsonpath={.status.operationState.phase}") echo Succeeded ;;
+  *"jsonpath={.status.operationState.phase}") next "$STUB_DIR/phases" ;;
   *"jsonpath={.status.operationState.startedAt}") echo t0 ;;
-  *"jsonpath={.spec.source.targetRevision}") echo 26.10.0 ;;
-  *"jsonpath={.status.operationState.operation.initiatedBy.username}"*)
-    if [ -e "$STUB_DIR/patched" ]; then echo "keelson-e2e t1 ${STUB_PHASE:-Succeeded}"; else echo "someone t0 Succeeded"; fi ;;
-  *" patch applications.argoproj.io "*) touch "$STUB_DIR/patched" ;;
+  *"jsonpath={.status.operationState.operation.initiatedBy.username}"*) next "$STUB_DIR/ops" ;;
+  *" patch applications.argoproj.io "*) : ;;
   *" annotate applications.argoproj.io "*) : ;;
+  "apply -f "*/registry.yaml|"-n e2e-registry rollout status "*) : ;;
+  "-n e2e-registry port-forward "*) exec sleep 60 ;;   # e2e_registry_push kills it
   "apply -f -") cat >"$STUB_DIR/applied.yaml" ;;
   *" logs statefulset/argocd-application-controller "*) echo "controller log" ;;
   *"get applications.argoproj.io -l "*" -o json") cat "$STUB_DIR/apps.json" ;;
@@ -72,10 +75,10 @@ printf '{"items": [%s, %s, %s, {"metadata": {"name": "new"}}]}' "$(app istio ist
 expect "E2E_ENGINE defaults to argocd and is exported" "$(bash -c 'echo "$E2E_ENGINE"')" argocd
 expect "an unknown E2E_ENGINE is an error" "$(E2E_ENGINE=pigeon bash -c 'source tests/e2e/lib.sh' 2>&1)" \
   "e2e: FAIL: unknown E2E_ENGINE 'pigeon' (use argocd)"
-expect "engine_ported: argocd runs a listed script" "$(rc engine_ported tests/e2e/workspaces.sh)" 0
+expect "engine_ported: argocd runs a listed script" "$(rc engine_ported tests/e2e/katib.sh)" 0
 E2E_ENGINE=other
-expect "engine_ported: another engine refuses a listed script" "$(rc engine_ported tests/e2e/workspaces.sh)" 1
-expect "engine_ported: an absolute path, and a wrapper of a listed file" "$(rc engine_ported "$PWD/tests/e2e/profiles.sh")" 1
+expect "engine_ported: another engine refuses a listed script" "$(rc engine_ported tests/e2e/katib.sh)" 1
+expect "engine_ported: an absolute path, and a wrapper of a listed file" "$(rc engine_ported "$PWD/tests/e2e/mlflow.sh")" 1
 expect "engine_ported: another engine runs a script that is not listed" "$(rc engine_ported tests/e2e/pss.sh)" 0
 E2E_ENGINE=argocd
 
@@ -108,25 +111,54 @@ rm "$tmp/one.json"
 expect "engine_ready: no such object" "$(engine_ready gone 0 2>&1 || true)" "engine_ready gone: not ready after 0s: not found"
 expect "engine_modules" "$(engine_modules | tr '\n' ' ')" "istio dashboard "
 
-# engine_sync: only the operation this call started counts
-: >"$LOG"; rm -f "$tmp/patched"
-expect "engine_sync: Succeeded" "$(rc engine_sync dashboard 60)" 0
-expect "engine_sync: the request" "$(grep ' patch ' "$LOG")" \
-  'kubectl --request-timeout=20s -n argocd patch applications.argoproj.io dashboard --type merge -p {"operation":{"initiatedBy":{"username":"keelson-e2e"},"sync":{"revision":"26.10.0"}}}'
-rm -f "$tmp/patched"
-expect "engine_sync: Failed" "$(STUB_PHASE=Failed engine_sync dashboard 60 2>&1 || true)" "engine_sync dashboard: Failed"
-rm -f "$tmp/patched"
-expect "engine_sync: still running at the deadline" "$(STUB_PHASE=Running engine_sync dashboard 0 2>&1 || true)" "engine_sync dashboard: not finished after 0s"
+# engine_sync: only the operation this call started counts. The answers after the patch start with an
+# operation of someone else, then an old one of ours; both have the wrong result for the case.
+# sync_case <phases before> <result of the others> <our phases...>: engine_sync's message and exit code.
+sync_case() {
+  local before="$1" others="$2" r=0; shift 2
+  : >"$LOG"
+  tr ' ' '\n' <<<"$before" >"$tmp/phases"
+  { printf 'someone t1 %s\nkeelson-e2e t0 %s\n' "$others" "$others"; printf 'keelson-e2e t1 %s\n' "$@"; } >"$tmp/ops"
+  engine_sync dashboard "${SYNC_SECONDS:-60}" 2>&1 || r=$?
+  echo "rc=$r"
+}
+calls() { grep -c -- "$1" "$LOG" || true; }
+sync_app() {   # sync_app <syncPolicy JSON>
+  printf '{"spec": {"source": {"targetRevision": "26.10.0"}, "syncPolicy": %s}}' "$1" >"$tmp/one.json"
+}
+sync_app '{"syncOptions": ["ServerSideApply=true", "RespectIgnoreDifferences=true"]}'
+expect "engine_sync: waits for its own operation: Succeeded" "$(sync_case Succeeded Failed Running Succeeded)" "rc=0"
+expect "engine_sync: read all four operations" "$(calls initiatedBy.username)" 4
+expect "engine_sync: the request has the Application's syncOptions" "$(grep ' patch ' "$LOG")" \
+  'kubectl --request-timeout=20s -n argocd patch applications.argoproj.io dashboard --type merge -p {"operation": {"initiatedBy": {"username": "keelson-e2e"}, "sync": {"revision": "26.10.0", "syncOptions": ["ServerSideApply=true", "RespectIgnoreDifferences=true"]}}}'
+expect "engine_sync: waits for its own operation: Failed" "$(sync_case Succeeded Succeeded Running Failed)" "engine_sync dashboard: Failed
+rc=1"
+sync_app null
+expect "engine_sync: still running at the deadline" "$(SYNC_SECONDS=0 sync_case Succeeded Succeeded Running)" "engine_sync dashboard: not finished after 0s
+rc=1"
+expect "engine_sync: no syncOptions" "$(grep -c '"syncOptions": \[\]' "$LOG")" 1
+expect "engine_sync: waits for an earlier operation" "$(sync_case 'Running Running Succeeded' Failed Succeeded)" "rc=0"
+expect "engine_sync: reads the phase until it is over, then patches" \
+  "$(grep -nE 'jsonpath=.\.status\.operationState\.phase}$| patch ' "$LOG" | cut -d: -f1 | tr '\n' ' ')" "1 2 3 6 "
+expect "engine_sync: an earlier operation never ends" "$(SYNC_SECONDS=0 sync_case Running Succeeded Succeeded)" \
+  "engine_sync dashboard: an earlier operation was still running after 0s
+rc=1"
+expect "engine_sync: then it sends no request" "$(calls ' patch ')" 0
+rm "$tmp/one.json"
 
 # engine_module_patches, engine_root_values
 printf '{"items": [%s]}' "$(app dashboard dashboard Synced Healthy)" >"$tmp/apps.json"
 expect "engine_module_patches" "$(engine_module_patches dashboard)" '[{"target": {"name": "dashboard-config"}, "patch": "x"}]'
 expect "engine_module_patches: the read" "$(last)" "kubectl --request-timeout=20s -n argocd get applications.argoproj.io -l keelson.io/module=dashboard -o json"
+echo '{"items": [{"spec": {"sources": [{"chart": "x"}, {"kustomize": {"patches": [{"patch": "y"}]}}]}}]}' >"$tmp/apps.json"
+expect "engine_module_patches: spec.sources" "$(engine_module_patches dashboard)" '[{"patch": "y"}]'
 echo '{"items": []}' >"$tmp/apps.json"
 expect "engine_module_patches: module not installed" "$(engine_module_patches spark 2>&1 || true)" \
   "engine_module_patches: no Application has the label keelson.io/module=spark"
 echo '{"spec": {"source": {"helm": {"valuesObject": {"domain": "kubeflow.test"}}}}}' >"$tmp/one.json"
 expect "engine_root_values" "$(engine_root_values)" '{"domain": "kubeflow.test"}'
+echo '{"spec": {"source": {"chart": "keelson"}}}' >"$tmp/one.json"
+expect "engine_root_values: an Application without values" "$(engine_root_values)" '{}'
 rm "$tmp/one.json"
 expect "engine_root_values: no root Application" "$(rc engine_root_values)" 1
 
@@ -151,7 +183,11 @@ expect "engine_order_check: root-app, a wave started early" "$(E2E_INSTALL=root-
 E2E_CHART_VERSION=0.5.2-e2e.1.gabc RELEASE=keelson CHART=charts/keelson SCENARIO=tests/golden/profiles/values.yaml
 engine_register_registry
 expect "engine_register_registry: the repository Secret" \
-  "$(grep -cE "namespace: argocd|argocd.argoproj.io/secret-type: repository|url: $E2E_REG_REPO|insecureOCIForceHttp" "$tmp/applied.yaml")" 4
+  "$(grep -cE "namespace: argocd|argocd.argoproj.io/secret-type: repository|url: $E2E_REG_REPO|enableOCI: \"true\"|insecureOCIForceHttp: \"true\"" "$tmp/applied.yaml")" 5
+# e2e_registry_push registers the registry itself: its callers rely on it.
+rm "$tmp/applied.yaml"
+expect "e2e_registry_push: ends well" "$(curl() { :; }; E2E_CACHE="$tmp/cache" rc e2e_registry_push)" 0
+expect "e2e_registry_push: registers the registry" "$(grep -c 'name: e2e-registry-repo' "$tmp/applied.yaml" 2>/dev/null || true)" 1
 expect "engine_self_source_args" "$(engine_self_source_args | tr '\n' ' ')" \
   "--set keelson.selfSource.repoURL=$E2E_REG_REPO --set keelson.selfSource.targetRevision=0.5.2-e2e.1.gabc "
 # The helm call of a component scope (MODULES=profiles), built as run.sh builds it.
@@ -176,6 +212,9 @@ expect "engine_settle: settled" "$(E2E_INSTALL=root-app engine_settle | tr '\n' 
 expect "engine_settle: asks for a refresh" "$(grep -c ' annotate applications.argoproj.io -l app.kubernetes.io/part-of=keelson argocd.argoproj.io/refresh=normal --overwrite' "$LOG")" 1
 expect "engine_settle: a component on the old chart" "$(STUB_COMPONENT_VERSION=0.5.1 E2E_SETTLE_TIMEOUT=0m E2E_INSTALL=helm engine_settle 2>&1 || true)" \
   "e2e: FAIL: settle: no component Applications on chart $E2E_CHART_VERSION after 0m; still: keelson-profiles=0.5.1 "
+echo '{"items": [{"metadata": {"name": "dex", "annotations": {"argocd.argoproj.io/refresh": "normal"}}}, {"metadata": {"name": "istio"}}]}' >"$tmp/apps.json"
+expect "engine_settle: a refresh that is not done" "$(E2E_SETTLE_TIMEOUT=0m E2E_INSTALL=helm engine_settle 2>&1 | tail -n 1)" \
+  "e2e: FAIL: settle: no refresh of every Keelson Application after 0m; still: dex"
 
 # engine_diagnostics
 expect "engine_diagnostics: prints the table" "$(engine_diagnostics "$tmp/diag")" "NAME SYNC"

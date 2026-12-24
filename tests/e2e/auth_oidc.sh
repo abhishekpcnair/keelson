@@ -10,14 +10,14 @@
 # The issuer is the Kind API server, so no extra image is needed. Set AUTH_OIDC_ISSUER to try another
 # issuer (a bad URL must fail step 5). You can run the script again: step 3 waits for the pods of the
 # new config hash, so it never reads the log of an old pod.
-# On failure it writes the Dex log, the Deployment, the Application and the events to
+# On failure it writes the Dex log, the Deployment, the engine's object for dex and the events to
 # .cache/e2e/diagnostics/auth-oidc/. At the end it deletes the test objects and upgrades the release
 # back to the values it had before (any MODULES scope, with its --set overrides, #129).
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-ARGOCD_NS="${ARGOCD_NS:-argocd}"
+RELEASE_NS="$(engine_namespace)"
 RELEASE=keelson
 CHART="$E2E_ROOT/charts/keelson"
 SCENARIO="$E2E_ROOT/tests/e2e/scenarios/auth-oidc/values.yaml"
@@ -28,8 +28,8 @@ ANNOTATION='{.spec.template.metadata.annotations.keelson\.io/dex-config}'
 BINDING=unauthenticated-oidc-viewer
 
 for bin in kubectl helm openssl; do command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"; done
-kubectl -n "$ARGOCD_NS" get applications.argoproj.io dex >/dev/null 2>&1 \
-  || fail "no 'dex' Application; run 'make e2e' first"
+engine_status dex >/dev/null 2>&1 \
+  || fail "module dex is not installed; run 'make e2e' first"
 
 # Upstream's own binding (wrap, don't copy): the API server serves the issuer documents to
 # unauthenticated callers only with it. Delete it at the end only when this script created it.
@@ -45,14 +45,14 @@ diagnostics() {
   log "Writing diagnostics to $d"
   kubectl -n auth logs -l app=dex --all-containers --tail=500 >"$d/dex.log" 2>&1 || true
   kubectl -n auth get deployment dex -o yaml >"$d/dex-deployment.yaml" 2>&1 || true
-  kubectl -n "$ARGOCD_NS" get applications.argoproj.io dex -o yaml >"$d/dex-application.yaml" 2>&1 || true
+  engine_diagnostics "$d" dex >/dev/null 2>&1 || true
   kubectl -n auth get events --sort-by=.lastTimestamp >"$d/events.txt" 2>&1 || true
 }
 cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   rm -f "$values"
-  helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
+  helm upgrade "$RELEASE" "$CHART" -n "$RELEASE_NS" -f "$installed" >/dev/null 2>&1 || true
   # Wait until Dex runs the core config again (no keelson.io/dex-config annotation), so a rerun starts clean.
   for _ in $(seq 1 60); do
     [[ -z "$(kubectl -n auth get deployment dex -o jsonpath="$ANNOTATION" 2>/dev/null || true)" ]] && break
@@ -65,7 +65,7 @@ cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with
 # keelson.selfSource for MODULES=profiles). The upgrade adds the scenario on top; cleanup restores them.
 installed="$E2E_CACHE/auth-oidc-installed-values.yaml"
 mkdir -p "$E2E_CACHE"
-helm get values "$RELEASE" -n "$ARGOCD_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
+helm get values "$RELEASE" -n "$RELEASE_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
 on_exit cleanup
 
 # 1. The binding and a throwaway Secret with random values.
@@ -81,12 +81,12 @@ log "2/5 Upgrading Keelson with the auth-oidc scenario (issuer $ISSUER)"
 # Helm replaces a whole list, so --set cannot change one field of the connector. Use a copy of the file.
 sed "s|^\( *issuer: \).*|\1$ISSUER|" "$SCENARIO" >"$values"
 grep -q "issuer: $ISSUER" "$values" || fail "could not set the issuer in the scenario values"
-helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$values" >/dev/null
+helm upgrade "$RELEASE" "$CHART" -n "$RELEASE_NS" -f "$installed" -f "$values" >/dev/null
 
 # 3. Wait for the Dex pods that run the new config. The release manifest has the hash of the Dex config
 # (the keelson.io/dex-config annotation of the pod template). Wait until the Deployment has this hash,
-# the dex Application is Synced and Healthy, and the rollout is done.
-expected="$(helm get manifest "$RELEASE" -n "$ARGOCD_NS" | grep -o 'keelson.io/dex-config: "[0-9a-f]*"' | head -n 1 | sed 's/.*"\(.*\)"/\1/')"
+# the engine reports dex as ready, and the rollout is done.
+expected="$(helm get manifest "$RELEASE" -n "$RELEASE_NS" | grep -o 'keelson.io/dex-config: "[0-9a-f]*"' | head -n 1 | sed 's/.*"\(.*\)"/\1/')"
 [[ -n "$expected" ]] || fail "the release manifest has no keelson.io/dex-config hash"
 log "3/5 Waiting for Dex to run the config with hash ${expected:0:12}"
 for _ in $(seq 1 60); do
@@ -94,13 +94,8 @@ for _ in $(seq 1 60); do
   sleep 5
 done
 [[ "$(kubectl -n auth get deployment dex -o jsonpath="$ANNOTATION" 2>/dev/null || true)" == "$expected" ]] \
-  || fail "the dex Deployment did not get the new config hash in 300s (did ArgoCD sync the dex Application?)"
-for _ in $(seq 1 60); do
-  state="$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io dex -o jsonpath='{.status.sync.status}/{.status.health.status}' 2>/dev/null || true)"
-  [[ "$state" == "Synced/Healthy" ]] && break
-  sleep 5
-done
-[[ "${state:-}" == "Synced/Healthy" ]] || fail "the dex Application is ${state:-unknown}, not Synced/Healthy, after 300s"
+  || fail "the dex Deployment did not get the new config hash in 300s (did $E2E_ENGINE sync dex?)"
+engine_ready dex 300 || fail "dex is not ready after 300s"
 kubectl -n auth rollout status deployment/dex --timeout=300s >/dev/null || fail "the dex rollout did not finish in 300s"
 
 # 4. Dex opened the connector? Read the log of the pods with the new hash only.

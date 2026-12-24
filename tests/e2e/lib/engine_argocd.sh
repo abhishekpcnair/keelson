@@ -74,20 +74,26 @@ engine_ready() {
   done
 }
 
-# engine_sync <name> <seconds>: force a sync of <name> at its target revision and return when this
-# request has finished: 0 for Succeeded, 1 for Failed, Error or no result in time. An operation left
+# engine_sync <name> <seconds>: force a sync of <name> at its target revision, with its own
+# syncOptions as `argocd app sync` does (without ServerSideApply=true, two Spark CRDs are too big to
+# apply), and return when this request has finished: 0 for Succeeded, 1 for Failed, Error or no result in time. An operation left
 # by someone else does not count: the user and a new start time must match.
 engine_sync() {
-  local name="$1" deadline=$((SECONDS + $2)) user=keelson-e2e before rev who started phase
+  local name="$1" deadline=$((SECONDS + $2)) user=keelson-e2e before json request who started phase
   local op='.status.operationState'
   while [[ "$(_argo_apps "$name" -o "jsonpath={$op.phase}")" == Running ]]; do
     (( SECONDS < deadline )) || { echo "engine_sync $name: an earlier operation was still running after $2s" >&2; return 1; }
     sleep 5
   done
   before="$(_argo_apps "$name" -o "jsonpath={$op.startedAt}")" || return 1
-  rev="$(_argo_apps "$name" -o 'jsonpath={.spec.source.targetRevision}')" || return 1
+  json="$(_argo_apps "$name" -o json)" || return 1
+  request="$(py -c 'import json, sys
+spec = json.load(sys.stdin)["spec"]
+print(json.dumps({"operation": {"initiatedBy": {"username": sys.argv[1]}, "sync": {
+    "revision": spec["source"]["targetRevision"],
+    "syncOptions": (spec.get("syncPolicy") or {}).get("syncOptions") or []}}}))' "$user" <<<"$json")" || return 1
   kubectl --request-timeout=20s -n "$(engine_namespace)" patch applications.argoproj.io "$name" --type merge \
-    -p "{\"operation\":{\"initiatedBy\":{\"username\":\"$user\"},\"sync\":{\"revision\":\"$rev\"}}}" >/dev/null || return 1
+    -p "$request" >/dev/null || return 1
   while :; do
     read -r who started phase <<<"$(_argo_apps "$name" -o "jsonpath={$op.operation.initiatedBy.username} {$op.startedAt} {$op.phase}" || true)" || true
     if [[ "$who" == "$user" && -n "$started" && "$started" != "$before" ]]; then

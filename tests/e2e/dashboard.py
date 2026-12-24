@@ -17,10 +17,10 @@ Checks:
      the kubeflow-userid header path through Istio. A `403 RBAC: access denied` right after the
      login is retried (5 tries, 5 s apart, never silent; #139). Any other status fails at once.
   3. Every PodDefault webhook has a non-empty caBundle, and still has one after a forced
-     sync of the `dashboard` Application (a sync re-applies the upstream caBundle: "", so this
-     is what proves RespectIgnoreDifferences works); the Application stays Synced.
+     sync of `dashboard` (a sync re-applies the upstream caBundle: "", so this is what proves that
+     the engine ignores the field); `dashboard` is still ready.
   4. GET /api/dashboard-links equals data.links of the live ConfigMap kubeflow/dashboard-config, which
-     equals the dashboard Application's /data/links patch, else restated/dashboard-links.yaml. Parsed
+     equals the /data/links patch the engine applies to the module, else restated/dashboard-links.yaml. Parsed
      JSON, never bytes (#216, ruling point 5).
 """
 import importlib.util
@@ -42,7 +42,6 @@ UPSTREAM_TESTS = ROOT / ".cache/upstream" / TAG / "tests"
 ENDPOINT = os.environ.get("KEELSON_ENDPOINT", "http://localhost:8080")
 DEX_USER = os.environ.get("KEELSON_DEX_USER", "user@example.com")      # upstream static test user (Kind only)
 DEX_PASSWORD = os.environ.get("KEELSON_DEX_PASSWORD", "12341234")      # upstream default; not a Keelson secret
-ARGOCD_NS = os.environ.get("KEELSON_ARGOCD_NAMESPACE", "argocd")
 WEBHOOK = "poddefaults-webhook-mutating-webhook-configuration"
 SYNC_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_SYNC_TIMEOUT_SECONDS", "300"))
 ENV_INFO_TRIES = 5
@@ -90,47 +89,28 @@ def ca_bundles():
     return [w.get("clientConfig", {}).get("caBundle", "") for w in cfg.get("webhooks", [])]
 
 
-def app(jsonpath):
-    return kubectl("-n", ARGOCD_NS, "get", "applications.argoproj.io", "dashboard", "-o", f"jsonpath={jsonpath}")
+def engine(*args):
+    """Run one engine_* function of tests/e2e/lib/engine.sh. Returns (it succeeded, its output or its error)."""
+    r = subprocess.run([str(ROOT / "tests/e2e/lib/engine_cli.sh"), *map(str, args)], capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
 
 
-def expected_links(spec, restated_text):
-    """(parsed menu, where it comes from): the Application's /data/links patch on ConfigMap
-    dashboard-config, else the `links` of restated/dashboard-links.yaml (#216)."""
-    for p in ((spec.get("source") or {}).get("kustomize") or {}).get("patches") or []:
+def engine_state(name):
+    """(state, detail) of one delivery object: state is ready, progress or failed."""
+    ok, out = engine("engine_status", name)
+    fields = out.split(maxsplit=4)
+    return (fields[2], fields[4]) if ok and len(fields) == 5 else ("unknown", out)
+
+
+def expected_links(patches, restated_text):
+    """(parsed menu, where it comes from): the /data/links patch on ConfigMap dashboard-config
+    in the module's patches (engine_module_patches), else the `links` of restated/dashboard-links.yaml (#216)."""
+    for p in patches:
         if (p.get("target") or {}).get("name") == "dashboard-config":
             for op in yaml.safe_load(p.get("patch") or "") or []:
                 if op.get("path") == "/data/links":
-                    return json.loads(op["value"]), "the dashboard Application's patch"
+                    return json.loads(op["value"]), "the dashboard module's patch"
     return json.loads(yaml.safe_load(restated_text)["links"]), "restated/dashboard-links.yaml"
-
-
-SMOKE_USER = "keelson-dashboard-smoke"
-
-
-def force_sync():
-    """Start a sync of the dashboard Application and wait until that sync has finished.
-
-    Wait first until no operation runs (ArgoCD refuses a new operation while one is in progress).
-    Then find our own operation by initiatedBy.username and a new start time.
-    """
-    deadline = time.time() + SYNC_TIMEOUT_SECONDS
-    while app("{.status.operationState.phase}") == "Running" and time.time() < deadline:
-        time.sleep(5)
-    if app("{.status.operationState.phase}") == "Running":
-        return "Blocked: an earlier ArgoCD operation was still running after the timeout"
-    before = app("{.status.operationState.startedAt}")
-    kubectl("-n", ARGOCD_NS, "patch", "applications.argoproj.io", "dashboard", "--type", "merge", "-p",
-            json.dumps({"operation": {"initiatedBy": {"username": SMOKE_USER},
-                                      "sync": {"revision": app("{.spec.source.targetRevision}")}}}))
-    while time.time() < deadline:
-        user = app("{.status.operationState.operation.initiatedBy.username}")
-        phase, started = app("{.status.operationState.phase}"), app("{.status.operationState.startedAt}")
-        # A new start time too: an operation left by an earlier smoke run has our username already.
-        if user == SMOKE_USER and started != before and phase in ("Succeeded", "Failed", "Error"):
-            return phase
-        time.sleep(5)
-    return "Timeout"
 
 
 def check(ok, msg):
@@ -200,15 +180,16 @@ def main():
 
     bundles = ca_bundles()
     check(bool(bundles) and all(bundles), f"caBundle injected by cert-manager on all {len(bundles)} webhook(s)")
-    phase = force_sync()
-    check(phase == "Succeeded", f"forced sync of the dashboard Application: {phase}")
+    ok, out = engine("engine_sync", "dashboard", SYNC_TIMEOUT_SECONDS)
+    check(ok, f"forced sync of dashboard: {'Succeeded' if ok else out}")
     bundles = ca_bundles()
     check(bool(bundles) and all(bundles), "caBundle still set on every webhook after the forced sync")
-    sync = app("{.status.sync.status}")
-    check(sync == "Synced", f"dashboard Application sync status: {sync}")
+    state, detail = engine_state("dashboard")
+    check(state == "ready", f"dashboard after the forced sync: {state} ({detail})")
 
-    spec = json.loads(kubectl("-n", ARGOCD_NS, "get", "applications.argoproj.io", "dashboard", "-o", "json"))["spec"]
-    want, source = expected_links(spec, (ROOT / "charts/keelson/restated/dashboard-links.yaml").read_text())
+    ok, out = engine("engine_module_patches", "dashboard")
+    check(ok, "read the patches of the dashboard module" + ("" if ok else f": {out}"))
+    want, source = expected_links(json.loads(out), (ROOT / "charts/keelson/restated/dashboard-links.yaml").read_text())
     live = json.loads(kubectl("-n", "kubeflow", "get", "configmap", "dashboard-config", "-o", "jsonpath={.data.links}"))
     check(live == want, f"ConfigMap dashboard-config links equal {source}")
     r = requests.get(f"{ENDPOINT}/api/dashboard-links", headers=headers, timeout=15, allow_redirects=False,

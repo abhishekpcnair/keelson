@@ -22,7 +22,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=tests/e2e/idp-keycloak.sh
 source "$(dirname "${BASH_SOURCE[0]}")/idp-keycloak.sh"
 
-ARGOCD_NS="${ARGOCD_NS:-argocd}"
+RELEASE_NS="$(engine_namespace)"
 RELEASE=keelson
 CHART="$E2E_ROOT/charts/keelson"
 SCENARIO="$E2E_ROOT/tests/e2e/scenarios/groups/values.yaml"
@@ -35,12 +35,12 @@ DOMAIN="$(py -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["domain
 
 for bin in kubectl helm openssl curl; do command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"; done
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "groups.py uses localhost:8080; unset GATEWAY_PORT"
-kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles >/dev/null 2>&1 \
-  || fail "no 'keelson-profiles' Application; run 'make e2e MODULES=profiles' first"
+engine_status keelson-profiles >/dev/null 2>&1 \
+  || fail "keelson-profiles is not installed; run 'make e2e MODULES=profiles' first"
 
 mkdir -p "$E2E_CACHE"
 installed="$E2E_CACHE/groups-installed-values.yaml"
-helm get values "$RELEASE" -n "$ARGOCD_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
+helm get values "$RELEASE" -n "$RELEASE_NS" -o yaml >"$installed" || fail "could not read the values of release $RELEASE"
 grep -q 'selfSource' "$installed" || fail "the release has no keelson.selfSource override; run 'make e2e MODULES=profiles' first"
 
 diagnostics() {
@@ -52,13 +52,13 @@ diagnostics() {
   kubectl -n "$KEYCLOAK_NS" logs deployment/keycloak --tail=500 >"$d/keycloak.log" 2>&1 || true
   kubectl -n "$NS" logs "deployment/$M2M" -c istio-proxy --tail=200 >"$d/m2m-istio-proxy.log" 2>&1 || true
   kubectl -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --tail=500 >"$d/oauth2-proxy.log" 2>&1 || true
-  kubectl -n "$ARGOCD_NS" get applications.argoproj.io keelson-profiles dex oauth2-proxy -o yaml >"$d/applications.yaml" 2>&1 || true
+  engine_diagnostics "$d" keelson-profiles dex oauth2-proxy >/dev/null 2>&1 || true
 }
 cleanup() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if (( E2E_EXIT_RC != 0 )); then diagnostics; fi
   log "Cleaning up"
   kubectl -n "$NS" delete deployment,service "$M2M" --ignore-not-found >/dev/null 2>&1 || true
-  helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" >/dev/null 2>&1 || true
+  helm upgrade "$RELEASE" "$CHART" -n "$RELEASE_NS" -f "$installed" >/dev/null 2>&1 || true
   kubectl -n auth delete secret "$DEX_SECRET" --ignore-not-found >/dev/null 2>&1 || true
   keycloak_down
   # The Profile has Prune=false, so the namespace stays. It is test-only: delete it.
@@ -74,7 +74,7 @@ wait_for() {  # wait_for <seconds> <description> <command...>
     sleep 5
   done
 }
-app_ok() { [[ "$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o jsonpath='{.status.sync.status}/{.status.health.status}')" == Synced/Healthy ]]; }
+wait_ready() { engine_ready "$1" 300 || fail "$1 is not ready after 300s"; }
 # With connectors the Dex issuer is public (#257); oauth2-proxy gets it as an env var.
 proxy_issuer_ok() {
   [[ "$(kubectl -n oauth2-proxy get deploy oauth2-proxy \
@@ -87,18 +87,18 @@ keycloak_up "http://$DOMAIN/dex/callback"
 kubectl -n auth create secret generic "$DEX_SECRET" \
   --from-literal=clientID="$KEYCLOAK_CLIENT_ID" --from-literal=clientSecret="$KEYCLOAK_CLIENT_SECRET" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-helm upgrade "$RELEASE" "$CHART" -n "$ARGOCD_NS" -f "$installed" -f "$SCENARIO" >/dev/null
+helm upgrade "$RELEASE" "$CHART" -n "$RELEASE_NS" -f "$installed" -f "$SCENARIO" >/dev/null
 
 # 2. The group resources exist and Dex runs the new config.
 log "2/6 Waiting for the namespace $NS, its group resources, the Dex config and oauth2-proxy"
 wait_for 600 "namespace $NS" kubectl get namespace "$NS"
 wait_for 300 "RequestAuthentication keelson-groups" kubectl -n "$NS" get requestauthentications.security.istio.io keelson-groups
 wait_for 300 "AuthorizationPolicy keelson-groups" kubectl -n "$NS" get authorizationpolicies.security.istio.io keelson-groups
-wait_for 300 "keelson-profiles Synced/Healthy" app_ok keelson-profiles
-wait_for 300 "dex Synced/Healthy" app_ok dex
+wait_ready keelson-profiles
+wait_ready dex
 kubectl -n auth rollout status deployment/dex --timeout=300s >/dev/null || fail "the dex rollout did not finish in 300s"
 wait_for 300 "oauth2-proxy OAUTH2_PROXY_OIDC_ISSUER_URL=http://$DOMAIN/dex" proxy_issuer_ok
-wait_for 300 "oauth2-proxy Synced/Healthy" app_ok oauth2-proxy
+wait_ready oauth2-proxy
 kubectl -n oauth2-proxy rollout status deployment/oauth2-proxy --timeout=300s >/dev/null || fail "the oauth2-proxy rollout did not finish in 300s"
 
 # 3. RBAC through the group RoleBinding only.
