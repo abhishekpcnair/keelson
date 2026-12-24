@@ -18,6 +18,7 @@ or `keelson` module is one HelmRelease per `flux.releases` entry.
       - a HelmRelease in the rendered output has exactly these post-render patches: a delete patch
         for each kind of the other releases and a keep patch for each `keep` kind. The target of a
         patch is only a `kind`; `keep: all` is the kind `.*`. Any other patch fails: it could undo
+        a keep. So does `commonMetadata`: Flux applies it after the patches, so it could add or undo
         a keep. With `instances`, the release name ends in `-<instance>`.
 
 Without a cached chart a `helm` module prints SKIP, and fails with CI=true (run `make chart-cache`).
@@ -120,7 +121,9 @@ def chart_kinds(name: str, module: dict, rendered: pathlib.Path, cache: pathlib.
         if rc:
             errors.append(f"F6 {name}: {where}: helm template fails: {out.strip()}")
             continue
-        kinds |= {doc.get("kind") for _, doc in rendered_modules.read_text(where, out).resources}
+        render = rendered_modules.read_text(where, out)
+        errors += [f"F6 {name}: {e}" for e in render.errors]
+        kinds |= {doc.get("kind") for _, doc in render.resources}
     return kinds
 
 
@@ -135,9 +138,11 @@ def check_releases(name: str, module: dict, rendered, errors: list) -> list:
            for key in ("kinds", "keep") if r.get(key) != "all" and not (
                isinstance(r.get(key), list) and all(isinstance(k, str) for k in r[key]) and (r[key] or key == "keep"))]
     names = [r.get("name") for r in releases]
-    if len(set(names)) != len(names):
+    unnamed = [i for i, n in enumerate(names) if not (isinstance(n, str) and n)]
+    bad += [f"F6 {name}: flux.releases[{i}] has no name, or its name is not a string" for i in unnamed]
+    if not unnamed and len(set(names)) != len(names):
         bad.append(f"F6 {name}: release names are not unique: {names}")
-    if names[0] != name:
+    if 0 not in unnamed and names[0] != name:
         bad.append(f"F6 {name}: the first release must be named {name}, got {names[0]}")
     if len(releases) > 1 and any(r.get("kinds") == "all" for r in releases):
         bad.append(f"F6 {name}: kinds: all is allowed only with one release")
@@ -198,6 +203,8 @@ def check_rendered(render, releases: dict, modules: dict, errors: list) -> int:
             if m.name not in want:
                 continue
             release, actions = want[m.name], {"delete": set(), "keep": set()}
+            if m.source.raw.get("commonMetadata"):
+                errors.append(f"{where}:{m.name}: commonMetadata is set; Flux applies it after the patches, so it can change what is kept")
             for i, p in enumerate(m.patches):
                 action, kind = patch_action(p)
                 if action:

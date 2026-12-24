@@ -16,6 +16,7 @@ import check_flux_registry as cfr  # noqa: E402
 REPO = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "tests/fixtures/flux/registry"
 FLUX_RENDER = (REPO / "tests/fixtures/flux/rules/pass.yaml").read_text()
+UNREADABLE = "{apiVersion: helm.toolkit.fluxcd.io/v2, kind: HelmThing, metadata: {name: a}}"  # an engine kind with no reader
 PLAIN = "{apiVersion: v1, kind: ConfigMap, metadata: {name: a}}"
 
 
@@ -82,11 +83,39 @@ class Fixtures(Case):
 
 
 class Repo(unittest.TestCase):
-    def test_this_repo_passes_with_its_edges_and_modules(self):
+    """main() on the real module files, goldens and edge table."""
+
+    def run_repo(self, rendered):
         with tempfile.TemporaryDirectory() as d:
-            (pathlib.Path(d) / "a.yaml").write_text(PLAIN)
-            code, out = run("--rendered", d, "--modules", REPO / "charts/keelson/modules", "--golden", REPO / "tests/golden",
-                            "--edges", REPO / "hack/flux_edges.yaml")
+            (pathlib.Path(d) / "flux.yaml").write_text(rendered)
+            return run("--rendered", d, "--modules", REPO / "charts/keelson/modules", "--golden", REPO / "tests/golden",
+                       "--edges", REPO / "hack/flux_edges.yaml")
+
+    def test_rendered_helmreleases_are_checked(self):
+        code, out = self.run_repo(FLUX_RENDER)
+        self.assertEqual((code, fails(out)), (0, []), out)
+        self.assertIn("F6 checked 2 module(s) and 3 rendered HelmRelease(s)\n", out)
+
+        docs = list(yaml.safe_load_all(FLUX_RENDER))
+        tls = next(d for d in docs if d["metadata"]["name"] == "keelson-tls")
+        tls["spec"]["postRenderers"][0]["kustomize"]["patches"][0]["target"] = {"kind": "Certificate"}
+        code, out = self.run_repo(yaml.safe_dump_all(docs))
+        self.assertEqual((code, fails(out)), (
+            1, ["F6 flux.yaml:keelson-tls: keep patches cover ['Certificate'], want ['.*']"]), out)
+
+    def test_what_the_reader_cannot_read_fails(self):
+        code, out = self.run_repo(f"{FLUX_RENDER}\n---\n{UNREADABLE}")
+        self.assertEqual((code, len(fails(out))), (1, 1), out)
+        self.assertIn("no reader for kind HelmThing", fails(out)[0])
+
+        docs = list(yaml.safe_load_all(FLUX_RENDER))
+        next(d for d in docs if d["metadata"]["name"] == "keelson-tls")["spec"]["postRenderers"] = {"kustomize": {}}
+        code, out = self.run_repo(yaml.safe_dump_all(docs))
+        self.assertEqual(code, 1, out)
+        self.assertIn("HelmRelease keelson-tls: spec.postRenderers is not a list of post-renderers", fails(out)[0])
+
+    def test_this_repo_passes_with_its_edges_and_modules(self):
+        code, out = self.run_repo(PLAIN)
         self.assertEqual((code, fails(out)), (0, []), out)
         for name in ("keelson-profiles: 2 release(s), 4 kind(s)", "keelson-tls: 1 release(s)"):
             self.assertIn(f"F6 {name}", out)
@@ -132,6 +161,36 @@ class Releases(Case):
                 self.data["modules"]["profiles"]["flux"] = {"releases": releases} if releases is not None else {}
                 self.assertOneFail(text)
 
+    def test_every_data_kind_must_be_kept(self):
+        # Written out, not read from ALWAYS_KEEP: this is the data-loss rule of ADR 0012 point 3.
+        for kind in ("PersistentVolumeClaim", "StatefulSet", "Deployment", "Namespace", "Profile", "CustomResourceDefinition"):
+            with self.subTest(kind=kind):
+                self.data["golden"]["profiles"] = [kind]
+                self.data["modules"]["profiles"]["flux"]["releases"] = [{"name": "profiles", "kinds": [kind], "keep": []}]
+                self.assertOneFail(f"release profiles holds {kind} and must keep it")
+
+    def test_release_without_a_name_fails(self):
+        for i in (0, 1):
+            for change in ({"nam": "x"}, {"name": ""}, {"name": ["x"]}):
+                with self.subTest(release=i, change=change):
+                    data = copy.deepcopy(self.data)
+                    releases = data["modules"]["profiles"]["flux"]["releases"]
+                    del releases[i]["name"]
+                    releases[i].update(change)
+                    self.assertOneFail(f"F6 profiles: flux.releases[{i}] has no name", data=data)
+
+    def test_component_golden_the_reader_cannot_read_fails(self):
+        self.run_data()  # writes the files
+        golden = self.tmp / "golden/more"
+        golden.mkdir()
+        (golden / "values.yaml").write_text("component: profiles\n")
+        (golden / "expected.yaml").write_text(UNREADABLE)
+        self.assertOneFail("no reader for kind HelmThing")
+
+    def test_no_module_file_fails(self):
+        code, out = self.run_data({"modules": {}, "golden": {}, "edges": []})
+        self.assertIn("no module file in", str(code), out)
+
     def test_duplicate_release_name_fails(self):
         self.data["modules"]["profiles"]["flux"]["releases"][1]["name"] = "profiles"
         self.assertOneFail("release names are not unique")
@@ -161,7 +220,7 @@ class Chart(Case):
             "flux": {"releases": [{"name": "mlflow", "kinds": "all", "keep": ["Deployment"]}]}}
 
     def chart(self, *kinds, rc=0):
-        (self.tmp / "charts").mkdir()
+        (self.tmp / "charts").mkdir(exist_ok=True)
         (self.tmp / "charts/mlflow-1.2.3.tgz").write_text("")
         out = yaml.safe_dump_all({"apiVersion": "v1", "kind": k} for k in kinds) if not rc else "boom"
         return mock.patch.object(cfr.helm_check, "render_chart", return_value=(rc, out))
@@ -176,6 +235,25 @@ class Chart(Case):
     def test_data_kind_of_the_chart_must_be_kept(self):
         with self.chart("Deployment", "PersistentVolumeClaim"):
             self.assertOneFail("release mlflow holds PersistentVolumeClaim and must keep it", rendered=self.APP)
+
+    def test_another_modules_chart_is_not_read(self):
+        kserve = yaml.safe_load(self.APP)
+        kserve["metadata"]["name"] = "kserve"
+        for change in ({"chart": "kserve"}, {"repoURL": "ghcr.io/other/charts"}):
+            with self.subTest(change=change):
+                other = copy.deepcopy(kserve)
+                other["spec"]["source"].update(change)
+                # helm_check yields only allowlisted charts, so allow both.
+                allowed = {r: {"mlflow", "kserve"} for r in ("ghcr.io/mlflow/charts", "ghcr.io/other/charts")}
+                with mock.patch.object(cfr.helm_check, "CHART_REPOS", allowed), self.chart("Deployment") as render:
+                    (self.tmp / "charts/kserve-1.2.3.tgz").write_text("")
+                    code, out = self.run_data(rendered=f"{self.APP}---\n{yaml.safe_dump(other)}")
+                self.assertEqual((code, render.call_count), (0, 1), out)
+
+    def test_chart_output_the_reader_cannot_read_fails(self):
+        with self.chart("Deployment") as render:
+            render.return_value = (0, f"{render.return_value[1]}---\n{UNREADABLE}")
+            self.assertOneFail("no reader for kind HelmThing", rendered=self.APP)
 
     def test_chart_that_does_not_render_fails(self):
         with self.chart(rc=1):
@@ -240,11 +318,18 @@ class Rendered(unittest.TestCase):
                        {"patch": keep["patch"].replace("policy: keep", "policy: null")},
                        {"patch": keep["patch"].replace("helm.sh/resource-policy: keep", "kustomize.toolkit.fluxcd.io/prune: disabled")},
                        {"patch": "- {op: remove, path: /metadata/annotations}"}, {"patch": "a: [b"},
-                       {"patch": "metadata: {name: x}\nspec: {$patch: delete}"}):
+                       {"patch": "metadata: {name: x}\nspec: {$patch: delete}"},
+                       {"patch": keep["patch"] + "\nspec: {replicas: 0}"}):
             with self.subTest(change=change):
                 self.docs = copy.deepcopy(self.DOCS)
                 self.patches("keelson-tls").append({**keep, **change})
                 self.assertFails("keelson-tls: patch 1 is not a delete or a keep patch")
+
+    def test_common_metadata_fails(self):
+        for value in ({"annotations": {cfr.KEEP: "keep"}}, {"labels": {"a": "b"}}):
+            with self.subTest(value=value):
+                self.docs["keelson-profiles-access"]["spec"]["commonMetadata"] = value
+                self.assertFails("flux.yaml:keelson-profiles-access: commonMetadata is set")
 
     def test_missing_release_fails(self):
         del self.docs["keelson-profiles-access"]
