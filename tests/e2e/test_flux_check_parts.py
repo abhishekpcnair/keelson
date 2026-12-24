@@ -41,12 +41,15 @@ class Stubbed(unittest.TestCase):
 class Track(Stubbed):
     RENAMED = "ConfigMap ns/params-"
 
-    def track(self, configmaps, *expected, pvc="u1"):
-        """One `track` of Kustomization `app`. configmaps: the names in its inventory and in the cluster."""
-        ks = {"items": [{"metadata": {"name": "app"}, "status": {"inventory": {"entries": [{"id": f"ns_{c}__ConfigMap", "v": "v1"} for c in configmaps]}}}]}
+    def track(self, configmaps, *expected, pvc="u1", live=None, owner=True, deployments=()):
+        """One `track` of Kustomization `app`. configmaps, deployments: the names in its inventory. live: the
+        ConfigMaps in the cluster, when they differ. owner=False: the Kustomization itself is gone."""
+        ids = [f"ns_{c}__ConfigMap" for c in configmaps] + [f"ns_{d}_apps_Deployment" for d in deployments]
+        ks = {"items": [{"metadata": {"name": "app"}, "status": {"inventory": {"entries": [{"id": i, "v": "v1"} for i in ids]}}}] if owner else []}
         return self.run_with({"kustomizations.kustomize.toolkit.fluxcd.io": json.dumps(ks),
                               "persistentvolumeclaims": f"ns data {pvc} <none>\n" if pvc else "",
-                              "ConfigMap": "".join(f"ns {c} uid-{c} <none>\n" for c in configmaps)},
+                              "deployments.apps": "".join(f"ns {d} uid-{d} <none>\n" for d in deployments),
+                              "ConfigMap": "".join(f"ns {c} uid-{c} <none>\n" for c in (configmaps if live is None else live))},
                              sys.executable, "-c", TRACK, str(self.tmp / "state.json"), "flux-system", "step", *expected)
 
     def test_a_rename_passes_only_in_a_step_that_names_it(self):
@@ -75,6 +78,24 @@ class Track(Stubbed):
                 (self.tmp / "state.json").unlink(missing_ok=True)
                 self.track([])
                 self.assertIn("1 tracked objects were lost", self.track([], "PersistentVolumeClaim ns/data", pvc=pvc).stderr)
+
+    # The pruned rule has three conditions (#429). In each test below only one of them is false, and the step
+    # names the object, so the test fails when that condition is taken out of `track`.
+    def lost(self, r, row):
+        self.assertEqual((r.returncode, "1 tracked objects were lost" in r.stderr), (1, True), r.stdout + r.stderr)
+        self.assertRegex(r.stdout, row)
+
+    def test_a_data_kind_that_leaves_an_inventory_is_not_excused(self):
+        self.track([], deployments=["web"])
+        self.lost(self.track([], "Deployment ns/web"), r"LOST +Deployment +ns/web")
+
+    def test_a_rename_is_not_excused_when_its_kustomization_is_gone(self):
+        self.track(["params-a"])
+        self.lost(self.track([], self.RENAMED, owner=False), r"LOST +ConfigMap +ns/params-a")
+
+    def test_an_object_still_in_the_inventory_is_not_excused(self):
+        self.track(["params-a"])
+        self.lost(self.track(["params-a"], self.RENAMED, live=[]), r"LOST +ConfigMap +ns/params-a")
 
 
 class UpgradeOrderReads(Stubbed):
