@@ -16,6 +16,7 @@
 **GitOps-first Kubeflow.** Keelson deploys the official Kubeflow manifests at a pinned release, with no forked templates and no forked images.
 You write one `values.yaml`, and a JSON schema checks it before anything is rendered.
 One Helm chart turns it into ArgoCD Applications, and ArgoCD installs and keeps Kubeflow in sync.
+Flux can do this job instead. That is experimental and comes with `v0.6.0`: see [Flux setup](docs/flux.md).
 
 Keelson is an independent project. It is not affiliated with the Kubeflow project or with deployKF.
 
@@ -102,7 +103,7 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
-You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
+You need a cluster that already runs ArgoCD. (For Flux, experimental, follow [Flux setup](docs/flux.md) instead.) Install the signed chart from the OCI registry:
 
 ```sh
 helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.2

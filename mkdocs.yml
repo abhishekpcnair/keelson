@@ -58,6 +58,7 @@ nav:
   - Get started:
       - Quickstart on Kind: quickstart-kind.md
       - ArgoCD setup: argocd.md
+      - Flux setup (experimental): flux.md
       - Run on AKS: guides/aks.md
       - Choosing an installer: comparison.md
       - Move from deployKF: guides/from-deploykf.md
