@@ -7,6 +7,7 @@ import re
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e_matrix as m  # noqa: E402
@@ -71,9 +72,9 @@ class Defaults(unittest.TestCase):
         v051 = m.DEFAULTS["integration/v0.5.1"]
         self.assertEqual(v051[:-1], v05[:-1] + ["kserve-jwt:helm", "kserve-jwt:root-app"])
         self.assertEqual(v051[-1], "upgrade:root-app")
-        # integration/v0.6 keeps every v0.5.1 scope and adds the spark scopes (#206).
+        # integration/v0.6 keeps every v0.5.1 scope and adds the spark scopes (#206) and the two Flux scopes (#395).
         v06 = m.DEFAULTS["integration/v0.6"]
-        self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app"])
+        self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
@@ -144,6 +145,17 @@ class PullRequestFlux(unittest.TestCase):
             mods = m.run_sh_modules(f.read())
         self.assertEqual([e["engine"] for e in m.build(m.PR_FLUX, mods)["include"]], ["flux"])
 
+    def test_flux_scope_already_in_the_default_list(self):
+        # #395: a default list that has the pull-request Flux scope still gives it once, in its own place.
+        with unittest.mock.patch.dict(m.DEFAULTS, {"integration/v9": ["core:helm@flux", "tls:helm", "upgrade:root-app"]}):
+            got = m.pr_scopes("integration/v9", "fix/1", changed=["hack/kind-up.sh"])
+            self.assertEqual(got, ["core:helm@flux", "tls:helm", "upgrade:root-app"])
+            self.assertEqual(len(m.build(got, {"core", "tls", "profiles"})["include"]), 3)   # build fails on a scope listed twice
+        # The real v0.6 list has the push Flux scopes, not the pull-request one: that one is added once.
+        got = m.pr_scopes("integration/v0.6", "fix/1", changed=["hack/kind-up.sh"])
+        self.assertEqual(got, m.DEFAULTS["integration/v0.6"] + ["core:helm@flux"])
+        self.assertEqual([got.count(s) for s in m.PUSH_FLUX + m.PR_FLUX], [1, 1, 1])
+
 
 class Build(unittest.TestCase):
     mods = m.run_sh_modules(RUN_SH)
@@ -189,10 +201,19 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["checks"], " ".join(m.CHECKS.get(e["scope"], [])))
                 self.assertEqual(e["engine"], "argocd")
 
-    def test_no_flux_scope_by_default(self):
+    def test_flux_scopes_by_default(self):
+        # #395: only this milestone's list has Flux scopes, and they are the push scopes.
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
-                self.assertFalse([s for s in scopes if "@" in s])
+                self.assertEqual([s for s in scopes if "@" in s], m.PUSH_FLUX if branch == "integration/v0.6" else [])
+
+    def test_push_scopes_keep_the_follow_on_checks(self):
+        # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.
+        with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
+            mods = m.run_sh_modules(f.read())
+        profiles, tls = m.build(m.PUSH_FLUX, mods)["include"]
+        self.assertEqual(profiles["checks"], "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh tests/e2e/flux_checks.sh")
+        self.assertEqual(tls["checks"], "tests/e2e/tls_selfsigned.sh tests/e2e/flux_checks.sh")
 
     def test_hub_helm_runs_the_profile_move(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:
@@ -377,9 +398,31 @@ class Main(unittest.TestCase):
         self.assertEqual(old[0], 0)
         self.assertEqual(old[:2], new[:2])
 
+    def test_push(self):
+        # #395: a push runs exactly the two Flux scopes, whatever the other arguments say. They gate tags.
+        self.assertEqual(m.PUSH_FLUX, ["profiles:helm@flux", "tls:helm@flux"])
+        for extra in ([], ["--scopes", '["core:helm"]', "--base", "main", "--release-label", "no"]):
+            rc, out, _ = self.run_main("--event", "push", *extra)
+            self.assertEqual(rc, 0)
+            got = json.loads(out)["include"]
+            self.assertEqual([(e["scope"], e["engine"], e["install"]) for e in got],
+                             [("profiles:helm@flux", "flux", "helm"), ("tls:helm@flux", "flux", "helm")])
+            self.assertEqual([e["checks"].split()[-1] for e in got], [m.FLUX_CHECKS] * 2)
+
+    def test_dispatch_and_pr_output_is_unchanged(self):
+        # #395 changes no matrix of the other two events (main's list has no Flux scope).
+        rc, out, _ = self.run_main("--event", "workflow_dispatch", "--scopes", '["profiles:helm","tls:helm"]')
+        self.assertEqual((rc, out), (0, json.dumps(m.build(["profiles:helm", "tls:helm"], m.run_sh_modules(RUN_SH)),
+                                                   separators=(",", ":")) + "\n"))
+        rc, out, _ = self.run_main("--event", "pull_request", "--base", "main", "--head", "fix/1")
+        self.assertEqual([e["scope"] for e in json.loads(out)["include"]],
+                         ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm", "upgrade:root-app"])
+
     def test_other_event(self):
-        rc, _, _ = self.run_main("--event", "push")
-        self.assertEqual(rc, 1)
+        for event in ("schedule", "pushed", ""):
+            rc, out, err = self.run_main("--event", event)
+            self.assertEqual((rc, out), (1, ""))
+            self.assertIn("has no release matrix", err)
 
 
 if __name__ == "__main__":

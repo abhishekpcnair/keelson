@@ -3,9 +3,13 @@
 Checks that run only under Flux, after `make e2e`, on the same cluster (ADR 0012 point 12).
 `tests/e2e/flux_checks.sh` runs them. `hack/e2e_matrix.py` adds that script to the follow-on checks of every `@flux` scope.
 
-| Check | Shows |
-|---|---|
-| `50-engine-guard.sh` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster (#397) |
+The runner fails when no check ran for the scope of the job. So every `@flux` scope that CI runs needs at least one check here.
+
+| Check | Scopes | What it shows |
+|---|---|---|
+| `20-profile-added.sh` | `profiles:helm@flux` | A profile added to a running install settles, with a forced retry of the access release (ADR 0012 point 6). |
+| `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster (#397). |
+| `90-data-safety.sh` | `core:helm@flux`, `profiles:helm@flux`, `tls:helm@flux` | No workload or data is deleted when a Flux object goes (ADR 0012 point 3). It ends with `helm uninstall keelson`. |
 
 ## Add a check
 
@@ -19,7 +23,7 @@ Checks that run only under Flux, after `make e2e`, on the same cluster (ADR 0012
 ```
 
 The runner compares the line with `E2E_SCOPE`, the scope of the job. It prints `RUN <file>` for a match and `SKIP <file>: <reason>` for the rest.
-A check reads Flux state only through the `engine_*` functions of `../lib/engine.sh`.
+A check reads readiness through the `engine_*` functions of `../lib/engine.sh`. The interface has no function to suspend or delete a Flux object, or to read an inventory. A check that needs one of these calls `kubectl` with the full resource name.
 
 ## Run them by hand
 
