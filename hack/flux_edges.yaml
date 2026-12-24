@@ -1,0 +1,20 @@
+# Edges between a Flux Kustomization and a HelmRelease (#390, ADR 0012 point 4).
+# Flux `dependsOn` works only inside one kind, so these edges are not rendered: a HelmRelease retries every 30 s.
+# `from` waits for `to`. Say why that is safe on install and on upgrade. `make flux-registry` (F5) fails when a
+# cross-kind edge in charts/keelson/modules/ is not here, and when an entry here is no longer an edge.
+- from: keelson-tls
+  to: cert-manager-kubeflow
+  install: The install fails until the Certificate CRD exists, then retries.
+  upgrade: >-
+    Kept CRDs are never removed. An object is either accepted by the old CRD and valid under the new one,
+    or rejected and retried.
+- from: keelson-tls
+  to: istio-namespace
+  install: The install fails until the istio-system namespace exists, then retries.
+  upgrade: A kept Namespace is never removed.
+- from: keelson-profiles   # both releases of the module
+  to: dashboard
+  install: The install fails until the Profile CRD exists, then retries.
+  upgrade: >-
+    Kept CRDs are never removed. An object is either accepted by the old CRD and valid under the new one,
+    or rejected and retried.

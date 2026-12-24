@@ -12,7 +12,7 @@ self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "${1:-$(dirname "$0")/../..}"
 list=tests/e2e/lib/argocd_only.txt
 sep="[]\"', ]"   # between words, in shell and in a Python argument list
-short="$sep+(applications?|apps?)([]\"',/) ]|\$)"
+short="$sep+(applications?|apps?)([]\"',/);|&> ]|\$)"   # also "get apps; then" and "get apps|wc -l" (#391)
 pattern="applications?\.([a-z0-9]+\.)?argoproj\.io|ARGOCD_NS"
 pattern+="|(^|[^\`a-z])(kubectl|kd)[(\"', ][^|;&\`]*$short"   # after a backtick it is prose, not a call
 pattern+="|(^ *|[\"'])(get|patch|annotate|label|delete|describe|edit|wait|watch)[\"']?,?$short"
@@ -57,11 +57,19 @@ read|subprocess.run(["kubectl", "annotate", "app", name])
 read|    "get", "application",
 read|  get applications dex -o json
 read|ns="$ARGOCD_NS"
+read|if kubectl get apps; then
+read|kubectl -n argocd get applications|wc -l
+read|kubectl get app&
+read|kd get apps>"$tmp/apps.txt"
+read|  get apps; then
 fine|engine_status dex
 fine|kubectl -n auth get pods -l app=dex
 fine|kubectl -n "$NS" get sparkapplications.sparkoperator.k8s.io
 fine|kubectl kustomize "$UP/applications/kserve/kserve"
 fine|# `kubectl get applications -o json` returns them
 fine|kubectl get deployments.apps
+fine|kubectl get deployments.apps; then
+fine|kubectl -n auth get pods -l app=dex|wc -l
+fine|kubectl get pods; echo apps
 CASES
 if (( fails )); then echo "$fails problem(s)" >&2; exit 1; fi

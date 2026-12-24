@@ -1211,6 +1211,23 @@ class FluxScenarios(unittest.TestCase):
             self.assertEqual(self.run_main(), "1")
         self.assertIn("skipped flux: covered by twin argo\nkustomize_check: 1 scenario(s) built, 1 skipped\n", out.getvalue())
 
+    def test_main_runs_the_pointer_guard_and_reports_its_errors(self):  # #390
+        seen, out = [], io.StringIO()
+
+        def guard(chart, build_path, errors):
+            seen.append((chart, build_path("some/path")))
+            errors.append("pointer guard ran")
+            return 7, 3
+        with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                 check_upstream_refs=mock.Mock(return_value=[]), build=mock.Mock(return_value=(1, "not built")),
+                                 check_registry_pointers=guard), \
+                mock.patch.object(kc.kustomize_run, "build", return_value=subprocess.CompletedProcess([], 1, "", "not built")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), "1")
+        self.assertEqual(seen, [(pathlib.Path("charts/keelson"), (1, "not built"))])
+        self.assertIn("kustomize_check: 7 ignore pointer(s) checked in 3 build(s)\n", out.getvalue())
+        self.assertIn("FAIL pointer guard ran\n", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

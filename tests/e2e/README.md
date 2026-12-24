@@ -27,7 +27,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_ENGINE` | `argocd` | The GitOps engine under test. Only `argocd` exists so far; any other value is an error. See [Engine interface](#engine-interface). It is not `E2E_INSTALL`: that one says how the chart gets in. |
+| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. `flux` has an adapter, but the chart renders no Flux objects yet, so no Flux scope runs. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
@@ -53,7 +53,7 @@ Upstream's own tests hard-code `http://localhost:8080`. So with `domain` set (th
 
 ## Engine interface
 
-The harness asks the GitOps engine what is installed and whether it is ready. It does this only through the `engine_*` functions (#383, ADR 0012). `lib.sh` sources `lib/engine.sh`, which loads `lib/engine_<E2E_ENGINE>.sh`. Today that is `lib/engine_argocd.sh`. A second engine adds one file with the same functions.
+The harness asks the GitOps engine what is installed and whether it is ready. It does this only through the `engine_*` functions (#383, ADR 0012). `lib.sh` sources `lib/engine.sh`, which loads `lib/engine_<E2E_ENGINE>.sh`. That is `lib/engine_argocd.sh` or `lib/engine_flux.sh`. Both have the same functions.
 
 | Function | What it does |
 |---|---|
@@ -69,7 +69,7 @@ The harness asks the GitOps engine what is installed and whether it is ready. It
 | `engine_module_patches <module>` | Prints the patches the engine applies to the module, as a JSON list of `{target, patch}`. |
 | `engine_root_values` | Prints the values of a root install as JSON. It fails when there is none. |
 | `engine_info_check` | Checks the Docs, Troubleshooting and Stability rows (`lib/app_info.py`). An engine without them prints `not applicable: <reason>`. |
-| `engine_order_check` | Checks the install order (`lib/wave_order.py`). It prints `not applicable: <reason>` for a `helm` install under ArgoCD. |
+| `engine_order_check` | Checks the install order (ArgoCD: `lib/wave_order.py`, Flux: `lib/flux_order.py`). It prints `not applicable: <reason>` for a `helm` install under ArgoCD. |
 | `engine_register_registry` | Lets the engine pull from the in-cluster registry. `e2e_registry_push` calls it. |
 | `engine_self_source_args` | Prints the `helm` arguments that point component objects at the pushed chart, one per line. |
 | `engine_settle` | After an upgrade, waits until the engine works on the new chart. |
@@ -82,6 +82,29 @@ tests/e2e/lib/engine_cli.sh engine_status dashboard
 ```
 
 Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` lists them. `run.sh` refuses to run a listed smoke test or hook under another engine, with `not ported to engine <name>`. A wrapper counts with its file of the same name (`profiles.sh` with `profiles.py`). `tests/e2e/test_engine_reads.sh` fails when a direct read appears in any other file, and when a listed file no longer has one. Offline tests of the functions: `tests/e2e/test_engine_argocd.sh`.
+
+### The Flux adapter
+
+`lib/engine_flux.sh` reads Flux Kustomizations and HelmReleases (#391). It is tested offline only, with a stub `kubectl` (`tests/e2e/test_engine_flux.sh`, `tests/e2e/test_flux_order.py`). Not yet verified end to end: no Flux scope has run on a cluster.
+
+| Function | Under Flux |
+|---|---|
+| `engine_namespace` | `gitops.flux.namespace`, default `flux-system`. |
+| `engine_preflight` | source-controller, kustomize-controller and helm-controller are Ready. It logs their image tags. |
+| `engine_install` | `helm upgrade --install` with `--set gitops.engine=flux`. `E2E_INSTALL=root-app` fails with `not supported yet`. |
+| `engine_expected` | Counts the Kustomizations and HelmReleases of the release that have the Keelson label. |
+| `engine_status` | `ready` means the `Ready` condition is `True` and `observedGeneration` equals `generation`. `detail` is `<Ready status>/<reason>`, for example `False/DependencyNotReady`. |
+| `engine_sync` | Sets `reconcile.fluxcd.io/requestedAt`, and for a HelmRelease also `reconcile.fluxcd.io/forceAt`. See below. |
+| `engine_ordered` | Always true. `dependsOn` orders a `helm` install too, so a pod without a sidecar is a failure. |
+| `engine_info_check` | Prints `not applicable: Flux objects carry no info rows`. |
+| `engine_register_registry` | Does nothing. Flux needs no repository Secret. |
+| `engine_self_source_args` | Adds `--set keelson.selfSource.insecure=true`: the e2e registry serves plain HTTP. |
+| `engine_root_values`, `engine_settle` | Fail. There is no root install, and the upgrade test is not ported. |
+| `engine_diagnostics` | Writes `flux-objects.txt`, `kustomizations.yaml`, `helmreleases.yaml`, `flux-sources.yaml` and the log of each of the three controllers. |
+
+`engine_sync` returns only after three things. The controller handled this request (`status.lastHandledReconcileAt`). The newest `status.history` entry changed. The object is Ready. The second one matters: the controller also marks a request as handled when a dependency was not ready and it applied nothing. A HelmRelease in sync runs no Helm action on a plain request, so `forceAt` forces one upgrade. The annotation is written with `--field-manager=keelson-e2e`: a parent Kustomization removes what a field manager named `kubectl...` wrote to its children. A reconcile writes only what drifted. A test that must see one object rewritten has to change that object first.
+
+The order check (`lib/flux_order.py`) takes each `dependsOn` edge and compares first-success times: the dependency must not be later than the dependent. For a Kustomization that time is the earliest `firstReconciled` of a `status.history` entry with `lastReconciledStatus: ReconciliationSucceeded`. For a HelmRelease it is the earliest `firstDeployed` of a release with status `deployed` or `superseded`. It does not read the `Ready` condition's `lastTransitionTime`: every reconcile resets that. An object with no successful entry is an error, and so is a run with no edge. History keeps five entries, so `run.sh` runs the check right after the wait.
 
 ## Root-Application mode (`E2E_INSTALL=root-app`)
 
@@ -399,7 +422,7 @@ On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `a
 
 ## When it fails
 
-`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and ArgoCD controller logs. For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` and `katib-external-db` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). For `hub-external-db` it writes `e2e-db-pods.yaml`, `e2e-db-postgres.log`, `model-registry.log` and `model-catalog.log`. For `kserve` and `kserve-jwt` it writes `kserve-controller.log` and `kserve-controller-previous.log` (the KServe controller), `inferenceservices.yaml`, `kserve-pods.txt` and `knative-controller.log` (#265). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
+`run.sh` exits non-zero and writes diagnostics to `.cache/e2e/diagnostics/`: Application status, pods that aren't running, events, and Dex, oauth2-proxy and engine controller logs. It also writes `dashboard-istio-proxy.log`, the sidecar log of the dashboard pod, for a 503 from the dashboard (#391). For gateway denials (#139) it also writes `istio-pods.txt`, `istiod.log`, `istio-ingressgateway.log` and `gateway-stats-<pod>.txt` (Envoy `rbac` counters; Istio does not expose `jwt_authn` or `ext_authz` filter stats by default). In CI they are uploaded as the `e2e-diagnostics` artifact (`e2e-diagnostics-<scope>` in the release matrix, with `:` as `-`, for example `e2e-diagnostics-upgrade-root-app`). For `external-mysql` and `katib-external-db` it also writes the `e2e-db` pods, events and MySQL logs (`e2e-db-*`). For `hub-external-db` it writes `e2e-db-pods.yaml`, `e2e-db-postgres.log`, `model-registry.log` and `model-catalog.log`. For `kserve` and `kserve-jwt` it writes `kserve-controller.log` and `kserve-controller-previous.log` (the KServe controller), `inferenceservices.yaml`, `kserve-pods.txt` and `knative-controller.log` (#265). Warning events about OOM kills (`SystemOOM`, `OOMKilling`), evictions and back-offs are printed to the job log under a `Warning events` header (#234). A green `external-mysql` run also logs the MySQL restart count after the smoke tests. Not yet verified end to end.
 
 `make kind-up` writes diagnostics too (#145). When a `kubectl rollout status` fails, it prints `kubectl describe` for that workload and its pods, the namespace's events and the last 50 events of the cluster. It writes them to `.cache/e2e/diagnostics/kind-up/`. If it can't write there, it writes to a temporary directory and says which one. Then it fails as before. CI uploads them in the same `e2e-diagnostics` artifact. Offline test: `hack/test_kind_up_diagnostics.sh` (run by `make rules`).
 
