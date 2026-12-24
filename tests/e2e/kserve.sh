@@ -13,8 +13,11 @@
 # With auth.clusterLocalGateway.requireJwt (#172, the kserve-jwt row) the gateway has upstream's
 # m2m-auth overlay: then exit 0 of upstream's script (tests 1 to 7) is the only pass. Test 2b can race upstream's policy
 # poll; the wrapper prints race diagnostics (#265) and runs upstream's script once more, with a ::warning.
+# Upstream accepts 404 and 503 in test 2b. The wrapper then asks the same host for up to 60s and needs a 200
+# (#265). lib/kserve_kubectl.sh does that from inside upstream's run, just before its delete of isvc-sklearn.
 # Step 2b checks that the KServe controller watches Knative Services (#265), before the profile step.
-# Any failure the wrapper does not accept prints an InferenceService diagnostics group.
+# A failed host route check prints only the race diagnostics (none after a 200 without a prediction).
+# Any other failure of upstream's script that the wrapper does not accept prints an InferenceService diagnostics group.
 #
 # Needs: localhost:8080 (upstream's test 3 hard-codes it) and a free localhost:8081 (the script makes
 # its own cluster-local-gateway port-forward there). Egress to storage.googleapis.com (models),
@@ -24,11 +27,12 @@
 # Environment: KEELSON_KSERVE_TIMEOUT (300s), the wait for each Deployment.
 # Upstream bump: re-check KSERVE_NO_KSVC_WATCH (the log line), the control-plane=kserve-controller-manager
 # selector and the manager container in lib/kserve_classify.sh against the new controller (#265).
+# Re-check upstream's test 2b line and its "kubectl delete inferenceservice isvc-sklearn" (lib/kserve_kubectl.sh) too.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # fail, log, on_exit, upstream_dir, port_forward_gateway
 # shellcheck source=tests/e2e/lib/kserve_classify.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, *_diagnostics, kserve_watch_verdicts, clg_jwt_on
+source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_classify.sh"   # kserve_test5_on_base, kserve_propagation_race, kserve_host_route_*, *_diagnostics, kserve_watch_verdicts, clg_jwt_on
 # shellcheck source=tests/e2e/lib/kserve_art.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/kserve_art.sh"   # kserve_art_default_check (#223)
 
@@ -44,6 +48,8 @@ SMOKE="$UP/tests/kserve_test.sh"
 TIMEOUT="${KEELSON_KSERVE_TIMEOUT:-300}s"
 LOCAL_PF='kubectl port-forward -n istio-system svc/cluster-local-gateway 8081:80'   # upstream's test 5
 [[ -f "$SMOKE" ]] || fail "$SMOKE not found; run 'make upstream-cache'"
+grep -q '^kubectl delete inferenceservice isvc-sklearn ' "$SMOKE" \
+  || fail "$SMOKE has no 'kubectl delete inferenceservice isvc-sklearn' line; update the match in tests/e2e/lib/kserve_kubectl.sh (#265)"
 [[ "$GATEWAY_PORT" == 8080 ]] || fail "GATEWAY_PORT must be 8080: upstream's kserve_test.sh test 3 hard-codes localhost:8080"
 
 ok() { echo "ok   $*"; }
@@ -165,10 +171,16 @@ wait_fixtures_gone() {
 wait_fixtures_gone
 
 # 8. Upstream's test, unchanged. stdout and stderr go to separate files per attempt (kept for diagnosis).
+SHIM="$E2E_CACHE/kserve-shim" ROUTE="$E2E_CACHE/kserve-host-route.txt" KUBECTL="$(command -v kubectl)"
+mkdir -p "$SHIM"; ln -sf "$E2E_ROOT/tests/e2e/lib/kserve_kubectl.sh" "$SHIM/kubectl"
 run_upstream() {
   OUT="$E2E_CACHE/kserve-smoke-attempt$1.stdout" ERR="$E2E_CACHE/kserve-smoke-attempt$1.stderr" rc=0
-  PATH="$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
+  rm -f "$ROUTE"
+  # shellcheck disable=SC2094  # the probe reads $OUT while upstream writes it, on purpose
+  KSERVE_SHIM_KUBECTL="$KUBECTL" KSERVE_SHIM_NS="$PROFILE" KSERVE_SHIM_STDOUT="$OUT" KSERVE_SHIM_ROUTE="$ROUTE" \
+    PATH="$SHIM:$VENV/bin:$PATH" bash "$SMOKE" "$PROFILE" >"$OUT" 2>"$ERR" || rc=$?
   sed 's/^/  stdout: /' "$OUT"
+  [[ ! -s "$ROUTE" ]] || cat "$ROUTE"   # the probe after an accepted 404 or 503 in test 2b
   tail -n 100 "$ERR" | sed 's/^/  stderr: /'
   log "Full stderr trace: $ERR"
 }
@@ -187,15 +199,21 @@ grep -iE '^(kserve|kubernetes|pytest|requests)==' "$FREEZE" | sed 's/^/  /' || t
 # Upstream accepts 404 for test 2a with a token, so path-based routing is not shown to work (#263).
 code2a="$(sed -nE 's/^Test 2a path-based \(with token\): HTTP ([0-9]+) .*/\1/p' "$OUT" | head -n 1)"
 tried="$( ((attempt == 2)) && echo "attempt 2 of 2" || echo "no re-run"); test 2a path-based (with token) got HTTP ${code2a:-none}, see #263"
+host_route_ok() {
+  route="$(kserve_host_route_verdict "$OUT" "$ROUTE")" \
+    || fail "upstream accepted HTTP $(kserve_code_2b "$OUT") in test 2b, but the host route gave no prediction (#265): $(sed -n 's/^host-route down: //p' "$ROUTE" 2>/dev/null | grep -m 1 . || echo "no probe result (after a 200, see the test 2b line above)")"
+}
 if (( rc == 0 )); then
-  ok "upstream kserve_test.sh passed tests 1 to 7 ($tried)"
+  host_route_ok
+  ok "upstream kserve_test.sh passed tests 1 to 7 (host-based route with a token: $route; $tried)"
   exit 0
 fi
 
 # 9. A non-zero exit passes only for test 5 on base (kserve_test5_on_base), judged on whole stdout lines.
 # With the JWT check on (#172) nothing is accepted.
 if (( jwt != 0 )) && kserve_test5_on_base "$OUT"; then
-  ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, host-based routing with a token, models web app API, Knative auth at kubeflow-gateway ($tried)"
+  host_route_ok
+  ok "upstream kserve_test.sh tests 1 to 4: SDK prediction, host-based route with a token ($route), models web app API, Knative auth at kubeflow-gateway ($tried)"
   echo "note on base, upstream test 5 reaches a cluster-local-gateway port with no routes (404 with and without a token), so it checks nothing about auth." \
     "Upstream tests 6 (namespace isolation) and 7 (Standard mode) did not run. This row does not test cluster-local auth." \
     "Follow-up: https://github.com/abhishekpcnair/keelson/issues/172"

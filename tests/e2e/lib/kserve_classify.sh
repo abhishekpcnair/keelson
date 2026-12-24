@@ -59,6 +59,49 @@ kserve_race_diagnostics() {
   echo "::endgroup::"
 }
 
+# kserve_code_2b <stdout>: the HTTP code of upstream's test 2b with a token (empty when it did not run).
+kserve_code_2b() { sed -nE 's/^Test 2b host-based \(with token\): HTTP ([0-9]+) .*/\1/p' "$1" | head -n 1; }
+
+KSERVE_PREDICTION='"predictions": *\[ *[0-9]'   # a prediction in a reply body
+
+# kserve_host_route_probe <stdout> <ns> <host:port>: upstream accepts 404 and 503 in test 2b. After one of
+# them, send the same request for up to 60s (#265). Prints one "host-route up: " line on a 200 with a
+# prediction, else "host-route down: " and the race diagnostics. Needs a live isvc-sklearn: see kserve_kubectl.sh.
+kserve_host_route_probe() {
+  local ns="$2" hp="$3" code tok="" reply last t0=$SECONDS
+  code="$(kserve_code_2b "$1")"
+  [[ "$code" == 404 || "$code" == 503 ]] || return 0
+  while :; do
+    [[ -n "$tok" ]] || tok="$(kubectl -n "$ns" create token default-editor --duration=10m --request-timeout=10s 2>/dev/null)" || true
+    reply="$(curl -s --max-time 10 -w '\n%{http_code}' -H "Authorization: Bearer $tok" -H "Host: isvc-sklearn.$ns.example.com" \
+      -H 'Content-Type: application/json' "http://$hp/v1/models/isvc-sklearn:predict" \
+      -d '{"instances": [[6.8, 2.8, 4.8, 1.4], [6.0, 3.4, 4.5, 1.6]]}' 2>/dev/null)" || true
+    last="HTTP ${reply##*$'\n'}"
+    if [[ "$last" == "HTTP 200" ]]; then
+      if grep -Eq "$KSERVE_PREDICTION" <<<"$reply"; then
+        echo "host-route up: HTTP 200 with a prediction $((SECONDS - t0))s after test 2b got HTTP $code"
+        return 0
+      fi
+      last+=" without a prediction"
+    fi
+    [[ -n "$tok" ]] || last+=", no token from kubectl"
+    (( SECONDS - t0 < 60 )) || break
+    sleep 2
+  done
+  echo "host-route down: test 2b got HTTP $code, and the same request got no prediction for 60s after it (last: $last)"
+  kserve_race_diagnostics "$ns" "$hp" || true
+}
+
+# kserve_host_route_verdict <stdout> <probe output>: prints what was shown for the host route with a token.
+# Returns 1 when neither test 2b nor the probe got a 200 with a prediction; a missing probe output is not a pass.
+kserve_host_route_verdict() {
+  if [[ "$(kserve_code_2b "$1")" == 200 ]]; then
+    grep -Eq "^Test 2b host-based \(with token\): HTTP 200 .*$KSERVE_PREDICTION" "$1" || return 1
+    echo "HTTP 200 with a prediction in test 2b"; return 0
+  fi
+  sed -n 's/^host-route up: //p' "$2" 2>/dev/null | grep -m 1 .
+}
+
 # The kserve-controller logs this once at start when discovery finds no Knative Service CRD
 # (pkg/controller/v1beta1/inferenceservice/controller.go, SetupWithManager, KServe v0.21.0). KServe
 # caches that "not found" for the life of the process (pkg/utils/utils.go, GetAvailableResourcesForApi)
