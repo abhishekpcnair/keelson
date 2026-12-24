@@ -27,6 +27,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
+| `E2E_ENGINE` | `argocd` | The GitOps engine under test. Only `argocd` exists so far; any other value is an error. See [Engine interface](#engine-interface). It is not `E2E_INSTALL`: that one says how the chart gets in. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
@@ -49,6 +50,38 @@ With `domain` set, the Gateway serves only `<domain>`, so `http://localhost` get
 Call the gateway the same way in a new smoke test, for example `curl -s ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} "$GATEWAY_BASE/"`. `GATEWAY_CURL` is an array, so it is not exported. `GATEWAY_BASE`, `GATEWAY_TLS` and `GATEWAY_LOCALHOST` (`1` or `0`) are. `dashboard.py` reads them too. With `E2E_INSTALL=root-app`, the tests fail when the root Application can't be read; they don't fall back to `localhost`.
 
 Upstream's own tests hard-code `http://localhost:8080`. So with `domain` set (the `tls` scope) these steps are skipped with a log line: `dex-login.sh` (`dashboard.py` still does a Dex login), steps 1 and 2 of `pipelines.sh`, and upstream's `workspaces_test.sh` in step 4 of `workspaces.sh`. In their place, `gateway_authz_check` (from `lib.sh`) checks the Pipelines and Workspaces APIs at `$GATEWAY_BASE`: 200 with a `default-editor` token from the profile, 403 with a token from namespace `default`. No pipeline runs in the `tls` scope. The `core` scope runs upstream's tests. This is not yet verified end to end.
+
+## Engine interface
+
+The harness asks the GitOps engine what is installed and whether it is ready. It does this only through the `engine_*` functions (#383, ADR 0012). `lib.sh` sources `lib/engine.sh`, which loads `lib/engine_<E2E_ENGINE>.sh`. Today that is `lib/engine_argocd.sh`. A second engine adds one file with the same functions.
+
+| Function | What it does |
+|---|---|
+| `engine_namespace [values file...]` | Prints the namespace of the Keelson release and its delivery objects. With files, it reads them (the last file wins). `run.sh` exports that answer as `E2E_ENGINE_NS`. |
+| `engine_preflight` | Fails when the engine is not installed in the cluster. |
+| `engine_install [helm args...]` | Installs the chart under test, the `E2E_INSTALL` way. |
+| `engine_expected [helm args...]` | Prints how many objects `engine_status` must list. |
+| `engine_status [name]` | Prints one line per object: `name module state revision detail`. `state` is `ready`, `progress` or `failed`. `detail` is engine text for the log (ArgoCD: `Synced/Healthy`). It fails when the API server does not answer. |
+| `engine_ready <name> <seconds>` | Waits until the object is `ready`. |
+| `engine_sync <name> <seconds>` | Forces a sync and returns only after this request has finished. It fails when the sync fails or does not finish in time. |
+| `engine_modules` | Prints the `keelson.io/module` label of each object, one per line. |
+| `engine_ordered` | True when the engine orders the install, so a pod without a sidecar is a failure and not a restart. |
+| `engine_module_patches <module>` | Prints the patches the engine applies to the module, as a JSON list of `{target, patch}`. |
+| `engine_root_values` | Prints the values of a root install as JSON. It fails when there is none. |
+| `engine_info_check` | Checks the Docs, Troubleshooting and Stability rows (`lib/app_info.py`). An engine without them prints `not applicable: <reason>`. |
+| `engine_order_check` | Checks the install order (`lib/wave_order.py`). It prints `not applicable: <reason>` for a `helm` install under ArgoCD. |
+| `engine_register_registry` | Lets the engine pull from the in-cluster registry. `e2e_registry_push` calls it. |
+| `engine_self_source_args` | Prints the `helm` arguments that point component objects at the pushed chart, one per line. |
+| `engine_settle` | After an upgrade, waits until the engine works on the new chart. |
+| `engine_diagnostics <dir> [name...]` | Writes the engine's objects and controller log into `<dir>` and prints a short table. |
+
+A shell script calls a function after `source lib.sh`. A Python test calls the wrapper:
+
+```sh
+tests/e2e/lib/engine_cli.sh engine_status dashboard
+```
+
+Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` lists them. `run.sh` refuses to run a listed smoke test or hook under another engine, with `not ported to engine <name>`. A wrapper counts with its file of the same name (`profiles.sh` with `profiles.py`). `tests/e2e/test_engine_reads.sh` fails when a direct read appears in any other file, and when a listed file no longer has one. Offline tests of the functions: `tests/e2e/test_engine_argocd.sh`.
 
 ## Root-Application mode (`E2E_INSTALL=root-app`)
 
@@ -389,8 +422,8 @@ Prefer running upstream's own test from `.cache/upstream/<tag>/tests/` over writ
 
 A component Application (`keelson-profiles`) pulls this chart from `keelson.selfSource`. The chart under test is not published. So `MODULES=profiles` uses the same in-cluster registry as the root-Application mode (`tests/e2e/registry.yaml`, upstream `registry` image pinned by digest, `lib/root-app.sh`):
 1. `e2e_registry_push` starts the registry, packages the chart at an exact pre-release version (`<version>-e2e.<unix-time>.g<commit>`) and pushes it.
-2. It creates the ArgoCD repository Secret for the registry. Only the harness makes this Secret. The chart never renders it.
-3. The helm mode passes `--set keelson.selfSource.repoURL=… --set keelson.selfSource.targetRevision=…`. The root-Application mode puts the same override in the root Application's values.
+2. It ends with `engine_register_registry`. For ArgoCD that creates the repository Secret for the registry. Only the harness makes this Secret. The chart never renders it.
+3. The helm mode passes the arguments that `engine_self_source_args` prints: `--set keelson.selfSource.repoURL=… --set keelson.selfSource.targetRevision=…`. The root-Application mode puts the same override in the root Application's values.
 
 The override exists only in the harness. No chart default or golden scenario sets `keelson.selfSource`, and `check_rules.py` is unchanged.
 
