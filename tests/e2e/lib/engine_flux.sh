@@ -123,14 +123,6 @@ print("Flux " + "/".join(sorted(flux)) + ": " + ", ".join(out))' <<<"$json" 2>&1
 # the chart as a HelmRelease is not supported in the first release (ADR 0012 point 8).
 engine_install() {
   [[ "$E2E_INSTALL" != root-app ]] || fail "E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm"
-  if [[ "$SCENARIO" == */kind-core/* ]]; then   # temporary (#398): install as docs/flux.md says
-    cd "$E2E_ROOT"; source tests/e2e/docs_lib.sh; doc_flux_cli
-    doc_run "Before you start" 1; doc_run "Recommended: check dependencies more often" 1
-    doc_block Install yaml 1 > values.yaml
-    local t0=$SECONDS
-    doc_run Install 1; doc_run Install 2
-    echo "DOC: every Kustomization Ready $((SECONDS - t0))s after helm install began"; flux get kustomizations; return 0
-  fi
   helm upgrade --install "$RELEASE" "$CHART" -n "$(engine_namespace)" -f "$SCENARIO" "$@" --set gitops.engine=flux >/dev/null
 }
 
