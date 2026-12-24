@@ -156,6 +156,8 @@ collect_diagnostics() {
   kd get events -A --sort-by=.lastTimestamp >"$DIAG/events.txt" 2>&1 || true
   kd -n auth logs -l app=dex --all-containers --tail=500 >"$DIAG/dex.log" 2>&1 || true
   kd -n oauth2-proxy logs -l app.kubernetes.io/name=oauth2-proxy --all-containers --tail=500 >"$DIAG/oauth2-proxy.log" 2>&1 || true
+  # The dashboard's sidecar: it shows why the dashboard answered 503 (#391). Empty without the dashboard module.
+  kd -n kubeflow logs -l app=kubeflow-dashboard -c istio-proxy --tail=500 >"$DIAG/dashboard-istio-proxy.log" 2>&1 || true
   # The external MySQL of MODULES=external-mysql (#234), and pods killed or evicted on the runner.
   if [[ "$MODULES" == external-mysql || "$MODULES" == katib-external-db ]]; then
     kd -n e2e-db get pods -o yaml >"$DIAG/e2e-db-pods.yaml" 2>&1 || true
