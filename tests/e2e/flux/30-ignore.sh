@@ -58,8 +58,11 @@ wait_for() {   # wait_for <seconds> <command...>
   local end=$(( SECONDS + $1 )); shift
   until "$@" >/dev/null 2>&1; do (( SECONDS < end )) || return 1; sleep 2; done
 }
-watch_field() {   # watch_field <file> <object> <jsonpath>: one line per watch event, "<type> <value>"
+# watch_field <file> <object> <jsonpath>: one line per watch event, "<type> <value>". It returns when
+# the watch has printed the object as it is now, so the next command cannot come before the watch.
+watch_field() {
   kubectl get "$2" --watch --output-watch-events -o jsonpath="{.type} {.object$3}{\"\\n\"}" >"$1" 2>/dev/null &
+  wait_for 30 test -s "$1" || fail "the watch on $2 did not start"
 }
 # wrote <object> <since>: true when the kustomize-controller log has an apply of <object> since then
 wrote() {
