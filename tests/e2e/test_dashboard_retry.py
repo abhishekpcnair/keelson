@@ -80,14 +80,14 @@ class RouteToPortForward(unittest.TestCase):
 
 
 class ExpectedLinks(unittest.TestCase):
-    def test_patch_or_restated(self):   # #216: the Application's /data/links patch, else upstream's menu
+    def test_patch_or_restated(self):   # #216: the module's /data/links patch, else upstream's menu
         restated = (dashboard.ROOT / "charts/keelson/restated/dashboard-links.yaml").read_text()
         app = [d for d in yaml.safe_load_all((dashboard.ROOT / "tests/golden/dashboard-links/expected.yaml").read_text())
                if d and d.get("kind") == "Application" and d["metadata"]["name"] == "dashboard"][0]
-        links, source = dashboard.expected_links(app["spec"], restated)
+        links, source = dashboard.expected_links(app["spec"]["source"]["kustomize"]["patches"], restated)
         self.assertEqual((source, [e["text"] for e in links["externalLinks"]]),
-                         ("the dashboard Application's patch", ["ArgoCD", "Platform status"]))
-        links, source = dashboard.expected_links({"source": {}}, restated)
+                         ("the dashboard module's patch", ["ArgoCD", "Platform status"]))
+        links, source = dashboard.expected_links([], restated)
         self.assertEqual((source, links["externalLinks"]), ("restated/dashboard-links.yaml", []))
 
 

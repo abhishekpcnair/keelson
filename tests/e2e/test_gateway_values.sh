@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Offline test for gateway_values in tests/e2e/lib.sh (#230), with a stub helm and a stub kubectl.
+# Offline test for gateway_values in tests/e2e/lib.sh (#230), with a stub helm and a stub engine_root_values.
 # Run: tests/e2e/test_gateway_values.sh
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # The cases expect the defaults: a value from the developer's shell must not change them.
-unset GATEWAY_PORT ARGOCD_NS E2E_INSTALL NO_PROXY no_proxy
+unset GATEWAY_PORT E2E_INSTALL NO_PROXY no_proxy
+export E2E_ENGINE_NS=argocd   # it wins over any older variable in the shell
 # shellcheck source=tests/e2e/lib.sh
 source tests/e2e/lib.sh   # on_exit: no raw EXIT trap in tests/e2e (#226)
 tmp=$(mktemp -d)
@@ -18,15 +19,11 @@ cat > "$tmp/bin/helm" <<'STUB'
 [ "$STUB_VALUES" != FAIL ] || { echo "Error: release: not found" >&2; exit 1; }
 printf '%s\n' "$STUB_VALUES"
 STUB
-# stub: `kubectl -n <ns> get applications.argoproj.io keelson-root -o json` prints $STUB_ROOT,
-# or fails when it is unset or "FAIL".
-cat > "$tmp/bin/kubectl" <<'STUB'
-#!/usr/bin/env bash
-[ "$*" = "-n ${STUB_NS:-argocd} get applications.argoproj.io keelson-root -o json" ] || { echo "stub kubectl: unexpected args: $*" >&2; exit 2; }
-[ "${STUB_ROOT:-FAIL}" != FAIL ] || { echo 'Error from server (NotFound): applications.argoproj.io "keelson-root" not found' >&2; exit 1; }
-printf '%s\n' "$STUB_ROOT"
-STUB
-chmod +x "$tmp/bin/helm" "$tmp/bin/kubectl"
+chmod +x "$tmp/bin/helm"
+# stub: engine_root_values prints $STUB_ROOT, or fails when it is unset. Each case evaluates it after
+# lib.sh. The real function has its tests in test_engine_argocd.sh.
+# shellcheck disable=SC2016  # expanded by the inner shell
+export STUB_ENGINE='engine_root_values() { [[ -n "${STUB_ROOT:-}" ]] && printf "%s\n" "$STUB_ROOT"; }'
 export PATH="$tmp/bin:$PATH"
 
 fails=0
@@ -41,7 +38,7 @@ expect() {
 # run_gv [VAR=value ...]: gateway_values in a fresh shell; prints TLS|LOCALHOST|BASE|CURL.
 run_gv() {
   env "$@" bash -c '
-    source tests/e2e/lib.sh
+    source tests/e2e/lib.sh; eval "$STUB_ENGINE"
     gateway_values >/dev/null
     printf "%s|%s|%s|%s" "$GATEWAY_TLS" "$GATEWAY_LOCALHOST" "$GATEWAY_BASE" "${GATEWAY_CURL[*]}"'
 }
@@ -64,10 +61,10 @@ check 'platform: kind' "$localhost"
 check 'null' "$localhost"
 
 # No release: the values come from the root Application (root-app mode).
-root='{"spec":{"source":{"helm":{"releaseName":"keelson","valuesObject":{"domain":"kubeflow.test","tls":{"issuer":"selfsigned"}}}}}}'
+root='{"domain": "kubeflow.test", "tls": {"issuer": "selfsigned"}}'
 expect "no release, root Application" "$(run_gv STUB_VALUES=FAIL STUB_ROOT="$root" E2E_INSTALL=root-app)" "$tls_test"
 expect "no release, root Application without values" \
-  "$(run_gv STUB_VALUES=FAIL STUB_ROOT='{"spec":{"source":{"chart":"keelson"}}}' E2E_INSTALL=root-app)" "$localhost"
+  "$(run_gv STUB_VALUES=FAIL STUB_ROOT='{}' E2E_INSTALL=root-app)" "$localhost"
 # Neither: helm mode falls back to localhost, root-app mode fails.
 expect "no release, no root Application, helm mode" "$(run_gv STUB_VALUES=FAIL)" "$localhost"
 if out="$(run_gv STUB_VALUES=FAIL E2E_INSTALL=root-app 2>&1)"; then
@@ -78,9 +75,9 @@ else
     "root Application keelson-root in argocd could not be read"
 fi
 
-# GATEWAY_PORT and ARGOCD_NS are honoured.
-expect "GATEWAY_PORT=9443 ARGOCD_NS=gitops" \
-  "$(run_gv STUB_NS=gitops STUB_VALUES=$'domain: kubeflow.test\ntls:\n  issuer: selfsigned' ARGOCD_NS=gitops GATEWAY_PORT=9443)" \
+# GATEWAY_PORT and the namespace of the release are honoured.
+expect "GATEWAY_PORT=9443 E2E_ENGINE_NS=gitops" \
+  "$(run_gv STUB_NS=gitops STUB_VALUES=$'domain: kubeflow.test\ntls:\n  issuer: selfsigned' E2E_ENGINE_NS=gitops GATEWAY_PORT=9443)" \
   "1|0|https://kubeflow.test:9443|-k --connect-to ::127.0.0.1:9443"
 
 # GATEWAY_TLS, GATEWAY_LOCALHOST, GATEWAY_BASE and the domain in NO_PROXY/no_proxy are exported, for
@@ -120,20 +117,19 @@ expect "authz 200 for default" "$(authz STUB_OK=200 STUB_DENY=200)" \
 
 # gateway_keep_hint and keep_gateway_forward: what KEEP=1 prints and forwards (#244).
 # Stub kubectl: `get svc` prints $STUB_SVC, `port-forward` prints its arguments (the real one runs in the
-# foreground), and the root Application can't be read. The stub helm above gives the values.
+# foreground). STUB_ROOT is unset, so there are no root values. The stub helm above gives the values.
 mkdir "$tmp/keep"
 cat > "$tmp/keep/kubectl" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
   "get svc -n istio-system -l app=istio-ingressgateway -o jsonpath={.items[0].metadata.name}") printf '%s' "${STUB_SVC:-}" ;;
   "port-forward "*) echo "kubectl $*" ;;
-  *" get applications.argoproj.io keelson-root -o json") echo 'Error from server (NotFound)' >&2; exit 1 ;;
   *) echo "stub kubectl: unexpected args: $*" >&2; exit 2 ;;
 esac
 STUB
 chmod +x "$tmp/keep/kubectl"
 # keep [VAR=value ...]: keep_gateway_forward in a subshell (it ends in exec); stdout and stderr.
-keep() { PATH="$tmp/keep:$PATH" env STUB_SVC=istio-ingressgateway "$@" bash -c 'source tests/e2e/lib.sh; keep_gateway_forward' 2>&1; }
+keep() { PATH="$tmp/keep:$PATH" env STUB_SVC=istio-ingressgateway "$@" bash -c 'source tests/e2e/lib.sh; eval "$STUB_ENGINE"; keep_gateway_forward' 2>&1; }
 # hint [VAR=value ...]: gateway_values, then gateway_keep_hint only.
 hint() { PATH="$tmp/keep:$PATH" env "$@" bash -c 'source tests/e2e/lib.sh; gateway_values >/dev/null; gateway_keep_hint'; }
 nl=$'\n'

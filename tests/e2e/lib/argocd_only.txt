@@ -1,10 +1,6 @@
 # Files under tests/e2e/ that still read ArgoCD Applications or the ArgoCD namespace variable
 # directly, not through lib/engine.sh (#383). run.sh refuses to run one under another engine.
 # Remove a line when its file is ported. tests/e2e/test_engine_reads.sh keeps this list exact.
-tests/e2e/auth-redirect.sh
-tests/e2e/auth_oidc.sh
-tests/e2e/dashboard.py
-tests/e2e/groups.sh
 tests/e2e/hub-profile-move.sh
 tests/e2e/katib.sh
 tests/e2e/kserve_domain.sh
@@ -13,10 +9,6 @@ tests/e2e/lib/mlflow_upgrade.py
 tests/e2e/lib/upgrade_hooks.sh
 tests/e2e/lib/wave_order.py
 tests/e2e/mlflow.py
-tests/e2e/profiles.py
 tests/e2e/prune_protection.sh
 tests/e2e/spark.sh
-tests/e2e/test_gateway_values.sh
-tests/e2e/tls_selfsigned.sh
 tests/e2e/upgrade.sh
-tests/e2e/workspaces.sh

@@ -9,7 +9,7 @@
 #   tests/workspaces_test.sh                             API authz: 200 for default-editor, 403 otherwise
 #   common/user-namespace/base                           the test Profile, when the Profile CRD exists
 #
-# Environment: KEELSON_ARGOCD_NAMESPACE (argocd), KEELSON_WORKSPACE_TIMEOUT (900s),
+# Environment: KEELSON_WORKSPACE_TIMEOUT (900s),
 #              KEELSON_WORKSPACE_ERROR_GRACE (180s, for an Error that is not a Pod still starting),
 #              KEELSON_WORKSPACE_PULL_ERROR_GRACE (300s of ErrImagePull or ImagePullBackOff, #276),
 #              KEELSON_SYNC_TIMEOUT (300s),
@@ -19,7 +19,6 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TAG="$(awk '/^upstream:/{u=1; next} /^[^[:space:]#]/{u=0} u && $1=="manifestsRef:"{gsub(/"/,"",$2); print $2; exit}' "$ROOT/charts/keelson/values.yaml")"
 UP="$ROOT/.cache/upstream/$TAG"
 PROFILE="kubeflow-user-example-com"
-ARGOCD_NS="${KEELSON_ARGOCD_NAMESPACE:-argocd}"
 WS_TIMEOUT="${KEELSON_WORKSPACE_TIMEOUT:-900}"
 ERR_GRACE="${KEELSON_WORKSPACE_ERROR_GRACE:-180}"
 PULL_ERR_GRACE="${KEELSON_WORKSPACE_PULL_ERROR_GRACE:-300}"
@@ -31,7 +30,7 @@ WEBHOOK="workspaces-validating-webhook-configuration"
 STATE_PY="$ROOT/tests/e2e/lib/workspace_state.py"
 
 # shellcheck source=tests/e2e/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # port_forward_gateway
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"   # port_forward_gateway, engine_*
 
 ok()   { echo "ok   $*"; }
 fail() { echo "FAIL $*"; exit 1; }
@@ -39,8 +38,6 @@ fail() { echo "FAIL $*"; exit 1; }
 [[ "$API_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_API_ATTEMPTS must be a positive integer"
 [[ "$PULL_ERR_GRACE" =~ ^[1-9][0-9]*$ ]] || fail "KEELSON_WORKSPACE_PULL_ERROR_GRACE must be a positive integer"
 [[ -f "$FIXTURE" ]] || fail "$FIXTURE not found; run 'make upstream-cache'"
-
-app() { kubectl -n "$ARGOCD_NS" get applications.argoproj.io "$1" -o "jsonpath=$2"; }
 
 # On a Workspace failure, print what decides the result into the job log: the namespace labels (sidecar
 # injection), the Istio policies, the Pod's probes (Istio rewrites them), its events and its logs.
@@ -217,22 +214,13 @@ ws_api_test() {
 }
 ws_api_test
 
-# 5. No caBundle fight: force a sync, then the webhook still has a CA and the app stays Synced.
-before="$(app workspaces '{.status.operationState.startedAt}')"
-rev="$(app workspaces '{.spec.source.targetRevision}')"
-kubectl -n "$ARGOCD_NS" patch applications.argoproj.io workspaces --type merge \
-  -p "{\"operation\":{\"initiatedBy\":{\"username\":\"keelson-workspaces-smoke\"},\"sync\":{\"revision\":\"$rev\"}}}" >/dev/null
-start=$(date +%s); phase=""
-while (( $(date +%s) - start < SYNC_TIMEOUT )); do
-  started="$(app workspaces '{.status.operationState.startedAt}')"; phase="$(app workspaces '{.status.operationState.phase}')"
-  [[ -n "$started" && "$started" != "$before" && "$phase" =~ ^(Succeeded|Failed|Error)$ ]] && break
-  sleep 5
-done
-[[ "$phase" == Succeeded ]] && ok "forced sync of workspaces: Succeeded" || fail "forced sync of workspaces: ${phase:-Timeout}"
+# 5. No caBundle fight: force a sync, then the webhook still has a CA and workspaces is still ready.
+out="$(engine_sync workspaces "$SYNC_TIMEOUT" 2>&1)" && ok "forced sync of workspaces: Succeeded" \
+  || fail "forced sync of workspaces: ${out:-failed}"
 empty="$(kubectl get validatingwebhookconfiguration "$WEBHOOK" -o json \
   | python3 -c 'import json,sys; print(sum(1 for w in json.load(sys.stdin)["webhooks"] if not w["clientConfig"].get("caBundle")))')"
 [[ "$empty" == 0 ]] && ok "every workspaces webhook has a caBundle after the sync" || fail "$empty webhook(s) without caBundle"
-sync="$(app workspaces '{.status.sync.status}')"
-[[ "$sync" == Synced ]] && ok "workspaces Application is Synced" || fail "workspaces Application sync status: $sync"
+read -r _ _ state _ detail <<<"$(engine_status workspaces)" || true
+[[ "$state" == ready ]] && ok "workspaces is ready after the sync ($detail)" || fail "workspaces after the sync: ${state:-unknown} (${detail:-})"
 
 echo '{"workspaces-smoke": "passed"}'
