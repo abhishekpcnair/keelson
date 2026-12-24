@@ -3,7 +3,7 @@
 This page is for one failure: ArgoCD has applied a newer CRD, and the new controller does not come up.
 A Git revert brings back the old controller. It does not move stored objects back to the old API version.
 
-No Keelson release has had this failure yet. Every release from `v0.1.0` to `v0.5.1` pins upstream `26.10.0`,
+No Keelson release has had this failure yet. Every release from `v0.1.0` to `v0.5.2` pins upstream `26.10.0`,
 so no Keelson upgrade has changed a CRD's versions. The full recovery is **not yet verified end to end**.
 The API server's behaviour was checked on a bare Kubernetes v1.37.0 API server with a test CRD.
 Every command here ran there, except those marked *(not run)*. There was no ArgoCD and no kubelet, so the

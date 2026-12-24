@@ -21,7 +21,7 @@ Keelson is an independent project. It is not affiliated with the Kubeflow projec
 
 ## Status
 
-Checked on 2026-12-08 against the tags, releases and CI runs of this repository.
+Checked on 2026-12-24 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|
@@ -33,13 +33,14 @@ Checked on 2026-12-08 against the tags, releases and CI runs of this repository.
 | `v0.4.1` | Released 2026-12-02 (tag on `5f0b7df`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.1). Adds `make status`, the Workspace image pre-pull in `make kind-up`, and cosign retries in the release workflow. Its `sbom` job attached `sbom.tar.gz`, then failed in the attest step ([run 46775367687](https://github.com/abhishekpcnair/keelson/actions/runs/46775367687), #278). |
 | `v0.4.2` | Released 2026-12-07 (tag on `9a28f16`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.4.2). The launch release: adds `make doctor` and `make demo`, the docs site, governance docs and the [verification ledger](docs/verification.md). The chart is the same as `v0.4.1` apart from its version. Its `sbom` job passed and attached `sbom.tar.gz` ([run 47841327749](https://github.com/abhishekpcnair/keelson/actions/runs/47841327749), #278). |
 | `v0.5.0` | Released 2026-12-16 (tag on `5615e02`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.0). Adds external databases for Katib and the Hub, prune protection, a Kind lite profile, an opt-in MLflow link from Pipelines and SLSA Build L3 provenance. What it was tested with, the known issues, and what is not yet verified, are in the [changelog](CHANGELOG.md#v050) and the ledger. |
-| `v0.5.1` | Release commit made 2026-12-19 (tag pending). Adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v051) and the ledger. |
+| `v0.5.1` | Released 2026-12-19 (tag on `c1b8f0f`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.1). Adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v051) and the ledger. |
+| `v0.5.2` | Release commit made 2026-12-24 (tag pending). Adds an opt-in, experimental Spark Operator module, MLflow 3.19.0 with a one-way database migration ([back up first](docs/upgrade.md#v051-to-v052)), a new predicate type for the image-list attestation, and a page on recovering from a failed upgrade. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v052) and the ledger. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
 ## What you get
 
-What the chart on `main` (`0.5.1`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+What the chart on `main` (`0.5.2`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
 
 | Area | Item | State |
 |---|---|---|
@@ -54,6 +55,7 @@ What the chart on `main` (`0.5.1`) installs, and how far each part is tested. "C
 | Modules | TLS from cert-manager (`tls.issuer: selfsigned` or `letsencrypt`) | `selfsigned`: release e2e matrix on Kind. `letsencrypt`: not yet verified end to end |
 | Modules | Opt-in Knative, KServe, Katib and Trainer (`v0.2.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application |
 | Modules | Opt-in MLflow per profile and Hub (`v0.3.0`) | Release e2e matrix on Kind, by `helm install` and through the root Application. See the [verification ledger](docs/verification.md) |
+| Modules | Opt-in Spark Operator (`v0.5.2`), experimental | Manual CI e2e run on Kind, by `helm install` and through the root Application ([run 50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289)) |
 | Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
 | Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
 | Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |
@@ -100,18 +102,18 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
-> The commands below work once `v0.5.1` is tagged and published. Until then, use `0.5.0`.
+> The commands below work once `v0.5.2` is tagged and published. Until then, use `0.5.1`.
 
 You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.1
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.2
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.5.1 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.5.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
@@ -138,7 +140,7 @@ For a complete, attested set, use `v0.4.1` or later. On `v0.4.1`, one SBOM (`lms
 Check the attestations:
 
 ```sh
-cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.5.1 \
+cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.5.2 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```

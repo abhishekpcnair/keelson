@@ -56,9 +56,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -127,9 +127,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -169,9 +169,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -227,9 +227,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -284,9 +284,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -348,9 +348,9 @@ spec:
     name: istio-validator-istio-system
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -391,9 +391,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -462,9 +462,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -525,9 +525,9 @@ spec:
     name: kubeflow-istio-admin
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -584,9 +584,9 @@ spec:
     name: kubeflow-view
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/core.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/core.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -643,9 +643,9 @@ spec:
     name: poddefaults-webhook-kubeflow-poddefaults-edit
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/dashboard.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/dashboard.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -817,9 +817,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/configuration/profiles.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/configuration/profiles.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -835,7 +835,7 @@ spec:
         - name: ml-team
           owner: user@example.com
     repoURL: ghcr.io/abhishekpcnair/charts
-    targetRevision: 0.5.1
+    targetRevision: 0.5.2
   syncPolicy:
     automated:
       prune: true
@@ -879,9 +879,9 @@ spec:
     name: kubeflow-pipelines-view
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/pipelines.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/pipelines.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -967,9 +967,9 @@ spec:
     name: kubeflow-workspaces-view
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/workspaces.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/workspaces.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -1039,9 +1039,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/workspaces.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/workspaces.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
@@ -1177,9 +1177,9 @@ spec:
     server: https://kubernetes.default.svc
   info:
   - name: Docs
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/modules/hub.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/modules/hub.md
   - name: Troubleshooting
-    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.1/docs/troubleshooting/applications.md
+    value: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/troubleshooting/applications.md
   - name: Stability
     value: experimental
   project: keelson
