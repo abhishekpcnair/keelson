@@ -1,0 +1,7 @@
+# expect: auth.clusterLocalGateway.requireJwt needs modules.cluster-local-gateway.enabled: true
+# The JWT check (#172) also runs under Flux: a security setting is never accepted and then ignored (ADR 0012 point 1, #392).
+gitops:
+  engine: flux
+auth:
+  clusterLocalGateway:
+    requireJwt: true

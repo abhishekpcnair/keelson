@@ -1,4 +1,0 @@
-# expect: gitops.engine: flux is not available in this build yet
-# No Flux renderer yet: flux must fail, not install an empty release (#385).
-gitops:
-  engine: flux
