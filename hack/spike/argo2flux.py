@@ -367,9 +367,10 @@ def write_live(out, a):
     # (f) A HelmRelease that needs the Profile CRD, applied before any module. One with default settings, one that retries.
     hrs = [{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": n, "namespace": NS},
             "spec": {"interval": "10m", "releaseName": n, "targetNamespace": "default", "timeout": "2m",
-                     "chartRef": {"kind": "OCIRepository", "name": "keelson-chart"}, "values": values(n, []), **extra}}
-           for n, extra in (("hr-default", {}),
-                            ("hr-retry", {"install": {"strategy": {"name": "RetryOnFailure", "retryInterval": "10s"}}}))]
+                     "chartRef": {"kind": "OCIRepository", "name": "keelson-chart"}, "values": values(n, who), **extra}}
+           # hr-rb fails after Helm stored a release (its RoleBinding needs the namespace the Profile makes), with defaults.
+           for n, who, extra in (("hr-default", [], {}), ("hr-rb", ["bob@example.com"], {}),
+                                 ("hr-retry", [], {"install": {"strategy": {"name": "RetryOnFailure", "retryInterval": "10s"}}}))]
     (out / "live-hr.yaml").write_text(dump(hrs))
 
 

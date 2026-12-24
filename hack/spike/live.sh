@@ -3,13 +3,17 @@
 # These record what Flux does, good or bad; they do not decide the run's result.
 observed() { log "OBSERVED $*"; }
 ks_ready() { kd -n $FNS get "$KSN" "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{" "}{.status.conditions[?(@.type=="Ready")].reason}{": "}{.status.conditions[?(@.type=="Ready")].message}' 2>&1 | tr '\n' ' ' | cut -c1-500; }
-# reconcile_now <name...>: request a reconcile and wait until each one handled it (300s).
+# reconcile_now <name...>: request a reconcile and wait (420s) until each one really applied and is Ready again.
+# lastHandledReconcileAt alone is no proof: the controller also sets it when it only found a dependency not ready.
 reconcile_now() {
-  local at n; at="$(date -u +%FT%TZ)"; RECONCILED_AT="$at"
+  local at n; sleep 1; at="$(date -u +%FT%TZ)"; RECONCILED_AT="$at"
   for n in "$@"; do kubectl -n $FNS annotate "$KSN" "$n" "reconcile.fluxcd.io/requestedAt=$at" --overwrite --field-manager=keelson-e2e >/dev/null; done
   for n in "$@"; do
-    for _ in $(seq 150); do [[ "$(kd -n $FNS get "$KSN" "$n" -o jsonpath='{.status.lastHandledReconcileAt}')" == "$at" ]] && break; sleep 2; done
-  done; sleep 2
+    for _ in $(seq 210); do
+      [[ "$(changed_since "$n" "$at")" != "NO APPLY SEEN" && "$(ks_ready "$n")" == True* ]] && continue 2; sleep 2
+    done
+    log "reconcile_now: $n did not finish in 420s: $(ks_ready "$n")"
+  done
 }
 # changed_since <name> <time>: what the controller changed, from its log.
 changed_since() { py "$SPIKE/flux_checks.py" changed "$CLOG" "$1" "$2"; }
@@ -42,6 +46,7 @@ live_ignore_rules() {
   for n in istio kubeflow-roles dashboard; do kubectl -n $FNS patch "$KSN" $n --type json -p '[{"op":"remove","path":"/spec/ignore"}]' >/dev/null; done
   for i in 1 2 3; do
     reconcile_now istio kubeflow-roles dashboard
+    log "  fields right after round $i:"; runtime_fields | grep -E '^(kubeflow-(admin|edit|view)|poddef|istio-val)' | sed 's/^/    /'
     for n in istio kubeflow-roles dashboard; do observed "(c) control without spec.ignore, round $i, $n changed: $(changed_since "$n" "$RECONCILED_AT")"; done
     sleep 5
   done
@@ -79,4 +84,9 @@ print(f"==> OBSERVED (e) delete {sys.argv[2]} with deletionPolicy {sys.argv[3]}:
 for k, (n, left) in sorted(res.items()):
     print(f"      {k}: {left}/{n}")
 PY
+}
+
+live_hr() {   # (d)/(f): where the three HelmReleases of live-hr.yaml ended
+  kd -n $FNS get helmreleases.helm.toolkit.fluxcd.io -o json | py "$SPIKE/flux_checks.py" releases | sed 's/^/==> OBSERVED (f) at the end: /'
+  observed "(d) Profile hr-rb: $(kubectl get profiles.kubeflow.org hr-rb -o name 2>&1 | head -1); its RoleBinding: $(kubectl -n hr-rb get rolebinding user-bob-example-com-clusterrole-edit -o name 2>&1 | head -1)"
 }

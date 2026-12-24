@@ -151,6 +151,7 @@ kubectl -n $FNS delete "$KSN" e2e-workspace --timeout=180s >/dev/null
 kubectl -n $FNS patch "$KSN" keelson-root --type merge -p '{"spec":{"suspend":true}}' >/dev/null
 live_ignore_rules
 live_one_unit
+[[ "$COMPONENTS" != helmrelease ]] || live_hr
 delete_and_count workspaces Orphan
 
 # 8. Prune protection, asserted: delete pipelines with the default policy. Workloads go; CRDs and PVCs stay.

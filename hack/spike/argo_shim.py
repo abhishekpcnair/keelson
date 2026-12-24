@@ -73,8 +73,8 @@ def reconcile(name, user):
 
 
 def changes_since(name, at):
-    """Objects the controller created or configured after `at`, from its own log."""
-    out = []
+    """Objects the controller created or configured after `at`, from its own log. None: it did not apply since."""
+    out, seen = [], False
     since = at[:20]
     for line in kubectl("-n", NS, "logs", "deploy/kustomize-controller", f"--since-time={since}", "--tail=-1").splitlines():
         try:
@@ -82,8 +82,9 @@ def changes_since(name, at):
         except ValueError:
             continue
         if e.get("name") == name and e.get("msg") == "server-side apply completed":
+            seen = True
             out += [o for o, action in e["output"].items() if action not in ("unchanged", "skipped")]
-    return out
+    return out if seen else None
 
 
 def application(name):
@@ -114,8 +115,11 @@ def one(name):
     sync = "OutOfSync"
     if phase == "Succeeded":
         on_purpose = {f"{kind}/{obj}" for kind, obj in st.get("broken", [])}
-        extra = [o for o in changes_since(name, st["at"]) if o not in on_purpose] if st else []
-        if extra:
+        changes = changes_since(name, st["at"]) if st else []
+        extra = [o for o in changes or [] if o not in on_purpose]
+        if changes is None:
+            print(f"argo_shim: {name} is Ready but did not apply since the last request", file=sys.stderr)
+        elif extra:
             print(f"argo_shim: {name} changed since the last request: {extra}", file=sys.stderr)
         else:
             sync = "Synced"
