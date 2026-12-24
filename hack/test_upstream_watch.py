@@ -14,6 +14,7 @@ import upstream_watch  # noqa: E402
 
 TAGS = {
     "https://github.com/argoproj/argo-cd": {"v3.6.2", "v3.7.0", "v3.8.0-rc1", "stable"},
+    "https://github.com/fluxcd/flux2": {"v2.10.2", "v2.10.3", "v2.11.0-rc.1"},
     "https://github.com/kubernetes-sigs/metrics-server": {"v0.9.1", "metrics-server-helm-chart-3.14.0"},
 }
 
@@ -34,6 +35,14 @@ class CheckPins(unittest.TestCase):
         self.assertEqual(rows["ARGOCD_VERSION"][2], "v3.7.0")
         self.assertTrue(rows["ARGOCD_VERSION"][3])
         self.assertTrue(newer)
+
+    def test_flux_pin(self):
+        # #384: kind-up.sh pins Flux, and the watch reads that pin from the real file.
+        rows, newer, _ = self.run_check('FLUX_VERSION="v2.10.2"\n')
+        self.assertEqual(rows["FLUX_VERSION"][1:], ("v2.10.2", "v2.10.3", True))
+        self.assertTrue(newer)
+        text = (pathlib.Path(__file__).resolve().parent / "kind-up.sh").read_text()
+        self.assertIn("FLUX_VERSION", self.run_check(text)[0])
 
     def test_pin_is_latest(self):
         rows, newer, _ = self.run_check('METRICS_SERVER_VERSION="v0.9.1"\nARGOCD_VERSION="v3.7.0"\n')

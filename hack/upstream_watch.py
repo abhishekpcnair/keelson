@@ -41,6 +41,7 @@ SEMVER_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 # Variable in the pins file -> upstream repo.
 TOOL_PINS = {
     "ARGOCD_VERSION": "https://github.com/argoproj/argo-cd",
+    "FLUX_VERSION": "https://github.com/fluxcd/flux2",
     "METRICS_SERVER_VERSION": "https://github.com/kubernetes-sigs/metrics-server",
 }
 

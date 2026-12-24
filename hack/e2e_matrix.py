@@ -3,7 +3,8 @@
 
 A scope is a "<module>:<install>" string: <module> is a MODULES value of tests/e2e/run.sh and
 <install> is an E2E_INSTALL value (helm or root-app). Each scope becomes one matrix entry, run on
-a fresh runner.
+a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of hack/kind-up.sh and
+the E2E_ENGINE of the tests (#384). No suffix means argocd. No default list has a Flux scope yet.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
@@ -23,7 +24,8 @@ the old release and reads it back after the upgrade. Dispatch only; it is in no 
 Prints {"include": [...]} on stdout. Each entry has scope, module, install, checks (follow-on
 scripts run after `make e2e`, space separated), free_disk (free runner disk before kind-up),
 timeout (the checked E2E_TIMEOUT), upgrade (run `make e2e-upgrade`), fetch_depth (0 for an
-upgrade scope, which needs the tags) and name (the scope with ':' as '-', for artifact names).
+upgrade scope, which needs the tags), name (the scope with ':' and '@' as '-', for artifact names)
+and engine (argocd or flux). An "@argocd" suffix is dropped, so both spellings give one entry.
 """
 import argparse
 import json
@@ -66,7 +68,7 @@ FREE_DISK = ("mlflow", "hub", "hub-external-db")
 # Upgrade scopes (#191, #373): the scope's module -> the MODULES value tests/e2e/upgrade.sh gets.
 UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow"}
 
-SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
+SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)(?:@(argocd|flux))?\Z")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
 # The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
 MAX_TIMEOUT_S = 100 * 60
@@ -127,11 +129,13 @@ def build(scopes, modules, timeout="30m"):
     for s in scopes:
         m = SCOPE_RE.match(s)
         if not m:
-            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app>")
+            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app>, with an optional @argocd or @flux")
+        module, install, engine = m.group(1), m.group(2), m.group(3) or "argocd"
+        base = f"{module}:{install}"   # without the engine: the key of CHECKS
+        s = base if engine == "argocd" else f"{base}@{engine}"
         if s in seen:
             raise MatrixError(f"scope '{s}' is listed twice")
         seen.add(s)
-        module, install = m.groups()
         upgrade = module in UPGRADE_SCOPES
         if upgrade:
             module = UPGRADE_SCOPES[module]
@@ -145,12 +149,13 @@ def build(scopes, modules, timeout="30m"):
             "scope": s,
             "module": module,
             "install": install,
-            "checks": " ".join(CHECKS.get(s, [])),
+            "checks": " ".join(CHECKS.get(base, [])),
             "free_disk": module in FREE_DISK,
             "timeout": timeout,
             "upgrade": upgrade,
             "fetch_depth": 0 if upgrade else 1,
-            "name": s.replace(":", "-"),
+            "name": s.replace(":", "-").replace("@", "-"),
+            "engine": engine,
         })
     return {"include": entries}
 

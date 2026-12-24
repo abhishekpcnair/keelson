@@ -2,8 +2,8 @@
 # Sourced by hack/kind-up.sh (#228). Not run on its own.
 #
 # public.ecr.aws returns 429 to anonymous pulls from GitHub runners, and the kubelet in Kind does
-# not retry long enough. So kind-up pulls the images of the pinned, checksum-verified ArgoCD
-# manifest inside each Kind node with `crictl pull`, with retries.
+# not retry long enough. So kind-up pulls the images of the pinned, checksum-verified ArgoCD or
+# Flux manifest (#384) inside each Kind node with `crictl pull`, with retries.
 # Image names, tags and digests stay exactly as the manifest pins them (rule 2).
 #
 # Why not pull on the host and `kind load`: with Docker's containerd image store, the saved
