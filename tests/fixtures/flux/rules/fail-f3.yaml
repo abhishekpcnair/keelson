@@ -1,0 +1,215 @@
+# A Flux render that fails rule F3 and no other rule (#386).
+# The comment above each object says what is wrong with it. An object with no comment is right.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-0
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.0}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: good
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: good}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/a
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: good-release
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: good-release
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+# a branch is not a pin
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-main
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {branch: main}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+# a semver range is not a pin
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-x
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {semver: "0.x"}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+# the tag is a floating name
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-latest
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: latest}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+# the name does not carry the pin: a bump to 26.10.1 would keep this name
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+# the name carries another pin
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-5-2
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.0}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+# the digest is cut short
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: mlflow-chart-3-18-0
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/mlflow/charts/mlflow
+  ref: {tag: 3.18.0, digest: sha256:abc123}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+# no oci:// scheme
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-1
+  namespace: flux-system
+spec:
+  url: ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.1}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+# sourceRef names a source that is not rendered
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: old-source
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: old-source}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-03-0}
+  path: ./common/b
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+# no sourceRef at all
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: no-source
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: no-source}
+spec:
+  path: ./common/c
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+# chartRef names a GitRepository
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: wrong-kind
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  releaseName: wrong-kind
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+# chartRef names a source in another namespace
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: other-namespace
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0, namespace: tenant}
+  releaseName: other-namespace
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}

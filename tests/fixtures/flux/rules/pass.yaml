@@ -1,0 +1,272 @@
+# A passing Flux render, written by hand from the samples in ADR 0012 points 1 to 6 (#386).
+# hack/test_check_rules.py and hack/test_rendered_modules.py read it. It is not a golden scenario.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-0
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.0}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: istio
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: istio}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/istio/istio-install/overlays/oauth2-proxy
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  patches:
+    - target: {kind: CustomResourceDefinition}
+      patch: |-
+        # purpose: keep every CustomResourceDefinition (ADR 0012 point 3)
+        # upstream: none
+        # remove-when: never; Keelson policy
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+  ignore:
+    - target: {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration, name: istio-validator-istio-system}
+      paths: [/webhooks/0/failurePolicy]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: oauth2-proxy
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: oauth2-proxy}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/oauth2-proxy/overlays/m2m-dex-only
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dex
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/dex/overlays/oauth2-proxy
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: dashboard
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dashboard}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./applications/dashboard/overlays/istio
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn: [{name: istio}, {name: oauth2-proxy}, {name: dex}]
+  patches:
+    - target: {kind: Deployment, name: dashboard}
+      patch: |-
+        # purpose: two dashboard replicas
+        # upstream: none
+        # remove-when: never; Keelson policy
+        - op: replace
+          path: /spec/replicas
+          value: 2
+    - target: {kind: CustomResourceDefinition}
+      patch: |-
+        # purpose: keep every CustomResourceDefinition (ADR 0012 point 3)
+        # upstream: none
+        # remove-when: never; Keelson policy
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+    - target: {kind: PersistentVolumeClaim}
+      patch: |-
+        # purpose: keep every PersistentVolumeClaim (ADR 0012 point 3)
+        # upstream: none
+        # remove-when: never; Keelson policy
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+  ignore:
+    - target: {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-admin}
+      paths: [/rules]
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-profiles
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-profiles
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+  values:
+    component: profiles
+    profiles:
+      - {name: team-a, owner: alice@example.com, contributors: [bob@example.com]}
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: RoleBinding}
+            patch: |-
+              # purpose: RoleBinding belongs to the other release of this module (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: ignored
+          - target: {kind: AuthorizationPolicy}
+            patch: |-
+              # purpose: AuthorizationPolicy belongs to the other release of this module (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: security.istio.io/v1beta1
+              kind: AuthorizationPolicy
+              metadata:
+                name: ignored
+          - target: {kind: RequestAuthentication}
+            patch: |-
+              # purpose: RequestAuthentication belongs to the other release of this module (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: security.istio.io/v1beta1
+              kind: RequestAuthentication
+              metadata:
+                name: ignored
+          - target: {kind: Profile}
+            patch: |-
+              # purpose: keep every Profile (ADR 0012 point 3)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              apiVersion: kubeflow.org/v1
+              kind: Profile
+              metadata:
+                name: keelson-prune-protection  # ignored: the target selects the objects
+                annotations:
+                  helm.sh/resource-policy: keep
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-profiles-access
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-profiles-access
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+  values:
+    component: profiles
+    profiles:
+      - {name: team-a, owner: alice@example.com, contributors: [bob@example.com]}
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: Profile}
+            patch: |-
+              # purpose: Profile belongs to the other release of this module (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              $patch: delete
+              apiVersion: kubeflow.org/v1
+              kind: Profile
+              metadata:
+                name: ignored
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson-tls
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-tls
+  targetNamespace: istio-system
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+  values:
+    component: tls
+    domain: kubeflow.example.com
+  postRenderers:
+    - kustomize:
+        patches:
+          - target: {kind: ".*"}
+            patch: |-
+              # purpose: keep every object of this release (ADR 0012 point 3)
+              # upstream: none
+              # remove-when: never; Keelson policy
+              apiVersion: v1
+              kind: ignored
+              metadata:
+                name: keelson-prune-protection  # ignored: the target selects the objects
+                annotations:
+                  helm.sh/resource-policy: keep

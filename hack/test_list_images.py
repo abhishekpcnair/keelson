@@ -134,11 +134,11 @@ class RenderedModules(unittest.TestCase):
         self.assertEqual([(m.name, m.source.path) for m in mods], [("dex", "common/dex/base")])
         self.assertEqual(err, "list_images: read 1 module(s)\n")
 
-    def test_flux_kind_fails_with_the_kind_named(self):
-        flux = "---\napiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata: {name: dex}\n"
+    def test_unknown_engine_kind_fails_with_the_kind_named(self):
+        flux = "---\napiVersion: source.toolkit.fluxcd.io/v1\nkind: HelmRepository\nmetadata: {name: dex}\n"  # #386 reads four Flux kinds
         with self.assertRaises(SystemExit) as e:
             self.run_with(self.APP + flux)
-        self.assertIn("no reader for kind Kustomization", str(e.exception))
+        self.assertIn("no reader for kind HelmRepository", str(e.exception))
 
     def test_render_without_a_delivery_object_fails(self):
         with self.assertRaises(SystemExit) as e:

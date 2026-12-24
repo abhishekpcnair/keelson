@@ -1,0 +1,166 @@
+# A Flux render that fails rule F1 and no other rule (#386).
+# The comment above each object says what is wrong with it. An object with no comment is right.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+# deletionPolicy is missing: deleting the Kustomization would delete the workloads
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: no-orphan
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: no-orphan}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/a
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+---
+# deletionPolicy: Delete
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: delete
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: delete}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/b
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Delete
+  wait: true
+---
+# prune: false
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: no-prune
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: no-prune}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/c
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: false
+  deletionPolicy: Orphan
+  wait: true
+---
+# wait is missing: Ready would not mean healthy
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: no-wait
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: no-wait}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/d
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+---
+# wait: "true" is a string, not a boolean
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wait-string
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: wait-string}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/e
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: "true"
+---
+# postBuild is set, even with no variable
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: post-build
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: post-build}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/f
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  postBuild: {substitute: {}}
+---
+# force: true
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: force
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: force}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/g
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  force: true
+---
+# retryInterval and timeout are missing: both would default to the interval
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: no-timeouts
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: no-timeouts}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/h
+  interval: 10m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: good
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: good}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/i
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  force: false
