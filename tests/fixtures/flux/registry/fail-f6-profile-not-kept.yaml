@@ -1,0 +1,15 @@
+# expect: F6 profiles: release profiles holds Profile and must keep it
+# hack/test_check_flux_registry.py writes this as module files, an edge table and a component golden (#390).
+modules:
+  dashboard: {source: {type: kustomize}, dependsOn: [], flux: {}}
+  profiles:
+    source: {type: keelson, component: profiles}
+    dependsOn: [dashboard]
+    flux:
+      releases:
+        - {name: profiles, kinds: [Profile], keep: []}
+        - {name: profiles-access, kinds: [RoleBinding, AuthorizationPolicy], keep: []}
+edges:
+  - {from: profiles, to: dashboard, install: retries until the CRD exists, upgrade: the CRD is kept}
+golden:   # component -> the kinds in its golden
+  profiles: [Profile, RoleBinding, AuthorizationPolicy]
