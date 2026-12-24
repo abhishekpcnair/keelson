@@ -163,7 +163,7 @@ References (paths at the tag):
 | workspaces | `applications/workspaces/helm` | no [n2] | yes, `istio` | yes [t0] | yes [s0] | yes [r0] | C5: `keep` [k]; C7 [n1] |
 
 ## Consequences (including the effect on upstream bumps)
-- No module changes source in v0.5, v0.6 or v1.0.0. The rendered output does not change with this ADR.
+- No module changes source in v0.5, v0.6 or v1.0.0. The rendered output does not change with this ADR. Here v0.6 meant the `27.03` bump, which is now v0.7; see [ADR 0012](0012-flux-engine.md) point 13.
 - `/upstream-bump` gets step 5i: re-check C1, C2 and C5, update the status table in the bump PR, and record a "Follow-ups (not built here)" comment on the bump issue when a module newly meets C1 to C5 (an issue once the no-new-issues rule is lifted). The bump PR never switches a module, and the step never blocks the bump.
 - The first switch needs the engine change in point 5, with its own issue and plan. That work starts only when a module first meets C1 to C6; until then it is a follow-up comment, not an issue.
 - Each switch PR adds a `pending-owner-run` row to the verification ledger when it opens. It does not merge until that row is `verified` with the module's e2e row and the upgrade check (C7).

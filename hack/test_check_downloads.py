@@ -1,6 +1,9 @@
 """Unit tests for hack/check_downloads.py. Run: python3 -m unittest hack/test_check_downloads.py"""
+import contextlib
+import io
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -103,6 +106,15 @@ class CheckText(unittest.TestCase):
 
 
 class Repo(unittest.TestCase):
+    def test_hack_mk_files_are_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = pathlib.Path(tmp) / "hack/mk/gate.mk"
+            gate.parent.mkdir(parents=True)
+            gate.write_text("gate:\n\t@curl -sSL https://e.test/x -o x\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(check_downloads.main(["--repo", tmp]), 1)
+        self.assertIn("FAIL D3 hack/mk/gate.mk:2", out.getvalue())
+
     def test_repo_is_clean(self):
         repo = pathlib.Path(__file__).resolve().parent.parent
         errors = []

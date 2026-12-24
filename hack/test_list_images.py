@@ -145,6 +145,17 @@ class RenderedModules(unittest.TestCase):
             self.run_with("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x, labels: {keelson.io/module: dex}}\n")
         self.assertIn("a parent scenario must yield at least one", str(e.exception))
 
+    def test_module_without_exactly_one_source_fails(self):
+        """#409: only the first source is read, so a second or missing one would leave images out."""
+        one = "source: {repoURL: https://github.com/kubeflow/manifests, path: common/dex/base, targetRevision: 26.10.0}"
+        self.assertIn(one, self.APP)
+        for spec, want in (("sources: [{repoURL: r, path: a}, {repoURL: r, path: b}]", "dex: 2 sources"),
+                           ("project: x", "dex: 0 sources"),
+                           ("source: {repoURL: r}", "dex: its source has no path and no chart")):
+            with self.subTest(spec=spec), self.assertRaises(SystemExit) as e:
+                self.run_with(self.APP.replace(one, spec))
+            self.assertIn(f"list_images: {want}", str(e.exception))
+
 
 class UpstreamSource(unittest.TestCase):
     def test_kustomize_source_is_returned(self):

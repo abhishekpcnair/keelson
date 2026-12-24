@@ -164,6 +164,14 @@ class Repo(unittest.TestCase):
     def test_release_workflow(self):
         self.assertEqual(problems(*load()), [])
 
+    def test_dry_run_paths_cover_the_modules_list_images_imports(self):
+        """#409: a change to one of them can change the image list, so it needs the dry run."""
+        paths = yaml.safe_load(WORKFLOW.read_text())[True]["pull_request"]["paths"]  # YAML reads `on` as True
+        imports = re.findall(r"^import (\w+)", (ROOT / "hack/list_images.py").read_text(), re.M)
+        needed = {f"hack/{m}.py" for m in imports if (ROOT / f"hack/{m}.py").is_file()}
+        self.assertIn("hack/rendered_modules.py", needed)
+        self.assertEqual(sorted(needed - set(paths)), [])
+
     def test_readme_names_the_type(self):
         uri = predicate_type(load()[0])
         self.assertIn(f"--type {uri}", README.read_text())

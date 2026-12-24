@@ -272,7 +272,8 @@ cat > "$e/bin/kubectl" <<'STUB'
 echo "kubectl $*" >> "$CALLS"
 case "$*" in
   *"get pod -l component=kube-apiserver"*) echo '["--service-account-issuer=https://kubernetes.default.svc"]' ;;
-  *"get customresourcedefinition/"*) for a in "$@"; do [ "$a" != "customresourcedefinition/${HAS_CRD:-none}" ] || echo "$a"; done ;;
+  *"get customresourcedefinition/"*) [ -z "${CRD_FAILS:-}" ] || exit 1
+    for a in "$@"; do [ "$a" != "customresourcedefinition/${HAS_CRD:-none}" ] || echo "$a"; done ;;
   *"-n argocd get deployment,statefulset -o name"*) echo deployment.apps/argocd-server ;;
 esac
 STUB
@@ -312,6 +313,11 @@ kind_up KEELSON_ENGINE=argo
 for pair in flux:applications.argoproj.io argocd:kustomizations.kustomize.toolkit.fluxcd.io; do
   kind_up CLUSTERS=test KEELSON_ENGINE="${pair%%:*}" HAS_CRD="${pair#*:}"
   (( rc != 0 )) && grep -q 'already has another GitOps engine' <<<"$out" && ! grep -q '^curl\| apply ' "$e/calls" || fail "$pair: $out"
+done
+# When the lookup for the other engine fails, kind-up can't know, so it installs nothing (#409).
+for engine in argocd flux; do
+  kind_up CLUSTERS=test KEELSON_ENGINE="$engine" CRD_FAILS=1
+  (( rc != 0 )) && grep -q 'could not check which GitOps engine' <<<"$out" && ! grep -q '^curl\| apply ' "$e/calls" || fail "$engine, lookup fails: $out"
 done
 kind_up CLUSTERS=test KEELSON_ENGINE=flux HAS_CRD=kustomizations.kustomize.toolkit.fluxcd.io
 (( rc == 0 )) || fail "a rerun on a Flux cluster must work: $out"

@@ -42,7 +42,8 @@ Applications that pull the Keelson chart itself (`source.chart`, component mode,
 are skipped: they hold Keelson-owned resources and no upstream image.
 
 The render is read with hack/rendered_modules.py (#380): a delivery kind that the reader does not
-know, or a render with no Keelson delivery object, fails the run instead of giving a short list.
+know, a render with no Keelson delivery object, or a module without exactly one source (#409) fails the
+run instead of giving a short list.
 
 Usage:
   hack/list_images.py --out dist [--values FILE ...] [--cache .cache/upstream] [--charts .cache/charts] [--resolve-digests]
@@ -105,15 +106,27 @@ def workspacekind_images(doc) -> set:
             if isinstance(v, dict) and isinstance(v.get("spec"), dict) and isinstance(v["spec"].get("image"), str)}
 
 
+def source_errors(modules) -> list:
+    """An error per module without exactly one source that names a path or a chart (#409). Only the first
+    source is read, so the images of another one would be missing from the list."""
+    errors = []
+    for m in modules:
+        if len(m.sources) != 1:
+            errors.append(f"{m.name}: {len(m.sources)} sources; want exactly one")
+        elif m.source.path is None and m.source.chart is None:
+            errors.append(f"{m.name}: its source has no path and no chart")
+    return errors
+
+
 def rendered_modules(chart: str, values=(), tool="list_images") -> list:
     """The module records (hack/rendered_modules.py) of a parent render. Exits on a kind the reader
-    does not know, and on a render with no Keelson delivery object: an empty image list is never right."""
+    does not know, on a render with no Keelson delivery object, and on source_errors: a short image list is never right."""
     cmd = ["helm", "template", "keelson", chart] + [x for v in values or () for x in ("-f", str(v))]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"{tool}: helm template failed: {r.stderr.strip()}")
     render = rm.read_text("helm template", r.stdout)
-    if errors := render.errors + rm.count_errors(render):
+    if errors := render.errors + rm.count_errors(render) + source_errors(render.modules):
         sys.exit("".join(f"{tool}: {e}\n" for e in errors).rstrip())
     print(f"{tool}: read {len(render.modules)} module(s)", file=sys.stderr)  # image_sizes prints Markdown on stdout
     return render.modules

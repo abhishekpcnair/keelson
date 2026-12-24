@@ -18,6 +18,7 @@ on:
     paths:
       - .github/workflows/release.yaml
       - hack/list_images.py
+      - hack/rendered_modules.py
       - hack/kustomize_run.py
       - hack/kustomize_check.py
       - hack/image_digests.py

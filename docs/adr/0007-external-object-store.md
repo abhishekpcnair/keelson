@@ -113,7 +113,7 @@ It does not carry a missed update of a file that is already on the remote.
 - Option 5 stands with that change: a later build uses `remote.mount` + `filer.remote.sync`, with a
   `remote.copy.local` catch-up at startup.
 - Delivery waits for gate 2. It runs on the `weed` version that upstream `27.03` pins, after the v0.6.0
-  bump, and needs an Advisor confirmation on #38. Gate 2 replaces section 0 for any later build.
+  bump (now v0.7.0; see [ADR 0012](0012-flux-engine.md) point 13), and needs an Advisor confirmation on #38. Gate 2 replaces section 0 for any later build.
 - Until then, the bundled volume is the only copy of the artifacts. See
   [Backup and restore](../operations/backup-restore.md#pipelines-artifacts-seaweedfs).
 

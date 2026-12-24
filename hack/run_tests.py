@@ -4,8 +4,8 @@
 Runs every hack/test_* and tests/e2e/test_* file ending in .py (with python3 -m unittest) or .sh
 (directly), from the repo root. hack/tests_run_elsewhere.txt lists the files that another make target
 runs, one "<file> <target>" per line; those are skipped here. Every test runs, also after a failure.
-Exit 1 when a test fails, when no test is found, or when a listed file does not exist or its target
-does not name it in the Makefile or hack/mk/*.mk.
+Exit 1 when a test fails, when no test is found, or when a listed file does not exist, its target does
+not name it in the Makefile or hack/mk/*.mk, or `make verify` does not reach that target (#409).
 
 Usage:
   hack/run_tests.py [--repo .]
@@ -40,9 +40,29 @@ def recipes(repo: pathlib.Path) -> dict[str, set[str]]:
     return out
 
 
+def verify_targets(repo: pathlib.Path) -> set[str]:
+    """The targets `make verify` runs: its prerequisites, theirs, and those in VERIFY_EXTRA."""
+    needs: dict[str, set[str]] = {}
+    extra: set[str] = set()
+    for mk in [repo / "Makefile", *sorted(repo.glob("hack/mk/*.mk"))]:
+        for line in mk.read_text().replace("\\\n", " ").splitlines():
+            line = line.split("#", 1)[0]
+            if m := re.match(r"VERIFY_EXTRA\s*[+:]?=(.*)", line):
+                extra.update(m.group(1).split())
+            elif m := re.match(r"([\w-]+):(?!=)(.*)", line):
+                needs.setdefault(m.group(1), set()).update(m.group(2).split())
+    reached, todo = set(), ["verify"]
+    while todo:
+        name = todo.pop()
+        if name not in reached:
+            reached.add(name)
+            todo += extra if name == "$(VERIFY_EXTRA)" else needs.get(name, ())
+    return reached
+
+
 def elsewhere(repo: pathlib.Path) -> tuple[set[str], list[str]]:
     """Return the listed files and the errors in the list."""
-    listed, errors, by_target = set(), [], recipes(repo)
+    listed, errors, by_target, reached = set(), [], recipes(repo), verify_targets(repo)
     for n, line in enumerate((repo / ELSEWHERE).read_text().splitlines(), 1):
         fields = line.split("#", 1)[0].split()
         if not fields:
@@ -56,6 +76,8 @@ def elsewhere(repo: pathlib.Path) -> tuple[set[str], list[str]]:
             errors.append(f"{ELSEWHERE}:{n}: {name} does not exist")
         elif name not in by_target.get(target, ()):
             errors.append(f"{ELSEWHERE}:{n}: make target '{target}' does not run {name}")
+        elif target not in reached:
+            errors.append(f"{ELSEWHERE}:{n}: make verify does not reach target '{target}', so {name} never runs")
     return listed, errors
 
 

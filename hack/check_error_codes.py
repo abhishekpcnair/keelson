@@ -35,7 +35,7 @@ import sys
 CATALOGUE = "docs/troubleshooting/codes.md"
 # Scripts that may print a code: the user-facing paths of Advisor decision S12. Add doctor and demo
 # here when they exist. A code printed from a non-script entry point (a Makefile recipe, a
-# workflow step) must be found too: the Makefile is scanned; add other such files to SCAN_FILES.
+# workflow step) must be found too: the Makefile and hack/mk/*.mk are scanned; add other such files to SCAN_FILES.
 USER_FACING = frozenset({
     "hack/kind-up.sh",
     "hack/status.sh",
@@ -46,7 +46,7 @@ USER_FACING = frozenset({
 SCAN_DIRS = ("hack", "tests")
 SCAN_FILES = ("Makefile",)
 SCAN_SKIP_DIRS = ("tests/golden",)
-SCAN_SUFFIXES = {".sh", ".py", ""}
+SCAN_SUFFIXES = {".sh", ".py", ".mk", ""}
 # This checker and its tests name codes in examples.
 SCAN_SKIP_FILES = frozenset({"hack/check_error_codes.py", "hack/test_check_error_codes.py", "hack/lib/ksn.sh"})
 

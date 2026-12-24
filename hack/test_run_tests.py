@@ -15,7 +15,7 @@ class RunTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.repo = pathlib.Path(tmp.name)
-        self.write("Makefile", "other: dep ## x\n\t@python3 -m unittest hack/test_slow.py\n\nempty:\n\t# hack/test_slow.py\n")
+        self.write("Makefile", "verify: mid ## all\nverify: $(VERIFY_EXTRA)\nmid: other\n\nother: dep ## x\n\t@python3 -m unittest hack/test_slow.py\n\nempty:\n\t# hack/test_slow.py\n")
         self.write("hack/tests_run_elsewhere.txt", "# comment\nhack/test_slow.py other\n")
         self.write("hack/test_slow.py", FAIL)
         self.write("hack/test_a.py", PASS)
@@ -69,6 +69,26 @@ class RunTests(unittest.TestCase):
         code, out, err = self.run_it()
         self.assertEqual(code, 0, err)
         self.assertIn("ran 1 test files, 2 run by other targets", out)
+
+    def test_target_that_verify_does_not_reach_fails(self):
+        self.write("hack/tests_run_elsewhere.txt", "hack/test_slow.py other\nhack/test_a.py gate\n")
+        self.write("hack/test_b.py", PASS)
+        gate = "gate:\n\tpython3 -m unittest hack/test_a.py\n"
+        for extra in ("", "# VERIFY_EXTRA += gate\n", "VERIFY_EXTRA += gate2 # gate\n"):
+            with self.subTest(extra=extra):
+                self.write("hack/mk/gate.mk", extra + gate)
+                code, _, err = self.run_it()
+                self.assertEqual(code, 1)
+                self.assertIn("make verify does not reach target 'gate', so hack/test_a.py never runs", err)
+                self.assertNotIn("'other'", err)  # reached through the prerequisite mid
+
+    def test_verify_extra_counts_only_when_verify_uses_it(self):
+        self.write("hack/mk/gate.mk", "VERIFY_EXTRA += gate\ngate:\n\tpython3 -m unittest hack/test_slow.py\n")
+        self.write("hack/tests_run_elsewhere.txt", "hack/test_slow.py gate\n")
+        self.assertEqual(self.run_it()[0], 0)
+        makefile = self.repo / "Makefile"
+        makefile.write_text(makefile.read_text().replace("verify: $(VERIFY_EXTRA)\n", ""))
+        self.assertEqual(self.run_it()[0], 1)
 
     def test_no_tests_fails(self):
         (self.repo / "hack/test_a.py").unlink()
