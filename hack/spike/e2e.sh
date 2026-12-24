@@ -10,6 +10,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../tests/e2e/lib.sh"
 source "$E2E_ROOT/tests/e2e/lib/root-app.sh"
 SPIKE="$E2E_ROOT/hack/spike"
 FNS=flux-system
+# shellcheck source=hack/spike/live.sh
+source "$SPIKE/live.sh"
 KSN=kustomizations.kustomize.toolkit.fluxcd.io
 CHART="$E2E_ROOT/charts/keelson"
 SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml"
@@ -77,6 +79,7 @@ flux push artifact "oci://localhost:$E2E_REG_PORT/keelson-flux:$TAG" --path "$OU
 kill "$E2E_REG_PF" 2>/dev/null || true; E2E_REG_PF=
 kubectl -n $FNS logs -f deploy/kustomize-controller --since=1s >"$CLOG" 2>/dev/null & CLOG_PID=$!
 log "Applying the root ($COMPONENTS components)"
+[[ "$COMPONENTS" != helmrelease ]] || kubectl apply -f "$OUT/live-hr.yaml"   # (f): before anything it needs exists
 kubectl apply -f "$OUT/root.yaml"
 
 # 3. Every Kustomization Ready.
@@ -85,6 +88,10 @@ while :; do
   pending="$({ kd -n $FNS get "$KSN" -o json 2>/dev/null || echo '{"items":[]}'; } | py "$SPIKE/flux_checks.py" pending "$OUT/plan.json")" || pending="(checker failed)"
   [[ -n "$pending" ]] || break
   (( SECONDS - start < timeout_s )) || fail "timed out after $(( SECONDS - start ))s; not Ready:"$'\n'"$pending"
+  if [[ "$COMPONENTS" == helmrelease ]]; then
+    st="$(kd -n $FNS get helmreleases.helm.toolkit.fluxcd.io -o json 2>/dev/null | py "$SPIKE/flux_checks.py" releases 2>/dev/null || true)"
+    [[ "$st" == "${hr_last:-}" ]] || { log "[$(( SECONDS - start ))s] OBSERVED (f)/(d) HelmReleases changed:"; sed 's/^/      /' <<<"$st"; hr_last="$st"; }
+  fi
   if (( (SECONDS - start) % 30 < 5 )); then
     log "[$(( SECONDS - start ))s] not Ready: $(wc -l <<<"$pending")"; grep -v DependencyNotReady <<<"$pending" | sed 's/^/    /' || true
   fi
@@ -95,14 +102,16 @@ py "$SPIKE/flux_checks.py" order "$OUT/plan.json" "$CLOG" || fail "order check f
 
 # 4. Steady state (Argo's Synced): reconcile everything again; the controller must change nothing.
 req="$(date -u +%FT%TZ)"
-kubectl -n $FNS annotate "$KSN" --all "reconcile.fluxcd.io/requestedAt=$req" --overwrite >/dev/null
-for _ in $(seq 60); do
+# Not the root, and not as field manager kubectl*: a root reconcile undoes every kubectl* edit on its children, this annotation too.
+py -c 'import json,sys;print("\n".join(p["name"] for p in json.load(open(sys.argv[1]))))' "$OUT/plan.json" \
+  | xargs -I{} kubectl -n $FNS annotate "$KSN" {} "reconcile.fluxcd.io/requestedAt=$req" --overwrite --field-manager=keelson-e2e >/dev/null
+for _ in $(seq 120); do
   res="$(kd -n $FNS get "$KSN" -o json | py "$SPIKE/flux_checks.py" steady "$OUT/plan.json" "$CLOG" "$req")" || fail "steady-state check failed"
   [[ "$res" != STEADY ]] || break
   sleep 5
 done
 [[ "$res" == STEADY ]] || fail "steady-state check did not finish: $res"
-log "Steady: a second reconcile of every module changed nothing"
+log "Steady: a second reconcile of every module changed nothing (all handled within $(( $(date +%s) - $(date -d "$req" +%s) ))s)"
 
 mem() { log "Memory use ($1)"; { kubectl top pods -n $FNS --sum 2>&1; kubectl top nodes 2>&1; } | sed 's/^/  /' || true; }
 mem "after the install"
@@ -138,13 +147,18 @@ done
 (( good )) || fail "Workspace health expression: Ready=$r with state=$w"
 kubectl -n $FNS delete "$KSN" e2e-workspace --timeout=180s >/dev/null
 
-# 7. Prune protection: delete the pipelines module. Its workloads go; its CRDs and PVCs stay.
-log "Prune protection: deleting Kustomization pipelines (root suspended)"
+# 7. Live questions (hack/spike/live.sh). The root is suspended so it does not undo the experiments.
 kubectl -n $FNS patch "$KSN" keelson-root --type merge -p '{"spec":{"suspend":true}}' >/dev/null
+live_ignore_rules
+live_one_unit
+delete_and_count workspaces Orphan
+
+# 8. Prune protection, asserted: delete pipelines with the default policy. Workloads go; CRDs and PVCs stay.
+log "Prune protection: deleting Kustomization pipelines"
 pvcs="$(kubectl -n kubeflow get pvc -l kustomize.toolkit.fluxcd.io/name=pipelines -o name | sort)"
 crds="$(kubectl get crd -l kustomize.toolkit.fluxcd.io/name=pipelines -o name | sort)"
 [[ -n "$pvcs" && -n "$crds" ]] || fail "no PVCs or CRDs owned by pipelines before the delete"
-kubectl -n $FNS delete "$KSN" pipelines --timeout=300s >/dev/null
+delete_and_count pipelines MirrorPrune
 for _ in $(seq 60); do kubectl -n kubeflow get deploy ml-pipeline >/dev/null 2>&1 || break; sleep 5; done
 ! kubectl -n kubeflow get deploy ml-pipeline >/dev/null 2>&1 || fail "deploy/ml-pipeline still there: nothing was pruned"
 [[ "$(kubectl -n kubeflow get pvc -l kustomize.toolkit.fluxcd.io/name=pipelines -o name | sort)" == "$pvcs" ]] || fail "a PVC was pruned"

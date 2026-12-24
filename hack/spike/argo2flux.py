@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPIKE (#369), never merged: turn the Argo CD Applications Keelson renders into Flux v2.9 objects.
+"""SPIKE (#369), never merged: turn the Argo CD Applications Keelson renders into Flux v2.10 objects.
 
 Usage: argo2flux.py --values tests/golden/profiles/values.yaml --upstream .cache/upstream/<tag> --out DIR
                     --artifact-url oci://... --artifact-tag TAG [--insecure]
@@ -163,6 +163,8 @@ def main():
                 "timeout": a.timeout,
                 "prune": bool(auto.get("prune")),
                 "wait": True,
+                # Argo Applications have no finalizer: turning a module off leaves its workloads and data running.
+                "deletionPolicy": "Orphan",
             },
         }
         if deps:
@@ -225,8 +227,9 @@ def main():
 
     sources = [{"apiVersion": SAPI, "kind": "GitRepository", "metadata": {"name": n, "namespace": NS},
                 "spec": {"interval": "1h", "timeout": "5m", "url": url, "ref": {"tag": tag},
-                         "sparseCheckout": sorted({d["spec"]["path"].split("/")[1] for d in ks
-                                                   if d["spec"]["sourceRef"]["name"] == n})}}
+                         # Any non-empty ignore replaces the default, which drops *.tar.gz (model-catalog needs one).
+                         "ignore": "\n".join(["/*"] + sorted({"!/" + d["spec"]["path"].split("/")[1] for d in ks
+                                                              if d["spec"]["sourceRef"]["name"] == n}))}}
                for (url, tag), n in git.items()]
     if a.components == "helmrelease":
         sources.append({"apiVersion": SAPI, "kind": "OCIRepository", "metadata": {"name": "keelson-chart", "namespace": NS},
@@ -242,6 +245,7 @@ def main():
          "spec": {"interval": "10m", "retryInterval": "10s", "timeout": "10m", "prune": True, "wait": True,
                   "path": "./checks/workspace", "healthCheckExprs": health_exprs(),
                   "sourceRef": {"kind": "OCIRepository", "name": "keelson-flux"}}}]))
+    write_live(out, a)
     (out / "artifact/cluster/sources.yaml").write_text(dump(sources))
     (out / "artifact/cluster/kustomizations.yaml").write_text(dump(ks))
     (out / "root.yaml").write_text(dump([
@@ -344,6 +348,29 @@ def helmrelease_component(out, app, k):
     note(name, "a HelmRelease cannot dependsOn a Kustomization", "wrapped in a Kustomization")
     note(name, "sync waves inside one Application", "LOST: Helm installs RoleBindings before the Profile that makes their namespace")
     return k
+
+
+def write_live(out, a):
+    """Objects for live.sh. They use their own profiles, never the scenario's."""
+    def values(name, contributors):
+        return {"component": "profiles", "platform": "kind", "auth": {"serviceAccountIssuers": []},
+                "profiles": [{"name": name, "owner": "spike@example.com", "contributors": contributors}]}
+    app = {"metadata": {"name": "one-unit"}, "spec": {"destination": {"namespace": "kubeflow"},
+           "source": {"helm": {"valuesObject": values("spike-one-unit", ["bob@example.com"])}}}}
+    d = out / "artifact/checks/one-unit"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "objects.yaml").write_text(dump(component_objs(app)))
+    (out / "live-one-unit.yaml").write_text(dump([
+        {"apiVersion": KAPI, "kind": "Kustomization", "metadata": {"name": "one-unit", "namespace": NS},
+         "spec": {"interval": "10m", "retryInterval": "10s", "timeout": "2m", "prune": True, "wait": True,
+                  "path": "./checks/one-unit", "sourceRef": {"kind": "OCIRepository", "name": "keelson-flux"}}}]))
+    # (f) A HelmRelease that needs the Profile CRD, applied before any module. One with default settings, one that retries.
+    hrs = [{"apiVersion": "helm.toolkit.fluxcd.io/v2", "kind": "HelmRelease", "metadata": {"name": n, "namespace": NS},
+            "spec": {"interval": "10m", "releaseName": n, "targetNamespace": "default", "timeout": "2m",
+                     "chartRef": {"kind": "OCIRepository", "name": "keelson-chart"}, "values": values(n, []), **extra}}
+           for n, extra in (("hr-default", {}),
+                            ("hr-retry", {"install": {"strategy": {"name": "RetryOnFailure", "retryInterval": "10s"}}}))]
+    (out / "live-hr.yaml").write_text(dump(hrs))
 
 
 if __name__ == "__main__":

@@ -3,8 +3,7 @@
 
 Usage: offline_check.py OUT_DIR UPSTREAM_DIR SCHEMA_DIR     (needs flux, kustomize, helm, kubeconform)
 
-1. Copy only what source-controller would put in the artifact: the sparse-checkout directories, minus its default
-   ignore patterns (*.png, *.zip, .github/, ...).
+1. Copy only what source-controller would put in the artifact: the directories its spec.ignore keeps.
 2. For each Kustomization, `flux build kustomization --dry-run` (the controller's own build code) and compare
    object by object with the Argo render: `kustomize build` plus the Application's own patches, or `helm template`.
    Allowed differences, and only these: Flux's two owner labels, Prune=false -> prune: disabled, and an empty
@@ -12,7 +11,6 @@ Usage: offline_check.py OUT_DIR UPSTREAM_DIR SCHEMA_DIR     (needs flux, kustomi
 3. kubeconform every generated Flux object against the CRD schemas of the Flux release.
 """
 import difflib
-import fnmatch
 import pathlib
 import shutil
 import subprocess
@@ -25,9 +23,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from argo2flux import KEEP, OPTS, WAVE, build_objs, component_objs, docs  # noqa: E402
 
 out, upstream, schemas = map(pathlib.Path, sys.argv[1:4])
-IGNORED = ["*.jpg", "*.jpeg", "*.gif", "*.png", "*.wmv", "*.flv", "*.tar.gz", "*.zip", ".goreleaser.yml", ".sops.yaml",
-           ".flux.yaml", ".git", ".gitignore", ".gitmodules", ".gitattributes", ".github", ".circleci", ".travis.yml",
-           ".gitlab-ci.yml", "appveyor.yml", ".drone.yml", "cloudbuild.yaml", "codeship-services.yml", "codeship-steps.yml"]
 
 
 def norm(objs, flux):
@@ -76,9 +71,10 @@ sources = docs((out / "artifact/cluster/sources.yaml").read_text())
 bad, total = 0, 0
 with tempfile.TemporaryDirectory() as t:
     git = pathlib.Path(t) / "git"
-    for d in next(s for s in sources if s["kind"] == "GitRepository")["spec"]["sparseCheckout"]:
-        shutil.copytree(upstream / d, git / d, symlinks=True,
-                        ignore=lambda _, names: [n for n in names if any(fnmatch.fnmatch(n, p) for p in IGNORED)])
+    ignore = next(s for s in sources if s["kind"] == "GitRepository")["spec"]["ignore"].split("\n")
+    assert ignore[0] == "/*" and all(i.startswith("!/") for i in ignore[1:]), ignore
+    for i in ignore[1:]:
+        shutil.copytree(upstream / i[2:], git / i[2:], symlinks=True)
     for f in sorted((out / "argo").glob("*.yaml")):
         app = docs(f.read_text())[0]
         name, src = app["metadata"]["name"], app["spec"]["source"]

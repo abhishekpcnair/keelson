@@ -3,8 +3,10 @@
 
 flux_checks.py pending PLAN < kustomizations.json    names not Ready (run.sh step 4); prints nothing when all are
 flux_checks.py order PLAN LOG                        lib/wave_order.py: no module applies before every lower wave is healthy
+flux_checks.py changed LOG NAME SINCE                 what the controller changed
 flux_checks.py steady PLAN LOG REQUEST < json        run.sh's "Synced": a second reconcile changes no object
 """
+import hashlib
 import json
 import sys
 from datetime import datetime
@@ -26,7 +28,37 @@ def ready(k):
     return ok, f"{c.get('reason', 'NoStatus')}: {c.get('message', '')[:160]}"
 
 
-mode, plan = sys.argv[1], json.load(open(sys.argv[2]))
+mode = sys.argv[1]
+if mode == "changed":   # changed LOG NAME SINCE
+    t0, out, n = datetime.fromisoformat(sys.argv[4].replace("Z", "+00:00")), [], 0
+    for e in entries(sys.argv[2]):
+        if e["name"] == sys.argv[3] and e["msg"] == "server-side apply completed" and datetime.fromisoformat(e["ts"].replace("Z", "+00:00")) >= t0:
+            n += 1
+            out += [f"{o} {a}" for o, a in e["output"].items() if a not in ("unchanged", "skipped")]
+    print((", ".join(out) or "nothing") if n else "NO APPLY SEEN")
+    sys.exit(0)
+if mode == "fields":   # the fields other controllers own, one line per object
+    dec, text = json.JSONDecoder(), sys.stdin.read().strip()
+    while text:
+        o, n = dec.raw_decode(text)
+        text = text[n:].strip()
+        for x in o.get("items", [o]):
+            if x["kind"] == "ClusterRole":
+                val = x.get("rules") or []
+                show = f"{len(val)} rules"
+            else:
+                w = x["webhooks"][0]
+                val = [w["clientConfig"].get("caBundle") or "", w["failurePolicy"]]
+                show = f"caBundle {len(val[0])} bytes, failurePolicy {val[1]}"
+            print(x["metadata"]["name"], show, hashlib.sha256(json.dumps(val).encode()).hexdigest()[:8])
+    sys.exit(0)
+if mode == "releases":   # one line per HelmRelease, stable text so a change is visible
+    for h in json.load(sys.stdin)["items"]:
+        st = h.get("status", {})
+        cs = "; ".join(f"{c['type']}={c['status']} {c['reason']}: {c['message'][:260]}" for c in st.get("conditions", []) if c["type"] in ("Ready", "Stalled"))
+        print(f"{h['metadata']['name']}: installFailures={st.get('installFailures', 0)} {cs}".replace("\n", " "))
+    sys.exit(0)
+plan = json.load(open(sys.argv[2]))
 if mode == "pending":
     live = {k["metadata"]["name"]: k for k in json.load(sys.stdin)["items"]}
     for p in [{"name": "keelson-root"}, *plan]:

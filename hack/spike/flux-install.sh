@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # SPIKE (#369): sourced by the script flux-up.sh generates, in place of kind-up.sh section 4.
-FLUX_VERSION="v2.9.6"
-FLUX_INSTALL_SHA256="9c1fda7e401429531ed1478f67ba06b3edff6513b75da7ee47bde9f1c4d4251c"      # release asset install.yaml
-FLUX_CLI_SHA256="b4d22673e9246cbd628881f1a9ef3b090085dced291e42d804555cee8e8d42c5"          # flux_2.9.6_linux_amd64.tar.gz
-FLUX_SCHEMAS_SHA256="380b713bd28a2c27cfc7710219aae79e1c9ceff9bee50197c023047190532987"      # crd-schemas.tar.gz
+FLUX_VERSION="v2.10.2"
+FLUX_INSTALL_SHA256="428a968ef6b2bcb3c2b9b99ec03add8cf2384374c2df3fedb2e8c32e3c8fc374"      # release asset install.yaml
+FLUX_CLI_SHA256="bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544"          # flux_2.10.2_linux_amd64.tar.gz
+FLUX_SCHEMAS_SHA256="7bebdc9ede9e64ab06b36e87ea3b9cae7f4f7841680e8c5853db9845b127dccb"      # crd-schemas.tar.gz
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 fx_get() {   # fx_get <asset> <sha256> <file>

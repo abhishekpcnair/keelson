@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""SPIKE (#369) adapter: answer the Argo CD calls of the smoke tests from Flux objects. Four calls exist:
+"""SPIKE (#369) adapter: answer the Argo CD calls of the smoke tests from Flux objects. These calls exist:
 
   get applications.argoproj.io NAME -o json|jsonpath={.a.b}   (dashboard.py, profiles.py, workspaces.sh)
+  get applications.argoproj.io -A -l keelson.io/module=dashboard -o name   (auth-redirect.sh picks its strict branch)
   get applications.argoproj.io keelson-root -o json           (lib.sh gateway_values: the install's values)
   patch applications.argoproj.io NAME ... {"operation": ...}  (dashboard.py, workspaces.sh: forced sync)
   annotate applications.argoproj.io NAME argocd.argoproj.io/refresh=hard   (profiles.py)
@@ -68,7 +69,7 @@ def reconcile(name, user):
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + f"-{time.time_ns()}"
     STATE.mkdir(parents=True, exist_ok=True)
     (STATE / f"{name}.json").write_text(json.dumps({"at": at, "user": user, "broken": broken}))
-    kubectl("-n", NS, "annotate", KIND, name, f"reconcile.fluxcd.io/requestedAt={at}", "--overwrite")
+    kubectl("-n", NS, "annotate", KIND, name, f"reconcile.fluxcd.io/requestedAt={at}", "--overwrite", "--field-manager=keelson-e2e")
 
 
 def changes_since(name, at):
@@ -129,6 +130,9 @@ def one(name):
 
 def main(argv):
     i = argv.index("applications.argoproj.io")
+    if "-l" in argv and argv[argv.index("-o") + 1] == "name":   # auth-redirect.sh: is the dashboard module installed?
+        print(kubectl("-n", NS, "get", KIND, "-l", argv[argv.index("-l") + 1], "-o", "name"), end="")
+        return
     verb = next(a for a in argv if a in ("get", "patch", "annotate"))
     name = argv[i + 1]
     if verb == "get":
