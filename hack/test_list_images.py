@@ -1,4 +1,5 @@
 """Unit tests for hack/list_images.py. Run: python3 -m unittest hack/test_list_images.py"""
+import io
 import json
 import pathlib
 import shutil
@@ -10,6 +11,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import list_images  # noqa: E402
+import rendered_modules as rm  # noqa: E402
 
 DEPLOYMENT = """
 apiVersion: apps/v1
@@ -108,20 +110,50 @@ class ReleaseValues(unittest.TestCase):
     @unittest.skipUnless(shutil.which("helm"), "needs helm")
     def test_watch_kind_values_render_the_kind_overlay(self):
         # #211: --values is repeatable; the weekly image check adds hack/watch-kind-values.yaml.
-        apps = {a["metadata"]["name"]: a for a in list_images.rendered_applications(
+        apps = {m.name: m for m in list_images.rendered_modules(
             str(ROOT / "charts/keelson"), [ROOT / "hack/release-values.yaml", ROOT / "hack/watch-kind-values.yaml"])}
-        self.assertEqual(apps["oauth2-proxy"]["spec"]["source"]["path"], "common/oauth2-proxy/overlays/m2m-dex-and-kind")
+        self.assertEqual(apps["oauth2-proxy"].source.path, "common/oauth2-proxy/overlays/m2m-dex-and-kind")
         self.assertIn("kserve", apps)  # the release modules stay on
+
+
+class RenderedModules(unittest.TestCase):
+    """#380: the render is read with hack/rendered_modules.py, and a render it can't read fails."""
+
+    APP = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\n"
+           "metadata: {name: dex, labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}}\n"
+           "spec: {source: {repoURL: https://github.com/kubeflow/manifests, path: common/dex/base, targetRevision: 26.10.0}}\n")
+
+    def run_with(self, stdout):
+        done = mock.Mock(returncode=0, stdout=stdout, stderr="")
+        with mock.patch.object(list_images.subprocess, "run", return_value=done), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            return list_images.rendered_modules("chart"), err.getvalue()
+
+    def test_modules_are_read_and_counted(self):
+        mods, err = self.run_with(self.APP)
+        self.assertEqual([(m.name, m.source.path) for m in mods], [("dex", "common/dex/base")])
+        self.assertEqual(err, "list_images: read 1 module(s)\n")
+
+    def test_flux_kind_fails_with_the_kind_named(self):
+        flux = "---\napiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata: {name: dex}\n"
+        with self.assertRaises(SystemExit) as e:
+            self.run_with(self.APP + flux)
+        self.assertIn("no reader for kind Kustomization", str(e.exception))
+
+    def test_render_without_a_delivery_object_fails(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_with("apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x, labels: {keelson.io/module: dex}}\n")
+        self.assertIn("a parent scenario must yield at least one", str(e.exception))
 
 
 class UpstreamSource(unittest.TestCase):
     def test_kustomize_source_is_returned(self):
         src = {"repoURL": "https://github.com/kubeflow/manifests", "path": "common/dex/base", "targetRevision": "26.10.0"}
-        self.assertEqual(list_images.upstream_source({"spec": {"source": src}}), src)
+        self.assertEqual(list_images.upstream_source(rm.argocd_application("f", {"spec": {"source": src}})).raw, src)
 
     def test_keelson_chart_component_is_skipped(self):
         src = {"repoURL": "ghcr.io/o/charts", "chart": "keelson", "targetRevision": "0.1.0"}
-        self.assertIsNone(list_images.upstream_source({"spec": {"source": src}}))
+        self.assertIsNone(list_images.upstream_source(rm.argocd_application("f", {"spec": {"source": src}})))
 
 
 class ImagesDocument(unittest.TestCase):
@@ -280,10 +312,11 @@ class ChartImages(unittest.TestCase):
     """Helm chart Applications (#161): self-source skipped, third-party rendered from the chart cache."""
 
     def app(self, repo="ghcr.io/mlflow/charts", chart="mlflow"):
-        return {"metadata": {"name": "mlflow-a"},
-                "spec": {"destination": {"namespace": "a"},
-                         "source": {"repoURL": repo, "chart": chart, "targetRevision": "3.18.0",
-                                    "helm": {"valuesObject": {"fullnameOverride": "mlflow"}}}}}
+        return rm.argocd_application("f", {
+            "metadata": {"name": "mlflow-a"},
+            "spec": {"destination": {"namespace": "a"},
+                     "source": {"repoURL": repo, "chart": chart, "targetRevision": "3.18.0",
+                                "helm": {"valuesObject": {"fullnameOverride": "mlflow"}}}}})
 
     def test_self_source_skipped(self):
         self.assertEqual(list_images.chart_images(self.app("ghcr.io/abhishekpcnair/charts", "keelson"), pathlib.Path("/nope")),
@@ -301,9 +334,10 @@ class ChartImages(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d) / "mlflow-3.18.0.tgz").write_text("")
             good = "kind: Deployment\nspec: {template: {spec: {containers: [{name: m, image: ghcr.io/mlflow/mlflow:v3.18.0-full}]}}}\n"
-            with mock.patch.object(helm_check, "render_chart", return_value=(0, good)):
+            with mock.patch.object(helm_check, "render_chart", return_value=(0, good)) as render:
                 self.assertEqual(list_images.chart_images(self.app(), pathlib.Path(d)),
                                  (["ghcr.io/mlflow/mlflow:v3.18.0-full"], None))
+            self.assertEqual(render.call_args.args[1:], ("mlflow-a", "a", {"fullnameOverride": "mlflow"}))
             bad = good.replace("ghcr.io/mlflow/mlflow:v3.18.0-full", "docker.io/evil/mlflow:1")
             with mock.patch.object(helm_check, "render_chart", return_value=(0, bad)):
                 images, err = list_images.chart_images(self.app(), pathlib.Path(d))

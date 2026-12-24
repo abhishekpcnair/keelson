@@ -6,6 +6,14 @@ Usage:
                       [--modules <dir>] [--ledger docs/verification.md] [--workflows <dir>] [--allow-repo URL ...]
 
 Checks:
+  R0  Every rendered document is read (hack/rendered_modules.py, #380). A kind
+      of a GitOps engine API group (argoproj.io, toolkit.fluxcd.io) that the
+      reader has no handler for fails, with the file and the kind. Each
+      rendered file <name>.yaml is the scenario --scenarios/<name>: a parent
+      scenario must yield at least one delivery object labelled
+      `app.kubernetes.io/part-of: keelson` with `keelson.io/module`, and a
+      scenario whose values.yaml sets `component:` (ADR 0004) must yield none.
+      A file with no scenario is read as a parent.
   R1  Every ArgoCD Application source points to an allowed repo: the upstream
       repo under either name (UPSTREAM_REPOS: kubeflow/manifests or its new name,
       kubeflow/community-distribution, #201), this chart's own OCI repo, a
@@ -103,6 +111,9 @@ import sys
 
 import yaml
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import rendered_modules as rm  # noqa: E402
+
 FLOATING = {"", "head", "master", "main", "latest"}
 # The upstream repo under both names: kubeflow/community-distribution is kubeflow/manifests renamed (#201).
 # Exact match only (after rstrip("/")): no .git suffix, no other case. hack/upstream_watch.py reads this list.
@@ -143,14 +154,6 @@ R5_PINNED_CONFIG = {
 PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
 STABILITY = ("experimental", "ga")
-
-
-def load_docs(path: pathlib.Path):
-    files = sorted(path.rglob("*.yaml")) if path.is_dir() else [path]
-    for f in files:
-        for doc in yaml.safe_load_all(f.read_text()):
-            if isinstance(doc, dict):
-                yield f, doc
 
 
 def walk(obj):
@@ -220,37 +223,37 @@ def pinned_config_exempt(source, entry) -> bool:
 
 
 def check_app(f, app, allowed, errors):
-    name = app.get("metadata", {}).get("name", "<unnamed>")
-    where = f"{f}:{name}"
-    ann = app.get("metadata", {}).get("annotations") or {}
-    if "argocd.argoproj.io/sync-wave" not in ann:
+    """R1 to R5 on one ArgoCD Application document."""
+    check_module(rm.argocd_application(f, app), allowed, errors)
+
+
+def check_module(mod, allowed, errors):
+    """R1 to R5 on one module record (hack/rendered_modules.py)."""
+    where = f"{mod.file}:{mod.name}"
+    if mod.order is None:
         errors.append(f"R3 {where}: missing sync-wave annotation")
-    spec = app.get("spec", {})
-    sources = spec.get("sources") or ([spec["source"]] if "source" in spec else [])
-    if not sources:
+    if not mod.sources:
         errors.append(f"R1 {where}: no source")
-    for s in sources:
-        repo = (s.get("repoURL") or "").rstrip("/")
+    for s in mod.sources:
+        repo, rev, values = s.repo, s.revision, s.values
         if not any(repo == a.rstrip("/") for a in allowed):
             errors.append(f"R1 {where}: repo not allowed: {repo or '<empty>'}")
-        rev = str(s.get("targetRevision", "")).strip()
         if rev.lower() in FLOATING:
             errors.append(f"R2 {where}: floating targetRevision '{rev}'")
-        elif s.get("chart") and not EXACT_SEMVER.match(rev):
+        elif s.chart and not EXACT_SEMVER.match(rev):
             errors.append(f"R2 {where}: chart targetRevision '{rev}' is not an exact SemVer version")
-        if s.get("chart") and (repo.startswith("oci://") or "path" in s):
+        if s.chart and (repo.startswith("oci://") or "path" in s.raw):
             errors.append(f"R1 {where}: chart source must be Helm OCI form (no oci:// scheme, no path)")
-        values = (s.get("helm") or {}).get("valuesObject") or {}
         if any(k == "image" for k, _ in walk(values)):
             errors.append(f"R5 {where}: helm.valuesObject sets an image")
-        if s.get("chart") and (s["chart"] != SELF_CHART or repo in CHART_REPOS):
-            check_third_party_chart(where, repo, s["chart"], rev, values, errors)
-        kz = s.get("kustomize") or {}
-        for i, p in enumerate(kz.get("patches") or []):
+        if s.chart and (s.chart != SELF_CHART or repo in CHART_REPOS):
+            check_third_party_chart(where, repo, s.chart, rev, values, errors)
+        kz = s.raw.get("kustomize") or {}
+        for i, p in enumerate(s.patches):
             check_header(f"{where}:patches[{i}]", str((p or {}).get("patch", "")), errors)
         # R5 skips only the patches that match a R5_PINNED_CONFIG row (#223). R4 ran on them above.
-        if isinstance(kz.get("patches"), list):
-            kz = {**kz, "patches": [p for p in kz["patches"] if not pinned_config_exempt(s, p)]}
+        if s.patches:
+            kz = {**kz, "patches": [p for p in s.patches if not pinned_config_exempt(s.raw, p)]}
         for k, v in walk(kz):
             if k == "patch" and isinstance(v, str) and patch_sets_image(v):
                 errors.append(f"R5 {where}: inline patch sets an image")
@@ -648,17 +651,22 @@ def main():
     ap.add_argument("--ledger", help="verification ledger, relative to --repo (V1, V2)")
     ap.add_argument("--workflows", type=pathlib.Path)
     ap.add_argument("--allow-repo", action="append", default=[])
+    ap.add_argument("--scenarios", type=pathlib.Path,
+                    help="golden scenarios, for R0's count rule (default: tests/golden under --repo)")
     a = ap.parse_args()
     allowed = DEFAULT_ALLOWED + sorted(CHART_REPOS) + a.allow_repo
     errors, apps = [], 0
     if a.rendered and a.rendered.exists():
         check_kind_cache_rendered(a.rendered, errors)
-        for f, doc in load_docs(a.rendered):
-            if doc.get("kind") == "Application" and str(doc.get("apiVersion", "")).startswith("argoproj.io/"):
-                apps += 1
-                check_app(f, doc, allowed, errors)
-            else:
-                check_resource(f, doc, errors)
+        render = rm.read(a.rendered)
+        scenarios = a.scenarios or (a.repo / "tests/golden" if a.repo else None)
+        errors += [f"R0 {e}" for e in render.errors + rm.count_errors(render, scenarios)]
+        apps = len(render.modules)
+        for mod in render.modules:
+            check_module(mod, allowed, errors)
+        for f, doc in render.resources:
+            check_resource(f, doc, errors)
+        print(f"check_rules: R0 read {apps} module(s) from {len(render.files)} rendered file(s)")
     if a.patches and a.patches.exists():
         check_patches(a.patches, errors)
     if a.repo:
