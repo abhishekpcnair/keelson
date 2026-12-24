@@ -2,15 +2,15 @@
 # scopes: core:helm@flux profiles:helm@flux tls:helm@flux
 # Data safety under Flux (#395, ADR 0012 point 3): removing a Flux object never deletes a workload or
 # data. Access objects go with their release, unless the releases are suspended first.
-# It runs last (90): it ends with `helm uninstall keelson`. Each step is one row of the ADR's table.
+# It runs last (90): it ends with `helm uninstall keelson`. The steps cover every row of the ADR's table, but two:
+# `flux uninstall`, and "an object leaves the upstream source" for the kept kinds (CRD, PVC, Namespace).
 # "Kept" means: the object is there, is not being deleted, and has the UID it had before. A new object
 # with the old name counts as lost data. `track` compares, after every step:
 #   - every PVC, Namespace, CRD, Deployment, StatefulSet, DaemonSet, Profile and Certificate of the cluster;
 #   - every object in the inventory of a Keelson Kustomization, whatever its kind.
-# One case is not a loss, and `track` prints it as "pruned": an object of the second group that left the
-# inventory of its Kustomization while that Kustomization is still there. The object left the source
-# (the table's second row): a values change gave a generated ConfigMap a new name, say. An object of
-# the first group is never excused, and neither is one whose Kustomization is gone.
+# One case is not a loss, and `track` prints it as "pruned": the step expects a values change to rename a
+# generated object, and names it. The old object must be of the second group, and must have left the inventory
+# of a Kustomization that is still there. A step expects none by default, and each one it names exactly once.
 # The scope decides the steps: core has no HelmRelease, so it runs steps 1, 2 and 8; tls runs the
 # keelson-tls steps and step 8; profiles runs steps 1 to 9.
 # Usage: E2E_ENGINE=flux E2E_SCOPE=profiles:helm@flux tests/e2e/flux/90-data-safety.sh  (after `make e2e`)
@@ -40,11 +40,13 @@ on_failure() {  # registered with on_exit: the HelmRelease conditions and the co
 }
 on_exit on_failure
 
-# track <label>: compare the cluster with $W/state.json (see the header), print the UID table, then add
-# what is new. Fails when a tracked object is gone, is being deleted or has another UID.
+# track <label> ["<Kind> <namespace>/<start of the name>"...]: compare the cluster with $W/state.json (see the
+# header), print the UID table, then add what is new. Fails when a tracked object is gone, is being deleted or
+# has another UID. Each further argument is one generated object that this step must rename: the old one is pruned.
 # shellcheck disable=SC2016  # Python, not shell
 TRACK_PY='import concurrent.futures, json, subprocess, sys
 state_file, ns, label = sys.argv[1:4]
+expected = dict.fromkeys(sys.argv[4:], 0)
 DATA = {"PersistentVolumeClaim|": "persistentvolumeclaims", "Namespace|": "namespaces", "Profile|kubeflow.org": "profiles.kubeflow.org",
         "CustomResourceDefinition|apiextensions.k8s.io": "customresourcedefinitions.apiextensions.k8s.io",
         "Deployment|apps": "deployments.apps", "StatefulSet|apps": "statefulsets.apps", "DaemonSet|apps": "daemonsets.apps",
@@ -85,8 +87,11 @@ for key, (old, owner) in sorted(objects.items()):
     kind, _, namespace, name = key.split("|")
     uid, deleting = live.get(key, ("-", False))
     verdict = "LOST" if uid == "-" else "DELETING" if deleting else "kept" if uid == old else "REPLACED"
-    if verdict != "kept" and key.rsplit("|", 2)[0] not in DATA and owner in present and key not in inventory:
-        verdict = "pruned"   # it left the source of a Kustomization that is still there
+    shown = (namespace + "/" if namespace else "") + name
+    rename = next((e for e in expected if (kind + " " + shown).startswith(e)), None)
+    if verdict != "kept" and rename and key.rsplit("|", 2)[0] not in DATA and owner in present and key not in inventory:
+        verdict = "pruned"   # it left the source of a Kustomization that is still there, as this step expects
+        expected[rename] += 1
         del objects[key]
     elif verdict != "kept":
         bad.append(key)
@@ -94,7 +99,7 @@ for key, (old, owner) in sorted(objects.items()):
     kept[kind][0] += verdict == "kept"
     kept[kind][1] += 1
     if verdict != "kept" or kind in SHOW:
-        table.append((verdict, kind, (namespace + "/" if namespace else "") + name, old, uid + (" (Kustomization " + owner + ")" if verdict == "pruned" else "")))
+        table.append((verdict, kind, shown, old, uid + (" (Kustomization " + owner + ")" if verdict == "pruned" else "")))
 for key, (uid, deleting) in live.items():
     if key not in objects and not deleting and (key.rsplit("|", 2)[0] in DATA or key in inventory):
         objects[key] = (uid, inventory.get(key))
@@ -109,8 +114,10 @@ if absent:
     print(f"  note: {len(absent)} inventory entries are not in the cluster (never tracked): " + ", ".join(absent[:5]))
 if bad:
     sys.exit(f"{label}: {len(bad)} tracked objects were lost or replaced (rows above)")
+if any(n != 1 for n in expected.values()):
+    sys.exit(f"{label}: want each of these pruned exactly once, got {expected}")
 json.dump(state, open(state_file, "w"))'
-track() { py -c "$TRACK_PY" "$W/state.json" "$NS" "$1" || fail "data safety: $1: an object was lost (ADR 0012 point 3). Do not retry: report it"; }
+track() { py -c "$TRACK_PY" "$W/state.json" "$NS" "$@" || fail "data safety: $1: not as expected, see the line above (ADR 0012 point 3). Do not retry: report it"; }
 
 # uid <resource> <namespace or ""> <name>: the UID, or nothing when the object is not there. On an API
 # error it prints ERROR and fails, so an error is never read as "gone" or as "there".
@@ -221,6 +228,8 @@ if [[ "$SCOPE" != tls:* ]]; then
 fi
 
 if [[ "$SCOPE" == tls:* ]]; then
+  # tls.issuer changes this generated ConfigMap, so its name gets another hash.
+  renamed="ConfigMap oauth2-proxy/oauth2-proxy-parameters-"
   log "T1. Turn TLS off: release keelson-tls is uninstalled, the Certificate and its Secret stay"
   cert="$(uid certificates.cert-manager.io istio-system keelson-tls)" secret="$(uid secrets istio-system keelson-tls)"
   [[ -n "$cert" && -n "$secret" ]] || fail "Certificate or Secret keelson-tls is not there before the step"
@@ -228,11 +237,11 @@ if [[ "$SCOPE" == tls:* ]]; then
   upgrade --set tls.issuer=none
   no_object "$HR" keelson-tls || fail "HelmRelease keelson-tls is still there"
   no_object secrets -l owner=helm,name=keelson-tls || fail "HelmRelease keelson-tls is gone, but its Helm record is not: no uninstall ran"
-  track "after TLS was turned off"
+  track "after TLS was turned off" "$renamed"
   [[ "$(uid secrets istio-system keelson-tls)" == "$secret" ]] || fail "Secret istio-system/keelson-tls was lost or replaced"
   log "T2. Turn TLS on again: the release adopts the Certificate"
   upgrade
-  track "after TLS was turned on again"
+  track "after TLS was turned on again" "$renamed"
 fi
 
 if [[ "$SCOPE" == profiles:* ]]; then

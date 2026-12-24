@@ -2,7 +2,8 @@
 
 This page removes Keelson and everything it installed, including user data.
 
-This procedure is **not yet verified end to end**. There is no automated uninstall test yet.
+The ArgoCD procedure is **not yet verified end to end**, and has no automated test. Under Flux, a CI check runs
+`helm uninstall` ([Under Flux](#under-flux)). Deleting the workloads and data afterwards is not tested on either engine.
 
 > **Warning:** an uninstall deletes every profile namespace, with its workspaces, PVCs and pipeline runs. It
 > also deletes the bundled Pipelines database and object store. Back up what you need first.
@@ -35,8 +36,17 @@ namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` 
 
 This section is for `gitops.engine: flux` (experimental). The commands use `flux-system`. Change it if you set
 `gitops.flux.namespace`. The rules come from [ADR 0012](adr/0012-flux-engine.md#3-data-loss), point 3.
-A cluster trial showed them once, with a stand-in chart and without `keelson-tls`. The check with the real chart
-([#395](https://github.com/abhishekpcnair/keelson/issues/395)) has **not run yet**.
+A check with the real chart runs them on Kind ([#395](https://github.com/abhishekpcnair/keelson/issues/395)). It compares
+the UIDs of workloads, data and every object that a Keelson Kustomization applied. In these runs nothing was lost or replaced:
+
+| Install | What the check showed |
+|---|---|
+| Core ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673262902)) | All 437 tracked objects stay after `helm uninstall`: workloads, PVCs, CRDs, namespaces |
+| With profiles ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673199373)) | The same for 445 objects, `Profile`s included. The 9 access objects go. After a suspend first, they stay |
+| Self-signed TLS ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673199373)) | The same for 440 objects. The `Certificate` and its Secret stay, also when you only turn TLS off |
+
+Not tested: `flux uninstall`, the data inside a PVC (the check compares the PVC's UID only), and the `ClusterIssuer` of
+`tls.issuer: letsencrypt`.
 
 `helm uninstall keelson` removes Keelson's Flux objects. It does not stop Kubeflow:
 
@@ -77,7 +87,7 @@ helm -n flux-system uninstall keelson
 ### Helm release Secrets that stay
 
 After a suspended uninstall, Helm's release Secrets stay in the Flux namespace. If you install Keelson again, Flux
-picks them up and continues from them. In the trial, no object was replaced. If you will not install Keelson again, delete them:
+picks them up and continues from them. In the check, no object was replaced. If you will not install Keelson again, delete them:
 
 ```sh
 kubectl -n flux-system get secret -l 'owner=helm,name in (keelson-profiles,keelson-profiles-access,keelson-tls)'
@@ -89,7 +99,7 @@ This deletes only Helm's records. The bindings stay.
 ### `flux uninstall`
 
 `flux uninstall` leaves everything running, access included. It removes the Flux controllers first, so nothing is
-left that could uninstall a release. It then deletes the Flux CRDs and the Flux namespace. This is from the Flux source; it has not been run.
+left that could uninstall a release. It then deletes the Flux CRDs and the Flux namespace. This is from the Flux source; **it has not been run**.
 Remove the Keelson release **before** you run it. If you installed Keelson into the Flux namespace, its release
 record goes with that namespace.
 

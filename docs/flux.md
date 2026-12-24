@@ -9,9 +9,13 @@ Kubeflow manifests, at a pinned release. With `gitops.engine: flux`, those are F
 > [What is proven](#what-is-proven) lists what a cluster run has shown and what it has not.
 
 > **Warning: choose the engine at install time.** Never change `gitops.engine` on a running install.
-> There is no supported move from ArgoCD to Flux, or back. Don't rely on an error to stop you.
-> A root ArgoCD Application can have no guard at all: setting `gitops.engine: flux` there makes ArgoCD prune every
-> Keelson Application, while Flux takes over the same workloads.
+> There is no supported move from ArgoCD to Flux, or back.
+> `helm install` and `helm upgrade` with engine `flux` fail when they find Keelson's ArgoCD Applications. Don't rely on that alone:
+>
+> - A root ArgoCD Application has no guard. ArgoCD renders the chart without reading the cluster. Setting `gitops.engine: flux`
+>   there makes ArgoCD prune every Keelson Application, while Flux takes over the same workloads.
+> - The guard looks only in the namespace `argocd.namespace` (default `argocd`).
+> - Nothing stops a change from Flux to ArgoCD.
 
 ## Before you start
 
@@ -24,7 +28,8 @@ Kubeflow manifests, at a pinned release. With `gitops.engine: flux`, those are F
 | Network | The controllers read `github.com` and `ghcr.io` |
 | Room | Kubeflow is large. Plan for about 16 GB of RAM ([Quickstart](quickstart-kind.md#before-you-start)) |
 
-Check Flux first. Every line must have a check mark:
+Check Flux first. No line may start with a cross (`✗`), and the last line must be `all checks passed`.
+Lines that start with `►` are normal:
 
 ```sh
 flux check
@@ -212,7 +217,7 @@ helm uninstall keelson --namespace flux-system
 
 This removes the Flux objects. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
 **The access that Keelson gave to contributors, viewers and groups is deleted.** ArgoCD leaves that access in place.
-To keep it, suspend the HelmReleases first: [ADR 0012, point 3](adr/0012-flux-engine.md#3-data-loss) has the commands.
+To keep it, suspend the HelmReleases first: [the uninstall page](uninstall.md#keep-access-suspend-first) has the commands.
 
 Remove the Keelson release before you run `flux uninstall`.
 
@@ -254,19 +259,26 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 
 | Proven | How |
 |---|---|
-| The commands on this page, from `flux check` to `helm uninstall` | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet |
+| The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet. For the profile releases, Flux pulled the published 0.5.2 chart. The CI checks of profiles and TLS use the chart under test for both |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
+| Turning off a module, a profile, a contributor or TLS deletes no workload or data | The data-safety check, by UID. It turns `pipelines` off and on, and deletes the `dashboard` Kustomization |
+| The commands that keep access on uninstall | The same check, with two profiles. All 9 access objects stayed |
+| Helm refuses engine `flux` when Keelson's Applications exist | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application and a stand-in CRD. No ArgoCD ran there |
 
 | Not yet verified end to end | |
 |---|---|
-| `helm install` of 0.6.0 from the registry | It can run only after the release |
+| `helm install` and `helm upgrade` with 0.6.0 from the registry | It can run only after the release |
+| `git clone`, `make kind-up` and `kubectl config use-context` as one block | CI runs `make kind-up` with `KEELSON_ENGINE=flux` on its own checkout |
+| `flux get kustomizations --watch`, and `helm template` to see the objects | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
-| Turning off one module, and the commands that keep access on uninstall | They worked in a trial, before the chart had Flux support. They have not run with this chart |
+| `flux uninstall` | Read in the Flux source only |
+| A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
+| The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |
 | `tls.issuer: letsencrypt`, and `viewers` in a profile | Not run on a cluster with Flux |
 
 The [verification ledger](verification.md#kind-v06-scope-flux) links each run. The design and its reasons are in [ADR 0012](adr/0012-flux-engine.md).

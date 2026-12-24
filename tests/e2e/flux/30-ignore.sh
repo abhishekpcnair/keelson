@@ -12,7 +12,10 @@
 #   3. Print who owns each ignored field (metadata.managedFields).
 #   4. The owners can still write: istiod sets Fail again, cainjector fills an emptied caBundle, and
 #      a new aggregated role reaches kubeflow-edit. A deleted istio webhook is created with the
-#      shipped failurePolicy Ignore, and istiod then sets Fail.
+#      shipped failurePolicy Ignore, and istiod then sets Fail. This create test is the proof for a
+#      field that Flux owns: on create, Flux is its only owner. The first three tests do not prove that.
+#      Flux does not own caBundle and rules (step 3), and the patch that sets failurePolicy to Ignore
+#      takes the field from Flux before istiod writes it.
 # A "STOP" failure is a stop condition of #396: report it, do not work around it.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
