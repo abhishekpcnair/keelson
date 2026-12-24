@@ -147,7 +147,7 @@ interval: 10m
 retryInterval: 1m
 timeout: {{ ($m.flux).timeout | default "5m" }}
 prune: true
-deletionPolicy: Orphan
+deletionPolicy: Delete
 wait: true
 {{- with (include "keelson.flux.dependsOn" (dict "module" $m "kind" "Kustomization" "units" .units) | fromYaml).names }}
 dependsOn:
