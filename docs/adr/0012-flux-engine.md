@@ -1,6 +1,6 @@
 # ADR 0012: Flux as a second GitOps engine
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-24
 - Decided by the Advisor under the owner's delegation (issue #378). The owner can change a ruling below before v0.6.0 merges into `main`. The change goes into this text first.
 
