@@ -129,6 +129,7 @@ These features are on `main` after `v0.5.1`. Their CI rows were dispatched on th
 | Feature | Docs | Check | Install mode | Kubernetes | Last green run | Date | Status |
 |---|---|---|---|---|---|---|---|
 | Spark Operator (#206), including the webhooks after a forced sync | `docs/modules/spark.md` | `make e2e MODULES=spark` (CI `e2e` dispatch, scopes `spark:helm` and `spark:root-app`) | helm, root-app | v1.37.0 | [50518532289](https://github.com/abhishekpcnair/keelson/actions/runs/50518532289) on `5e35b82` (PR #357) | 2026-12-19 | `verified` |
+| Upgrade with MLflow on, scope `upgrade-mlflow` (#373): an MLflow run seeded on the last release (experiment, run, param, metric, artifact) reads back through the new server, and each `mlflow` PVC keeps its UID and volume. While `v0.5.1` is the last tag and #367 is on `main`, this is MLflow's `3.18.1` to `3.19.0` database migration, the tag gate of the #367 ruling. Not covered: a downgrade or restore, an external database | `tests/e2e/README.md` | `E2E_TIMEOUT=45m make e2e-upgrade MODULES=mlflow` (CI `e2e` dispatch, scopes `upgrade-mlflow:helm` and `upgrade-mlflow:root-app`, timeout `45m`) | helm, root-app | | | | `pending-owner-run` |
 
 ### Release workflow
 

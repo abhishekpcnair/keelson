@@ -17,6 +17,8 @@ a fresh runner.
 Every module must be a MODULES case in run.sh on the checked-out commit, so a scope that the
 branch does not have fails here, before any runner starts. The scope `upgrade:<install>` (#191) is
 tests/e2e/upgrade.sh on the profiles module: install the last release tag, then this commit.
+`upgrade-mlflow:<install>` (#373) is the same test on the mlflow module: it also seeds an MLflow run on
+the old release and reads it back after the upgrade. Dispatch only; it is in no default list.
 
 Prints {"include": [...]} on stdout. Each entry has scope, module, install, checks (follow-on
 scripts run after `make e2e`, space separated), free_disk (free runner disk before kind-up),
@@ -60,6 +62,9 @@ CHECKS = {
 }
 # Modules whose images don't fit the runner's free disk next to Kubeflow.
 FREE_DISK = ("mlflow", "hub", "hub-external-db")
+
+# Upgrade scopes (#191, #373): the scope's module -> the MODULES value tests/e2e/upgrade.sh gets.
+UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow"}
 
 SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)$")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
@@ -127,9 +132,9 @@ def build(scopes, modules, timeout="30m"):
             raise MatrixError(f"scope '{s}' is listed twice")
         seen.add(s)
         module, install = m.groups()
-        upgrade = module == "upgrade"
+        upgrade = module in UPGRADE_SCOPES
         if upgrade:
-            module = "profiles"
+            module = UPGRADE_SCOPES[module]
             if timeout_seconds(timeout) > MAX_UPGRADE_TIMEOUT_S:
                 raise MatrixError(f"timeout '{timeout}' is longer than {MAX_UPGRADE_TIMEOUT_S // 60}m for "
                                   f"'{s}': it waits twice, and the release job stops after 120 minutes")

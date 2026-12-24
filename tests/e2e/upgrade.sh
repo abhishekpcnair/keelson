@@ -2,19 +2,21 @@
 # E2E upgrade test (#191): install the last release, upgrade to the commit under test with the same
 # values file, and fail when something that holds data went away. Not yet verified end to end.
 #
-# Usage: tests/e2e/upgrade.sh [profiles|core]   (default profiles)
+# Usage: tests/e2e/upgrade.sh [profiles|core|mlflow]   (default profiles)
 #
 #  1. The "from" tag: E2E_UPGRADE_FROM, or the newest final vX.Y.Z tag not above Chart.yaml's version.
 #  2. A worktree of that tag in .cache/e2e/upgrade/<tag>, with the upstream cache it pins (removed on exit).
 #     On a Kind cluster, pre-pull the image of the tag's test Workspace into the worker nodes (#276).
 #  3. The tag's own tests/e2e/run.sh installs it and runs its smoke tests.
 #  3b. seed.json (#236): a pipeline run and upstream's test Workspace with its PVC, made on the old release
-#     from the tag's upstream cache.
+#     from the tag's upstream cache. With mlflow (#373): an MLflow experiment and run with a param, a
+#     metric and an artifact in each MLflow profile, made through the tag's own MLflow servers.
 #  4. before.json: CRDs, PVCs, Profiles, the Keelson Applications, and the Workspaces and KFP runs.
 #  5. This commit's run.sh installs over it, with the tag's golden values file. Its hooks wait until
 #     ArgoCD works on the new chart (settle), skip the wave-order check, then write after.json and
 #     compare it with before.json (compare), before the new smoke tests. Each object in seed.json must be
-#     in both, with the same UID, PVC volume, Workspace home volume and run state.
+#     in both, with the same UID, PVC volume, Workspace home volume and run state. With mlflow, the
+#     compare also reads each seeded MLflow run back through the new servers (tests/e2e/lib/mlflow_upgrade.py).
 # Environment:
 #   E2E_UPGRADE_FROM    tag to upgrade from (a prerelease is used only when named here)
 #   E2E_INSTALL         helm (default) or root-app; the same for both installs
@@ -30,7 +32,8 @@ MODULE="${1:-profiles}"
 case "$MODULE" in
   profiles) scenario=profiles ;;
   core) scenario=kind-core ;;
-  *) fail "upgrade.sh supports profiles and core, not '$MODULE'" ;;
+  mlflow) scenario=mlflow-profiles ;;   # #373: the scenario of MODULES=mlflow in run.sh
+  *) fail "upgrade.sh supports profiles, core and mlflow, not '$MODULE'" ;;
 esac
 export E2E_INSTALL="${E2E_INSTALL:-helm}"
 case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
@@ -69,6 +72,9 @@ if [[ -e "$WT" ]]; then
   git -C "$E2E_ROOT" worktree remove --force "$WT" 2>/dev/null || { rm -rf "$WT"; git -C "$E2E_ROOT" worktree prune; }
 fi
 git -C "$E2E_ROOT" worktree add -q --detach "$WT" "$FROM" || fail "could not check out $FROM in $WT"
+# The old release installs with its own run.sh, so it must know MODULES=$MODULE (#373).
+grep -Eq "^  $MODULE\)" "$WT/tests/e2e/run.sh" \
+  || fail "$FROM has no MODULES=$MODULE in tests/e2e/run.sh, so it can't install the '$MODULE' scenario; set E2E_UPGRADE_FROM to a later tag"
 # The old smoke tests read .cache/upstream/<manifestsRef> next to their own run.sh.
 ref="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['upstream']['manifestsRef'])" "$WT/charts/keelson/values.yaml")"
 make -s -C "$E2E_ROOT" upstream-cache TAG="$ref" >/dev/null || fail "could not fetch upstream $ref"
@@ -103,7 +109,7 @@ env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOK
   bash "$WT/tests/e2e/run.sh" "$MODULE" \
   || fail "the $FROM install or its smoke tests failed (diagnostics: .cache/e2e/upgrade/old-diagnostics)"
 
-export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM"
+export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM" E2E_UPGRADE_MODULE="$MODULE"
 # 3b. Data made on the old release that the upgrade must keep (#236), from the tag's upstream cache.
 E2E_SEED_UPSTREAM="$E2E_ROOT/.cache/upstream/$ref" "$HOOKS" seed
 log "Wrote .cache/e2e/upgrade/seed.json"
