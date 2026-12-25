@@ -1,4 +1,9 @@
+{{- if eq ((.Values.gitops).engine | default "argocd") "flux" -}}
+Keelson {{ .Chart.Version }}: Flux objects for Kubeflow {{ .Values.upstream.manifestsRef }} in namespace {{ ((.Values.gitops).flux).namespace | default "flux-system" }}.
+Flux support is experimental. See docs/adr/0012-flux-engine.md for what differs from ArgoCD.
+{{- else -}}
 Keelson {{ .Chart.Version }}: ArgoCD Applications for Kubeflow {{ .Values.upstream.manifestsRef }} in namespace {{ .Values.argocd.namespace }}.
+{{- end }}
 {{- if and (dig "staticUsers" "enabled" true (.Values.auth | default dict)) (dig "dex" "enabled" true (.Values.modules | default dict)) }}
 
 WARNING: the upstream static user is on (user@example.com, password 12341234).

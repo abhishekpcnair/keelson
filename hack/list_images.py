@@ -41,6 +41,10 @@ options above, and those are listed (#141, item 2).
 Applications that pull the Keelson chart itself (`source.chart`, component mode, ADR 0004)
 are skipped: they hold Keelson-owned resources and no upstream image.
 
+The render is read with hack/rendered_modules.py (#380): a delivery kind that the reader does not
+know, a render with no Keelson delivery object, or a module without exactly one source (#409) fails the
+run instead of giving a short list.
+
 Usage:
   hack/list_images.py --out dist [--values FILE ...] [--cache .cache/upstream] [--charts .cache/charts] [--resolve-digests]
 --values may be given more than once; later files win, as with `helm template -f`.
@@ -61,6 +65,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import config_images  # noqa: E402
 import image_digests  # noqa: E402
 import kustomize_check as kc  # noqa: E402
+import rendered_modules as rm  # noqa: E402
 import unpublished_images  # noqa: E402
 
 
@@ -101,20 +106,36 @@ def workspacekind_images(doc) -> set:
             if isinstance(v, dict) and isinstance(v.get("spec"), dict) and isinstance(v["spec"].get("image"), str)}
 
 
-def rendered_applications(chart: str, values=()):
+def source_errors(modules) -> list:
+    """An error per module without exactly one source that names a path or a chart (#409); an empty string names none (#389). Only the first
+    source is read, so the images of another one would be missing from the list."""
+    errors = []
+    for m in modules:
+        if len(m.sources) != 1:
+            errors.append(f"{m.name}: {len(m.sources)} sources; want exactly one")
+        elif not m.source.path and not m.source.chart:
+            errors.append(f"{m.name}: its source has no path and no chart")
+    return errors
+
+
+def rendered_modules(chart: str, values=(), tool="list_images") -> list:
+    """The module records (hack/rendered_modules.py) of a parent render. Exits on a kind the reader
+    does not know, on a render with no Keelson delivery object, and on source_errors: a short image list is never right."""
     cmd = ["helm", "template", "keelson", chart] + [x for v in values or () for x in ("-f", str(v))]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
-        sys.exit(f"list_images: helm template failed: {r.stderr.strip()}")
-    for doc in yaml.safe_load_all(r.stdout):
-        if isinstance(doc, dict) and doc.get("kind") == "Application":
-            yield doc
+        sys.exit(f"{tool}: helm template failed: {r.stderr.strip()}")
+    render = rm.read_text("helm template", r.stdout)
+    if errors := render.errors + rm.count_errors(render) + source_errors(render.modules):
+        sys.exit("".join(f"{tool}: {e}\n" for e in errors).rstrip())
+    print(f"{tool}: read {len(render.modules)} module(s)", file=sys.stderr)  # image_sizes prints Markdown on stdout
+    return render.modules
 
 
-def upstream_source(app):
-    """The Application's upstream kustomize source, or None for a Keelson chart component."""
-    src = app["spec"]["source"]
-    return None if "chart" in src or "path" not in src else src
+def upstream_source(mod):
+    """The module's upstream kustomize source, or None for a chart source (a Keelson component or a Helm module)."""
+    src = mod.source
+    return None if src is None or src.chart is not None or src.path is None else src
 
 
 def images_document(by_module: dict, digests: dict, unpublished=(), config=None) -> dict:
@@ -161,7 +182,7 @@ def resolve_digests(images, get=image_digests.http_get, table=unpublished_images
     return digests, still, notes, errors
 
 
-def chart_images(app, cache: pathlib.Path):
+def chart_images(mod, cache: pathlib.Path):
     """Images of a Helm chart Application: (sorted images, None), (None, error) or (None, None).
 
     This chart's own components (ADR 0004) render no image (R5), so they are skipped. A
@@ -169,16 +190,14 @@ def chart_images(app, cache: pathlib.Path):
     every image must be one of the chart's defaults in helm_check.CHART_EXPECT.
     """
     import helm_check  # lazy: helm_check imports this module too
-    src = app["spec"]["source"]
-    repo, chart, version = src["repoURL"].rstrip("/"), src["chart"], str(src["targetRevision"])
+    src = mod.source
+    repo, chart, version = src.repo, src.chart, src.version
     if chart not in helm_check.CHART_REPOS.get(repo, set()):
         return None, None
     tgz = helm_check.cache_file(cache, chart, version)
     if not tgz.exists():
         return None, f"{tgz} missing; run 'make chart-cache'"
-    helm = src.get("helm") or {}
-    rc, out = helm_check.render_chart(tgz, helm.get("releaseName") or app["metadata"]["name"],
-                                      app["spec"]["destination"]["namespace"], helm.get("valuesObject") or {})
+    rc, out = helm_check.render_chart(tgz, src.release or mod.name, mod.namespace, src.values)
     if rc:
         return None, f"helm template fails: {out.strip()}"
     want = {i.format(version=version) for i in helm_check.CHART_EXPECT.get((repo, chart), {}).get("images", [])}
@@ -202,11 +221,11 @@ def main():
 
     by_module, errors, trees, builds, config = {}, [], {}, {}, {}
     with tempfile.TemporaryDirectory() as tmp:
-        for app in rendered_applications(a.chart, a.values):
-            name = app["metadata"]["name"]
-            src = upstream_source(app)
+        for mod in rendered_modules(a.chart, a.values):
+            name = mod.name
+            src = upstream_source(mod)
             if src is None:
-                images, err = chart_images(app, a.charts) if app["spec"]["source"].get("chart") else (None, None)
+                images, err = chart_images(mod, a.charts) if mod.source and mod.source.chart else (None, None)
                 if err:
                     errors.append(f"{name}: {err}")
                 elif images is not None:
@@ -214,7 +233,7 @@ def main():
                 else:
                     print(f"list_images: {name}: Keelson chart component, no upstream images")
                 continue
-            tag = str(src["targetRevision"])
+            tag = src.revision
             if tag not in trees:
                 upstream = a.cache / tag
                 if not upstream.is_dir():
@@ -222,12 +241,12 @@ def main():
                 kc.check_version(upstream)
                 trees[tag] = pathlib.Path(tmp) / tag
                 shutil.copytree(upstream, trees[tag], ignore=shutil.ignore_patterns(".git"))
-            patches = (src.get("kustomize") or {}).get("patches") or []
-            rc, base = kc.build(trees[tag], src["path"], [])
+            patches = src.patches
+            rc, base = kc.build(trees[tag], src.path, [])
             if rc:
                 errors.append(f"{name}: build fails: {base.strip()}")
                 continue
-            rc, patched = kc.build(trees[tag], src["path"], patches) if patches else (0, base)
+            rc, patched = kc.build(trees[tag], src.path, patches) if patches else (0, base)
             if rc:
                 errors.append(f"{name}: build with patches fails: {patched.strip()}")
                 continue

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check that every tool download retries and is checked against a pinned sha256 (#208).
 
-Scans .github/workflows/*.yaml, hack/*.sh, hack/lib/*.sh and the Makefile. Test scripts
-(hack/test_*) and comment lines are skipped, and so are local probes (a curl whose URL is
+Scans .github/workflows/*.yaml, hack/*.sh, hack/lib/*.sh, the Makefile and hack/mk/*.mk. Test
+scripts (hack/test_*) and comment lines are skipped, and so are local probes (a curl whose URL is
 localhost or 127.0.0.1, or one that writes to /dev/null): they download nothing. Lines that end
 in a backslash are joined first. Only the curl command itself is checked: the text after the
 first unquoted |, ||, && or ; belongs to another command. Any curl followed by an argument is a
@@ -44,6 +44,7 @@ def files(repo: pathlib.Path):
     mk = repo / "Makefile"
     if mk.exists():
         out.append(mk)
+    out += sorted(repo.glob("hack/mk/*.mk"))
     return out
 
 

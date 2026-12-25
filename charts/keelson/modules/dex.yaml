@@ -13,3 +13,4 @@ translations: [auth]
 keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustomize-check checks the list
 smokeTest: tests/e2e/auth-redirect.sh
 upstreamHelmChart: common/dex/helm
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

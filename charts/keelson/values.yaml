@@ -78,6 +78,13 @@ argocd:
     crds: true
     pvcs: true
     namespaces: true
+# The GitOps engine that delivers the modules: argocd (default) or flux. Flux is experimental.
+# Choose it at install time. Do not change it on a running install.
+gitops:
+  engine: argocd
+  flux:
+    # Experimental. Namespace of the Flux controllers; Keelson creates its Flux objects in it.
+    namespace: flux-system
 # Kubeflow profiles as code. Each entry becomes a Profile owned by `owner`.
 # Removing an entry never deletes the namespace (Prune=false). See
 # docs/configuration/profiles.md.
@@ -95,12 +102,14 @@ argocd:
 profiles: []
 # Where component Applications (keelson-profiles, ...) pull this chart from
 # (ADR 0004). The default works only for a published release. Set it for a
-# git checkout, a fork, a mirror or an air-gapped registry.
+# git checkout, a fork, a mirror or an air-gapped registry. Under Flux the registry must
+# be readable without a login: no value adds a secretRef in this release.
 keelson:
   selfSource:
     repoURL: ghcr.io/abhishekpcnair/charts   # Helm OCI form: no oci:// scheme
     chart: keelson
     targetRevision: ""                       # empty = this chart's version; or an exact version
+    insecure: false                          # Flux only: true reads the chart over plain HTTP (a test registry)
 # Internal: set only by the engine in component Applications. Never set it.
 component: ""
 # Extra labels on every profile namespace, e.g. {cost-center: ml}. Upstream's

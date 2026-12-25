@@ -1,3 +1,9 @@
+{{- /* Engine guard (ADR 0012): ArgoCD objects render only under gitops.engine argocd. */}}
+{{- $flux := eq ((.Values.gitops).engine | default "argocd") "flux" }}
+{{- if and $flux (not .Values.component) }}
+{{- include "keelson.flux.check" . }}
+{{- end }}
+{{- if not $flux }}
 {{- if not .Values.component }}
 {{- include "keelson.clusterLocalGateway.check" . }}
 {{- range (include "keelson.enabledModules" . | fromYaml).modules }}
@@ -50,5 +56,6 @@ spec:
   {{- $info := include "keelson.mergeInfo" (dict "base" $spec.info "override" ($override.info | default list)) | fromYaml }}
   {{- $_ := set $merged "info" $info.items }}
   {{- $merged | toYaml | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- end }}

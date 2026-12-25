@@ -1,7 +1,14 @@
+import contextlib
+import io
 import json
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -70,6 +77,86 @@ class IgnoreDifferences(unittest.TestCase):
         kc.check_ignore_differences("w", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\n",
                                     [{"kind": "ConfigMap", "name": "c", "namespace": "kubeflow"}], errors)
         self.assertEqual(errors, [])
+
+
+class FluxPointers(unittest.TestCase):
+    """#387: every ignore pointer hits a field in the build, or is marked `injected`."""
+    HOOK = {"name": "a.example.com", "failurePolicy": "Ignore", "clientConfig": {"service": {"name": "a"}}}
+    TARGET = {"group": "admissionregistration.k8s.io", "kind": "ValidatingWebhookConfiguration", "name": "v"}
+    POLICY, CA = "/webhooks/0/failurePolicy", "/webhooks/0/clientConfig/caBundle"
+
+    def check(self, entry=None, hooks=None, **module):
+        built = yaml.safe_dump_all([
+            {"apiVersion": "admissionregistration.k8s.io/v1", "kind": "ValidatingWebhookConfiguration",
+             "metadata": {"name": "v"}, "webhooks": [self.HOOK] if hooks is None else hooks},
+            {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "ClusterRole", "metadata": {"name": "r"}, "rules": []}])
+        if entry:
+            module["flux"] = {"ignore": [{"target": self.TARGET, **entry}]}
+        errors = []
+        self.count = kc.check_flux_pointers("m", module, built, errors)
+        return errors
+
+    def assertFails(self, errors, text):
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(text, errors[0])
+
+    def test_resolved_and_injected_pointers_pass(self):
+        self.assertEqual(self.check({"paths": [self.POLICY, self.CA], "injected": [self.CA]}), [])
+        self.assertEqual(self.count, 2)
+
+    def test_empty_value_resolves(self):
+        hook = {**self.HOOK, "clientConfig": {"caBundle": ""}}
+        self.assertEqual(self.check({"paths": [self.CA]}, [hook]), [])
+
+    def test_unresolved_pointer_fails(self):
+        self.assertFails(self.check({"paths": [self.CA]}), f"{self.CA} does not resolve")
+
+    def test_stale_injected_marker_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY], "injected": [self.POLICY]}), "is in injected, but upstream ships it")
+
+    def test_injected_outside_paths_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY], "injected": [self.CA]}), "is in injected but not in paths")
+
+    def test_second_or_no_webhook_fails(self):
+        self.assertFails(self.check({"paths": [self.POLICY]}, [self.HOOK, self.HOOK]), "has 2 webhooks")
+        self.assertIn("has 0 webhooks", self.check({"paths": [self.POLICY]}, [])[0])
+
+    def test_missing_target_fails(self):
+        for key in ("group", "kind", "name"):
+            with self.subTest(key=key):
+                self.assertFails(self.check({"target": {**self.TARGET, key: "x"}, "paths": [self.POLICY]}), "found 0 times")
+
+    def test_entry_without_paths_fails(self):
+        self.assertFails(self.check({"paths": []}), "has no paths")
+
+    def test_json_pointers_entry(self):
+        role = {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "r"}
+        self.assertEqual(self.check(ignoreDifferences=[{**role, "jsonPointers": ["/rules"]}]), [])
+        self.assertFails(self.check(ignoreDifferences=[{**role, "jsonPointers": ["/gone"]}]), "/gone does not resolve")
+        self.assertEqual((self.check(ignoreDifferences=[{**role, "jqPathExpressions": [".x"]}]), self.count), ([], 0))
+
+    def test_pointer_syntax(self):
+        doc = {"a/b": {"c~d": [1]}, "s": "text"}
+        for pointer, want in (("/a~1b/c~0d/0", True), ("/a~1b/c~0d/1", False), ("/a~1b/c~0d/-", False),
+                              ("/s/0", False), ("a", False), ("", False)):
+            with self.subTest(pointer=pointer):
+                self.assertEqual(kc.pointer_resolves(doc, pointer), want)
+
+    def test_registry_builds_every_path_and_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = pathlib.Path(tmp) / "modules"
+            modules.mkdir()
+            errors = []
+            self.assertEqual(kc.check_registry_pointers(pathlib.Path(tmp), lambda p: (0, ""), errors), (0, 0))
+            self.assertFails(errors, "no pointer")
+            entry = {"target": self.TARGET, "paths": [self.POLICY]}
+            (modules / "m.yaml").write_text(yaml.safe_dump(
+                {"name": "m", "source": {"path": "a", "platformPaths": {"kind": "b"}}, "flux": {"ignore": [entry]}}))
+            built, errors = [], []
+            kc.check_registry_pointers(pathlib.Path(tmp), lambda p: built.append(p) or (1, "boom"), errors)
+            self.assertEqual(built, ["a", "b"])
+            self.assertEqual([e for e in errors if "build fails: boom" in e], errors[:2])
+            self.assertIn("no pointer", errors[2])
 
 
 class ExternalDb(unittest.TestCase):
@@ -437,6 +524,73 @@ class Namespace(unittest.TestCase):
             self.assertEqual(rc, 0, out)
             self.assertIn("namespace: ml-team", out)
             self.assertIn("namespace: old", (d / "kustomization.yaml").read_text())
+
+
+class FluxNamespaceGuard(unittest.TestCase):
+    """#389: a ported module's build leaves no namespaced object without a namespace."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.chart, self.rendered = pathlib.Path(tmp.name) / "chart", pathlib.Path(tmp.name) / "render"
+        (self.chart / "modules").mkdir(parents=True)
+        self.rendered.mkdir()
+        self.module("dex", "{name: dex, source: {type: kustomize}, flux: {}}")
+        app = _app("dex", "https://github.com/kubeflow/manifests", "26.10.0")
+        app["spec"]["destination"] = {"namespace": "auth"}
+        (self.rendered / "s.yaml").write_text(yaml.safe_dump(app))
+
+    def module(self, name, text):
+        (self.chart / f"modules/{name}.yaml").write_text(text)
+
+    def run_check(self, kind, namespace=None):
+        """(guard, errors) after check_final on a build with one object."""
+        meta = {"name": "x", **({"namespace": namespace} if namespace else {})}
+        built, errors = yaml.safe_dump({"apiVersion": "v1", "kind": kind, "metadata": meta}), []
+        guard = kc.FluxNamespaces(self.chart, self.rendered)
+        kc.check_final("s.yaml:dex", {}, built, errors, guard)
+        return guard, errors
+
+    def report(self, guard):
+        errors, out = [], io.StringIO()
+        with contextlib.redirect_stdout(out):
+            guard.report(errors)
+        return errors, out.getvalue()
+
+    def test_namespaced_object_without_a_namespace_fails(self):
+        for kind in ("ConfigMap", "SomeNewKind"):  # an unknown kind counts as namespaced
+            with self.subTest(kind=kind):
+                _, errors = self.run_check(kind)
+                self.assertEqual(len(errors), 1)
+                for text in ("s.yaml:dex: ", f"{kind}/x has no namespace", "ArgoCD puts it in auth", "CLUSTER_KINDS"):
+                    self.assertIn(text, errors[0])
+
+    def test_placed_and_cluster_scoped_objects_pass(self):
+        for kind, ns in (("ConfigMap", "auth"), ("ClusterRole", None), ("WorkspaceKind", None)):
+            with self.subTest(kind=kind):
+                guard, errors = self.run_check(kind, ns)
+                self.assertEqual((errors, guard.checked), ([], 1))
+                self.assertEqual(self.report(guard), ([], "kustomize_check: Flux namespace guard: 1 build(s) checked\n"))
+
+    def test_module_that_is_not_ported_is_not_checked(self):
+        for text in ("{name: dex, source: {type: kustomize}}", "{name: dex, source: {type: helm}, flux: {}}"):
+            with self.subTest(text=text):
+                self.module("dex", text)
+                guard, errors = self.run_check("ConfigMap")
+                self.assertEqual((errors, guard.checked), ([], 0))
+                self.assertEqual(self.report(guard)[0], [])  # no ported kustomize module, so zero is fine
+
+    def test_zero_builds_with_a_ported_module_fails(self):
+        errors, out = self.report(kc.FluxNamespaces(self.chart, self.rendered))
+        self.assertIn("0 build(s) checked", out)
+        self.assertIn("no build of one was checked", errors[0])
+
+    def test_workspacekind_is_cluster_scoped_upstream(self):
+        crds = list((pathlib.Path(__file__).parent.parent / ".cache/upstream").glob("*/applications/workspaces/**/*workspacekinds.yaml"))
+        if not crds:
+            self.skipTest("no upstream cache")
+        for f in crds:
+            self.assertEqual(yaml.safe_load(f.read_text())["spec"]["scope"], "Cluster", f)
 
 
 class ModelRegistry(unittest.TestCase):
@@ -1015,6 +1169,154 @@ class StaleRender(unittest.TestCase):
         errors = kc.stale_render(d, "26.10.0")
         self.assertEqual(len(errors), 2)
         self.assertIn("(2 source(s), first a.yaml:dex)", errors[1])
+
+
+class FluxScenarios(unittest.TestCase):
+    """#381: a Flux scenario is skipped only when it names an ArgoCD twin."""
+    FLUX = {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization", "metadata": {"name": "dex"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.rendered, self.golden = pathlib.Path(tmp.name) / "render", pathlib.Path(tmp.name) / "golden"
+        self.rendered.mkdir()
+        self.scenario("argo", [_app("dex", "https://github.com/kubeflow/manifests", "26.10.0")])
+
+    def scenario(self, name, docs, twin=None, values="{}"):
+        d = self.golden / name
+        d.mkdir(parents=True)
+        text = yaml.safe_dump_all(docs)
+        (self.rendered / f"{name}.yaml").write_text(text)
+        (d / "expected.yaml").write_text(text)
+        (d / "values.yaml").write_text(values)
+        if twin is not None:
+            (d / "twin").write_text(twin + "\n")
+
+    def check(self):
+        return kc.flux_scenarios(self.rendered, self.golden)
+
+    def assertFails(self, text):
+        errors, skipped = self.check()
+        self.assertEqual((len(errors), skipped), (1, {}), errors)
+        self.assertIn(text, errors[0])
+
+    def test_argocd_scenarios_pass(self):
+        self.scenario("component", [{"kind": "ConfigMap"}], values="component: profiles")
+        self.assertEqual(self.check(), ([], {}))
+        self.assertEqual(kc.built_scenarios(self.rendered), {"argo.yaml"})
+
+    def test_flux_kind_without_twin_fails(self):
+        self.scenario("flux", [self.FLUX])
+        self.assertFails("flux.yaml: renders Flux Kustomization/dex")
+
+    def test_every_flux_group_without_golden_directory_fails(self):
+        for api in ("helm.toolkit.fluxcd.io/v2", "source.toolkit.fluxcd.io/v1"):
+            with self.subTest(api=api):
+                (self.rendered / "gone.yaml").write_text(yaml.safe_dump({**self.FLUX, "apiVersion": api}))
+                self.assertFails("gone.yaml: renders Flux")
+
+    def test_other_kustomization_group_passes(self):
+        self.scenario("other", [{**self.FLUX, "apiVersion": "kustomize.config.k8s.io/v1beta1"}])
+        self.assertEqual(self.check(), ([], {}))
+
+    def test_engine_flux_without_twin_fails(self):
+        self.scenario("flux", [{"kind": "ConfigMap"}], values="gitops: {engine: flux}")
+        self.assertFails("flux.yaml: values set gitops.engine: flux")
+
+    def test_valid_twin_is_skipped_and_counted(self):
+        self.scenario("flux", [self.FLUX], twin="argo", values="gitops: {engine: flux}")
+        errors, skipped = self.check()
+        self.assertEqual((errors, skipped), ([], {"flux": "argo"}))
+        built = kc.built_scenarios(self.rendered)
+        self.assertEqual(built, {"argo.yaml"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            kc.report_scenarios("t", len(built), skipped)
+        self.assertEqual(out.getvalue(), "skipped flux: covered by twin argo\nt: 1 scenario(s) built, 1 skipped\n")
+
+    def test_missing_or_empty_twin_fails(self):
+        for twin in ("nope", ""):
+            with self.subTest(twin=twin):
+                self.scenario("flux" + twin, [self.FLUX], twin=twin)
+                self.assertFails(f"twin names '{twin}'")
+                (self.rendered / f"flux{twin}.yaml").unlink()
+
+    def test_twin_that_is_a_flux_scenario_fails(self):
+        self.scenario("flux", [self.FLUX], twin="flux")
+        self.assertFails("which is a Flux scenario too")
+
+    def test_twin_without_an_application_fails(self):
+        self.scenario("component", [{"kind": "ConfigMap"}], values="component: profiles")
+        self.scenario("flux", [self.FLUX], twin="component")
+        self.assertFails("holds no ArgoCD Application")
+
+    def test_twin_file_does_not_hide_an_application(self):
+        self.scenario("flux", [_app("istio", "https://github.com/kubeflow/manifests", "26.10.0")], twin="argo")
+        self.assertFails("renders ArgoCD Application istio")
+
+    def run_main(self):
+        cache = self.rendered.parent / "cache"
+        (cache / "26.10.0").mkdir(parents=True)
+        argv = ["kc", "--rendered", str(self.rendered), "--golden", str(self.golden), "--cache", str(cache)]
+        with mock.patch.object(sys, "argv", argv), self.assertRaises(SystemExit) as e:
+            kc.main()
+        return str(e.exception)
+
+    def test_main_stops_on_flux_before_any_build(self):
+        self.scenario("flux", [self.FLUX])
+        self.assertIn("flux.yaml: renders Flux Kustomization/dex", self.run_main())
+
+    def test_main_fails_when_nothing_is_built(self):
+        self.scenario("flux", [self.FLUX], twin="argo")
+        (self.rendered / "argo.yaml").unlink()
+        self.assertIn("no scenario to build", self.run_main())
+
+    def test_main_prints_the_scenario_counts(self):
+        self.scenario("flux", [self.FLUX], twin="argo")
+        failed, out = subprocess.CompletedProcess([], 1, "", "not built"), io.StringIO()
+        with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                 check_upstream_refs=mock.Mock(return_value=[]), build=mock.Mock(return_value=(1, "not built"))), \
+                mock.patch.object(kc.kustomize_run, "build", return_value=failed), contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), "1")
+        self.assertIn("skipped flux: covered by twin argo\nkustomize_check: 1 scenario(s) built, 1 skipped\n", out.getvalue())
+
+    def test_main_runs_the_flux_namespace_guard_on_plain_sources(self):  # #400
+        """An Application with no patches, ignore rules or namespace is built only in the plain source loop."""
+        app = _app("dex", "https://github.com/kubeflow/manifests", "26.10.0")
+        app["spec"]["destination"] = {"namespace": "auth"}
+        self.scenario("argo2", [app])
+        self.assertEqual(list(kc.checked_apps(self.rendered)), [])
+        failed = subprocess.CompletedProcess([], 1, "", "not built")
+        for built, count, want in (("kind: ConfigMap\nmetadata: {name: x}\n", 1, "dex: ConfigMap/x has no namespace; ArgoCD puts it in"),
+                                   (None, 0, "Flux namespace guard (#389): ")):
+            with self.subTest(want=want):
+                out = io.StringIO()
+                shutil.rmtree(self.rendered.parent / "cache", ignore_errors=True)
+                with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                         check_upstream_refs=mock.Mock(return_value=[]), check_dashboard_menu=mock.Mock(return_value=[]),
+                                         check_registry_pointers=mock.Mock(return_value=(1, 1)),
+                                         build=mock.Mock(return_value=(0, built) if built else (1, "not built"))), \
+                        mock.patch.object(kc.kustomize_run, "build", return_value=failed), contextlib.redirect_stdout(out):
+                    self.assertEqual(self.run_main(), "1")
+                self.assertIn(f"kustomize_check: Flux namespace guard: {count} build(s) checked\n", out.getvalue())
+                self.assertRegex(out.getvalue(), "(?m)^FAIL .*" + re.escape(want))
+
+    def test_main_runs_the_pointer_guard_and_reports_its_errors(self):  # #390
+        seen, out = [], io.StringIO()
+
+        def guard(chart, build_path, errors):
+            seen.append((chart, build_path("some/path")))
+            errors.append("pointer guard ran")
+            return 7, 3
+        with mock.patch.multiple(kc, check_version=mock.DEFAULT, check_restated=mock.Mock(return_value=[]),
+                                 check_upstream_refs=mock.Mock(return_value=[]), build=mock.Mock(return_value=(1, "not built")),
+                                 check_registry_pointers=guard), \
+                mock.patch.object(kc.kustomize_run, "build", return_value=subprocess.CompletedProcess([], 1, "", "not built")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_main(), "1")
+        self.assertEqual(seen, [(pathlib.Path("charts/keelson"), (1, "not built"))])
+        self.assertIn("kustomize_check: 7 ignore pointer(s) checked in 3 build(s)\n", out.getvalue())
+        self.assertIn("FAIL pointer guard ran\n", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+{{- /* Engine guard (ADR 0012): ArgoCD objects render only under gitops.engine argocd. */}}
+{{- if ne ((.Values.gitops).engine | default "argocd") "flux" }}
 {{- if not .Values.component }}
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
@@ -27,4 +29,5 @@ spec:
   clusterResourceWhitelist:
     - group: "*"
       kind: "*"
+{{- end }}
 {{- end }}

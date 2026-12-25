@@ -129,6 +129,11 @@ Every member of the profile, viewers included, can read and write in it. The def
 Removing an entry does **not** delete the namespace or its data. `Profile`s have `Prune=false`, so ArgoCD shows them as needing a prune and keeps them.
 With `profiles: []`, Keelson renders no `keelson-profiles` Application. ArgoCD deletes that Application without a cascade, so the `Profile`s stay.
 
+Under Flux (`gitops.engine: flux`, experimental), profiles are two HelmReleases. `keelson-profiles` holds the `Profile`s and keeps them:
+removing an entry leaves the `Profile`, its namespace and its data. `keelson-profiles-access` holds the bindings and policies of contributors, viewers and groups, and keeps nothing:
+they go when you remove the person or the entry. With `profiles: []` or after `helm uninstall keelson`, all of them go ([Uninstall under Flux](../uninstall.md#under-flux)).
+If one profile's namespace is missing, removals in every profile wait ([how to clear it](../operations/failed-upgrade.md#a-profile-namespace-is-missing)).
+
 To delete a profile and **all its data** (workspaces, PVCs, pipelines), do it yourself:
 
 ```sh

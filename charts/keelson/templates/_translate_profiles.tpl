@@ -96,6 +96,10 @@ modes, so a bad profile fails at `helm install`, not at sync time.
 {{- /* argocd.namespace is a parent-only value: the component render sees the default, so the parent render checks it. */ -}}
 {{- $reserved := list "kubeflow" "istio-system" "auth" "oauth2-proxy" "cert-manager" -}}
 {{- if not .Values.component -}}{{- $reserved = append $reserved .Values.argocd.namespace -}}{{- end -}}
+{{- /* Under engine flux the Flux namespace is reserved too (ADR 0012). Parent-only, like argocd.namespace. */ -}}
+{{- if and (not .Values.component) (eq ((.Values.gitops).engine | default "argocd") "flux") -}}
+{{- $reserved = append $reserved (((.Values.gitops).flux).namespace | default "flux-system") -}}
+{{- end -}}
 {{- $dexIssuer := (include "keelson.profiles.groupAuth" . | fromYaml).dex.issuer -}}
 {{- $issuers := dict -}}
 {{- range $i, $s := (.Values.auth).serviceAccountIssuers -}}

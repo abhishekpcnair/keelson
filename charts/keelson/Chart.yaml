@@ -2,7 +2,7 @@ apiVersion: v2
 name: keelson
 description: GitOps-first Kubeflow distribution. Renders ArgoCD Applications for pinned upstream Kubeflow manifests.
 type: application
-version: 0.5.2
+version: 0.6.0
 appVersion: "26.10.0"
 home: https://github.com/abhishekpcnair/keelson
 sources:
@@ -17,97 +17,108 @@ annotations:
   artifacthub.io/prerelease: 'false'
   artifacthub.io/links: |
     - name: Documentation
-      url: https://github.com/abhishekpcnair/keelson/tree/v0.5.2/docs
+      url: https://github.com/abhishekpcnair/keelson/tree/v0.6.0/docs
     - name: Support matrix
-      url: https://github.com/abhishekpcnair/keelson/blob/v0.5.2/docs/support-matrix.md
+      url: https://github.com/abhishekpcnair/keelson/blob/v0.6.0/docs/support-matrix.md
     - name: Upstream Kubeflow manifests
       url: https://github.com/kubeflow/manifests/tree/26.10.0
   artifacthub.io/changes: |
     - kind: added
-      description: 'opt-in `spark-operator` module, experimental: Kubeflow Spark Operator 2.5.2 from upstream''s `applications/spark/spark-operator/overlays/kubeflow`, in namespace `kubeflow`'
+      description: '**Flux as a second GitOps engine, experimental.** New values `gitops.engine` (`argocd`, the default, or `flux`) and `gitops.flux.namespace`. With `flux`, the chart renders one `GitRepository` for the pinned Kubeflow release and one Flux `Kustomization` for each of the 14 default modules, in `dependsOn` order. ArgoCD output does not change'
       links:
-      - name: 'Issue #206'
-        url: https://github.com/abhishekpcnair/keelson/issues/206
+      - name: 'Issue #385'
+        url: https://github.com/abhishekpcnair/keelson/issues/385
+      - name: 'Issue #387'
+        url: https://github.com/abhishekpcnair/keelson/issues/387
+      - name: 'Issue #392'
+        url: https://github.com/abhishekpcnair/keelson/issues/392
     - kind: added
-      description: the image-list attestation uses its own predicate type, `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1`, in place of `custom`; the README shows how to verify it for each release range
+      description: 'Under Flux, profiles and TLS are HelmReleases of the Keelson chart: `keelson-profiles`, `keelson-profiles-access` and `keelson-tls`. New value `keelson.selfSource.insecure` is for a plain-HTTP test registry'
       links:
-      - name: 'Issue #229'
-        url: https://github.com/abhishekpcnair/keelson/issues/229
+      - name: 'Issue #393'
+        url: https://github.com/abhishekpcnair/keelson/issues/393
     - kind: added
-      description: the e2e scope `upgrade-mlflow:<install>` upgrades from the last release with MLflow on, and reads an MLflow run seeded on the old release back through the new server
+      description: 'Under Flux, `helm install` and `helm upgrade` fail early in two cases: the cluster''s Flux is older than 2.9, or ArgoCD already manages Keelson there, in any namespace. The second guard does not cover a root Application'
       links:
-      - name: 'Issue #373'
-        url: https://github.com/abhishekpcnair/keelson/issues/373
+      - name: 'Issue #397'
+        url: https://github.com/abhishekpcnair/keelson/issues/397
+      - name: 'Issue #429'
+        url: https://github.com/abhishekpcnair/keelson/issues/429
     - kind: added
-      description: '`hack/bump_report.py <old> <new>` prints the mechanical `/upstream-bump` checks for two upstream tags, and lists golden diff lines other than `targetRevision`'
+      description: 'CI installs Keelson with Flux on Kind: `core:helm@flux` on pull requests that touch Flux files, and `profiles:helm@flux` and `tls:helm@flux` on every push to `main`, so both gate release tags. The Flux checks cover the `dependsOn` order, data safety by UID, a profile added later, ignored fields and the order of an upgrade'
       links:
-      - name: 'Issue #282'
-        url: https://github.com/abhishekpcnair/keelson/issues/282
+      - name: 'Issue #383'
+        url: https://github.com/abhishekpcnair/keelson/issues/383
+      - name: 'Issue #384'
+        url: https://github.com/abhishekpcnair/keelson/issues/384
+      - name: 'Issue #388'
+        url: https://github.com/abhishekpcnair/keelson/issues/388
+      - name: 'Issue #391'
+        url: https://github.com/abhishekpcnair/keelson/issues/391
+      - name: 'Issue #394'
+        url: https://github.com/abhishekpcnair/keelson/issues/394
+      - name: 'Issue #395'
+        url: https://github.com/abhishekpcnair/keelson/issues/395
+      - name: 'Issue #396'
+        url: https://github.com/abhishekpcnair/keelson/issues/396
+    - kind: added
+      description: 'New gates in `make verify`: `make flux-parity` proves that each Flux scenario equals its ArgoCD twin, and `make flux-registry` checks the Flux data of the module files. `make argo-freeze` compares ArgoCD output with a released chart; it was a gate for this release only'
+      links:
+      - name: 'Issue #382'
+        url: https://github.com/abhishekpcnair/keelson/issues/382
+      - name: 'Issue #389'
+        url: https://github.com/abhishekpcnair/keelson/issues/389
+      - name: 'Issue #390'
+        url: https://github.com/abhishekpcnair/keelson/issues/390
+    - kind: added
+      description: '`make rules` finds the unit tests by itself, and `hack/bump_report.py` knows the Flux engine'
+      links:
+      - name: 'Issue #379'
+        url: https://github.com/abhishekpcnair/keelson/issues/379
+      - name: 'Issue #400'
+        url: https://github.com/abhishekpcnair/keelson/issues/400
     - kind: fixed
-      description: '`make kind-up` reads upstream''s pinned `KIND_NODE_IMAGE` line with or without the `${KIND_NODE_IMAGE:-...}` default'
+      description: The rule checks, `list_images.py` and `image_sizes.py` read rendered output through one reader. An unknown delivery kind, a module without exactly one source and a Flux object without an ArgoCD twin now fail
       links:
-      - name: 'Issue #284'
-        url: https://github.com/abhishekpcnair/keelson/issues/284
+      - name: 'Issue #380'
+        url: https://github.com/abhishekpcnair/keelson/issues/380
+      - name: 'Issue #381'
+        url: https://github.com/abhishekpcnair/keelson/issues/381
+      - name: 'Issue #386'
+        url: https://github.com/abhishekpcnair/keelson/issues/386
+      - name: 'Issue #409'
+        url: https://github.com/abhishekpcnair/keelson/issues/409
     - kind: fixed
-      description: '`make kustomize-check` stops when `.cache/render` was rendered at another upstream tag than `upstream.manifestsRef`, instead of checking a stale render; run `make clean golden-check` to render again'
+      description: 'e2e only: `kserve.sh` no longer passes on an accepted 404 or 503 in upstream''s test 2b. It repeats the host-based request for up to 60 s and needs a 200 with a prediction'
       links:
-      - name: 'Issue #283'
-        url: https://github.com/abhishekpcnair/keelson/issues/283
-    - kind: fixed
-      description: 'e2e only: the kserve test waits up to 2 minutes for KServe''s webhook before the ART dry run, so a controller restart just before it no longer fails the test'
-      links:
-      - name: 'Issue #351'
-        url: https://github.com/abhishekpcnair/keelson/issues/351
+      - name: 'Issue #265'
+        url: https://github.com/abhishekpcnair/keelson/issues/265
     - kind: changed
-      description: 'MLflow chart 3.19.0. MLflow migrates its tracking database on start, and the migration is one-way: back up each profile''s MLflow database before you upgrade'
-      links:
-      - name: 'Issue #367'
-        url: https://github.com/abhishekpcnair/keelson/issues/367
+      description: Keelson still pins Kubeflow Community Distribution `26.10.0`. The next upstream release, `27.03`, is planned for v0.7.
     - kind: changed
-      description: ArgoCD v3.6.7 and metrics-server v0.9.2 for `make kind-up`, and the v3.6.7 `argocd` CLI in CI. ArgoCD v3.6.7 reports an HPA with a metrics-fetch failure as Progressing for 2 minutes before Degraded
-      links:
-      - name: 'Issue #366'
-        url: https://github.com/abhishekpcnair/keelson/issues/366
+      description: The Flux engine is tested with Flux `v2.10.2` only. Keelson installs no Flux controller.
     - kind: changed
-      description: Keelson still pins Kubeflow Community Distribution `26.10.0`.
-    - kind: changed
-      description: 'new page: recover from a failed upgrade, when a new CRD is applied and its controller does not come up'
+      description: 'New page: Flux setup (`docs/flux.md`), with what works, the limits and what a cluster run has proven'
       links:
-      - name: 'Issue #368'
-        url: https://github.com/abhishekpcnair/keelson/issues/368
+      - name: 'Issue #398'
+        url: https://github.com/abhishekpcnair/keelson/issues/398
+      - name: 'Issue #427'
+        url: https://github.com/abhishekpcnair/keelson/issues/427
     - kind: changed
-      description: '`MAINTENANCE.md` and the factory give one target for following an upstream release: a Keelson release within 4 weeks of the tag, aiming for 2'
+      description: The uninstall, upgrade, failed-upgrade, backup and troubleshooting pages say what Flux does differently
       links:
-      - name: 'Issue #293'
-        url: https://github.com/abhishekpcnair/keelson/issues/293
+      - name: 'Issue #399'
+        url: https://github.com/abhishekpcnair/keelson/issues/399
     - kind: changed
-      description: the design doc says an upstream release opens a bump issue, not an automated bump PR
+      description: ADR 0012 records the design of the Flux engine, and the result of each cluster check
       links:
-      - name: 'Issue #294'
-        url: https://github.com/abhishekpcnair/keelson/issues/294
+      - name: 'Issue #378'
+        url: https://github.com/abhishekpcnair/keelson/issues/378
+      - name: 'Issue #429'
+        url: https://github.com/abhishekpcnair/keelson/issues/429
     - kind: changed
-      description: the design doc names its author by GitHub handle, as the factory does
+      description: The README, the ledger and the release checklist record the checks of the `v0.5.2` tag
       links:
-      - name: 'Issue #280'
-        url: https://github.com/abhishekpcnair/keelson/issues/280
-    - kind: changed
-      description: comments that state an upstream fact at the pinned tag carry `upstream-fact:`, `/upstream-bump` lists them for re-checking, and `make rules` (U1) fails on a new unmarked one
-      links:
-      - name: 'Issue #285'
-        url: https://github.com/abhishekpcnair/keelson/issues/285
-    - kind: changed
-      description: '`hack/deploykf-convert` is now a small package under `hack/deploykf/`; its usage and output do not change'
-      links:
-      - name: 'Issue #176'
-        url: https://github.com/abhishekpcnair/keelson/issues/176
-    - kind: changed
-      description: CLAUDE.md rule 5 reads "one issue per branch"; a milestone PR only packages reviewed issues
-      links:
-      - name: 'Issue #237'
-        url: https://github.com/abhishekpcnair/keelson/issues/237
-    - kind: changed
-      description: CLAUDE.md rule 5 also names PR mode, an issue's own PR into `main` outside a milestone
-      links:
-      - name: 'Issue #350'
-        url: https://github.com/abhishekpcnair/keelson/issues/350
-icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.2/docs/assets/logo.svg
+      - name: 'Issue #185'
+        url: https://github.com/abhishekpcnair/keelson/issues/185
+icon: https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.6.0/docs/assets/logo.svg

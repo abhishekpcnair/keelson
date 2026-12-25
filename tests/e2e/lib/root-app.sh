@@ -2,13 +2,14 @@
 # Root-Application install mode for tests/e2e/run.sh (#22). Source this file; don't run it.
 # Runs on main and nightly (E2E_INSTALL=root-app). ArgoCD pulls the chart under test from an
 # in-cluster OCI registry (ADR 0004 point 8), so the sync waves order the install.
-# Needs: log, fail, py, kd, kubectl, helm, ARGOCD_NS, E2E_ROOT, E2E_CACHE, CHART, SCENARIO.
+# Needs: log, fail, py, kubectl, helm, the engine_* functions (lib.sh), E2E_ROOT, E2E_CACHE, CHART, SCENARIO.
 
 E2E_REG_PORT="${E2E_REG_PORT:-5555}"
 E2E_REG_REPO="registry.e2e-registry.svc:5000/charts"
 
-# e2e_registry_push: start the registry, push the chart under test, register the registry with
-# ArgoCD. Sets E2E_CHART_VERSION. Also used by the helm mode when the scenario has a component
+# e2e_registry_push: start the registry and push the chart under test. Sets E2E_CHART_VERSION. This
+# part is the same for every engine. It ends with engine_register_registry, the engine's own part
+# (#383), so a caller needs one call. Also used by the helm mode when the scenario has a component
 # Application (MODULES=profiles, ADR 0004): component Applications pull this chart from
 # keelson.selfSource, and the chart under test is not published (#129).
 e2e_registry_push() {
@@ -48,22 +49,7 @@ e2e_registry_push() {
   log "Pushed keelson $ver to the e2e registry"
   E2E_CHART_VERSION="$ver"
 
-  # Test-only repository Secret: ArgoCD reads the in-cluster registry over plain HTTP.
-  kubectl apply -f - >/dev/null <<EOS || fail "could not create the e2e registry repository Secret"
-apiVersion: v1
-kind: Secret
-metadata:
-  name: e2e-registry-repo
-  namespace: $ARGOCD_NS
-  labels:
-    argocd.argoproj.io/secret-type: repository
-stringData:
-  type: helm
-  name: e2e-registry
-  url: $E2E_REG_REPO
-  enableOCI: "true"
-  insecureOCIForceHttp: "true"
-EOS
+  engine_register_registry
 }
 
 # root_app_install: push the chart under test, register the registry with ArgoCD, apply the root.
@@ -72,7 +58,7 @@ root_app_install() {
   local ver="$E2E_CHART_VERSION"
 
   # The root Application renders the chart under test with the same values as the helm mode.
-  py - "$SCENARIO" "$ARGOCD_NS" "$ver" "$E2E_REG_REPO" <<'PYEOF' | kubectl apply -f - >/dev/null || fail "could not apply the root Application"
+  py - "$SCENARIO" "$(engine_namespace)" "$ver" "$E2E_REG_REPO" <<'PYEOF' | kubectl apply -f - >/dev/null || fail "could not apply the root Application"
 import json, sys, yaml
 scenario, ns, ver, repo = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 values = yaml.safe_load(open(scenario)) or {}
@@ -98,15 +84,4 @@ root = {
 print(json.dumps(root))
 PYEOF
   log "Applied the root Application keelson-root (chart $ver)"
-}
-
-# assert_wave_order: no Application in wave N may start its first deploy before every Application
-# in a lower wave has finished its first deploy. Uses the history entry with the lowest id, so a
-# later self-heal sync cannot cause a false failure. Prints a table, then fails on any violation.
-assert_wave_order() {
-  local json
-  json="$(kd -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json)" \
-    || fail "could not read the Applications for the wave-order check"
-  py "$E2E_ROOT/tests/e2e/lib/wave_order.py" <<<"$json" || fail "sync-wave order is not respected (see the table above)"
-  log "Sync-wave order holds for every wave pair"
 }

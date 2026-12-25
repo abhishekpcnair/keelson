@@ -58,6 +58,7 @@ nav:
   - Get started:
       - Quickstart on Kind: quickstart-kind.md
       - ArgoCD setup: argocd.md
+      - Flux setup (experimental): flux.md
       - Run on AKS: guides/aks.md
       - Choosing an installer: comparison.md
       - Move from deployKF: guides/from-deploykf.md
@@ -110,6 +111,7 @@ nav:
           - adr/0009-per-profile-module-instances.md
           - adr/0010-upstream-kubeflow-helm-charts.md
           - adr/0011-argocd-never-prunes-crds-and-pvcs.md
+          - adr/0012-flux-engine.md
           - ADR template: adr/0000-template.md
       - Advisor decisions (2026-11-29): decisions/2026-11-29-advisor-run-to-v0.3.md
       - Upstream repo rename (2026-12-01): decisions/2026-12-01-upstream-repo-rename.md

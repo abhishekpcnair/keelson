@@ -40,9 +40,10 @@ Keelson combines the engine from the third project, the phasing from the second 
 ### Non-goals (v0.1)
 - KServe, Katib, Trainer, Spark, Hub/Model Registry (v0.2+)
 - MLflow, Airflow (v0.3+ / v0.4+, add-on modules)
-- Installing without ArgoCD
 - Multi-cluster, ARM64
 - Any forked component image
+
+"Installing without ArgoCD" was a non-goal until [ADR 0012](../adr/0012-flux-engine.md). ArgoCD stays the default engine. Flux is planned for v0.6 as experimental.
 
 ## 4. Design principles
 

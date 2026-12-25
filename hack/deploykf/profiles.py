@@ -6,8 +6,9 @@ from .common import EMAIL_RE, PROFILES, as_list, key_path, report_extra
 
 LABEL_RE = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 ROLES = {"owner": 3, "edit": 2, "view": 1}
-# Namespaces the chart rejects as profile names (_translate_profiles.tpl), with argocd.namespace's default.
-SYSTEM_NAMESPACES = ("kubeflow", "istio-system", "auth", "oauth2-proxy", "cert-manager", "argocd")
+# Namespaces the chart rejects as profile names (_translate_profiles.tpl), with the defaults of argocd.namespace
+# and gitops.flux.namespace (reserved under engine flux, ADR 0012).
+SYSTEM_NAMESPACES = ("kubeflow", "istio-system", "auth", "oauth2-proxy", "cert-manager", "argocd", "flux-system")
 
 
 def profile_users(src, rep):

@@ -16,12 +16,13 @@
 **GitOps-first Kubeflow.** Keelson deploys the official Kubeflow manifests at a pinned release, with no forked templates and no forked images.
 You write one `values.yaml`, and a JSON schema checks it before anything is rendered.
 One Helm chart turns it into ArgoCD Applications, and ArgoCD installs and keeps Kubeflow in sync.
+Flux can do this job instead. That is experimental and comes with `v0.6.0`: see [Flux setup](docs/flux.md).
 
 Keelson is an independent project. It is not affiliated with the Kubeflow project or with deployKF.
 
 ## Status
 
-Checked on 2026-12-24 against the tags, releases and CI runs of this repository.
+Checked on 2026-12-25 against the tags, releases and CI runs of this repository.
 
 | Release line | State |
 |---|---|
@@ -35,12 +36,13 @@ Checked on 2026-12-24 against the tags, releases and CI runs of this repository.
 | `v0.5.0` | Released 2026-12-16 (tag on `5615e02`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.0). Adds external databases for Katib and the Hub, prune protection, a Kind lite profile, an opt-in MLflow link from Pipelines and SLSA Build L3 provenance. What it was tested with, the known issues, and what is not yet verified, are in the [changelog](CHANGELOG.md#v050) and the ledger. |
 | `v0.5.1` | Released 2026-12-19 (tag on `c1b8f0f`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.1). Adds an opt-in JWT check at `cluster-local-gateway`, opt-in dashboard menu links, ArgoCD Info rows on every Application and Artifact Hub metadata. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v051) and the ledger. |
 | `v0.5.2` | Released 2026-12-24 (tag on `4126a96`): signed chart and [GitHub release](https://github.com/abhishekpcnair/keelson/releases/tag/v0.5.2). Adds an opt-in, experimental Spark Operator module, MLflow 3.19.0 with a one-way database migration ([back up first](docs/upgrade.md#v051-to-v052)), a new predicate type for the image-list attestation, and a page on recovering from a failed upgrade. The release run attached the chart archive, the image list, `sbom.tar.gz`, one SBOM reference file and the L3 provenance file ([run 51598415391](https://github.com/abhishekpcnair/keelson/actions/runs/51598415391)). What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v052) and the ledger. |
+| `v0.6.0` | Release commit made 2026-12-25 (tag pending). Adds Flux as a second GitOps engine, **experimental**: the default modules, profiles and TLS, tested on Kind only ([Flux setup](docs/flux.md)). Nothing changes for ArgoCD users. What it was tested with and what is not yet verified are in the [changelog](CHANGELOG.md#v060) and the ledger. |
 
 Target upstream: Kubeflow Community Distribution **26.10.0**. Keelson is a working name; see open question Q1 in the [design doc](docs/design/0001-architecture.md).
 
 ## What you get
 
-What the chart on `main` (`0.5.2`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
+What the chart on `main` (`0.6.0`) installs, and how far each part is tested. "CI e2e" means the `e2e` workflow installs it on Kind on every push to `main` and runs its smoke test.
 
 | Area | Item | State |
 |---|---|---|
@@ -59,6 +61,7 @@ What the chart on `main` (`0.5.2`) installs, and how far each part is tested. "C
 | Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
 | Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
 | Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |
+| Engine | Flux in place of ArgoCD (`gitops.engine: flux`, `v0.6.0`), experimental: the default modules, profiles and self-signed TLS. The opt-in modules fail the render | CI e2e on Kind, by `helm install`: profiles and TLS on every push to `main`, the core modules on pull requests that change Flux files. See [Flux setup](docs/flux.md#what-is-proven) |
 | Platform | Kind (`platform: kind`) | CI e2e |
 | Platform | AKS | [Guide](docs/guides/aks.md) only. Not yet validated. |
 | Platform | Other clusters (`platform: generic`) | Renders. Untested. |
@@ -102,16 +105,18 @@ The [Kind quickstart](docs/quickstart-kind.md) explains each step. `make kind-do
 
 ## Install
 
-You need a cluster that already runs ArgoCD. Install the signed chart from the OCI registry:
+You need a cluster that already runs ArgoCD. (For Flux, experimental, follow [Flux setup](docs/flux.md) instead.) Install the signed chart from the OCI registry:
+
+> The commands below work once `v0.6.0` is tagged and published. Until then, use `0.5.2`.
 
 ```sh
-helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.2
+helm install keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0
 ```
 
 Check the signature before you install. Releases are signed with cosign, keyless, using the GitHub OIDC identity of the release workflow:
 
 ```sh
-cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.5.2 \
+cosign verify ghcr.io/abhishekpcnair/charts/keelson:0.6.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```
@@ -138,7 +143,7 @@ For a complete, attested set, use `v0.4.1` or later. On `v0.4.1`, one SBOM (`lms
 Check the attestations:
 
 ```sh
-cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.5.2 \
+cosign verify-attestation --type cyclonedx ghcr.io/abhishekpcnair/charts/keelson:0.6.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/abhishekpcnair/keelson/\.github/workflows/release\.yaml@refs/tags/v'
 ```

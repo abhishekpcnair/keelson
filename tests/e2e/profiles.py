@@ -14,7 +14,7 @@ Checks:
   2. The contributor may create pods there (RBAC); an unlisted user may not.
   3. As the owner, the dashboard lists the namespace with role owner, and lists
      the contributor (KFAM reads Keelson's RoleBinding).
-  4. keelson-profiles is still Synced 60 s after a hard refresh: no fight with the
+  4. keelson-profiles is still ready 60 s after a forced sync: no fight with the
      profile controller or KFAM.
 """
 import importlib.util
@@ -35,8 +35,8 @@ OWNER = os.environ.get("KEELSON_DEX_USER", "user@example.com")          # upstre
 PASSWORD = os.environ.get("KEELSON_DEX_PASSWORD", "12341234")           # upstream default; not a Keelson secret
 NAMESPACE = os.environ.get("KEELSON_PROFILE", "kubeflow-user-example-com")
 CONTRIBUTOR = os.environ.get("KEELSON_CONTRIBUTOR", "bob@example.com")
-ARGOCD_NS = os.environ.get("KEELSON_ARGOCD_NAMESPACE", "argocd")
 WAIT_SECONDS = int(os.environ.get("KEELSON_PROFILE_TIMEOUT_SECONDS", "300"))
+SYNC_TIMEOUT_SECONDS = int(os.environ.get("KEELSON_SYNC_TIMEOUT_SECONDS", "300"))
 
 
 def load_upstream_dex():
@@ -75,8 +75,17 @@ def can_i(user):
     return kubectl("auth", "can-i", "create", "pods", "-n", NAMESPACE, "--as", user, check=False) == "yes"
 
 
-def app(jsonpath):
-    return kubectl("-n", ARGOCD_NS, "get", "applications.argoproj.io", "keelson-profiles", "-o", f"jsonpath={jsonpath}")
+def engine(*args):
+    """Run one engine_* function of tests/e2e/lib/engine.sh. Returns (it succeeded, its output or its error)."""
+    r = subprocess.run([str(ROOT / "tests/e2e/lib/engine_cli.sh"), *map(str, args)], capture_output=True, text=True)
+    return r.returncode == 0, (r.stdout if r.returncode == 0 else r.stderr).strip()
+
+
+def engine_state(name):
+    """(state, detail) of one delivery object: state is ready, progress or failed."""
+    ok, out = engine("engine_status", name)
+    fields = out.split(maxsplit=4)
+    return (fields[2], fields[4]) if ok and len(fields) == 5 else ("unknown", out)
 
 
 def main():
@@ -94,11 +103,11 @@ def main():
                      timeout=15, allow_redirects=False)
     check(r.ok and CONTRIBUTOR in r.text, f"dashboard lists contributor {CONTRIBUTOR}: {r.status_code}")
 
-    kubectl("-n", ARGOCD_NS, "annotate", "applications.argoproj.io", "keelson-profiles",
-            "argocd.argoproj.io/refresh=hard", "--overwrite")
+    ok, out = engine("engine_sync", "keelson-profiles", SYNC_TIMEOUT_SECONDS)
+    check(ok, f"forced sync of keelson-profiles: {'Succeeded' if ok else out}")
     time.sleep(60)
-    sync, health = app("{.status.sync.status}"), app("{.status.health.status}")
-    check(sync == "Synced" and health == "Healthy", f"keelson-profiles after hard refresh + 60 s: {sync}/{health}")
+    state, detail = engine_state("keelson-profiles")
+    check(state == "ready", f"keelson-profiles 60 s after the forced sync: {state} ({detail})")
     print('{"profiles-smoke": "passed"}')
 
 

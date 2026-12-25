@@ -128,19 +128,31 @@ A different error, a sha256 mismatch, has no code: it means the pinned file chan
 
 Printed by `make e2e` (`tests/e2e/run.sh`). Seen in [#182](https://github.com/abhishekpcnair/keelson/issues/182): after 30 minutes, `istio` was still Progressing and `pipelines` and `workspaces` were Degraded.
 
-**Cause.** At least one Keelson Application was not `Synced` and `Healthy` before `E2E_TIMEOUT` (default `30m`).
-The message lists each Application that is not ready, with its sync and health status.
+**Cause.** At least one of Keelson's delivery objects was not ready before `E2E_TIMEOUT` (default `30m`).
+Under ArgoCD these are Applications, and ready means `Synced` and `Healthy`. Under Flux they are Kustomizations and HelmReleases, and ready means the `Ready` condition is `True` for the current generation.
+The message lists each object that is not ready, with its status. The script still calls all of them Applications.
 Common reasons: low inotify limits (KSN-001), too little memory for Docker, or a slow first image pull.
 
-**Check.** The script saves diagnostics in `.cache/e2e/diagnostics/`. Start with `applications.txt` and `pods-not-running.txt`. Then:
+**Check.** The script saves diagnostics in `.cache/e2e/diagnostics/`. Start with `pods-not-running.txt`, and with `applications.txt` (ArgoCD) or `flux-objects.txt` (Flux). Then, for ArgoCD:
 
 ```sh
 kubectl -n argocd get applications.argoproj.io -l app.kubernetes.io/part-of=keelson
 kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded
 ```
 
+For Flux:
+
+```sh
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson
+kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded
+```
+
 For an Application that is not ready, the ArgoCD UI, or `kubectl -n argocd describe applications.argoproj.io <name>`, shows which resource is not Healthy.
-`make status` shows the same list, with a code for each Application that has a known problem.
+`make status` shows the same list, with a code for each Application that has a known problem. It reads ArgoCD only.
+For a Flux object, read the `Ready` condition's message: `kubectl -n flux-system describe kustomizations.kustomize.toolkit.fluxcd.io <name>`.
+It names the dependency that is not ready. While a health check runs, read the `Reconciling` and `Healthy` conditions instead: they say that health checks are running.
+The resource is named once the check has failed: at the timeout (the Kustomization's `spec.timeout`, 5 minutes by default in Keelson), or earlier when a resource has failed.
+Until then, `pods-not-running.txt` shows what the Kustomization waits for.
 
 **Fix.** Fix the cause the diagnostics show, then rerun `make e2e`. It reinstalls in place.
 If the install was only slow (pods still pulling images), rerun with a longer wait, for example `E2E_TIMEOUT=45m make e2e MODULES=core`.
@@ -152,6 +164,7 @@ Printed by `make status`. Not yet seen in a report.
 **Cause.** No Application labelled `app.kubernetes.io/part-of=keelson` is in the ArgoCD namespace on the current kube context.
 Usual reasons: the kube context points at another cluster, ArgoCD runs in a namespace other than `argocd`, or Keelson is not installed yet.
 With a root Application, the children appear a few seconds after the root syncs.
+`make status` reads ArgoCD only. An install with `gitops.engine: flux` has no Applications, so it always gets this code.
 
 **Check.**
 
@@ -160,9 +173,16 @@ kubectl config current-context
 kubectl get applications.argoproj.io -A -l app.kubernetes.io/part-of=keelson
 ```
 
+For a Flux install, list its Kustomizations and HelmReleases:
+
+```sh
+kubectl get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A -l app.kubernetes.io/part-of=keelson
+```
+
 **Fix.** Switch to the right context with `kubectl config use-context <name>`.
 If the second command lists Applications in another namespace, run `ARGOCD_NS=<namespace> make status`.
-If it lists none, install Keelson ([quickstart](../quickstart-kind.md) or [ArgoCD setup](../argocd.md)).
+If the Flux command lists objects, the install is there: `make status` cannot show a Flux install yet, so read that list.
+If both list none, install Keelson ([quickstart](../quickstart-kind.md) or [ArgoCD setup](../argocd.md)).
 
 ## KSN-006: ArgoCD reports an error for an Application
 

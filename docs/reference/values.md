@@ -128,6 +128,15 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `environment` | string | "dev" | one of `dev`, `production` | production rejects auth.staticUsers, and needs at least one Dex connector and the secretRefs auth.oidcClient and auth.cookie. |
 
+## `gitops`
+
+| Key | Type | Default | Allowed | Description |
+|---|---|---|---|---|
+| `gitops` | object | — | — | The GitOps engine that delivers the modules. Flux is experimental; ArgoCD is the default. |
+| `gitops.engine` | string | "argocd" | one of `argocd`, `flux` | Which GitOps engine Keelson renders objects for. `flux` is experimental. Choose it at install time. Do not change it on a running install: a move between engines is not supported, and under a root Application nothing stops it. |
+| `gitops.flux` | object | — | — | Settings for the experimental Flux engine. They do nothing under `argocd`. |
+| `gitops.flux.namespace` | string | "flux-system" | min length 1 | Experimental (Flux only). Namespace of the Flux controllers. Keelson creates its Flux objects in it, and no profile may take this name. |
+
 ## `global`
 
 | Key | Type | Default | Allowed | Description |
@@ -171,8 +180,9 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `keelson` | object | — | — | Settings for Keelson's own chart, used by component Applications (ADR 0004). |
 | `keelson.dexIssuer` | string | — | pattern `^https?://[^/\s]+/dex$` | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
-| `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). |
+| `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). Under Flux, the registry must be readable without a login: Keelson adds no `secretRef` in this release. |
 | `keelson.selfSource.chart` | string, required | — | pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Chart name in the registry. |
+| `keelson.selfSource.insecure` | boolean | false | — | Experimental (Flux only). `true` makes Flux read the chart over plain HTTP. It is for a test registry without TLS, never for production. Under ArgoCD it does nothing: an insecure registry is set on the ArgoCD repository Secret. |
 | `keelson.selfSource.repoURL` | string, required | — | pattern `^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$` | OCI registry path, no scheme (e.g. ghcr.io/org/charts). |
 | `keelson.selfSource.targetRevision` | string | — | pattern `^$\|^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$` | Empty: this chart's version. Otherwise an exact SemVer version. |
 

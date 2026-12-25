@@ -429,6 +429,8 @@ Call with (dict "root" $ "module" $m).
 keelson.keepPatches: (#166, #289) for each kind in the module's `keep` that argocd.pruneProtection
 turns on (crds, then pvcs, then namespaces), one patch that adds argocd.argoproj.io/sync-options: Prune=false
 to every object of that kind. A missing or null key counts as on; only false turns it off. Call with (dict "root" $ "module" $m). Returns YAML `{patches: [...]}`.
+Another engine (ADR 0012 point 3) also passes `engine` (its name in the patch header), `annotation` (the
+`key: value` line it writes) and `always: true` (no switch: every listed kind is kept). ArgoCD passes none.
 */}}
 {{- define "keelson.keepPatches" -}}
 {{- $kinds := dict
@@ -439,17 +441,18 @@ to every object of that kind. A missing or null key counts as on; only false tur
 {{- $keep := .module.keep | default list -}}
 {{- $patches := list -}}
 {{- range $k := list "crds" "pvcs" "namespaces" -}}
-{{- if and (has $k $keep) (ne (toString (get $on $k)) "false") -}}
+{{- if and (has $k $keep) (or $.always (ne (toString (get $on $k)) "false")) -}}
 {{- $d := get $kinds $k -}}
-{{- $patch := printf `# purpose: ArgoCD never prunes %s; %s (%s)
+{{- $switch := ternary "always on under this engine (ADR 0012)" (printf "turned off with argocd.pruneProtection.%s" $k) (not (not $.always)) -}}
+{{- $patch := printf `# purpose: %s never prunes %s; %s (%s)
 # upstream: none
-# remove-when: never; Keelson policy, turned off with argocd.pruneProtection.%s
+# remove-when: never; Keelson policy, %s
 apiVersion: %s
 kind: %s
 metadata:
   name: keelson-prune-protection  # ignored: the target selects the objects
   annotations:
-    argocd.argoproj.io/sync-options: Prune=false` $d.short $d.why ($d.issue | default "#166") $k $d.api $d.target.kind -}}
+    %s` ($.engine | default "ArgoCD") $d.short $d.why ($d.issue | default "#166") $switch $d.api $d.target.kind ($.annotation | default "argocd.argoproj.io/sync-options: Prune=false") -}}
 {{- $patches = append $patches (dict "target" $d.target "patch" $patch) -}}
 {{- end -}}
 {{- end -}}

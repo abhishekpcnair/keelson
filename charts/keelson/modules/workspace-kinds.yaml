@@ -13,3 +13,4 @@ docs: docs/modules/workspaces.md
 translations: [workspaceKinds]
 smokeTest: none  # covered by tests/e2e/workspaces.sh
 upstreamHelmChart: applications/workspaces/helm
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

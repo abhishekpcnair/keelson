@@ -11,6 +11,12 @@ ignoreDifferences guard: each entry must name a resource (group, kind, name) in 
 unpatched upstream build. An upstream rename then fails here instead of silently
 disabling the rule. A `/rules` entry on a ClusterRole also needs `aggregationRule`.
 
+Flux pointer guard (#387, ADR 0012 point 5): Flux ignores fields by JSON pointer only. For each module
+file with `flux.ignore` or a `jsonPointers` entry in ignoreDifferences, the unpatched build has each target
+exactly once, and each pointer resolves there or is listed in `injected` (upstream ships no such key; a
+controller adds it). An `injected` pointer that does resolve is stale and fails. A `/webhooks/0/` target has
+exactly one webhook. A run that checks no pointer is an error.
+
 Dex drift guard: when a patch replaces the Dex config.yaml, every key except
 DEX_MANAGED (and staticPasswords, when kept; issuer, with connectors) must equal upstream's at
 the tag, so an upstream bump that changes them fails here instead of being silently overwritten.
@@ -70,6 +76,12 @@ scenario built the kserve module with its patches.
 Namespace guard (#162): with `spec.source.kustomize.namespace`, every namespaced object and every
 ClusterRoleBinding subject in the build is in that namespace.
 
+Flux namespace guard (#389): a Flux Kustomization sets no `targetNamespace` (ADR 0012 point 1), so nothing places
+an object that has no namespace; ArgoCD puts it in the destination namespace. In the final build of every Application
+of a ported module (modules/<module>.yaml has `flux:` and `source.type: kustomize`), each object without a namespace
+must be of a kind in CLUSTER_KINDS. It fails closed: any other kind counts as namespaced. A run that checks no build
+of a ported module is an error. hack/flux_parity.py relies on this guard.
+
 Hub registry guard (#162): for model-registry, every VirtualService route host and DestinationRule
 host is `<service>.<namespace>.svc.cluster.local` for a Service in the build, and, in any other
 namespace than upstream's, no `kubeflow-user-example-com` is left anywhere.
@@ -109,8 +121,12 @@ module it names has a file in modules/. A bump that adds, moves or drops a menu 
 Upstream names guard: every upstream object that a Keelson template refers to by name
 (see UPSTREAM_REFS) must still exist in its upstream directory at upstream.manifestsRef.
 
+Flux scenarios (#381): this tool builds ArgoCD Applications only. A golden scenario with a `twin` file is a
+Flux scenario; the file names the ArgoCD scenario that covers it, and the tool skips it. A Flux object or
+`gitops.engine: flux` in any other scenario is an error, and so is a run that builds no scenario.
+
 Usage:
-  hack/kustomize_check.py --rendered <file-or-dir> [--cache .cache/upstream]
+  hack/kustomize_check.py --rendered <file-or-dir> [--cache .cache/upstream] [--golden tests/golden]
 The kustomize binary ($KUSTOMIZE, default `kustomize`) must match the version
 upstream pins in tests/kustomize_install.sh at the tag.
 """
@@ -533,6 +549,63 @@ def stale_render(rendered: pathlib.Path, tag: str):
             "of a removed scenario)" for rev, apps in sorted(stale.items())]
 
 
+FLUX_GROUP = "toolkit.fluxcd.io"  # the end of every Flux API group
+
+
+def twin_error(golden: pathlib.Path, twin: str):
+    """Why golden scenario `twin` can't cover a Flux scenario, or None (#381)."""
+    if not twin or not (golden / twin / "expected.yaml").is_file():
+        return f"twin names '{twin}', but {golden / twin / 'expected.yaml'} does not exist"
+    if (golden / twin / "twin").exists():
+        return f"twin names '{twin}', which is a Flux scenario too; name an ArgoCD scenario"
+    if not any(isinstance(d, dict) and d.get("kind") == "Application"
+               for d in load_all((golden / twin / "expected.yaml").read_text())):
+        return f"twin names '{twin}', whose expected.yaml holds no ArgoCD Application, so it covers nothing"
+    return None
+
+
+def flux_scenarios(rendered: pathlib.Path, golden: pathlib.Path):
+    """(errors, {Flux scenario: twin}) for the rendered scenarios (#381); see the module docstring.
+    A skipped scenario holds no Application, so the readers of Applications need no filter."""
+    errors, skipped = [], {}
+    for f in sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]:
+        docs = [d for d in load_all(f.read_text()) if isinstance(d, dict)]
+        twin_file, values = golden / f.stem / "twin", golden / f.stem / "values.yaml"
+        if twin_file.is_file():
+            twin = twin_file.read_text().strip()
+            apps = [d["metadata"]["name"] for d in docs if d.get("kind") == "Application"]
+            if problem := twin_error(golden, twin):
+                errors.append(f"{f.name}: {problem}")
+            elif apps:
+                errors.append(f"{f.name}: has a twin file, but renders ArgoCD Application {apps[0]}, "
+                              "which would go unchecked")
+            else:
+                skipped[f.stem] = twin
+            continue
+        flux = [d for d in docs if str(d.get("apiVersion")).split("/")[0].endswith(FLUX_GROUP)]
+        gitops = ((yaml.safe_load(values.read_text()) or {}).get("gitops") or {}) if values.is_file() else {}
+        if flux:
+            errors.append(f"{f.name}: renders Flux {flux[0].get('kind')}/{(flux[0].get('metadata') or {}).get('name')}, "
+                          f"which this check does not read; name an ArgoCD scenario in {twin_file}")
+        elif gitops.get("engine") == "flux":
+            errors.append(f"{f.name}: values set gitops.engine: flux; name an ArgoCD scenario in {twin_file}")
+    return errors, skipped
+
+
+def report_scenarios(tool: str, built: int, skipped: dict):
+    """Print the scenario counts and each skipped Flux scenario (#381)."""
+    for name, twin in sorted(skipped.items()):
+        print(f"skipped {name}: covered by twin {twin}")
+    print(f"{tool}: {built} scenario(s) built, {len(skipped)} skipped")
+
+
+def built_scenarios(rendered: pathlib.Path):
+    """Names of the rendered files with an Application that has a kustomize path (#381)."""
+    files = sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered]
+    return {f.name for f in files for d in load_all(f.read_text()) if isinstance(d, dict)
+            and d.get("kind") == "Application" and ((d.get("spec") or {}).get("source") or {}).get("path")}
+
+
 def unguarded(guarded):
     """Errors for each guard table row whose module no scenario built, so the guards fail closed."""
     tables = (("hack/unpublished_images.py", UNPUBLISHED_MODULES), ("hack/config_images.py", set(config_images.CONFIG_IMAGES)))
@@ -712,6 +785,79 @@ def check_ignore_differences(where, built: str, entries, errors, path=None):
             fixed = [d["metadata"].get("name") for d in found if not d.get("aggregationRule")]
             if fixed:
                 errors.append(f"{where}: ignoreDifferences[{i}] ignores /rules, but {', '.join(map(str, fixed))} has no aggregationRule")
+
+
+def pointer_resolves(doc, pointer: str):
+    """True when the JSON pointer (RFC 6901) names an existing field below the root of doc, even an empty one."""
+    if not pointer.startswith("/"):
+        return False
+    for token in pointer[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(doc, dict) and token in doc:
+            doc = doc[token]
+        elif isinstance(doc, list) and token.isdecimal() and int(token) < len(doc):
+            doc = doc[int(token)]
+        else:
+            return False
+    return True
+
+
+def flux_pointers(module):
+    """(label, target, paths, injected) for each flux.ignore entry and each jsonPointers entry of a module file."""
+    for i, e in enumerate((module.get("flux") or {}).get("ignore") or []):
+        yield f"flux.ignore[{i}]", e.get("target") or {}, e.get("paths") or [], e.get("injected") or []
+    for i, e in enumerate(module.get("ignoreDifferences") or []):
+        if e.get("jsonPointers"):
+            yield f"ignoreDifferences[{i}]", e, e["jsonPointers"], []
+
+
+def check_flux_pointers(where, module, built: str, errors):
+    """Flux pointer guard (#387) on one build; see the module docstring. Returns the number of pointers checked."""
+    count = 0
+    for label, target, paths, injected in flux_pointers(module):
+        want = (target.get("group", ""), target.get("kind"), target.get("name"))
+        label = f"{where}: {label} ({want[1]} {want[2]})"
+        found = [d for d in _docs(built) if (str(d.get("apiVersion", "")).rpartition("/")[0], d.get("kind"),
+                                             (d.get("metadata") or {}).get("name")) == want]
+        if not paths:
+            errors.append(f"{label} has no paths")
+        errors += [f"{label}: {p} is in injected but not in paths" for p in injected if p not in paths]
+        if len(found) != 1:
+            errors.append(f"{label}: target in group '{want[0]}' found {len(found)} times in the build, want 1")
+            continue
+        hooks = len(found[0].get("webhooks") or [])
+        if hooks != 1 and any(p.startswith("/webhooks/0/") for p in paths):
+            errors.append(f"{label} has {hooks} webhooks; a /webhooks/0/ pointer needs exactly 1")
+            continue
+        for p in paths:
+            count += 1
+            resolves = pointer_resolves(found[0], p)
+            if resolves and p in injected:
+                errors.append(f"{label}: {p} is in injected, but upstream ships it; remove the marker")
+            elif not resolves and p not in injected:
+                errors.append(f"{label}: {p} does not resolve in the build")
+    return count
+
+
+def check_registry_pointers(chart: pathlib.Path, build_path, errors):
+    """Run the Flux pointer guard on every module file, for source.path and each platform path.
+    build_path(path) returns (rc, output). Returns (pointers checked, builds read)."""
+    count = builds = 0
+    for f in sorted((chart / "modules").glob("*.yaml")):
+        module = yaml.safe_load(f.read_text()) or {}
+        if not any(flux_pointers(module)):
+            continue
+        source = module.get("source") or {}
+        for path in dict.fromkeys([source.get("path"), *(source.get("platformPaths") or {}).values()]):
+            rc, out = build_path(path) if path else (1, "no source.path")
+            if rc:
+                errors.append(f"modules/{f.name}: {path}: build fails: {out.strip()}")
+                continue
+            builds += 1
+            count += check_flux_pointers(f"modules/{f.name}: {path}", module, out, errors)
+    if not count:
+        errors.append("Flux pointer guard (#387): no pointer in any module file was checked")
+    return count, builds
 
 
 class VersionError(Exception):
@@ -999,12 +1145,13 @@ def check_kserve_art(where, base: str, patched: str, errors):
             errors.append(f"{where}: ConfigMap/{KSERVE_CONFIG} key {key} still names art-explainer with latest")
 
 
-# Cluster-scoped kinds for the namespace guard. Hand-kept and fails closed: a cluster-scoped kind
-# missing here (for example WorkspaceKind, ClusterServingRuntime, IngressClass) is reported as
-# "in namespace None". Add kinds when a new module uses kustomize.namespace.
+# Cluster-scoped kinds for the namespace guard (#162) and the Flux namespace guard (#389). Hand-kept and
+# fails closed: a cluster-scoped kind missing here (for example ClusterServingRuntime, IngressClass) is
+# reported as having no namespace. Add kinds when a new module uses kustomize.namespace or gets a `flux:`
+# key, and only a kind that is built in as cluster-scoped or whose CRD says `scope: Cluster`.
 CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
                  "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
-                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer"}
+                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer", "WorkspaceKind"}
 REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 
@@ -1028,6 +1175,36 @@ def check_namespace(where, built: str, ns: str, errors):
                 if s.get("kind") == "ServiceAccount" and s.get("namespace") != ns:
                     errors.append(f"{where}: {_id(d)} subject {s.get('name')} is in namespace "
                                   f"{s.get('namespace')!r}, not {ns}")
+
+
+def check_flux_namespaces(where, built: str, destination, errors):
+    """Flux namespace guard (#389) on one build; see the module docstring."""
+    for d in _docs(built):
+        if not (d.get("metadata") or {}).get("namespace") and d.get("kind") not in CLUSTER_KINDS:
+            errors.append(f"{where}: {_id(d)} has no namespace; ArgoCD puts it in {destination}, but a Flux Kustomization sets "
+                          "no targetNamespace. Set the namespace in a patch, or add the kind to CLUSTER_KINDS if it is cluster-scoped (#389)")
+
+
+class FluxNamespaces:
+    """Runs the Flux namespace guard (#389) on the builds of ported kustomize modules and counts them."""
+
+    def __init__(self, chart: pathlib.Path, rendered: pathlib.Path):
+        files = {f.stem: yaml.safe_load(f.read_text()) or {} for f in sorted((chart / "modules").glob("*.yaml"))}
+        self.ported = {name for name, m in files.items() if "flux" in m and (m.get("source") or {}).get("type") == "kustomize"}
+        self.modules, self.checked = app_modules(rendered), 0
+        self.destinations = {f"{f.name}:{d['metadata']['name']}": (d["spec"].get("destination") or {}).get("namespace")
+                             for f in (sorted(rendered.glob("*.yaml")) if rendered.is_dir() else [rendered])
+                             for d in load_all(f.read_text()) if isinstance(d, dict) and d.get("kind") == "Application"}
+
+    def check(self, where, built: str, errors):
+        if self.modules.get(where) in self.ported:
+            self.checked += 1
+            check_flux_namespaces(where, built, self.destinations.get(where), errors)
+
+    def report(self, errors):
+        print(f"kustomize_check: Flux namespace guard: {self.checked} build(s) checked")
+        if self.ported and not self.checked:
+            errors.append(f"Flux namespace guard (#389): {len(self.ported)} ported kustomize module(s), but no build of one was checked")
 
 
 def check_model_registry(where, built: str, ns: str, errors):
@@ -1121,9 +1298,10 @@ def check_registry_pvc(where, base: str, patched: str, errors, patches=()):
                       f"{sorted(REGISTRY_PVC_OPTIONS)} (update keelson.translate.hub.registryPvc)")
 
 
-def check_final(where, src, built: str, errors):
+def check_final(where, src, built: str, errors, flux_namespaces):
     """Checks on the final build (patched, or unpatched when there are no patches)."""
     check_untagged_images(where, built, errors)
+    flux_namespaces.check(where, built, errors)
     ns = (src.get("kustomize") or {}).get("namespace")
     if ns:
         check_namespace(where, built, ns, errors)
@@ -1207,6 +1385,7 @@ def main():
     ap.add_argument("--rendered", type=pathlib.Path, required=True)
     ap.add_argument("--cache", type=pathlib.Path, default=pathlib.Path(".cache/upstream"))
     ap.add_argument("--chart", type=pathlib.Path, default=pathlib.Path("charts/keelson"))
+    ap.add_argument("--golden", type=pathlib.Path, default=pathlib.Path("tests/golden"))
     a = ap.parse_args()
     errors, checked, trees, guarded, issuers = [], 0, {}, set(), {}
     art_checked = ingress_checked = False
@@ -1216,6 +1395,12 @@ def main():
     stale = stale_render(a.rendered, tag)
     if stale:
         sys.exit("kustomize_check: " + "\nkustomize_check: ".join(stale))
+    flux_errors, skipped = flux_scenarios(a.rendered, a.golden)
+    scenarios = len(built_scenarios(a.rendered))
+    if not scenarios:
+        flux_errors.append(f"{a.rendered}: no scenario to build")
+    if flux_errors:  # before the builds, which take minutes
+        sys.exit("kustomize_check: " + "\nkustomize_check: ".join(flux_errors))
     errors += check_restated(a.chart, a.cache / tag)
     errors += check_upstream_refs(a.cache / tag)
     kfp_path = yaml.safe_load((a.chart / "modules/pipelines.yaml").read_text())["source"]["path"]
@@ -1246,7 +1431,8 @@ def main():
                    else check_sidecar_egress(a.chart, ri.stdout, r.stdout, istio_path))
     dash_path = (yaml.safe_load((a.chart / "modules/dashboard.yaml").read_text()).get("source") or {}).get("path")
     plain, plain_built = plain_sources(a.rendered), 0
-    modules = app_modules(a.rendered)
+    flux_namespaces = FluxNamespaces(a.chart, a.rendered)
+    modules = flux_namespaces.modules
 
     def keep_of(where):
         m = modules.get(where, where.split(":")[-1])
@@ -1274,6 +1460,9 @@ def main():
             errors.append(f"{dash_path}: build fails: {rd[1].strip()}")
         else:
             errors += check_dashboard_menu(a.chart, rd[1], dash_path)
+        # Also through build(): the unpatched builds below reuse these.
+        pointers, pointer_builds = check_registry_pointers(a.chart, lambda p: build(tree_for(tag), p, []), errors)
+        print(f"kustomize_check: {pointers} ignore pointer(s) checked in {pointer_builds} build(s)")
 
         for where, src, patches, ignore in checked_apps(a.rendered):
             tree = tree_for(str(src["targetRevision"]))
@@ -1293,7 +1482,7 @@ def main():
                                   f"values.schema.json lists {sorted(schema_kinds())}")
             check_ignore_differences(where, base, ignore, errors, src["path"])
             if not patches:
-                check_final(where, src, base, errors)
+                check_final(where, src, base, errors, flux_namespaces)
                 if where.split(":")[-1] == "model-registry":
                     check_registry_pvc(where, base, base, errors)  # fails closed: the PVC patch is missing
                 check_keep(where, *keep_of(where), base, base, patches, errors)
@@ -1341,7 +1530,7 @@ def main():
                     check_kserve_art(where, base, out, errors)
                     art_checked = True
             if rc == 0:
-                check_final(where, src, out, errors)
+                check_final(where, src, out, errors, flux_namespaces)
                 check_keep(where, *keep_of(where), base, out, patches, errors)
                 check_unpublished(where, out, errors, guarded)
             checked += 1
@@ -1352,6 +1541,7 @@ def main():
                 errors.append(f"{where}: build fails: {out.strip()}")
                 continue
             check_untagged_images(where, out, errors)
+            flux_namespaces.check(where, out, errors)
             check_keep(where, *keep_of(where), out, out, [], errors)
             plain_built += 1
     if not art_checked:
@@ -1359,12 +1549,14 @@ def main():
                       "so its guard did not run")
     if not ingress_checked:
         errors.append("KServe ingress guard (#164): no scenario changed the KServe ingress, so its guard did not run")
+    flux_namespaces.report(errors)
     errors += unguarded(guarded)
     for file, i in sorted(issuers.items()):
         if "dex" in i:
             check_dex_issuers(file, i["dex"], i.get("proxy"), errors)
     for e in errors:
         print(f"FAIL {e}")
+    report_scenarios("kustomize_check", scenarios, skipped)
     print(f"kustomize_check: {checked} Application(s) built, {plain_built} more source(s) built "
           f"for the image guard, {len(errors)} problem(s)")
     sys.exit(1 if errors else 0)

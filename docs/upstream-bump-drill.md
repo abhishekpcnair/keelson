@@ -59,7 +59,7 @@ Failures that only show on a cluster are not covered, because e2e was not run. E
 
 The upstream changes between the two tags were large: Notebooks v1 left the example, Workspaces joined it, the KServe UI moved to a new path and 12 components changed version.
 An estimate for a bump of that size, before e2e: **3 to 5 hours** of work, plus about 30 minutes for the CI e2e matrix.
-The release timeline in #273 asks for v0.6.0 (upstream `27.03`) within 2 weeks of the upstream tag, with a hard limit of 4 weeks. The work fits well inside 2 weeks. The risk is finding a free day, not the size of the work.
+The release timeline in #273 asks for v0.6.0 (upstream `27.03`; now v0.7.0, see [ADR 0012](adr/0012-flux-engine.md) point 13) within 2 weeks of the upstream tag, with a hard limit of 4 weeks. The work fits well inside 2 weeks. The risk is finding a free day, not the size of the work.
 `MAINTENANCE.md`, `docs/development-factory.md` and #273 give three different targets. #293 makes them agree.
 
 ## Re-stated dashboard links (gate for #216)

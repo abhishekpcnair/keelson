@@ -94,6 +94,43 @@ class Classify(unittest.TestCase):
         self.assertEqual(found, {"a:1": "config", "b:1": "deployed"})
 
 
+class ScopeImages(unittest.TestCase):
+    """#380: a scope is read as module records (hack/rendered_modules.py)."""
+
+    def test_kustomize_module_is_built_from_its_record(self):
+        import tempfile
+        from unittest import mock
+        import rendered_modules as rm
+        src = {"repoURL": "https://github.com/kubeflow/manifests", "targetRevision": "26.10.0", "path": "common/dex/base",
+               "kustomize": {"patches": [{"patch": "# purpose: x", "target": {"kind": "Deployment"}}]}}
+        mods = [rm.argocd_application("f", {"metadata": {"name": "dex"}, "spec": {"source": src}}),
+                rm.argocd_application("f", {"metadata": {"name": "keelson-profiles"}, "spec": {"source": {
+                    "repoURL": "ghcr.io/abhishekpcnair/charts", "chart": "keelson", "targetRevision": "0.5.2"}}})]
+        built = "kind: Deployment\nspec: {template: {spec: {containers: [{name: dex, image: ghcr.io/dexidp/dex:v2}]}}}\n"
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(s.li, "rendered_modules", return_value=mods) as read, \
+                mock.patch.object(s.kc, "check_version"), mock.patch.object(s.kc, "build", return_value=(0, built)) as build:
+            (pathlib.Path(d) / "26.10.0").mkdir()
+            trees = {}
+            out = s.scope_images(pathlib.Path("values.yaml"), "chart", pathlib.Path(d), pathlib.Path("/nope"), trees)
+            for tree in trees.values():
+                s.shutil.rmtree(tree.parent, ignore_errors=True)
+        self.assertEqual(out, {"ghcr.io/dexidp/dex:v2": "deployed"})
+        self.assertEqual(read.call_args, mock.call("chart", [pathlib.Path("values.yaml")], tool="image_sizes"))
+        self.assertEqual(build.call_args.args[1:], ("common/dex/base", src["kustomize"]["patches"]))
+
+    def test_module_with_two_sources_fails(self):
+        """#409: the size of a second source's images must not go missing."""
+        from unittest import mock
+        app = ("apiVersion: argoproj.io/v1alpha1\nkind: Application\n"
+               "metadata: {name: dex, labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: dex}}\n"
+               "spec: {sources: [{repoURL: r, chart: a}, {repoURL: r, chart: b}]}\n")
+        with mock.patch.object(s.li.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=app)), \
+                self.assertRaises(SystemExit) as e:
+            s.scope_images(pathlib.Path("values.yaml"), "chart", pathlib.Path("/nope"), pathlib.Path("/nope"), {})
+        self.assertIn("image_sizes: dex: 2 sources", str(e.exception))
+
+
 class Budget(unittest.TestCase):
     def test_budget_and_proposal(self):
         self.assertEqual(s.budget(1 * s.GB), int(4 * s.GB * 0.9))

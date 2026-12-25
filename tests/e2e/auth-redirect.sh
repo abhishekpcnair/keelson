@@ -19,6 +19,11 @@ set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# Hop 4 is strict with the dashboard module and weaker without it. So the list of modules must be
+# readable: an empty list is a failure, never "no dashboard" (#388).
+modules="$(engine_modules)" || fail "could not read the installed modules"
+[[ -n "${modules//[[:space:]]/}" ]] || fail "no installed Keelson module found, so the check of GET / would be the weaker one"
+
 fixture="$E2E_ROOT/tests/e2e/fixtures/protected-route.yaml"
 # Register the route cleanup before the apply, so a failed apply or forward still deletes the route.
 # shellcheck disable=SC2016  # expanded at exit, on purpose
@@ -78,7 +83,7 @@ show_body "$body"
 read -r code4 loc4 <<<"$(curl -s -o "$body" --max-time 15 ${GATEWAY_CURL[@]+"${GATEWAY_CURL[@]}"} -w '%{http_code} %{redirect_url}' "$base/")" || true
 log "GET / -> ${code4:-none} ${loc4:-}"
 show_body "$body"
-if kubectl get applications.argoproj.io -A -l keelson.io/module=dashboard -o name 2>/dev/null | grep -q .; then
+if grep -qx dashboard <<<"$modules"; then
   # The dashboard module serves "/", so Envoy runs ext_authz and oauth2-proxy answers: a redirect to
   # /oauth2/start, or its sign-in page. "RBAC: access denied" would mean the route or ext_authz is broken (#106).
   case "${code4:-none}" in

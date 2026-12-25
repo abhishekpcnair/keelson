@@ -1,0 +1,30 @@
+{{- /* Flux HelmReleases (ADR 0012 points 3, 6 and 7): only under gitops.engine flux, and only in the parent release.
+       Helm renders flux.yaml first, then this file, then applications.yaml. The check runs in each, so no file
+       depends on that order. */}}
+{{- if and (eq ((.Values.gitops).engine | default "argocd") "flux") (not .Values.component) }}
+{{- include "keelson.flux.check" . }}
+{{- $ns := ((.Values.gitops).flux).namespace | default "flux-system" }}
+{{- $units := (include "keelson.flux.units" . | fromYaml).units }}
+{{- $source := false }}
+{{- range $m := (include "keelson.enabledModules" . | fromYaml).modules }}
+{{- if eq $m.source.type "keelson" }}
+{{- if not $source }}
+{{- $source = true }}
+{{ include "keelson.flux.chartSource" $ }}
+{{- end }}
+{{- range $r := $m.flux.releases }}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: {{ $r.name | quote }}
+  namespace: {{ $ns | quote }}
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: {{ $m.name }}
+spec:
+  {{- include "keelson.flux.helmRelease" (dict "root" $ "module" $m "release" $r "units" $units) | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

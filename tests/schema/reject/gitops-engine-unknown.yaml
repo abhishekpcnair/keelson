@@ -1,0 +1,4 @@
+# expect: /gitops/engine
+# gitops.engine is argocd or flux.
+gitops:
+  engine: fluxcd

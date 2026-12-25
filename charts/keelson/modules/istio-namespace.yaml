@@ -13,3 +13,4 @@ translations: []
 keep: [namespaces]   # ArgoCD never prunes these (#289); make kustomize-check checks the list
 smokeTest: none  # Healthy is the check: no user-facing endpoint
 upstreamHelmChart: common/istio/helm
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)

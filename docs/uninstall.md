@@ -2,7 +2,8 @@
 
 This page removes Keelson and everything it installed, including user data.
 
-This procedure is **not yet verified end to end**. There is no automated uninstall test yet.
+The ArgoCD procedure is **not yet verified end to end**, and has no automated test. Under Flux, a CI check runs
+`helm uninstall` ([Under Flux](#under-flux)). Deleting the workloads and data afterwards is not tested on either engine.
 
 > **Warning:** an uninstall deletes every profile namespace, with its workspaces, PVCs and pipeline runs. It
 > also deletes the bundled Pipelines database and object store. Back up what you need first.
@@ -31,6 +32,95 @@ Model Registry PVC `metadata-postgres` (#170), so the steps below still delete t
 ArgoCD skips CRDs on purpose: deleting a CRD also deletes every custom resource of that kind, in every
 namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` returns false for a CRD.
 
+## Under Flux
+
+This section is for `gitops.engine: flux` (experimental). The commands use `flux-system`. Change it if you set
+`gitops.flux.namespace`. The rules come from [ADR 0012](adr/0012-flux-engine.md#3-data-loss), point 3.
+A check with the real chart runs them on Kind ([#395](https://github.com/abhishekpcnair/keelson/issues/395)). It compares
+the UIDs of workloads, data and every object that a Keelson Kustomization applied. In these runs nothing was lost or replaced, with one exception:
+
+| Install | What the check showed |
+|---|---|
+| Core ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | All 437 tracked objects stay after `helm uninstall`: workloads, PVCs, CRDs, namespaces |
+| With profiles ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | The same for 445 objects, `Profile`s included. The 9 access objects go. After a suspend first, they stay |
+| Self-signed TLS ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | The same for 440 objects. The `Certificate` and its Secret stay, also when you only turn TLS off |
+
+The exception is the generated ConfigMap `oauth2-proxy-parameters-<hash>` in the namespace `oauth2-proxy`. Its name ends in a hash of its
+content. When `tls.issuer` changes, the content changes, so Flux makes a ConfigMap with a new name and deletes the old one. It holds
+settings from your values, not data. The check names it and allows it once for each TLS change.
+
+Not tested: `flux uninstall`, the data inside a PVC (the check compares the PVC's UID only), and the `ClusterIssuer` of
+`tls.issuer: letsencrypt`.
+
+`helm uninstall keelson` removes Keelson's Flux objects. It does not stop Kubeflow:
+
+| What | After `helm uninstall keelson` |
+|---|---|
+| Workloads, PVCs and other data, CRDs, namespaces | stay |
+| `Profile`s, with their namespaces | stay |
+| TLS objects of `keelson-tls` (`Certificate`, `ClusterIssuer`, the Secret) | stay |
+| Contributor, viewer and group bindings and policies from `profiles[]` | **deleted**. ArgoCD leaves these |
+
+So contributors, viewers and groups lose access. To let them keep it, suspend first.
+
+### Keep access: suspend first
+
+Flux does not uninstall a suspended HelmRelease when you delete it. Run both commands:
+
+```sh
+kubectl -n flux-system get helmreleases.helm.toolkit.fluxcd.io \
+  -l app.kubernetes.io/part-of=keelson -o name \
+  | xargs -r -n1 kubectl -n flux-system patch --type merge -p '{"spec":{"suspend":true}}'
+kubectl -n flux-system get helmreleases.helm.toolkit.fluxcd.io \
+  -l app.kubernetes.io/part-of=keelson \
+  -o custom-columns=NAME:.metadata.name,SUSPEND:.spec.suspend
+```
+
+Continue only when every row shows `true`. If a row shows `<none>` or `false`, run the block again.
+If Git manages these objects, or the Keelson release itself, a GitOps parent may undo the patch. Pause the parent first.
+
+Don't use `flux suspend helmrelease --all`. It also suspends HelmReleases of other teams in that namespace.
+`kubectl patch` has no label selector, so the first command patches the releases one by one.
+
+Then uninstall. Use the namespace you installed into:
+
+```sh
+helm -n flux-system uninstall keelson
+```
+
+### Helm release Secrets that stay
+
+After a suspended uninstall, Helm's release Secrets stay in the Flux namespace. If you install Keelson again, Flux
+picks them up and continues from them. In the check, no object was replaced. If you will not install Keelson again, delete them:
+
+```sh
+kubectl -n flux-system get secret -l 'owner=helm,name in (keelson-profiles,keelson-profiles-access,keelson-tls)'
+kubectl -n flux-system delete secret -l 'owner=helm,name in (keelson-profiles,keelson-profiles-access,keelson-tls)'
+```
+
+This deletes only Helm's records. The bindings stay.
+
+### `flux uninstall`
+
+`flux uninstall` leaves everything running, access included. It removes the Flux controllers first, so nothing is
+left that could uninstall a release. It then deletes the Flux CRDs and the Flux namespace. This is from the Flux source; **it has not been run**.
+Remove the Keelson release **before** you run it. If you installed Keelson into the Flux namespace, its release
+record goes with that namespace.
+
+### Delete the workloads and data too
+
+The [safe order](#safe-order) is the same for both engines. The commands under [Steps](#steps) are for ArgoCD:
+they read Applications and the AppProject, and Flux has neither. Under Flux, run `helm uninstall` first, so that
+Flux does not put objects back. Then delete the objects yourself, in the safe order. The controllers still run, so they can clean up.
+
+Each object of a kustomize module has a label with the name of its Kustomization. For example, list the CRDs by module:
+
+```sh
+kubectl get crd -l kustomize.toolkit.fluxcd.io/namespace=flux-system -L kustomize.toolkit.fluxcd.io/name
+```
+
+This also lists CRDs of your own Kustomizations in that namespace. Don't delete those.
+
 ## Safe order
 
 - **Profiles and their data first.** Delete the per-profile modules (`mlflow-<profile>`, `model-registry`), the
@@ -45,6 +135,8 @@ namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` 
   modules are gone.
 
 ## Steps
+
+These commands are for ArgoCD. With Flux, read [Under Flux](#under-flux) first.
 
 ### 1. Stop the root Application from re-creating Applications
 

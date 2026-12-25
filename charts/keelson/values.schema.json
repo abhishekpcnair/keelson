@@ -495,6 +495,32 @@
         }
       }
     },
+    "gitops": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The GitOps engine that delivers the modules. Flux is experimental; ArgoCD is the default.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["argocd", "flux"],
+          "default": "argocd",
+          "description": "Which GitOps engine Keelson renders objects for. `flux` is experimental. Choose it at install time. Do not change it on a running install: a move between engines is not supported, and under a root Application nothing stops it."
+        },
+        "flux": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Settings for the experimental Flux engine. They do nothing under `argocd`.",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1,
+              "default": "flux-system",
+              "description": "Experimental (Flux only). Namespace of the Flux controllers. Keelson creates its Flux objects in it, and no profile may take this name."
+            }
+          }
+        }
+      }
+    },
     "argocd": {
       "type": "object",
       "required": ["namespace", "project", "destinationServer"],
@@ -625,11 +651,12 @@
           "type": "object",
           "required": ["repoURL", "chart"],
           "additionalProperties": false,
-          "description": "Where component Applications pull this chart from (ADR 0004).",
+          "description": "Where component Applications pull this chart from (ADR 0004). Under Flux, the registry must be readable without a login: Keelson adds no `secretRef` in this release.",
           "properties": {
             "repoURL": { "type": "string", "pattern": "^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$", "description": "OCI registry path, no scheme (e.g. ghcr.io/org/charts)." },
             "chart": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "description": "Chart name in the registry." },
-            "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." }
+            "targetRevision": { "type": "string", "pattern": "^$|^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$", "description": "Empty: this chart's version. Otherwise an exact SemVer version." },
+            "insecure": { "type": "boolean", "default": false, "description": "Experimental (Flux only). `true` makes Flux read the chart over plain HTTP. It is for a test registry without TLS, never for production. Under ArgoCD it does nothing: an insecure registry is set on the ArgoCD repository Secret." }
           }
         },
         "dexIssuer": { "type": "string", "pattern": "^https?://[^/\\s]+/dex$", "description": "Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set." }

@@ -1,0 +1,7 @@
+# expect: argocd.extraSourceRepos: it is an ArgoCD setting
+# Flux has no AppProject (ADR 0012).
+gitops:
+  engine: flux
+argocd:
+  extraSourceRepos:
+    - https://example.com/patches.git

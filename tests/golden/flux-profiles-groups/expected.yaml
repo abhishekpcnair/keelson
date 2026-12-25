@@ -1,0 +1,899 @@
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+spec:
+  interval: 60m
+  timeout: 5m
+  url: https://github.com/kubeflow/manifests
+  ref:
+    tag: "26.10.0"
+  # Keep only the two folders that modules read. Any non-empty list also stops Flux from dropping *.tar.gz.
+  ignore: |
+    /*
+    !/applications
+    !/common
+
+---
+# Source: keelson/templates/flux-helm.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: "keelson-profiles"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-profiles
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: keelson-chart-0-6-0
+  releaseName: "keelson-profiles"
+  targetNamespace: "kubeflow"
+  interval: 10m
+  timeout: 5m
+  install:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 30s
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 30s
+  driftDetection:
+    mode: enabled
+  values:
+    auth:
+      serviceAccountIssuers:
+      - issuer: https://oidc.prod-aks.azure.com/00000000-0000-0000-0000-000000000000/
+        jwksUri: https://oidc.prod-aks.azure.com/00000000-0000-0000-0000-000000000000/openid/v1/jwks
+      - issuer: https://kubernetes.default.svc.cluster.local
+    component: profiles
+    platform: generic
+    profiles:
+    - groups:
+      - name: ml-vision
+      name: team-vision
+      owner: alice@example.com
+    - groups: []
+      name: team-empty
+      owner: bob@example.com
+  postRenderers:
+    - kustomize:
+        patches:
+          - patch: |-
+              # purpose: release keelson-profiles does not hold RoleBinding objects; release keelson-profiles-access of the same chart does (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy, the split keeps a new profile from blocking its own namespace
+              $patch: delete
+              apiVersion: v1  # ignored, like the name: the target selects the objects
+              kind: RoleBinding
+              metadata:
+                name: keelson-release-split
+            target:
+              kind: RoleBinding
+          - patch: |-
+              # purpose: release keelson-profiles does not hold AuthorizationPolicy objects; release keelson-profiles-access of the same chart does (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy, the split keeps a new profile from blocking its own namespace
+              $patch: delete
+              apiVersion: v1  # ignored, like the name: the target selects the objects
+              kind: AuthorizationPolicy
+              metadata:
+                name: keelson-release-split
+            target:
+              kind: AuthorizationPolicy
+          - patch: |-
+              # purpose: release keelson-profiles does not hold RequestAuthentication objects; release keelson-profiles-access of the same chart does (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy, the split keeps a new profile from blocking its own namespace
+              $patch: delete
+              apiVersion: v1  # ignored, like the name: the target selects the objects
+              kind: RequestAuthentication
+              metadata:
+                name: keelson-release-split
+            target:
+              kind: RequestAuthentication
+          - patch: |-
+              # purpose: Helm never deletes a Profile of release keelson-profiles, on uninstall or when it leaves the chart (ADR 0012 point 3)
+              # upstream: none
+              # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+              apiVersion: v1  # ignored, like the name: the target selects the objects
+              kind: Profile
+              metadata:
+                name: keelson-prune-protection
+                annotations:
+                  helm.sh/resource-policy: keep
+            target:
+              kind: Profile
+
+---
+# Source: keelson/templates/flux-helm.yaml
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: "keelson-profiles-access"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: keelson-profiles
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: keelson-chart-0-6-0
+  releaseName: "keelson-profiles-access"
+  targetNamespace: "kubeflow"
+  interval: 10m
+  timeout: 5m
+  install:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 30s
+  upgrade:
+    strategy:
+      name: RetryOnFailure
+      retryInterval: 30s
+  driftDetection:
+    mode: enabled
+  values:
+    auth:
+      serviceAccountIssuers:
+      - issuer: https://oidc.prod-aks.azure.com/00000000-0000-0000-0000-000000000000/
+        jwksUri: https://oidc.prod-aks.azure.com/00000000-0000-0000-0000-000000000000/openid/v1/jwks
+      - issuer: https://kubernetes.default.svc.cluster.local
+    component: profiles
+    platform: generic
+    profiles:
+    - groups:
+      - name: ml-vision
+      name: team-vision
+      owner: alice@example.com
+    - groups: []
+      name: team-empty
+      owner: bob@example.com
+  postRenderers:
+    - kustomize:
+        patches:
+          - patch: |-
+              # purpose: release keelson-profiles-access does not hold Profile objects; release keelson-profiles of the same chart does (ADR 0012 point 6)
+              # upstream: none
+              # remove-when: never; Keelson policy, the split keeps a new profile from blocking its own namespace
+              $patch: delete
+              apiVersion: v1  # ignored, like the name: the target selects the objects
+              kind: Profile
+              metadata:
+                name: keelson-release-split
+            target:
+              kind: Profile
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "cert-manager"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: cert-manager
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/cert-manager/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "cert-manager-kubeflow"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: cert-manager-kubeflow
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/cert-manager/overlays/kubeflow
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "cert-manager"
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "istio-crds"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: istio-crds
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/istio/istio-crds/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "istio-namespace"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: istio-namespace
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/istio/istio-namespace/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "kubeflow-namespace"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: kubeflow-namespace
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/kubeflow-namespace/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "istio"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: istio
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/istio/istio-install/overlays/oauth2-proxy
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "istio-crds"
+    - name: "istio-namespace"
+    - name: "kubeflow-namespace"
+  ignore:
+    - paths:
+      - /webhooks/0/failurePolicy
+      - /webhooks/0/clientConfig/caBundle
+      target:
+        group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        name: istio-validator-istio-system
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "dex"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: dex
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/dex/overlays/oauth2-proxy
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "istio"
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "oauth2-proxy"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: oauth2-proxy
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/oauth2-proxy/overlays/m2m-dex-only
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "istio"
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "kubeflow-istio-resources"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: kubeflow-istio-resources
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/istio/kubeflow-istio-resources/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "istio"
+    - name: "kubeflow-namespace"
+  ignore:
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-istio-admin
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "kubeflow-roles"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: kubeflow-roles
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./common/kubeflow-roles/base
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  ignore:
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-admin
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-edit
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-view
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "dashboard"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: dashboard
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./applications/dashboard/overlays/istio
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-namespace"
+    - name: "kubeflow-roles"
+    - name: "kubeflow-istio-resources"
+    - name: "oauth2-proxy"
+    - name: "dex"
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+  ignore:
+    - paths:
+      - /webhooks/0/clientConfig/caBundle
+      target:
+        group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+        name: poddefaults-webhook-mutating-webhook-configuration
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: poddefaults-webhook-kubeflow-poddefaults-admin
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: poddefaults-webhook-kubeflow-poddefaults-edit
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "pipelines"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: pipelines
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./applications/pipeline/overlays
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "dashboard"
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-istio-resources"
+    - name: "kubeflow-namespace"
+    - name: "kubeflow-roles"
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+    - patch: |-
+        # purpose: Flux never prunes a PVC; pruning one deletes its data (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: PersistentVolumeClaim
+        version: v1
+  ignore:
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-pipelines-edit
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-pipelines-view
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "workspaces"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: workspaces
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./applications/workspaces/overlays/istio
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "cert-manager-kubeflow"
+    - name: "istio"
+    - name: "kubeflow-istio-resources"
+    - name: "kubeflow-roles"
+    - name: "dashboard"
+  patches:
+    - patch: |-
+        # purpose: Flux never prunes a CRD; pruning one deletes every resource of its kind (#166)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        group: apiextensions.k8s.io
+        kind: CustomResourceDefinition
+        version: v1
+    - patch: |-
+        # purpose: Flux never prunes a Namespace; pruning one deletes every object in it, PVCs included (#289)
+        # upstream: none
+        # remove-when: never; Keelson policy, always on under this engine (ADR 0012)
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: keelson-prune-protection  # ignored: the target selects the objects
+          annotations:
+            kustomize.toolkit.fluxcd.io/prune: disabled
+      target:
+        kind: Namespace
+        version: v1
+  ignore:
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-workspaces-admin
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-workspaces-edit
+    - paths:
+      - /rules
+      target:
+        group: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: kubeflow-workspaces-view
+
+---
+# Source: keelson/templates/flux.yaml
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: "workspace-kinds"
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+    keelson.io/module: workspace-kinds
+spec:
+  sourceRef:
+    kind: GitRepository
+    name: keelson-upstream-26-10-0
+  path: ./applications/workspaces/upstream/controller/samples
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+  dependsOn:
+    - name: "workspaces"
+  patches:
+    - patch: |-
+        # purpose: drop upstream sample PersistentVolumeClaim/workspace-home-pvc; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: workspace-home-pvc
+      target:
+        kind: PersistentVolumeClaim
+        name: workspace-home-pvc
+        version: v1
+    - patch: |-
+        # purpose: drop upstream sample PersistentVolumeClaim/workspace-data-pvc; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: workspace-data-pvc
+      target:
+        kind: PersistentVolumeClaim
+        name: workspace-data-pvc
+        version: v1
+    - patch: |-
+        # purpose: drop upstream sample Secret/workspace-secret; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: v1
+        kind: Secret
+        metadata:
+          name: workspace-secret
+      target:
+        kind: Secret
+        name: workspace-secret
+        version: v1
+    - patch: |-
+        # purpose: drop upstream sample ConfigMap/workspacekind-image-source; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: workspacekind-image-source
+      target:
+        kind: ConfigMap
+        name: workspacekind-image-source
+        version: v1
+    - patch: |-
+        # purpose: drop upstream sample Workspace/jupyterlab-workspace; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: kubeflow.org/v1beta1
+        kind: Workspace
+        metadata:
+          name: jupyterlab-workspace
+      target:
+        group: kubeflow.org
+        kind: Workspace
+        name: jupyterlab-workspace
+        version: v1beta1
+    - patch: |-
+        # purpose: drop upstream sample WorkspaceKind/codeserver; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: kubeflow.org/v1beta1
+        kind: WorkspaceKind
+        metadata:
+          name: codeserver
+      target:
+        group: kubeflow.org
+        kind: WorkspaceKind
+        name: codeserver
+        version: v1beta1
+    - patch: |-
+        # purpose: drop upstream sample WorkspaceKind/rstudio; it is not part of a Keelson install
+        # upstream: none
+        # remove-when: upstream ships an installable WorkspaceKinds overlay (then point workspace-kinds at it)
+        $patch: delete
+        apiVersion: kubeflow.org/v1beta1
+        kind: WorkspaceKind
+        metadata:
+          name: rstudio
+      target:
+        group: kubeflow.org
+        kind: WorkspaceKind
+        name: rstudio
+        version: v1beta1
+
+---
+# Source: keelson/templates/flux-helm.yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-0
+  namespace: "flux-system"
+  labels:
+    app.kubernetes.io/part-of: keelson
+spec:
+  interval: 60m
+  timeout: 5m
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref:
+    tag: "0.6.0"
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy

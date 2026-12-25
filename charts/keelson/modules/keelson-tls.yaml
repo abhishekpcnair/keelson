@@ -20,3 +20,7 @@ docs: docs/configuration/domain-and-tls.md
 translations: [domain]
 smokeTest: none  # tests/e2e/tls_selfsigned.sh checks it after `make e2e`; it upgrades the release
 upstreamHelmChart: none  # Keelson-owned; no upstream chart
+# One Flux release that keeps every object (ADR 0012 point 3).
+flux:
+  releases:
+    - {name: keelson-tls, kinds: all, keep: all}

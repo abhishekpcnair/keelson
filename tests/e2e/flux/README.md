@@ -1,0 +1,35 @@
+# Flux checks
+
+Checks that run only under Flux, after `make e2e`, on the same cluster (ADR 0012 point 12).
+`tests/e2e/flux_checks.sh` runs them. `hack/e2e_matrix.py` adds that script to the follow-on checks of every `@flux` scope.
+
+The runner fails when no check ran for the scope of the job. So every `@flux` scope that CI runs needs at least one check here.
+
+| Check | Scopes | What it shows |
+|---|---|---|
+| `20-profile-added.sh` | `profiles:helm@flux` | A profile added to a running install settles, with a forced retry of the access release (ADR 0012 point 6). |
+| `30-ignore.sh` | `core:helm@flux`, `profiles:helm@flux` | Flux leaves runtime-owned fields alone after three forced reconciles and one real apply, and their owners can still write them (ADR 0012 point 5). |
+| `40-upgrade-order.sh` | `profiles:helm@flux` | One upgrade that changes a Kustomization and both profile releases settles (ADR 0012 point 4). |
+| `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster, in any namespace (#397, #429). |
+| `55-old-flux-guard.sh` | `core:helm@flux` | A real `helm upgrade` and `helm install` fail and change nothing when the Kustomization CRD has no `spec.ignore` (#429). It restores the CRD. |
+| `90-data-safety.sh` | `core:helm@flux`, `profiles:helm@flux`, `tls:helm@flux` | No workload or data is deleted when a Flux object goes (ADR 0012 point 3). It ends with `helm uninstall keelson`. |
+
+## Add a check
+
+1. Name the file `NN-what-it-checks.sh`. The runner goes in name order, so the number sets the order. A check that uninstalls Keelson gets a high number.
+2. Make it executable: `chmod +x`. The runner fails on a file that is not.
+3. Say which scopes it is for, in one header line. The runner fails on a file without it.
+
+```sh
+#!/usr/bin/env bash
+# scopes: profiles:helm@flux tls:helm@flux
+```
+
+The runner compares the line with `E2E_SCOPE`, the scope of the job. It prints `RUN <file>` for a match and `SKIP <file>: <reason>` for the rest.
+A check reads readiness through the `engine_*` functions of `../lib/engine.sh`. The interface has no function to suspend or delete a Flux object, or to read an inventory. A check that needs one of these calls `kubectl` with the full resource name.
+
+## Run them by hand
+
+```sh
+E2E_ENGINE=flux E2E_SCOPE=core:helm@flux tests/e2e/flux_checks.sh
+```

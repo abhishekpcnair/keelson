@@ -3,7 +3,7 @@
 This page is for one failure: ArgoCD has applied a newer CRD, and the new controller does not come up.
 A Git revert brings back the old controller. It does not move stored objects back to the old API version.
 
-No Keelson release has had this failure yet. Every release from `v0.1.0` to `v0.5.2` pins upstream `26.10.0`,
+No Keelson release has had this failure yet. Every release from `v0.1.0` to `v0.6.0` pins upstream `26.10.0`,
 so no Keelson upgrade has changed a CRD's versions. The full recovery is **not yet verified end to end**.
 The API server's behaviour was checked on a bare Kubernetes v1.37.0 API server with a test CRD.
 Every command here ran there, except those marked *(not run)*. There was no ArgoCD and no kubelet, so the
@@ -19,6 +19,53 @@ retries its sync 10 times over about 30 minutes, then stays `Degraded` or `Progr
 Don't use ArgoCD's **Rollback** button. It refuses an Application with automated sync
 ("rollback cannot be initiated when auto-sync is enabled", ArgoCD v3.6.4), and every Keelson Application has it.
 A rollback in Keelson is a change of the release tag, in Git or with `kubectl`.
+
+## Under Flux
+
+This section is for `gitops.engine: flux` (experimental). It is **not yet verified end to end**.
+The [table of paths](#choose-a-path) is the same for both engines: the API server's rules do not change. These points differ:
+
+- **Order.** There are no waves. Kustomizations that depend on the failed one wait for it. The HelmReleases
+  (`keelson-profiles`, `keelson-profiles-access`, `keelson-tls`) do not wait, so they can already run the new release.
+- **Retries.** Flux does not run out of retries. A failed Kustomization retries every minute, a failed HelmRelease every 30 seconds.
+- **No automatic rollback.** Flux does not go back to the old Helm release by itself.
+- **Find out where you are.** List the objects, then read the message of the one that is not Ready
+  ([how to read it](../troubleshooting/applications.md#under-flux)):
+
+  ```sh
+  kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson
+  ```
+
+- **Roll forward.** Fix the cause. Flux tries again by itself. To change objects by hand first, [pause Flux](backup-restore.md#pause-flux).
+- **Roll back.** If you paused Flux, resume it first. Then run `helm upgrade` with the old version and the same values. It must
+  be a release that supports Flux. If Git manages the release, change the version there *(not run)*:
+
+  ```sh
+  helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <old version> -f values.yaml
+  ```
+
+### A profile namespace is missing
+
+`keelson-profiles-access` holds the bindings of every profile. A Helm upgrade stops at the first object it cannot
+create, and deletes nothing in that try. So when the namespace of one profile does not exist, access changes in
+**all** profiles wait. A contributor you removed from another profile **keeps access** until then.
+
+This is normal for one or two retries after you add a profile. If it lasts, read the message. It names the object:
+
+```sh
+kubectl -n flux-system get helmreleases.helm.toolkit.fluxcd.io keelson-profiles-access \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+```
+
+It starts with `Helm upgrade failed for release kubeflow/keelson-profiles-access` and ends with the cause, for example
+`namespaces "team-b" not found`. To clear it, do one of these:
+
+- **Fix the profile.** Read why the profile controller made no namespace: `kubectl describe profile team-b`. When the
+  namespace appears, the next retry finishes the upgrade.
+- **Remove the profile** from `profiles[]` and run `helm upgrade`. The `Profile` object stays
+  ([Remove a profile](../configuration/profiles.md#remove-a-profile)).
+
+Then check that the release is Ready and that the removed contributor's RoleBinding is gone.
 
 ## Before every upgrade
 

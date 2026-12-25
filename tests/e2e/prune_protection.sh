@@ -99,11 +99,7 @@ revision="$(helm status "$RELEASE" -n "$ARGOCD_NS" -o json | py -c 'import json,
 # 1. Every CRD and PVC that a Keelson Application tracks has Prune=false live.
 log "1/4 Checking that every tracked CRD and PVC has Prune=false"
 missing=""
-while read -r app kind ns name; do
-  [[ -n "$kind" ]] || continue
-  if [[ "$kind" == CustomResourceDefinition ]]; then args=(crd "$name"); else args=(-n "$ns" pvc "$name"); fi
-  has_prune_false "${args[@]}" || missing+=" $app:$kind/$name"
-done < <(kubectl -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json | py -c '
+tracked="$(kubectl -n "$ARGOCD_NS" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson -o json | py -c '
 import json, sys
 for a in json.load(sys.stdin)["items"]:
     if a["metadata"].get("labels", {}).get("keelson.io/module") == "mlflow":
@@ -111,7 +107,13 @@ for a in json.load(sys.stdin)["items"]:
     for r in a.get("status", {}).get("resources") or []:
         if r.get("kind") in ("CustomResourceDefinition", "PersistentVolumeClaim") and not r.get("requiresPruning"):
             print(a["metadata"]["name"], r["kind"], r.get("namespace") or "-", r["name"])
-')
+')" || fail "could not read the resources that the Keelson Applications track"
+[[ -n "$tracked" ]] || fail "no Keelson Application tracks a CRD or a PVC, so step 1 has nothing to check"
+while read -r app kind ns name; do
+  [[ -n "$kind" ]] || continue
+  if [[ "$kind" == CustomResourceDefinition ]]; then args=(crd "$name"); else args=(-n "$ns" pvc "$name"); fi
+  has_prune_false "${args[@]}" || missing+=" $app:$kind/$name"
+done <<<"$tracked"
 [[ -z "$missing" ]] || fail "$(ksn KSN-011 "tracked CRDs or PVCs without Prune=false live:$missing")"
 has_prune_false -n "$PVC_NS" pvc "$PVC" || fail "$(ksn KSN-011 "PersistentVolumeClaim $PVC_NS/$PVC has no Prune=false live (is pipelines on?)")"
 has_prune_false crd "$CRD" || fail "$(ksn KSN-011 "CustomResourceDefinition $CRD has no Prune=false live (is pipelines on?)")"

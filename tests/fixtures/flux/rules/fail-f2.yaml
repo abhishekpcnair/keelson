@@ -1,0 +1,160 @@
+# A Flux render that fails rule F2 and no other rule (#386).
+# The comment above each object says what is wrong with it. An object with no comment is right.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-0
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.0}
+  interval: 1h
+  ignore: |
+    /*
+    !/applications
+    !/common
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-0
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.0}
+  interval: 1h
+  layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: good
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: good}
+spec:
+  sourceRef: {kind: GitRepository, name: keelson-upstream-26-10-0}
+  path: ./common/a
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  deletionPolicy: Orphan
+  wait: true
+---
+# no strategy: the default remediates, it does not retry
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: no-strategy
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: no-strategy
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {}
+  upgrade: {}
+  driftDetection: {mode: enabled}
+---
+# upgrade.strategy is RemediateOnFailure
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: remediate
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: remediate
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RemediateOnFailure}}
+  driftDetection: {mode: enabled}
+---
+# install.remediation.retries would uninstall a slow first install
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: retries
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: retries
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}, remediation: {retries: 3}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+# storageNamespace: a contributor could edit the release record
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: storage
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-profiles}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: storage
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+  storageNamespace: team-a
+---
+# releaseName is missing: Flux would name the release kubeflow-no-release-name
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: no-release-name
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+# releaseName has 54 characters
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: long-name
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-mlflow-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: good-release
+  namespace: flux-system
+  labels: {app.kubernetes.io/part-of: keelson, keelson.io/module: keelson-tls}
+spec:
+  chartRef: {kind: OCIRepository, name: keelson-chart-0-6-0}
+  releaseName: keelson-mlflow-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  targetNamespace: kubeflow
+  interval: 10m
+  timeout: 5m
+  install: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  upgrade: {strategy: {name: RetryOnFailure, retryInterval: 30s}}
+  driftDetection: {mode: enabled}

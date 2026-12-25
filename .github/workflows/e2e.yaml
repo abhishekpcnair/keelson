@@ -11,13 +11,17 @@ on:
     # manual run did before: profiles through the root Application, then pss.sh.
     inputs:
       scopes:
-        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]'
+        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux, for example ["core:helm@flux"]'
         type: string
         default: '["profiles:root-app"]'
       timeout:
         description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>)"
         type: string
         default: 30m
+      kind_up_only:
+        description: "Stop each scope after make kind-up and a list of the engine's controllers (#384)"
+        type: boolean
+        default: false
 permissions:
   contents: read
   pull-requests: read   # the scope step lists a PR's changed files
@@ -171,34 +175,63 @@ jobs:
   # the commit it tags. It runs on workflow_dispatch (the scopes input) and on a PR with the
   # e2e-release label (the default list of its branch, in hack/e2e_matrix.py). Each scope is a
   # MODULES value of tests/e2e/run.sh on that commit; the setup job fails on one that isn't.
+  # The same two jobs run core:helm@flux on a pull request that changes a Flux template, a module
+  # file, an engine file of the harness or kind-up (#394; the paths are PR_FLUX_PATHS in
+  # hack/e2e_matrix.py). That needs no label, so setup runs on every pull request event and the
+  # release job is skipped when the matrix is empty.
+  # On a push to main the same two jobs run profiles:helm@flux and tls:helm@flux (#395, ADR 0012
+  # point 12; PUSH_FLUX in hack/e2e_matrix.py). tag-release.yaml tags a release commit only when the
+  # whole push run of this workflow passed, so a failed Flux scope, or a setup job that fails, blocks
+  # the tag. A push never has an empty matrix: the setup job fails on one.
   setup:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       contains(github.event.pull_request.labels.*.name, 'e2e-release') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'e2e-release'))
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      scopes: ${{ steps.matrix.outputs.scopes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the matrix
         id: matrix
         env:
+          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           SCOPES: ${{ inputs.scopes }}
           TIMEOUT: ${{ inputs.timeout || '30m' }}
           BASE: ${{ github.base_ref }}
           HEAD: ${{ github.head_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          # The release list: as before, only with the e2e-release label, and on a labeled event
+          # only when that label was just added.
+          RELEASE: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-release') && (github.event.action != 'labeled' || github.event.label.name == 'e2e-release') && 'yes' || 'no' }}
+          # The Flux scope follows the files, not a label: a labeled event does not start it again.
+          FLUX_PR: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
         run: |
+          : > "$RUNNER_TEMP/changed-files"
+          if [ "$FLUX_PR" = true ]; then
+            # On an API error, run the Flux scope: better one run too many than a change not tested.
+            if ! gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' > "$RUNNER_TEMP/changed-files"; then
+              echo "::warning::could not list the PR's files; running the Flux scope"
+              echo hack/kind-up.sh > "$RUNNER_TEMP/changed-files"
+            fi
+          fi
           matrix="$(python3 hack/e2e_matrix.py --event "$EVENT" --scopes "$SCOPES" --timeout "$TIMEOUT" \
-            --base "$BASE" --head "$HEAD")"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+            --base "$BASE" --head "$HEAD" --release-label "$RELEASE" --changed-files "$RUNNER_TEMP/changed-files")"
+          scopes="$(jq '.include | length' <<<"$matrix")"
           echo "e2e release matrix: $matrix"
+          # A skipped release job counts as passed. On a push that would let a tag through untested (#395).
+          if [ "$EVENT" = push ] && [ "$scopes" = 0 ]; then
+            echo "::error::a push must run the Flux scopes that gate tags, but the matrix is empty"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "scopes=$scopes" >> "$GITHUB_OUTPUT"
 
   release:
     needs: setup
+    if: needs.setup.outputs.scopes != '0'
     name: release ${{ matrix.scope }}
     strategy:
       fail-fast: false
@@ -261,10 +294,23 @@ jobs:
           # About 8.5 minutes of retry waits: a 429 from public.ecr.aws has lasted 10 minutes (#228).
           PREPULL_TRIES: "7"
           IMAGE_CACHE_DIR: ""
+          KEELSON_ENGINE: ${{ matrix.engine }}
+      # kind_up_only (#384) ends here: every later step but the diagnostics upload is skipped.
+      # inputs is empty on a pull request, so those runs never stop here.
+      - name: Engine controllers
+        if: inputs.kind_up_only
+        env:
+          NS: ${{ matrix.engine == 'flux' && 'flux-system' || 'argocd' }}
+        run: |
+          kubectl version
+          kubectl -n "$NS" wait --for=condition=Available deployment --all --timeout=120s
+          kubectl -n "$NS" get deployment,statefulset -o wide
       - name: Check the kind-up health apply (#70)
+        if: ${{ !inputs.kind_up_only && matrix.engine == 'argocd' }}
         run: tests/e2e/check_kind_up_health.sh
       # An upgrade scope (#191) installs the last release tag, then upgrades to this commit.
       - name: make e2e
+        if: ${{ !inputs.kind_up_only }}
         run: |
           if [ "$UPGRADE" = true ]; then make e2e-upgrade MODULES="$MODULE"; else make e2e MODULES="$MODULE"; fi
         env:
@@ -272,14 +318,18 @@ jobs:
           MODULE: ${{ matrix.module }}
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
+          E2E_ENGINE: ${{ matrix.engine }}
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
       # with helm also auth_oidc.sh and groups.sh; lite runs pss.sh; tls:helm runs tls_selfsigned.sh.
+      # Every @flux scope ends with flux_checks.sh (#394).
       # The helm-only scripts upgrade the Helm release. Other scopes have their smoke tests in run.sh.
       - name: Follow-on checks
-        if: matrix.checks != ''
+        if: ${{ !inputs.kind_up_only && matrix.checks != '' }}
         env:
           CHECKS: ${{ matrix.checks }}
           E2E_INSTALL: ${{ matrix.install }}
+          E2E_ENGINE: ${{ matrix.engine }}
+          E2E_SCOPE: ${{ matrix.scope }}   # tests/e2e/flux_checks.sh picks its checks by it
         # Run every script, so one failure does not hide the others' results.
         run: |
           failed=()

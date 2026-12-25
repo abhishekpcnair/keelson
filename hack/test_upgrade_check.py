@@ -216,6 +216,22 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not <kind>/<namespace>/<name>", err)
 
+    def test_flux_objects_fail(self):   # #381
+        def flux(**labels):
+            return {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
+                    "metadata": {"name": "dex", "namespace": "flux-system", "uid": "1", "labels": labels}}
+        none = self.write([])
+        for labels, want in ({"app.kubernetes.io/part-of": "keelson"}, 1), ({"app.kubernetes.io/part-of": "x"}, 0), ({}, 0):
+            rc, out, _ = self.main("snapshot", self.write({"items": [flux(**labels)]}))
+            self.assertEqual(rc, 0)
+            snap = self.write(json.loads(out))
+            for when, args in ("before", (snap, none)), ("after", (none, snap)):
+                with self.subTest(labels=labels, when=when):
+                    rc, out, _ = self.main("compare", *args, "--from", "v0.1.0")
+                    self.assertEqual(rc, want, out)
+                    self.assertEqual(f"FAIL {when}: Kustomization flux-system/dex: "
+                                     "upgrade check does not read Flux objects yet" in out, bool(want))
+
     def test_snapshot_runs(self):
         runs = self.write({"runs": [{"run_id": "r1", "state": "SUCCEEDED"}]})
         rc, out, _ = self.main("snapshot", self.write({"items": []}), "--runs", f"ns={runs}")
