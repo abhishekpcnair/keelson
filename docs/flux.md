@@ -265,7 +265,7 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 
 | Proven | How |
 |---|---|
-| The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | Run as printed then, on one cluster: the `flux` commands had no `-n flux-system` yet, which is the CLI's default. The chart came from the repository, because 0.6.0 is not published yet. For the profile releases, Flux pulled the published 0.5.2 chart. The CI checks of profiles and TLS use the chart under test for both |
+| The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
@@ -277,9 +277,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 
 | Not yet verified end to end | |
 |---|---|
-| `helm install` and `helm upgrade` with 0.6.0 from the registry | It can run only after the release |
 | `git clone`, `make kind-up` and `kubectl config use-context` as one block | CI runs `make kind-up` with `KEELSON_ENGINE=flux` on its own checkout |
-| `flux get kustomizations -n flux-system --watch`, and `helm template` to see the objects | Not run as part of the guide |
+| `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
