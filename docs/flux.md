@@ -195,8 +195,8 @@ To see the objects without a cluster, run `helm template` with the same argument
 |---|---|
 | Yes, on by default | `cert-manager`, `cert-manager-kubeflow`, `istio-crds`, `istio-namespace`, `istio`, `dex`, `oauth2-proxy`, `kubeflow-namespace`, `kubeflow-roles`, `kubeflow-istio-resources`, `dashboard`, `pipelines`, `workspaces`, `workspace-kinds` |
 | Yes, when you set `profiles`, or `tls.issuer` to `selfsigned` or `letsencrypt` | `keelson-profiles`, `keelson-tls` |
-| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving` |
-| Not yet | `mlflow`, `keelson-mlflow`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
+| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving`, `kserve`, `kserve-ui` |
+| Not yet | `mlflow`, `keelson-mlflow`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
 
 A module that does not work yet fails the render, so nothing is half installed. For example:
 
@@ -237,6 +237,25 @@ Remove the Keelson release before you run `flux uninstall`.
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
 - **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
 - **One missing profile namespace holds back access changes.** `keelson-profiles-access` can't finish while any profile namespace is missing. Until then, a contributor you removed from another profile keeps access. Fix or remove the broken profile.
+
+### KServe controller down
+
+Flux tests every object of a module against the cluster before it applies one of them.
+KServe checks its 15 `ClusterServingRuntime` objects with a webhook, and `kserve-controller-manager` serves that webhook.
+So while this controller is down, the `kserve` Kustomization is not Ready. Its message names the webhook
+`clusterservingruntime.kserve-webhook-server.validator`. Flux changes nothing, and models that run keep running.
+
+- **The controller comes back by itself.** Do nothing. The next try of Flux passes.
+- **The fix is in the module itself.** For example, a Keelson upgrade brings a new controller image. Flux can't apply it:
+  the fix waits behind the webhook that it would repair. Delete the webhook configuration:
+
+```sh
+kubectl delete validatingwebhookconfiguration clusterservingruntime.serving.kserve.io
+```
+
+Flux tries again within a minute. It applies what waited, and it creates the webhook configuration again.
+Until then, nothing checks a `ClusterServingRuntime` that you create or change.
+[The KServe page](modules/kserve.md#under-flux) says what a cluster run has shown.
 
 ### If you wrap the chart yourself
 

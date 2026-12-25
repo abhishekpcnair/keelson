@@ -293,7 +293,7 @@ Contents: `gitops.engine: flux` for the 14 default kustomize modules, `keelson-p
 
 Not ported, so the render fails: mlflow, keelson-mlflow, cluster-local-gateway, knative-serving, kserve, kserve-ui, katib, trainer, spark-operator, model-catalog, model-registry. A profile with `mlflow.enabled` therefore fails under Flux.
 
-Ported since then: cluster-local-gateway and knative-serving (#434, for v0.6.2).
+Ported since then: cluster-local-gateway and knative-serving (#434, for v0.6.2), and kserve and kserve-ui (#435, for v0.6.2).
 
 Acceptance:
 
@@ -359,7 +359,7 @@ This table stays open after acceptance. Later issues fill it in. A trial result 
 | The order check's `status.history` is filled as read in the source | **Proven.** The order check reads `status.history` in every Flux job. In `core:helm@flux` it printed a first success for all 14 Kustomizations, then "checked 27 dependsOn edge(s)" and "dependsOn order holds for every edge". Before: Not tried: the trial's order check read the kustomize-controller log instead. Source reading (`firstReconciled` is kept across repeats of one digest) | `core:helm@flux` | Record first-Ready times in the wait loop itself |
 | The `install.yaml` checksum for 2.10.2 | **Proven.** `make kind-up` downloads `install.yaml` in every Flux job and stops unless its sha256 equals the pin. All Flux jobs named here passed that step ("Installing Flux v2.10.2"). Before: Taken from one download | The Kind bootstrap issue re-downloads and compares | Stop and report |
 
-Out of scope for the first release, and unproven: recovery of kserve and trainer when their webhook is down, controller memory with all modules, and a live move from ArgoCD.
+Out of scope for the first release, and unproven: recovery of trainer when its webhook is down, controller memory with all modules, and a live move from ArgoCD.
 
 ## Consequences (including the effect on upstream bumps)
 
@@ -375,4 +375,4 @@ Out of scope for the first release, and unproven: recovery of kserve and trainer
 - Under Flux, upgrade order across kinds rests on retries. ArgoCD under a root Application orders by wave.
 - Flux has no AppProject. The controllers run with their default rights.
 - Tags now wait for a Flux job with two scopes, about 25 more runner-minutes per push to `main`. If a Flux job blocks an urgent ArgoCD fix, the maintainer may release with the job marked non-blocking under a tracked issue.
-- Later work, one issue each: mlflow with keelson-mlflow, cluster-local-gateway with knative-serving, kserve with kserve-ui, katib, trainer, spark-operator, model-catalog, model-registry; the parent chart as a HelmRelease with `upgrade@flux`; `make status` for Flux; cosign `verify`; a Flux override key.
+- Later work, one issue each: mlflow with keelson-mlflow, cluster-local-gateway with knative-serving (done, #434), kserve with kserve-ui (done, #435), katib, trainer, spark-operator, model-catalog, model-registry; the parent chart as a HelmRelease with `upgrade@flux`; `make status` for Flux; cosign `verify`; a Flux override key.

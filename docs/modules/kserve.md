@@ -109,6 +109,16 @@ kubectl -n kserve rollout restart deployment/kserve-controller-manager
 
 A root Application should avoid this, because the sync waves order it. A root Application without the `Application` health check ([ArgoCD setup](../argocd.md)) may hit it too. The smoke test checks for this line and restarts the controller after a `helm` install. CI has run the check, but no run has found the line yet, so the restart is not yet verified end to end.
 
+## Under Flux
+
+Both modules also run with `gitops.engine: flux`, from v0.6.2 ([Flux setup](../flux.md)). You turn them on in the same way.
+
+- **First install.** Flux applies the CRDs first, then the controllers and the 15 ClusterServingRuntimes, and the webhook configurations last. So the runtimes do not meet their own webhook, and there is no failed first try.
+- **Drift.** Flux ignores the same `/rules` of `kubeflow-kserve-admin`, through `spec.ignore`.
+- **`auth.clusterLocalGateway.requireJwt`** and `domain` render the same patches as under ArgoCD.
+- **One limit that ArgoCD does not have:** while `kserve-controller-manager` is down, Flux can't change the `kserve` module. [KServe controller down](../flux.md#kserve-controller-down) has the one command that gets you out.
+- The start-order problem above (`won't watch serving.knative.dev/v1/Service`) should not happen: `kserve` waits for `knative-serving` to be Ready. No run has looked for the line under Flux.
+
 ## ART explainer tag
 
 Upstream's default ART explainer image is `kserve/art-explainer:latest`. `latest` moves, so Keelson pins the default tag to `v0.21.0`, the KServe version in this release (#223). One headed patch on `ConfigMap/inferenceservice-config` does this.
