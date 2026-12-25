@@ -44,7 +44,7 @@ export E2E_INSTALL="${E2E_INSTALL:-helm}"
 case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
 FROM_REF="${E2E_UPGRADE_FROM_REF:-}"
 [[ -z "$FROM_REF" || "$E2E_ENGINE" == flux ]] || fail "E2E_UPGRADE_FROM_REF is only for E2E_ENGINE=flux"
-[[ "$E2E_ENGINE" != flux || "$MODULE" != mlflow ]] || fail "the mlflow upgrade test is not ported to engine flux"
+[[ "$E2E_ENGINE" != flux || "$MODULE" == profiles ]] || fail "the upgrade test is ported to engine flux only for profiles, not '$MODULE'"
 UP="$E2E_CACHE/upgrade"
 HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
 mkdir -p "$UP"
@@ -120,7 +120,7 @@ flux_release() {
   shift 4
   log "$what: helm upgrade --install keelson $url --version $ver $*"
   helm upgrade --install keelson "$url" --version "$ver" -n "$E2E_ENGINE_NS" "$@" >/dev/null || fail "$what: helm failed"
-  helm list -n "$E2E_ENGINE_NS" -o json | grep -q "\"chart\":\"keelson-$ver\"" \
+  helm list -n "$E2E_ENGINE_NS" --filter '^keelson$' -o json | grep -q "\"chart\":\"keelson-$ver\"" \
     || fail "$what: the Helm release keelson does not have chart version $ver"
   engine_settle "$ver" "$url" "$tag"
   until pending="$(engine_converged "$ver" "$url" "$tag")"; do
@@ -166,7 +166,9 @@ log "Wrote .cache/e2e/upgrade/seed.json"
 "$HOOKS" snapshot "$UP/before.json"
 log "Wrote .cache/e2e/upgrade/before.json"
 
-# 5. Upgrade: this commit's chart, the old values file.
+# 5. Upgrade: this commit's chart, the old values file. Under Flux the new workspaces.sh keeps the
+# seeded Workspace and its PVC, so the way back is compared with them in place.
+[[ "$E2E_ENGINE" != flux ]] || export KEELSON_WORKSPACE_KEEP=1
 E2E_SCENARIO="$values" E2E_SKIP_WAVE_ORDER=1 E2E_BEFORE_WAIT="$HOOKS settle" E2E_BEFORE_SMOKE="$HOOKS compare" \
   bash "$E2E_ROOT/tests/e2e/run.sh" "$MODULE" || fail "the upgrade from $FROM failed"
 # 6. Flux: the way back of docs/operations/failed-upgrade.md, from a finished upgrade: the old chart with

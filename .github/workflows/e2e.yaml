@@ -242,7 +242,8 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('e2e-release-pr-{0}-{1}', github.event.pull_request.number, matrix.scope) || format('e2e-release-run-{0}-{1}', github.run_id, matrix.scope) }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # An upgrade scope installs twice and settles in between (#191): 2 x 45m + 20m + kind-up.
+    # An upgrade scope installs twice and settles in between (#191): 2 x 45m + 20m + kind-up. Under
+    # Flux it waits three times, with the way back (#448): 3 x 40m + 3 x 5m + kind-up.
     # 160 is truthy, so the && || form is safe.
     timeout-minutes: ${{ matrix.upgrade && 160 || 120 }}
     steps:

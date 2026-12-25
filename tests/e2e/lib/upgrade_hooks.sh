@@ -24,8 +24,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 ns="$(engine_namespace)"
 kd() { kubectl --request-timeout=20s "$@"; }
 access_objects() { helm get manifest keelson-profiles-access -n "$ns" | kd get -f - -o json; }
-# What must keep its UID under Flux, and must be in before.json, besides the kinds of upgrade_check.py.
-FLUX_KEEP=(Deployment StatefulSet DaemonSet Namespace Kustomization HelmRelease RoleBinding AuthorizationPolicy)
+# What must keep its UID under Flux, and must be in before.json: an empty kind can't pass.
+FLUX_KEEP=(CustomResourceDefinition PersistentVolumeClaim Profile Workspace PipelineRun Deployment StatefulSet DaemonSet
+  Namespace Kustomization HelmRelease RoleBinding AuthorizationPolicy)
 seed_file="${E2E_UPGRADE_DIR:-}/seed.json"
 PROFILE=kubeflow-user-example-com   # the namespace of upstream's test Workspace and pipelines.sh's run
 
@@ -192,9 +193,7 @@ json.dump(seed, sys.stdout, indent=1)' "$d/mlflow.json" "${require[@]}" >"$seed_
 case "${1:-}" in
   settle) engine_settle ;;
   compare) compare ;;
-  # The smoke tests of this commit delete the seeded Workspace and its PVC (workspaces.sh), so these may be gone.
-  back) compare back.json --images same --deleted-by-test "Workspace/$PROFILE/test" \
-    --deleted-by-test "PersistentVolumeClaim/$PROFILE/workspace-home-pvc" ;;
+  back) compare back.json --images same ;;
   snapshot) snapshot "${2:?usage: upgrade_hooks.sh snapshot <file>}" ;;
   seed) seed ;;
   *) fail "usage: upgrade_hooks.sh settle|compare|back|seed|snapshot <file>" ;;

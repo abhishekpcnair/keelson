@@ -101,7 +101,8 @@ MAX_TIMEOUT_S = 100 * 60
 # default). Its job has timeout-minutes: 160: 2 x 45m + 20m + about 25m for kind-up and installs.
 MAX_UPGRADE_TIMEOUT_S = 45 * 60
 # A Flux upgrade scope waits three times (the old release, this commit, the way back) and settles
-# three times (5m each, in practice seconds): 3 x 40m + 3 x 5m + about 25m = 160m.
+# three times. Worst case: 3 x 40m of waits + 3 x 5m of settle = 135m of the job's 160m. That leaves
+# 25m for kind-up, the seed and the smoke tests, which took about 10m in the runs of #448.
 MAX_FLUX_UPGRADE_TIMEOUT_S = 40 * 60
 
 
