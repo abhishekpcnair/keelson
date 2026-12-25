@@ -141,7 +141,7 @@ gitops:
   engine: flux
 ```
 
-Then upgrade the release:
+Then upgrade the release. If a HelmRelease named `keelson` installs Keelson, don't run this command: [change `spec.values`](#change-values) instead.
 
 ```sh
 helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0 \
@@ -218,6 +218,8 @@ These settings are for ArgoCD. Under Flux each one fails the render, and the mes
 helm uninstall keelson --namespace flux-system
 ```
 
+If a HelmRelease named `keelson` installs Keelson, don't run this command: [remove the HelmRelease](#remove-keelson-with-a-helmrelease) instead.
+
 This removes the Flux objects. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
 **The access that Keelson gave to contributors, viewers and groups is deleted.** ArgoCD leaves that access in place.
 To keep it, suspend the HelmReleases first: [the uninstall page](uninstall.md#keep-access-suspend-first) has the commands.
@@ -286,7 +288,11 @@ Put your settings under `spec.values`. They are the same keys as in `values.yaml
 ### Rules
 
 - **Keep the name and the namespace.** Name the HelmRelease `keelson` and put it in the namespace of the Flux controllers.
-  The Helm release is then `keelson` in that namespace, as after `helm install`, and every `helm` command of these pages works unchanged.
+  The Helm release is then `keelson` in that namespace, as after `helm install`.
+- **Read with `helm`, change through the HelmRelease.** `helm get`, `helm status` and `helm history` work unchanged.
+  Don't run `helm upgrade` or `helm uninstall` on the release: the HelmRelease puts it back at its next reconcile.
+  After `helm upgrade` the release goes back to `spec.values`. After `helm uninstall` the HelmRelease installs Keelson again, and the access
+  of contributors, viewers and groups was deleted on the way. Change `spec.values` instead, or remove the HelmRelease. *(Read in source, not run.)*
   Another namespace is not tested.
 - **Don't name your own source `keelson-chart-...` or `keelson-upstream-...`.** Keelson uses these names.
 - **Pin the tag.** Use `ref.tag` with one exact version. A `ref.semver` range would upgrade Kubeflow by itself.
@@ -368,17 +374,23 @@ took the release over, no workload or Flux object was replaced, and the release 
 
 ### Remove Keelson with a HelmRelease
 
-**Deleting the HelmRelease uninstalls Keelson.** So does removing it from Git, when a Kustomization of yours applies it with `prune: true`.
-It is the same as `helm uninstall keelson`: the Flux objects go. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
+**Removing the HelmRelease `keelson` uninstalls Keelson.** How you remove it depends on who applies it:
+
+- If you applied it by hand, delete it: `kubectl -n flux-system delete helmreleases.helm.toolkit.fluxcd.io keelson`.
+- If a Kustomization of yours applies it from Git, remove it from Git first. Otherwise the Kustomization puts it back.
+  With `prune: true` the Kustomization then deletes it. Without pruning, also delete it with the command above.
+
+The uninstall is the same as `helm uninstall keelson`: the Flux objects go. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
 **The access of contributors, viewers and groups is deleted.**
 
-There are two HelmReleases to tell apart here. Which one you suspend decides what happens:
+There are two kinds of HelmRelease to tell apart here: the HelmRelease `keelson`, which is yours, and Keelson's own HelmReleases.
+Which one you suspend before you remove the HelmRelease `keelson` decides what happens:
 
-| You suspend | Then you delete the HelmRelease `keelson` | Result |
-|---|---|---|
-| Nothing | | Keelson is uninstalled. Access is deleted |
-| Keelson's own HelmReleases (`keelson-profiles`, `keelson-profiles-access`, `keelson-tls`), with [the commands of the uninstall page](uninstall.md#keep-access-suspend-first) | | Keelson is uninstalled. Access stays *(not run through a HelmRelease; run with `helm uninstall`)* |
-| The HelmRelease `keelson` itself | | **Nothing is uninstalled.** Flux deletes a suspended HelmRelease without an uninstall. Everything stays, and the Helm release `keelson` is yours to manage with the `helm` CLI |
+| You suspend first | Result of removing the HelmRelease `keelson` |
+|---|---|
+| Nothing | Keelson is uninstalled. Access is deleted |
+| Keelson's own HelmReleases (`keelson-profiles`, `keelson-profiles-access`, `keelson-tls`), with [the commands of the uninstall page](uninstall.md#keep-access-suspend-first) | Keelson is uninstalled. Access stays *(not run through a HelmRelease; run with `helm uninstall`)* |
+| The HelmRelease `keelson` itself | **Nothing is uninstalled.** Flux deletes a suspended HelmRelease without an uninstall. Everything stays, and the Helm release `keelson` is yours to manage with the `helm` CLI |
 
 Two notes for a Kustomization of yours that applies the HelmRelease `keelson`. Both are read in the Flux source, *not run*:
 
