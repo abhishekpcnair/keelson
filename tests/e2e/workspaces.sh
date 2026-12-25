@@ -109,8 +109,9 @@ kubectl get workspacekind jupyterlab >/dev/null 2>&1 && ok "WorkspaceKind jupyte
   || fail "WorkspaceKind jupyterlab missing (is workspaces.kinds empty?)"
 
 # 3. Start a Workspace and wait for Running (the #2 health mapping uses the same field).
+# KEELSON_WORKSPACE_KEEP=1 (upgrade.sh under Flux, #448) leaves the Workspace and its PVC for the way back.
 # shellcheck disable=SC2016  # expanded at exit, on purpose
-on_exit 'kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1'
+[[ "${KEELSON_WORKSPACE_KEEP:-}" == 1 ]] || on_exit 'kubectl delete -f "$FIXTURE" --ignore-not-found --wait=false >/dev/null 2>&1'
 kubectl apply -f "$FIXTURE" >/dev/null
 # The controller sets state Error on any Warning event of the Pod, also while the image pulls or the
 # readiness probe fails (HTTP 500). So each poll reads the Pod too (ws_verdict, #276): still starting is

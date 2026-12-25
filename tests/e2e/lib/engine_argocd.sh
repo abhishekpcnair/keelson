@@ -113,6 +113,11 @@ engine_modules() {
   _argo_apps "${_ARGO_KEELSON[@]}" -o jsonpath='{range .items[*]}{.metadata.labels.keelson\.io/module}{"\n"}{end}'
 }
 
+# engine_objects_json: every Keelson Application, as a JSON list (the upgrade snapshot).
+engine_objects_json() { _argo_apps "${_ARGO_KEELSON[@]}" -o json; }
+# engine_module_namespaces <module>: the destination namespace of each of the module's Applications, on one line.
+engine_module_namespaces() { _argo_apps -l "keelson.io/module=$1" -o jsonpath='{.items[*].spec.destination.namespace}'; }
+
 # engine_ordered: true when the engine orders this install, so every pod starts after istiod.
 # Under ArgoCD a helm install is not: sync waves do nothing between its Applications. A root Application is.
 engine_ordered() { [[ "${E2E_INSTALL:-}" != helm ]]; }
