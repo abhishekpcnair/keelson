@@ -92,11 +92,14 @@ snapshot() {
 compare() {
   local r rc=0 after="$E2E_UPGRADE_DIR/${1:-after.json}"; local -a require=("${@:2}")
   if [[ "$E2E_ENGINE" == flux ]]; then
-    # The revisions say that the wait did not pass on the other release (after.json: the chart under test).
-    (( $# )) || engine_converged || fail "compare: the cluster does not run the chart under test (line above)"
     for r in "${FLUX_KEEP[@]}"; do require+=(--keep "$r"); done
-    # An upgrade that also moves the upstream tag must change an image; the way back must restore each one.
-    if (( $# == 0 )) && [[ -n "${E2E_UPGRADE_FROM_REF:-}" ]]; then require+=(--images changed); fi
+    if (( $# == 0 )); then   # after.json: the revisions say that the wait did not pass on the old release
+      engine_converged || fail "compare: the cluster does not run the chart under test (line above)"
+      log "compare: every Flux object is Ready on chart $E2E_CHART_VERSION and reports the revision of its source:"
+      engine_status
+      # An upgrade that also moves the upstream tag must change an image; the way back must restore each one.
+      [[ -z "${E2E_UPGRADE_FROM_REF:-}" ]] || require+=(--images changed)
+    fi
   fi
   snapshot "$after"
   for r in $(seed_list); do require+=(--require "$r"); done
