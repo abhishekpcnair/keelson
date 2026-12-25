@@ -231,21 +231,69 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
   No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
 - **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
-- **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
+- **A HelmRelease of your own is new.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is planned for testing. It is not yet verified end to end.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
 - **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
 - **One missing profile namespace holds back access changes.** `keelson-profiles-access` can't finish while any profile namespace is missing. Until then, a contributor you removed from another profile keeps access. Fix or remove the broken profile.
 
-### If you wrap the chart yourself
+## Install from Git with a HelmRelease
 
-You may still want your own HelmRelease or Kustomization around Keelson. It is untested, so know these two traps:
+> **Not yet verified end to end.** No cluster run of this section is recorded yet: the install, a values change, a new chart version and removal.
 
-- Never set `install.remediation.retries` on a HelmRelease that installs the Keelson chart. A slow first install then counts as failed, and Flux uninstalls it before it tries again.
-- A Kustomization of yours that manages Keelson's Flux objects undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
+With Flux you can keep the Keelson release in Git. Commit an `OCIRepository` and a `HelmRelease`.
+helm-controller then installs the chart, and you need no `helm install`:
+
+```yaml
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson
+  namespace: flux-system
+spec:
+  interval: 60m
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref:
+    tag: 0.6.0
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: keelson
+  namespace: flux-system
+spec:
+  interval: 30m
+  chartRef:
+    kind: OCIRepository
+    name: keelson
+  install:
+    disableWait: true
+    strategy: {name: RetryOnFailure, retryInterval: 1m}
+  upgrade:
+    disableWait: true
+    strategy: {name: RetryOnFailure, retryInterval: 1m}
+  values:
+    gitops:
+      engine: flux
+```
+
+Put your settings under `spec.values`. They are the same keys as in `values.yaml`.
+
+- **Keep the name and the namespace.** Name the HelmRelease `keelson` and put it in the namespace of the Flux controllers.
+  The Helm release is then `keelson` in that namespace, as after `helm install`. Another namespace is not tested.
+- **Pin the tag.** Use `ref.tag` with one exact version. A `ref.semver` range would upgrade Kubeflow by itself.
+- **The HelmRelease does not wait for Kubeflow.** With `disableWait: true` it is Ready when Keelson's Flux objects are applied.
+  Step 3 of [Install](#install) has the command that waits for Kubeflow itself. A `dependsOn` on this HelmRelease does not wait for that.
+- **Never set `install.remediation.retries` or `upgrade.remediation`.** A slow install then counts as failed, and Flux uninstalls it
+  or rolls it back before it tries again. The `RetryOnFailure` strategy repeats a failed try in place.
+- **Leave `driftDetection` unset.** It is not tested.
+- **A Kustomization of yours that applies these objects** undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
 
 ```sh
-flux reconcile kustomization dashboard -n flux-system
+flux reconcile helmrelease keelson -n flux-system
 ```
 
 ## If something is not Ready
