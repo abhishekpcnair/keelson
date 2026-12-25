@@ -3,8 +3,8 @@
 # the scan that keeps both passwords out of the logs. Sourced by run.sh (MODULES=private) and
 # flux/70-private-sources.sh; don't run it. e2e_registry_push (lib/root-app.sh) calls the private_registry_*
 # functions when E2E_REG_PRIVATE is set.
-# Needs: log, fail, py, engine_namespace (lib.sh). It never prints a password. Passwords go to
-# other programs on stdin, in the environment or in a 0600 file, never as an argument.
+# Needs: log, fail, py, engine_namespace (lib.sh). It never prints a password, except
+# as an ::add-mask:: command in GitHub Actions, which the runner hides. Passwords go to other programs on stdin, in the environment or in a 0600 file, never as an argument.
 E2E_GIT_SECRET=e2e-git-login
 E2E_REG_SECRET=e2e-registry-login
 E2E_REG_USER=e2e
@@ -42,25 +42,45 @@ else:
                 add(a["username"], a["password"])
     if len(out) != 7 or min(map(len, out)) < 16:   # an empty or short pattern would match any file, or nothing
         sys.exit("the two Secrets do not hold two long passwords")
-    print("\n".join(sorted(out)))'
+    print("\n".join(sorted(out, key=len, reverse=True)))   # longest first: one can end with another'
 # shellcheck disable=SC2120  # 70-private-sources.sh passes a name
 private_secrets() { py -c "$_PRIVATE_PY" secrets "$(engine_namespace)" "$E2E_GIT_SECRET" "$E2E_REG_SECRET" "$E2E_REG_USER" "$E2E_REG_HOST" "$@"; }
 private_patterns() { py -c "$_PRIVATE_PY" patterns; }
 # private_apply: Secrets as JSON on stdin. Server-side, so no annotation keeps a copy of a password.
 private_apply() { kubectl apply --server-side --force-conflicts --field-manager=keelson-e2e -f - >/dev/null; }
 
-# private_scan <pattern file> <file or folder>...: fail when one of them holds a pattern. It names the
-# files only, and deletes them, so that no artifact upload can take them.
+# private_redact <pattern file>: stdin with every pattern replaced by ***.
+private_redact() {
+  local text p
+  text="$(cat)"
+  while IFS= read -r p; do text="${text//"$p"/***}"; done <"$1"
+  printf '%s\n' "$text"
+}
+
+# private_publish <pattern file> <folder> <upload folder>: move a folder of diagnostics to where the job's
+# upload step reads, but only after a clean scan. On any other result of the scan nothing of it is left. The
+# folder must be outside the upload path: a cancelled job uploads whatever is there.
+private_publish() {
+  rm -rf "$3"
+  if ! private_scan "$1" "$2"; then
+    rm -rf "$2"
+    echo "private_publish: the diagnostics are deleted" >&2
+    return 1
+  fi
+  mkdir -p "$(dirname "$3")" && mv "$2" "$3"
+}
+
+# private_scan <pattern file> <file or folder>...: fail when one of them holds a pattern, or when one can't be
+# read. It names the files only.
 private_scan() {
-  local patterns="$1" hits rc=0 f n; shift
+  local patterns="$1" hits rc=0 n; shift
   if [[ ! -s "$patterns" ]] || grep -q '^$' "$patterns"; then echo "private_scan: no patterns, or an empty one" >&2; return 1; fi
   n="$(find "$@" -type f | wc -l)" || return 1
   (( n > 0 )) || { echo "private_scan: no file to read in $*" >&2; return 1; }
   hits="$(grep -rlaFf "$patterns" -- "$@")" || rc=$?
   if (( rc == 1 )); then log "No password in $n file(s): $*"; return 0; fi
-  (( rc == 0 )) || { echo "private_scan: grep failed" >&2; return 1; }
-  while IFS= read -r f; do rm -f -- "$f"; done <<<"$hits"
-  echo "private_scan: a password is in: ${hits//$'\n'/ } (deleted)" >&2
+  [[ -z "$hits" ]] || echo "private_scan: a password is in: ${hits//$'\n'/ }" >&2
+  (( rc == 0 )) || echo "private_scan: grep could not read every file" >&2
   return 1
 }
 
@@ -77,6 +97,8 @@ private_prepare() {
   GIT_PASSWORD="$E2E_GIT_TOKEN" REG_PASSWORD="$E2E_REG_PASSWORD" private_secrets >"$E2E_PRIVATE_DIR/secrets.json" \
     || fail "could not make the Secrets of the private sources"
   private_patterns <"$E2E_PRIVATE_DIR/secrets.json" >"$E2E_PRIVATE_DIR/patterns" || fail "could not make the scan patterns"
+  # GitHub hides these strings in the job log from here on. The scan stays: a mask does not cover an artifact.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then sed 's/^/::add-mask::/' "$E2E_PRIVATE_DIR/patterns"; fi
   unset E2E_GIT_TOKEN   # no later child process gets it
 }
 
@@ -93,29 +115,43 @@ print("".join(secrets.choice(a) for _ in range(21)) + ".")')"
   printf '%s:%s\n' "$E2E_REG_USER" "$hash"
 }
 
-# private_registry_lock: turn on basic auth in the e2e registry (tests/e2e/registry.yaml). The probe
-# becomes a TCP one: an HTTP probe has no login and would get 401. Recreate: the open pod is gone before
-# the locked one starts, so the port-forward can't reach the open one.
-private_registry_lock() {
+# private_registry_manifest <registry.yaml>: the e2e registry with basic auth, as a List: the file's objects,
+# a Secret with the htpasswd line of stdin, and the Deployment that reads it. One plain `kubectl apply`, so a
+# second run on the same cluster works. The probe becomes a TCP one: an HTTP probe has no login and would get
+# 401. The annotation starts a new pod for a new password. Recreate: the old pod is gone before the new one
+# starts, so the port-forward can't reach it.
+private_registry_manifest() {
+  py -c 'import hashlib, json, sys, yaml
+line = sys.stdin.read()
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+deploy, = (d for d in docs if d["kind"] == "Deployment")
+ns, template = deploy["metadata"]["namespace"], deploy["spec"]["template"]
+container, = template["spec"]["containers"]
+deploy["spec"]["strategy"] = {"type": "Recreate"}
+template["metadata"]["annotations"] = {"keelson.io/htpasswd": hashlib.sha256(line.encode()).hexdigest()}
+container["env"] = [{"name": "REGISTRY_AUTH", "value": "htpasswd"}, {"name": "REGISTRY_AUTH_HTPASSWD_REALM", "value": "e2e"},
+                    {"name": "REGISTRY_AUTH_HTPASSWD_PATH", "value": "/auth/htpasswd"}]
+container["readinessProbe"] = {"tcpSocket": {"port": 5000}}
+container["volumeMounts"].append({"name": "auth", "mountPath": "/auth", "readOnly": True})
+template["spec"]["volumes"].append({"name": "auth", "secret": {"secretName": "registry-htpasswd"}})
+docs.insert(docs.index(deploy), {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "registry-htpasswd", "namespace": ns},
+                                 "stringData": {"htpasswd": line}})
+print(json.dumps({"apiVersion": "v1", "kind": "List", "items": docs}))' "$1"
+}
+# private_registry_apply: deploy the e2e registry with a login.
+private_registry_apply() {
   local line
   line="$(private_htpasswd)" || fail "could not make the htpasswd line of the e2e registry"
-  kubectl -n e2e-registry create secret generic registry-htpasswd --from-file=htpasswd=/dev/stdin --dry-run=client -o json <<<"$line" \
-    | private_apply || fail "could not create the htpasswd Secret of the e2e registry"
-  kubectl -n e2e-registry patch deployment registry --type=strategic -p '{"spec": {"strategy": {"type": "Recreate", "rollingUpdate": null}, "template": {"spec": {
-    "volumes": [{"name": "auth", "secret": {"secretName": "registry-htpasswd"}}],
-    "containers": [{"name": "registry",
-      "env": [{"name": "REGISTRY_AUTH", "value": "htpasswd"}, {"name": "REGISTRY_AUTH_HTPASSWD_REALM", "value": "e2e"},
-              {"name": "REGISTRY_AUTH_HTPASSWD_PATH", "value": "/auth/htpasswd"}],
-      "volumeMounts": [{"name": "auth", "mountPath": "/auth", "readOnly": true}],
-      "readinessProbe": {"httpGet": null, "tcpSocket": {"port": 5000}}}]}}}}' >/dev/null \
-    || fail "could not turn on the login of the e2e registry"
+  private_registry_manifest "$E2E_ROOT/tests/e2e/registry.yaml" <<<"$line" | kubectl apply -f - >/dev/null \
+    || fail "could not deploy the e2e registry with a login"
 }
 
 # private_registry_login <host:port>: a helm login that lives in E2E_PRIVATE_DIR only.
 private_registry_login() {
   export HELM_REGISTRY_CONFIG="$E2E_PRIVATE_DIR/helm-registry.json"
-  printf '%s' "$E2E_REG_PASSWORD" | helm registry login "$1" --plain-http --username "$E2E_REG_USER" --password-stdin >/dev/null 2>&1 \
-    || fail "helm registry login to the e2e registry failed"
+  local out
+  out="$(printf '%s' "$E2E_REG_PASSWORD" | helm registry login "$1" --plain-http --username "$E2E_REG_USER" --password-stdin 2>&1)" \
+    || fail "helm registry login to the e2e registry failed: $(private_redact "$E2E_PRIVATE_DIR/patterns" <<<"$out")"
 }
 
 # _registry_code <url> [password]: the HTTP code of a GET, with no login or with this password.

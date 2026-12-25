@@ -14,8 +14,11 @@ E2E_REG_REPO="registry.e2e-registry.svc:5000/charts"
 # keelson.selfSource, and the chart under test is not published (#129).
 # With E2E_REG_PRIVATE set (MODULES=private, lib/private_sources.sh) the registry needs a login (#445).
 e2e_registry_push() {
-  kubectl apply -f "$E2E_ROOT/tests/e2e/registry.yaml" >/dev/null || fail "could not apply tests/e2e/registry.yaml"
-  if [[ -n "${E2E_REG_PRIVATE:-}" ]]; then private_registry_lock; fi
+  if [[ -n "${E2E_REG_PRIVATE:-}" ]]; then
+    private_registry_apply
+  else
+    kubectl apply -f "$E2E_ROOT/tests/e2e/registry.yaml" >/dev/null || fail "could not apply tests/e2e/registry.yaml"
+  fi
   kubectl -n e2e-registry rollout status deployment/registry --timeout=180s >/dev/null \
     || fail "the e2e registry did not roll out"
 

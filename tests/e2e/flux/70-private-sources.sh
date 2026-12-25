@@ -96,17 +96,17 @@ private_patterns <"$tmp/good.json" >"$tmp/patterns" || fail "could not make the 
 # shellcheck disable=SC2016  # expanded at exit, on purpose
 on_exit 'private_apply <"$tmp/good.json"'   # also after a failure in the middle
 
-out="$tmp/output.log"
+# Everything goes to $tmp first. The job uploads $E2E_CACHE/diagnostics, also when it is cancelled.
+diag="$tmp/diagnostics" upload="$E2E_CACHE/diagnostics/private-sources"
+mkdir "$diag"
 set +e   # not `|| rc=$?`: that would turn set -e off inside checks
-( set -e; checks ) >"$out" 2>&1
+( set -e; checks ) >"$diag/output.log" 2>&1
 rc=$?
 set -e
-diag="$E2E_CACHE/diagnostics/private-sources"
-rm -rf "$diag"; mkdir -p "$diag"
 engine_diagnostics "$diag" >/dev/null 2>&1 || true
 k get events --sort-by=.lastTimestamp >"$diag/events.txt" 2>&1 || true
 # Scan first, print afterwards: a password never reaches the job log.
-private_scan "$tmp/patterns" "$out" "$E2E_CACHE/diagnostics" || fail "a password is in the output or the diagnostics, or the scan did not run. The output is held back"
-cat "$out"
+private_publish "$tmp/patterns" "$diag" "$upload" || fail "a password is in the output or the diagnostics, or the scan did not run. Both are deleted"
+cat "$upload/output.log"
 (( rc == 0 )) || fail "private sources: a check failed (above)"
 log "private sources: OK"

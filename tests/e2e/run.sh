@@ -206,9 +206,17 @@ collect_diagnostics() {
 run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi   # registry port-forward (#129)
   if (( E2E_EXIT_RC != 0 )); then
-    collect_diagnostics
-    # The job uploads this folder. On a leak, or when the scan can't run, nothing is left of it (#445).
-    if [[ "$MODULES" == private ]]; then private_scan "${E2E_PRIVATE_DIR:-}/patterns" "$DIAG" || rm -rf "$DIAG"; fi
+    # The job uploads $DIAG, also when it is cancelled. With passwords in the cluster (MODULES=private, #445),
+    # collect somewhere else, and move the files there only after a clean scan.
+    if [[ -s "${E2E_PRIVATE_DIR:-/nonexistent}/patterns" ]]; then
+      local upload="$DIAG"
+      rm -rf "$upload"
+      DIAG="$E2E_PRIVATE_DIR/diagnostics"
+      collect_diagnostics
+      private_publish "$E2E_PRIVATE_DIR/patterns" "$DIAG" "$upload" || true
+    else
+      collect_diagnostics
+    fi
   fi
   if [[ -n "${E2E_PRIVATE_DIR:-}" ]]; then rm -rf "$E2E_PRIVATE_DIR"; fi
 }
@@ -360,6 +368,7 @@ fi
 log "e2e ($MODULES): PASS in $(( SECONDS ))s"
 
 if [[ "${KEEP:-0}" == 1 ]]; then
+  if [[ -n "${E2E_PRIVATE_DIR:-}" ]]; then rm -rf "$E2E_PRIVATE_DIR"; fi   # the exit handler never runs from here
   trap - EXIT
   keep_gateway_forward
 fi
