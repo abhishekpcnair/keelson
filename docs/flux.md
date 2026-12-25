@@ -14,7 +14,8 @@ Kubeflow manifests, at a pinned release. With `gitops.engine: flux`, those are F
 >
 > - A root ArgoCD Application has no guard. ArgoCD renders the chart without reading the cluster. Setting `gitops.engine: flux`
 >   there makes ArgoCD prune every Keelson Application, while Flux takes over the same workloads.
-> - The guard looks only in the namespace `argocd.namespace` (default `argocd`).
+> - The guard reads the Applications of every namespace. On a cluster that has ArgoCD, whoever runs Helm must be allowed to list
+>   `applications.argoproj.io` in all namespaces. Without that right, Helm stops with a `forbidden` error.
 > - Nothing stops a change from Flux to ArgoCD.
 
 ## Before you start
@@ -28,14 +29,16 @@ Kubeflow manifests, at a pinned release. With `gitops.engine: flux`, those are F
 | Network | The controllers read `github.com` and `ghcr.io` |
 | Room | Kubeflow is large. Plan for about 16 GB of RAM ([Quickstart](quickstart-kind.md#before-you-start)) |
 
+This page uses the namespace `flux-system`. If your controllers run in another namespace, set `gitops.flux.namespace` to it.
+Then put your namespace in place of `flux-system` in every command below. Every `flux` command needs `-n <namespace>`:
+without it the CLI reads `flux-system`. Another namespace is not yet verified end to end.
+
 Check Flux first. No line may start with a cross (`✗`), and the last line must be `all checks passed`.
 Lines that start with `►` are normal:
 
 ```sh
-flux check
+flux check -n flux-system
 ```
-
-If your controllers run in another namespace, set `gitops.flux.namespace` and use that name in every command below. This is not yet verified end to end.
 
 No cluster yet? This makes a Kind cluster with Flux 2.10.2 and without ArgoCD:
 
@@ -113,7 +116,7 @@ How much it helps, on Kind in CI. These are single runs, not a benchmark:
       -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=20m
     ```
 
-    To watch it instead, run `flux get kustomizations --watch`. `dependency ... is not ready` is normal during an install.
+    To watch it instead, run `flux get kustomizations -n flux-system --watch`. `dependency ... is not ready` is normal during an install.
 
 4. Open the dashboard:
 
@@ -225,6 +228,9 @@ Remove the Keelson release before you run `flux uninstall`.
 
 - **No move from ArgoCD.** Install Keelson with Flux on a cluster that does not have Keelson yet.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
+- **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
+  No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
+- **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
 - **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations` and `flux get helmreleases`.
@@ -239,14 +245,14 @@ You may still want your own HelmRelease or Kustomization around Keelson. It is u
 - A Kustomization of yours that manages Keelson's Flux objects undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
 
 ```sh
-flux reconcile kustomization dashboard
+flux reconcile kustomization dashboard -n flux-system
 ```
 
 ## If something is not Ready
 
 ```sh
-flux get kustomizations
-flux get helmreleases
+flux get kustomizations -n flux-system
+flux get helmreleases -n flux-system
 kubectl -n flux-system describe kustomizations.kustomize.toolkit.fluxcd.io dashboard
 ```
 
@@ -259,20 +265,21 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 
 | Proven | How |
 |---|---|
-| The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | Run as printed, on one cluster. The chart came from the repository, because 0.6.0 is not published yet. For the profile releases, Flux pulled the published 0.5.2 chart. The CI checks of profiles and TLS use the chart under test for both |
+| The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | Run as printed then, on one cluster: the `flux` commands had no `-n flux-system` yet, which is the CLI's default. The chart came from the repository, because 0.6.0 is not published yet. For the profile releases, Flux pulled the published 0.5.2 chart. The CI checks of profiles and TLS use the chart under test for both |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
 | Turning off a module, a profile, a contributor or TLS deletes no workload or data | The data-safety check, by UID. It turns `pipelines` off and on, and deletes the `dashboard` Kustomization |
 | The commands that keep access on uninstall | The same check, with two profiles. All 9 access objects stayed |
-| Helm refuses engine `flux` when Keelson's Applications exist | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application and a stand-in CRD. No ArgoCD ran there |
+| Helm refuses engine `flux` when Keelson's Applications exist, in any namespace | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application outside `argocd.namespace` and a stand-in CRD. No ArgoCD ran there |
+| Helm refuses engine `flux` when the Kustomization CRD has no `spec.ignore` | A real `helm upgrade` and `helm install` on a running install, with a copy of the CRD without that field. Nothing changed. No old Flux ran there |
 
 | Not yet verified end to end | |
 |---|---|
 | `helm install` and `helm upgrade` with 0.6.0 from the registry | It can run only after the release |
 | `git clone`, `make kind-up` and `kubectl config use-context` as one block | CI runs `make kind-up` with `KEELSON_ENGINE=flux` on its own checkout |
-| `flux get kustomizations --watch`, and `helm template` to see the objects | Not run as part of the guide |
+| `flux get kustomizations -n flux-system --watch`, and `helm template` to see the objects | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |

@@ -5,9 +5,12 @@ talks to it (helm install, helm upgrade, --dry-run=server). `helm template`, and
 an empty answer and is NOT guarded.
 - Old Flux: the Kustomization CRD is there, but its v1 schema lacks a field that Keelson writes. The API
   server would drop the field without an error, and deletionPolicy is what keeps the workloads.
-- Engine change: Keelson Applications exist in argocd.namespace. It does not test .Release.IsUpgrade: a new
-  release over an install that a root Application manages must fail too. `lookup` returns an error for a kind
-  the cluster does not serve, so the .Capabilities test must come first.
+- Engine change: Keelson Applications exist, in any namespace: the ArgoCD that manages them need not run in
+  argocd.namespace of these values (#429). So where the cluster serves the Application kind, whoever runs Helm
+  must be allowed to list applications.argoproj.io in all namespaces, or the render fails with "forbidden".
+  It does not test .Release.IsUpgrade: a new release over an install that a root Application manages must
+  fail too. `lookup` returns an error for a kind the cluster does not serve, so the .Capabilities test must
+  come first.
 Call with the root context.
 */}}
 {{- define "keelson.flux.preflight" -}}
@@ -24,10 +27,9 @@ Call with the root context.
 {{- end -}}
 {{- end -}}
 {{- if .Capabilities.APIVersions.Has "argoproj.io/v1alpha1/Application" -}}
-{{- $ns := .Values.argocd.namespace -}}
-{{- range $app := (lookup "argoproj.io/v1alpha1" "Application" $ns "").items -}}
+{{- range $app := (lookup "argoproj.io/v1alpha1" "Application" "" "").items -}}
 {{- if eq (dig "metadata" "labels" "app.kubernetes.io/part-of" "" $app) "keelson" -}}
-{{- fail (printf "gitops.engine: flux: ArgoCD already manages Keelson in this cluster (Application %s in namespace %s). Moving an install from ArgoCD to Flux is not supported. Keep gitops.engine: argocd (docs/adr/0012-flux-engine.md, point 8)" $app.metadata.name $ns) -}}
+{{- fail (printf "gitops.engine: flux: ArgoCD already manages Keelson in this cluster (Application %s in namespace %s). Moving an install from ArgoCD to Flux is not supported. Keep gitops.engine: argocd (docs/adr/0012-flux-engine.md, point 8)" $app.metadata.name $app.metadata.namespace) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

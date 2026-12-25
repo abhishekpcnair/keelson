@@ -3,19 +3,20 @@
 # The engine-change guard on a real API server (#397, ADR 0012 point 8): Helm with engine flux must fail when
 # Keelson's ArgoCD Applications are in the cluster, for an upgrade and for a new release. Every helm call is
 # a server-side dry run: nothing is installed. The check plants a stub Application CRD and one Application
-# (no ArgoCD runs here) and removes both. A root Application is not guarded and not tested here.
+# (no ArgoCD runs here) and removes both. The Application is in a namespace that argocd.namespace does not
+# name: the guard looks in every namespace (#429). A root Application is not guarded and not tested here.
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 crd=applications.argoproj.io
-app_ns=argocd   # argocd.namespace, the chart default
+app_ns=keelson-guard-check   # not argocd.namespace (argocd): ArgoCD may run anywhere
 ns="$(engine_namespace)"
 want="ArgoCD already manages Keelson in this cluster (Application guard-check in namespace $app_ns)"
 
 # Only ever delete what this script made.
 [[ -z "$(kubectl get crd "$crd" --ignore-not-found -o name)" ]] || fail "CRD $crd exists: this check needs a cluster without ArgoCD"
-[[ -z "$(kubectl get namespace "$app_ns" --ignore-not-found -o name)" ]] || fail "namespace $app_ns exists: this check needs a cluster without ArgoCD"
+[[ -z "$(kubectl get namespace "$app_ns" --ignore-not-found -o name)" ]] || fail "namespace $app_ns exists: this check makes and deletes it"
 values="$(mktemp)"
 # shellcheck disable=SC2016  # expanded at exit, on purpose
 on_exit 'rm -f "$values"; kubectl delete crd "$crd" --ignore-not-found --timeout=60s; kubectl delete namespace "$app_ns" --ignore-not-found --timeout=60s'

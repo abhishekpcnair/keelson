@@ -1,7 +1,7 @@
 """The two in-cluster guards of `gitops.engine: flux` (#397, ADR 0012 point 8). `lookup` needs an API server, so
-most cases run `helm install --dry-run=server` against a small stub. No case here is a `helm upgrade`. Only
-tests/e2e/flux/50-engine-guard.sh covers that path, on a real cluster and for the engine-change guard only: nothing
-runs the old-Flux guard on an upgrade. Run: python3 -m unittest hack/test_flux_guard.py (needs helm)"""
+most cases run `helm install --dry-run=server` against a small stub. No case here is a `helm upgrade`. Two checks
+cover that path on a real cluster: tests/e2e/flux/50-engine-guard.sh for the engine-change guard, and
+55-old-flux-guard.sh for the old-Flux guard. Run: python3 -m unittest hack/test_flux_guard.py (needs helm)"""
 import http.server
 import json
 import os
@@ -13,7 +13,7 @@ import unittest
 
 CHART = pathlib.Path(__file__).resolve().parent.parent / "charts/keelson"
 KS_CRD = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/kustomizations.kustomize.toolkit.fluxcd.io"
-APPS = "/apis/argoproj.io/v1alpha1/namespaces/%s/applications"
+APPS = "/apis/argoproj.io/v1alpha1/applications"   # every namespace: ArgoCD need not run in argocd.namespace (#429)
 OLD_FLUX = "gitops.engine: flux needs Flux 2.9 or newer: the Kustomization CRD in this cluster has no spec."
 MANAGED = "ArgoCD already manages Keelson in this cluster (Application dex in namespace %s)"
 
@@ -24,9 +24,9 @@ def crd(*fields, version="v1"):
             "spec": {"versions": [{"name": version, "schema": schema}, {"name": "v1beta2", "schema": {}}]}}
 
 
-def apps(*labels):
+def apps(*labels, ns="argocd"):
     return {"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationList", "metadata": {}, "items": [
-        {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "dex", **({"labels": lb} if lb else {})}}
+        {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application", "metadata": {"name": "dex", "namespace": ns, **({"labels": lb} if lb else {})}}
         for lb in labels]}
 
 
@@ -125,18 +125,18 @@ class InCluster(unittest.TestCase):
         self.fails(OLD_FLUX + "ignore", {KS_CRD: crd("deletionPolicy")})   # Flux 2.8
         self.fails(OLD_FLUX + "deletionPolicy", {KS_CRD: crd("deletionPolicy", "ignore", version="v1beta1")})
 
-    def test_a_keelson_application_fails_in_the_argocd_namespace_only(self):
-        self.fails(MANAGED % "argocd", {**NEW_FLUX, APPS % "argocd": apps(None, {"app.kubernetes.io/part-of": "other"}, KEELSON)})
-        self.fails(MANAGED % "cd", {**NEW_FLUX, APPS % "cd": apps(KEELSON)}, "--set", "argocd.namespace=cd")
-        self.fails(MANAGED % "argocd", {**NEW_FLUX, APPS % "argocd": apps(KEELSON)})
+    def test_a_keelson_application_fails_in_any_namespace_and_names_it(self):
+        self.fails(MANAGED % "argocd", {**NEW_FLUX, APPS: apps(None, {"app.kubernetes.io/part-of": "other"}, KEELSON)})
+        self.fails(MANAGED % "gitops-tools", {**NEW_FLUX, APPS: apps(KEELSON, ns="gitops-tools")})   # argocd.namespace is still argocd
+        self.fails(MANAGED % "cd", {**NEW_FLUX, APPS: apps(KEELSON, ns="cd")}, "--set", "argocd.namespace=elsewhere")
 
     def test_other_applications_do_not_matter(self):
         for found in (apps(), apps(None, {"app.kubernetes.io/part-of": "other"})):
-            _, seen = self.passes({**NEW_FLUX, APPS % "argocd": found})
-            self.assertIn(APPS % "argocd", seen)
+            _, seen = self.passes({**NEW_FLUX, APPS: found})
+            self.assertIn(APPS, seen)
 
     def test_the_argocd_engine_reads_nothing(self):
-        r, seen = self.passes({KS_CRD: crd(), APPS % "argocd": apps(KEELSON)}, engine="argocd")
+        r, seen = self.passes({KS_CRD: crd(), APPS: apps(KEELSON)}, engine="argocd")
         self.assertIn("kind: Application", r.stdout)
         self.assertFalse([p for p in seen if p == KS_CRD or p.endswith("/applications")])
 

@@ -80,6 +80,8 @@ source:
   ArgoCD treats anything else as a range, and it can't pin a Helm OCI chart by digest.
 - A private registry needs an ArgoCD repository Secret (`type: helm`, `enableOCI: "true"`).
   Keelson never renders it.
+- Under Flux, a private registry or a private mirror of the Kubeflow manifests does not work in this release:
+  Keelson's Flux sources have no `secretRef` ([Limits](../flux.md#limits)).
 - A component gets `SkipDryRunOnMissingResource` and no `CreateNamespace`.
 - `appSpecOverride.source` is rejected for a component.
 - `component` is internal. Never set it.
