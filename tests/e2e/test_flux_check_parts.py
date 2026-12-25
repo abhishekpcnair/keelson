@@ -1,5 +1,5 @@
 """Offline tests (#427) of two parts of the Flux checks, cut out of the scripts and run against a stub kubectl:
-`track` of flux/90-data-safety.sh, the reads of flux/40-upgrade-order.sh and step 1 of flux/60-helmrelease.sh (#441). Needs no cluster.
+`track` of lib/flux_track.sh, the reads of flux/40-upgrade-order.sh and step 1 of flux/60-helmrelease.sh (#441). Needs no cluster.
 Run: python3 -m unittest tests/e2e/test_flux_check_parts.py"""
 import json
 import os
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 E2E = pathlib.Path(__file__).resolve().parent
-TRACK = re.search(r"(?ms)^TRACK_PY='(.*?)'$", (E2E / "flux/90-data-safety.sh").read_text())[1]
+TRACK = re.search(r"(?ms)^TRACK_PY='(.*?)'$", (E2E / "lib/flux_track.sh").read_text())[1]
 READS = "\n".join(re.findall(r"(?ms)^(?:has_label|has_binding|one_controller)\(\) \{$.*?^\}$", (E2E / "flux/40-upgrade-order.sh").read_text()))
 OWNERSHIP = re.search(r"(?ms)^OWNERSHIP_PY='(.*?)'$", (E2E / "flux/60-helmrelease.sh").read_text())[1]
 STUB = """#!/usr/bin/env python3
