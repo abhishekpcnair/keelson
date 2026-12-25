@@ -1,5 +1,6 @@
-"""Offline tests (#427) of two parts of the Flux checks, cut out of the scripts and run against a stub kubectl:
-`track` of flux/90-data-safety.sh and the reads of flux/40-upgrade-order.sh. Needs no cluster.
+"""Offline tests (#427) of three parts of the Flux checks, cut out of the scripts:
+`track` of flux/90-data-safety.sh and the reads of flux/40-upgrade-order.sh, run against a stub kubectl, and
+the watch check of flux/32-ignore-knative.sh (#434). Needs no cluster.
 Run: python3 -m unittest tests/e2e/test_flux_check_parts.py"""
 import json
 import os
@@ -13,6 +14,7 @@ import unittest
 E2E = pathlib.Path(__file__).resolve().parent
 TRACK = re.search(r"(?ms)^TRACK_PY='(.*?)'$", (E2E / "flux/90-data-safety.sh").read_text())[1]
 READS = "\n".join(re.findall(r"(?ms)^(?:has_label|has_binding|one_controller)\(\) \{$.*?^\}$", (E2E / "flux/40-upgrade-order.sh").read_text()))
+WATCH = "\n".join(re.findall(r"(?ms)^other_rules\(\) \{$.*?^\}$|^events\(\) \{[^\n]*$", (E2E / "flux/32-ignore-knative.sh").read_text()))
 STUB = """#!/usr/bin/env python3
 import json, os, sys
 a = [x for x in sys.argv[1:] if not x.startswith("--request-timeout")]
@@ -121,6 +123,39 @@ class UpgradeOrderReads(Stubbed):
         pod = "profiles-deployment-1-a\nother-1\n"
         self.assertEqual(self.read("one_controller", {"pods": pod})[0], 0)
         self.assertEqual(self.read("one_controller", {"pods": pod + "profiles-deployment-2-b\n"})[0], 1)
+
+
+class KnativeWatch(unittest.TestCase):
+    """#434: the watch events of a webhook configuration. Upstream's shipped rules are not empty, so a check for
+    "not empty" would miss an overwrite."""
+    RUNTIME = '[{"apiGroups":["serving.knative.dev"],"operations":["CREATE","UPDATE","DELETE"],"resources":["services","services/status"]}]'
+    SHIPPED = '[{"apiGroups":["serving.knative.dev"],"operations":["CREATE","UPDATE"],"resources":["services"]}]'
+
+    def bash(self, rules, call):
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            kinds = ["ADDED"] + ["MODIFIED"] * (len(rules) - 1)
+            (tmp / "watch").write_text("".join(f"{k} {r}\n" for k, r in zip(kinds, rules)))
+            (tmp / "rules").write_text(self.RUNTIME)
+            return subprocess.run(["bash", "-euo", "pipefail", "-c", WATCH + "\n" + call], cwd=d, capture_output=True, text=True)
+
+    def other(self, *rules):
+        r = self.bash(rules, "other_rules watch rules")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        return int(r.stdout)
+
+    def test_only_the_runtime_rules_pass(self):
+        run, ship = self.RUNTIME, self.SHIPPED
+        self.assertEqual(self.other(run, run, run), 0)
+        self.assertEqual(self.other(run, run, ship, run), 1)   # Flux wrote the shipped rules, Knative repaired them
+        self.assertEqual(self.other(run, run, "", run), 1)
+        self.assertEqual(self.other(run, run, "[]", run), 1)
+        self.assertEqual(self.other(run, run + "x", run), 1)   # the whole line, not a part of it
+
+    def test_three_events_are_needed(self):
+        for count, rc in ((2, 1), (3, 0), (4, 0)):
+            with self.subTest(count):
+                self.assertEqual(self.bash([self.RUNTIME] * count, "events watch 3").returncode, rc)
 
 
 if __name__ == "__main__":

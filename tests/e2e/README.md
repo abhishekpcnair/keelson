@@ -27,7 +27,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles` and `tls` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
+| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles`, `tls` and `knative` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
@@ -85,7 +85,7 @@ Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` list
 
 ### The Flux adapter
 
-`lib/engine_flux.sh` reads Flux Kustomizations and HelmReleases (#391). Its offline tests use a stub `kubectl` (`tests/e2e/test_engine_flux.sh`, `tests/e2e/test_flux_order.py`). On a cluster, the scopes `core:helm@flux` (#394), and `profiles:helm@flux` and `tls:helm@flux`, which have HelmReleases (#395), run it. For example: `KEELSON_ENGINE=flux make kind-up`, then `E2E_ENGINE=flux make e2e MODULES=core`.
+`lib/engine_flux.sh` reads Flux Kustomizations and HelmReleases (#391). Its offline tests use a stub `kubectl` (`tests/e2e/test_engine_flux.sh`, `tests/e2e/test_flux_order.py`). On a cluster, the scopes `core:helm@flux` (#394), and `profiles:helm@flux` and `tls:helm@flux`, which have HelmReleases (#395), and `knative:helm@flux` (#434) run it. For example: `KEELSON_ENGINE=flux make kind-up`, then `E2E_ENGINE=flux make e2e MODULES=core`.
 
 | Function | Under Flux |
 |---|---|

@@ -233,6 +233,9 @@ if [[ "$SCOPE" == knative:* ]]; then
   # knative.sh deleted its fixture without waiting. Upstream's script makes it again: it keeps the fixture
   # when its last check (403 without a JWT) fails, and with KNATIVE_HELM_KEEP_FIXTURE when it passes.
   k -n "$P1" wait --for=delete "$KSVC/$FIXTURE" --timeout=60s >/dev/null || fail "the Knative Service of knative.sh is still there"
+  # At exit, so after the check of step 8: the cluster keeps no test object.
+  # shellcheck disable=SC2016  # expanded at exit, on purpose
+  on_exit 'k -n "$P1" delete "$KSVC/$FIXTURE" "$AP/$FIXTURE" --ignore-not-found --timeout=60s'
   KNATIVE_HELM_KEEP_FIXTURE=true bash "$(upstream_dir)/tests/knative_serving_helm_smoke_test.sh" "$P1" \
     || echo "  upstream's script failed: expected without the JWT check. The next line checks what this step needs"
   k -n "$P1" wait --for=condition=Ready "$KSVC/$FIXTURE" --timeout=30s >/dev/null || fail "Knative Service $FIXTURE is not Ready before the step"
@@ -352,7 +355,12 @@ fi
 if [[ "$SCOPE" == tls:* ]]; then secret="$(uid secrets istio-system keelson-tls)"; fi
 uninstall "8"
 track "after the uninstall"
-if [[ "$SCOPE" == knative:* ]]; then same_ksvc "by the uninstall"; fi
+if [[ "$SCOPE" == knative:* ]]; then
+  same_ksvc "by the uninstall"
+  restarts="$(k -n "$NS" get pods -l app=kustomize-controller -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')"
+  [[ "$restarts" == 0 ]] || fail "want one kustomize-controller container with 0 restarts at the end, got '$restarts'"
+  log "  kustomize-controller has 0 restarts"
+fi
 if [[ "$SCOPE" == profiles:* ]]; then
   while read -r r n name _; do gone "$r" "$n" "$name"; done <"$W/access"
   log "  the $(grep -c . "$W/access") access objects are gone"

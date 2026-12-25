@@ -9,7 +9,7 @@ The runner fails when no check ran for the scope of the job. So every `@flux` sc
 |---|---|---|
 | `20-profile-added.sh` | `profiles:helm@flux` | A profile added to a running install settles, with a forced retry of the access release (ADR 0012 point 6). |
 | `30-ignore.sh` | `core:helm@flux`, `profiles:helm@flux` | Flux leaves runtime-owned fields alone after three forced reconciles and one real apply, and their owners can still write them (ADR 0012 point 5). |
-| `32-ignore-knative.sh` | `knative:helm@flux` | The same for the `rules` of the two Knative webhook configurations. It also fails when kustomize-controller restarted (#434). |
+| `32-ignore-knative.sh` | `knative:helm@flux` | Flux never changes the `rules` of the two Knative webhook configurations, also not for a moment, and Knative can still write them. It also fails when kustomize-controller restarted (#434). |
 | `40-upgrade-order.sh` | `profiles:helm@flux` | One upgrade that changes a Kustomization and both profile releases settles (ADR 0012 point 4). |
 | `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster, in any namespace (#397, #429). |
 | `55-old-flux-guard.sh` | `core:helm@flux` | A real `helm upgrade` and `helm install` fail and change nothing when the Kustomization CRD has no `spec.ignore` (#429). It restores the CRD. |
