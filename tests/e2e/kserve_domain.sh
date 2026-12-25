@@ -31,6 +31,7 @@ APPS=(kubeflow-istio-resources knative-serving kserve)
 # Main steps get 720s in total; the restore gets at most 300s. Flux looks at a dependency that is
 # not ready again after 30s, and kserve is the third in a chain.
 DEADLINE=$((SECONDS + 720))
+INGRESS_WAIT=120; [[ "$E2E_ENGINE" != flux ]] || INGRESS_WAIT=240
 
 for bin in kubectl helm; do command -v "$bin" >/dev/null || fail "missing '$bin' on PATH"; done
 for app in "${APPS[@]}"; do
@@ -123,7 +124,7 @@ until_ok 240 domain_ok || fail "config-domain keys are '$(domain_keys 2>/dev/nul
 
 # 2. KServe's ingressDomain.
 log "2/4 Waiting for inferenceservice-config ingressDomain $DOMAIN"
-until_ok 240 ingress_ok || fail "inferenceservice-config ingressDomain is '$(ingress_domain 2>/dev/null || true)', want $DOMAIN"
+until_ok "$INGRESS_WAIT" ingress_ok || fail "inferenceservice-config ingressDomain is '$(ingress_domain 2>/dev/null || true)', want $DOMAIN"
 for app in knative-serving kserve; do
   until_ok 120 ready "$app" || fail "$app is $(app_state "$app"), not ready"
 done

@@ -36,6 +36,7 @@ on_failure() {  # registered with on_exit: the HelmRelease conditions and the co
     mkdir -p "$E2E_CACHE/diagnostics/flux-data-safety"
     engine_diagnostics "$E2E_CACHE/diagnostics/flux-data-safety" || true
   fi
+  if [[ "$SCOPE" == kserve* ]]; then k -n "$P1" delete inferenceservices.serving.kserve.io keelson-e2e-kept --ignore-not-found --wait=false >/dev/null 2>&1 || true; fi
   rm -rf "$W"
 }
 on_exit on_failure
@@ -267,7 +268,7 @@ if [[ "$SCOPE" == kserve* ]]; then
     [[ "$kc_restarts" == 0 && -z "$kc_last" ]] || fail "STOP (#435): want one kustomize-controller pod with 0 restarts, got '$kc_restarts' restarts (last end: ${kc_last:-none}); do not raise its limits, report it"
     peak="$(docker exec "$kc_node" sh -c "cat \$(find /sys/fs/cgroup -type d \\( -name '*pod${kc_uid//-/_}*' -o -name '*pod$kc_uid*' \\) | head -n 1)/memory.peak" 2>/dev/null || true)"
     if [[ "$peak" =~ ^[0-9]+$ ]]; then peak="$(( peak / 1048576 )) MiB"; else peak="not measured"; fi
-    log "  kustomize-controller: 0 restarts, no OOM kill, peak memory of its pod: $peak"
+    log "  kustomize-controller: 0 restarts, no OOM kill, peak memory of its pod, file cache included: $peak"
   }
 
   log "S. Disable kserve and kserve-ui: the CRDs, the namespace, the workloads and an InferenceService stay. Enable them: adopted"
@@ -276,7 +277,7 @@ if [[ "$SCOPE" == kserve* ]]; then
     | k apply -f - >/dev/null || fail "could not create InferenceService $KEPT"
   isvc="$(uid "$ISVC" "$P1" "$KEPT")"
   [[ -n "$isvc" ]] || fail "InferenceService $KEPT is not there before the step"
-  same_isvc() { [[ "$(uid "$ISVC" "$P1" "$KEPT")" == "$isvc" ]] || fail "InferenceService $KEPT was lost or replaced $1"; }
+  same_isvc() { [[ "$(k -n "$P1" get "$ISVC" "$KEPT" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}')" == "$isvc " ]] || fail "InferenceService $KEPT was lost, replaced or is being deleted $1"; }
   kserve_ids() { for n in kserve kserve-ui; do k -n "$NS" get "$KS" "$n" -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}' || return 1; done | sort; }
   kserve_ids >"$W/kserve" || fail "could not read the inventories of kserve and kserve-ui"
   for kind in apiextensions.k8s.io_CustomResourceDefinition apps_Deployment _Namespace serving.kserve.io_ClusterServingRuntime; do

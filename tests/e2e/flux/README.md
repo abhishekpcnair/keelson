@@ -13,7 +13,7 @@ The runner fails when no check ran for the scope of the job. So every `@flux` sc
 | `40-upgrade-order.sh` | `profiles:helm@flux` | One upgrade that changes a Kustomization and both profile releases settles (ADR 0012 point 4). |
 | `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster, in any namespace (#397, #429). |
 | `55-old-flux-guard.sh` | `core:helm@flux` | A real `helm upgrade` and `helm install` fail and change nothing when the Kustomization CRD has no `spec.ignore` (#429). It restores the CRD. |
-| `62-kserve-webhook-down.sh` | `kserve:helm@flux` | With `kserve-controller-manager` at 0 replicas, a reconcile of `kserve` fails on the webhook and changes nothing. A changed value then waits, until the one command of `docs/flux.md` ("KServe controller down") lets Flux apply it. It runs that command as the page prints it, and it restores the cluster on every exit (#435). |
+| `62-kserve-webhook-down.sh` | `kserve:helm@flux` | With `kserve-controller-manager` at 0 replicas, a reconcile of `kserve` fails on the webhook after its first stage (CRDs, ClusterRoles, Namespaces), and a model pod and an InferenceService are refused. A changed value then waits, until the one command of `docs/flux.md` ("KServe controller down") lets Flux apply it. It runs that command as the page prints it, and it restores the cluster on every exit (#435). |
 | `90-data-safety.sh` | `core:helm@flux`, `profiles:helm@flux`, `tls:helm@flux`, `knative:helm@flux`, `kserve:helm@flux`, `kserve-jwt:helm@flux` | No workload or data is deleted when a Flux object goes (ADR 0012 point 3). It ends with `helm uninstall keelson`. |
 
 ## Add a check

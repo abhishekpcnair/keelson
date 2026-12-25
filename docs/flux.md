@@ -240,21 +240,26 @@ Remove the Keelson release before you run `flux uninstall`.
 
 ### KServe controller down
 
-Flux tests every object of a module against the cluster before it applies one of them.
+Flux tests the objects of a module against the cluster before it applies them.
 KServe checks its 15 `ClusterServingRuntime` objects with a webhook, and `kserve-controller-manager` serves that webhook.
 So while this controller is down, the `kserve` Kustomization is not Ready. Its message names the webhook
-`clusterservingruntime.kserve-webhook-server.validator`. Flux changes nothing, and models that run keep running.
+`clusterservingruntime.kserve-webhook-server.validator`.
 
-- **The controller comes back by itself.** Do nothing. The next try of Flux passes.
-- **The fix is in the module itself.** For example, a Keelson upgrade brings a new controller image. Flux can't apply it:
-  the fix waits behind the webhook that it would repair. Delete the webhook configuration:
+- **Flux still applies its first stage:** CRDs, ClusterRoles and Namespaces. Nothing else of the module changes. So an upgrade can bring new CRDs while the old controller is still the installed one.
+- **KServe itself is down too**, under any engine. The same controller serves the webhooks for InferenceServices and for model pods. A model that runs keeps answering. But no model pod can start: nothing restarts, moves to another node or scales up from zero, and you can't create or change an InferenceService. The command below does not help with that.
+
+If the controller comes back by itself, do nothing. The next try of Flux passes.
+
+If the fix is in the module itself (for example, a Keelson upgrade brings a new controller image), do the upgrade first.
+When the message of `kserve` names the webhook, delete the webhook configuration:
 
 ```sh
 kubectl delete validatingwebhookconfiguration clusterservingruntime.serving.kserve.io
 ```
 
 Flux tries again within a minute. It applies what waited, and it creates the webhook configuration again.
-Until then, nothing checks a `ClusterServingRuntime` that you create or change.
+If the new controller does not start, `kserve` fails in the same way on the next reconcile: fix the cause, then run the command again.
+While the configuration is gone, nothing checks a `ClusterServingRuntime` that you create or change.
 [The KServe page](modules/kserve.md#under-flux) says what a cluster run has shown.
 
 ### If you wrap the chart yourself
@@ -288,8 +293,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Knative Serving (`knative-serving`, `cluster-local-gateway`) | Two early runs of the branch that adds it: 16 Kustomizations Ready, and the Knative smoke test. The second one also turned `knative-serving` off and on: 527 objects and a Knative Service kept their identity |
-| KServe (`kserve`, `kserve-ui`), without and with `auth.clusterLocalGateway.requireJwt` | One early run of the branch that adds it: 18 Kustomizations Ready, and the KServe smoke test. With the JWT check, upstream's tests 1 to 7 passed. Both modules were turned off and on: 97 objects and an InferenceService kept their identity |
-| [KServe controller down](#kserve-controller-down): the failure, and the command that gets you out | The same run, with the controller at 0 replicas. The reconcile failed and changed none of 52 objects. A changed `domain` did not reach the cluster. After the command, it was there in 45 seconds, with no forced reconcile. The controller was down by replica count, not by a broken image |
+| KServe (`kserve`, `kserve-ui`), without and with `auth.clusterLocalGateway.requireJwt` | Two early runs of the branch that adds it: 18 Kustomizations Ready, and the KServe smoke test. With the JWT check, upstream's tests 1 to 7 passed. Both modules were turned off and on: 97 objects and an InferenceService kept their identity |
+| [KServe controller down](#kserve-controller-down): the failure, and the command that gets you out | The same run, with the controller at 0 replicas. The reconcile failed. A changed `domain` did not reach the cluster. After the command, it was there in 45 and 56 seconds, with no forced reconcile. Shown by the check since then, not yet by a run named here: which stage Flux still applies, and that a model pod is refused. The controller was down by replica count, not by a broken image |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
@@ -306,7 +311,7 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
 | An upgrade between releases with Knative Serving or KServe on | v0.6.2 is the first release that can turn them on. With KServe, an upgrade that changes the controller image can meet [KServe controller down](#kserve-controller-down) |
-| kustomize-controller with more memory use than these runs | It peaked at 600 and 644 MiB with KServe on. Flux's default limit is 1 Gi. Keelson does not install Flux and does not change the limit |
+| kustomize-controller with more memory use than these runs | Its pod peaked at 600 to 644 MiB with KServe on (the kernel's count, file cache included). Flux's default limit is 1 Gi. Keelson does not install Flux and does not change the limit |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |
