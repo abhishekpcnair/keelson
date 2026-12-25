@@ -22,7 +22,8 @@ A rollback in Keelson is a change of the release tag, in Git or with `kubectl`.
 
 ## Under Flux
 
-This section is for `gitops.engine: flux` (experimental). It is **not yet verified end to end**.
+This section is for `gitops.engine: flux` (experimental). The roll-back command below was run on Kind, from a **finished** upgrade
+(#448). It was not run from a failed or interrupted upgrade. The other points are **not yet verified end to end**.
 The [table of paths](#choose-a-path) is the same for both engines: the API server's rules do not change. These points differ:
 
 - **Order.** There are no waves. Kustomizations that depend on the failed one wait for it. The HelmReleases
@@ -38,11 +39,33 @@ The [table of paths](#choose-a-path) is the same for both engines: the API serve
 
 - **Roll forward.** Fix the cause. Flux tries again by itself. To change objects by hand first, [pause Flux](backup-restore.md#pause-flux).
 - **Roll back.** If you paused Flux, resume it first. Then run `helm upgrade` with the old version and the same values. It must
-  be a release that supports Flux. If Git manages the release, change the version there *(not run)*:
+  be a release that supports Flux (v0.6.0 or later). If Git manages the release, change the version there *(not run)*:
 
   ```sh
   helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <old version> -f values.yaml
   ```
+
+  Flux then walks back the same way it came. In the run, every object was Ready on v0.6.0 again after about 1 minute, or after 3 to
+  4 minutes when the upstream tag went back too. The six changed Deployments had their old image again, with the same UID. A
+  Workspace, its volume claim and a finished pipeline run kept their identity. The run did not check that the Workspace was Running
+  again, and did not read a file from its volume.
+  The command does not undo a CRD storage change or a database migration: the [table of paths](#choose-a-path) still applies.
+
+### A field that cannot change
+
+Some fields cannot change on a live object, for example `spec.selector` of a Deployment. When a new upstream tag changes one, Flux
+cannot apply the object. It does not delete and recreate it. The Kustomization stays not Ready and retries every minute, and the
+Kustomizations that depend on it wait. This is read in the Flux 2.10 source. It is **not yet verified end to end**.
+
+Read the message of the Kustomization:
+
+```sh
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io <module> \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
+```
+
+Then choose: [roll back](#under-flux) to the old release, or delete the named object yourself so that Flux creates it again.
+Deleting a Deployment stops its pods for a short time. Never delete a CRD, a PVC or a Namespace this way.
 
 ### A profile namespace is missing
 

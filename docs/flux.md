@@ -230,7 +230,8 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
 - **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
   No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
-- **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
+- **Upgrade between releases: run on Kind only, with `helm upgrade`.** From v0.6.0 to a chart with a new version, also with a new upstream tag, and back
+  ([what was run](upgrade.md#what-flux-does)). Not run: an upgrade where upstream removes an object or changes a field that cannot change.
 - **A HelmRelease of your own is new.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is planned for testing. It is not yet verified end to end.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
@@ -340,6 +341,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
 | Turning off a module, a profile, a contributor or TLS deletes no workload or data | The data-safety check, by UID. It turns `pipelines` off and on, and deletes the `dashboard` Kustomization |
+| Upgrade from v0.6.0 to a chart with a new version with `helm upgrade`, and back to v0.6.0 | Two runs: every object Ready, and no CRD, PVC, Profile, Workspace, pipeline run, workload, Namespace or access object lost or replaced. The chart under test had the templates of v0.6.0 and came from a test registry |
+| The same upgrade with a new upstream tag (`26.10.0-rc1` to `26.10.0`), and back | Two runs. The upstream source was replaced, and six Deployments changed image and kept their UID. Going back restored the images |
 | The commands that keep access on uninstall | The same check, with two profiles. All 9 access objects stayed |
 | Helm refuses engine `flux` when Keelson's Applications exist, in any namespace | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application outside `argocd.namespace` and a stand-in CRD. No ArgoCD ran there |
 | Helm refuses engine `flux` when the Kustomization CRD has no `spec.ignore` | A real `helm upgrade` and `helm install` on a running install, with a copy of the CRD without that field. Nothing changed. No old Flux ran there |
@@ -350,7 +353,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
-| Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
+| An upgrade where an object leaves the upstream source, moves to another module, or changes a field that cannot change | Read in the Flux source only. One try to run it did not get as far as the upgrade |
+| The way back from an upgrade that stopped half way | The way back ran from a finished upgrade only |
+| An upgrade through a HelmRelease of the Keelson chart | The chart was upgraded with `helm upgrade` (#441) |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |
