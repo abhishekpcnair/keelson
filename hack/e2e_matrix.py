@@ -176,7 +176,8 @@ def build(scopes, modules, timeout="30m"):
             "scope": s,
             "module": module,
             "install": install,
-            "checks": " ".join(CHECKS.get(base, []) + ([FLUX_CHECKS] if engine == "flux" else [])),
+            # An upgrade scope ends on the old release again (the way back), so it runs no Flux checks.
+            "checks": " ".join(CHECKS.get(base, []) + ([FLUX_CHECKS] if engine == "flux" and not upgrade else [])),
             "free_disk": module in FREE_DISK,
             "timeout": timeout,
             "upgrade": upgrade,

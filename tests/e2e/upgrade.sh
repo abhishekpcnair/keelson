@@ -37,6 +37,9 @@ case "$MODULE" in
 esac
 export E2E_INSTALL="${E2E_INSTALL:-helm}"
 case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
+FROM_REF="${E2E_UPGRADE_FROM_REF:-}"
+[[ -z "$FROM_REF" || "$E2E_ENGINE" == flux ]] || fail "E2E_UPGRADE_FROM_REF is only for E2E_ENGINE=flux"
+[[ "$E2E_ENGINE" != flux || "$MODULE" != mlflow ]] || fail "the mlflow upgrade test is not ported to engine flux"
 UP="$E2E_CACHE/upgrade"
 HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
 mkdir -p "$UP"
@@ -77,6 +80,7 @@ grep -Eq "^  $MODULE\)" "$WT/tests/e2e/run.sh" \
   || fail "$FROM has no MODULES=$MODULE in tests/e2e/run.sh, so it can't install the '$MODULE' scenario; set E2E_UPGRADE_FROM to a later tag"
 # The old smoke tests read .cache/upstream/<manifestsRef> next to their own run.sh.
 ref="$(py -c "import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))['upstream']['manifestsRef'])" "$WT/charts/keelson/values.yaml")"
+ref="${FROM_REF:-$ref}"   # the old side runs this upstream tag; the seed step reads its cache
 make -s -C "$E2E_ROOT" upstream-cache TAG="$ref" >/dev/null || fail "could not fetch upstream $ref"
 mkdir -p "$WT/.cache"
 ln -sfn "$E2E_ROOT/.cache/upstream" "$WT/.cache/upstream"
@@ -103,11 +107,52 @@ else
   log "Context '${ctx:-<none>}' is not a Kind cluster; not pre-pulling the Workspace test image"
 fi
 
-# 3. The old release, with its own harness and smoke tests.
+# flux_release <what> <chart version> <chart url> <upstream tag> <helm args...>: install or upgrade to a
+# published chart, prove that the cluster runs it (the Helm release has that chart version, and
+# engine_converged), and wait for that up to E2E_TIMEOUT.
+flux_release() {
+  local what="$1" ver="$2" url="$3" tag="$4" start=$SECONDS limit="${E2E_TIMEOUT:-30m}" pending
+  shift 4
+  log "$what: helm upgrade --install keelson $url --version $ver $*"
+  helm upgrade --install keelson "$url" --version "$ver" -n "$E2E_ENGINE_NS" "$@" >/dev/null || fail "$what: helm failed"
+  helm list -n "$E2E_ENGINE_NS" -o json | grep -q "\"chart\":\"keelson-$ver\"" \
+    || fail "$what: the Helm release keelson does not have chart version $ver"
+  engine_settle "$ver" "$url" "$tag"
+  until pending="$(engine_converged "$ver" "$url" "$tag")"; do
+    if (( SECONDS - start >= ${limit%m} * 60 )); then
+      mkdir -p "$UP/old-diagnostics" && engine_diagnostics "$UP/old-diagnostics" >&2 || true
+      fail "$what: not Ready on chart $ver and upstream $tag after $limit: $pending"
+    fi
+    log "[$(( SECONDS - start ))s] $what: $pending"
+    sleep 30
+  done
+  log "$what: every Flux object is Ready on chart $ver ($url) and upstream $tag after $(( SECONDS - start ))s"
+  engine_status
+}
+
+# 3. The old release. ArgoCD: with its own harness and smoke tests. Flux: the published chart, from the
+# registry path in the tag's values.yaml, with the tag's values file. E2E_UPGRADE_FROM_REF also sets the
+# old upstream tag; the values schema allows only final tags, so only these old installs skip it.
+if [[ "$E2E_ENGINE" == flux ]]; then
+  [[ -f "$WT/charts/keelson/templates/flux.yaml" ]] || fail "$FROM has no Flux engine; set E2E_UPGRADE_FROM to v0.6.0 or later"
+  [[ "${E2E_TIMEOUT:-30m}" =~ ^[0-9]+m$ ]] || fail "E2E_TIMEOUT '$E2E_TIMEOUT' is not minutes, like 30m"
+  E2E_ENGINE_NS="$(engine_namespace "$WT/charts/keelson/values.yaml" "$values")"
+  export E2E_ENGINE_NS
+  engine_preflight
+  old_url="oci://$(py -c 'import sys, yaml
+s = yaml.safe_load(open(sys.argv[1]))["keelson"]["selfSource"]; print(s["repoURL"] + "/" + s["chart"])' "$WT/charts/keelson/values.yaml")" \
+    || fail "could not read keelson.selfSource from the values.yaml of $FROM"
+  old_args=(-f "$values" --set gitops.engine=flux)
+  [[ -z "$FROM_REF" ]] || old_args+=(--set "upstream.manifestsRef=$FROM_REF" --skip-schema-validation)
+  flux_release "old release $FROM" "$from_version" "$old_url" "$ref" "${old_args[@]}"
+  log "STEP 1 OF THE BUILD (#448): only the old install is in place; the upgrade is not built yet"
+  exit 0
+else
 log "Installing $FROM with its own tests/e2e/run.sh"
 env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOKE -u KEEP \
   bash "$WT/tests/e2e/run.sh" "$MODULE" \
   || fail "the $FROM install or its smoke tests failed (diagnostics: .cache/e2e/upgrade/old-diagnostics)"
+fi
 
 export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM" E2E_UPGRADE_MODULE="$MODULE"
 # 3b. Data made on the old release that the upgrade must keep (#236), from the tag's upstream cache.
