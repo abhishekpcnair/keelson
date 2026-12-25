@@ -40,6 +40,7 @@ case "$*" in
   *"get $flux -l "*" -o jsonpath="*) printf 'istio\n\ndashboard\nkeelson-profiles\nkeelson-profiles\n' ;;
   *"get $flux -l "*" -o json") sel="${all#* -l }"; objs "${sel%% *}" ;;
   *"get $flux -o json") objs ;;
+  *"get $flux,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson -o json") objs ;;
   *" annotate "*) : ;;
   *" get gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmcharts.source.toolkit.fluxcd.io -o yaml") echo "sources" ;;
   *" get "*".toolkit.fluxcd.io "*" --ignore-not-found -o wide") echo "NAME READY (${all#* get })" ;;
@@ -267,7 +268,41 @@ expect "engine_module_patches: a module of HelmReleases has none" "$(engine_modu
 expect "engine_module_patches: module not installed" "$(engine_module_patches spark 2>&1 || true)" \
   "engine_module_patches: no Kustomization or HelmRelease has the label keelson.io/module=spark"
 expect "engine_root_values: Flux has no root install" "$(rc engine_root_values)" 1
-expect "engine_settle: not supported yet" "$(engine_settle 2>&1 || true)" "e2e: FAIL: engine_settle is not supported yet with E2E_ENGINE=flux"
+expect "engine_module_namespaces: not supported yet" "$(rc engine_module_namespaces mlflow)" 1
+
+# engine_settle, engine_converged, engine_objects_json (#448): a release is its two sources and what reads them
+rel() {   # rel <upstream tag> <chart version> <revision of Kustomization dex> <the source dex reads>: one answer
+  python3 -c 'import json, sys
+tag, chart, rev, reads = sys.argv[1:]
+def o(kind, name, spec, **st):
+    ready = {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True", "reason": "ok"}]}
+    return json.dumps({"kind": kind, "metadata": {"name": name, "generation": 1}, "spec": spec, "status": {**ready, **st}})
+print(",".join([o("GitRepository", "up-" + tag, {"ref": {"tag": tag}}),
+                o("OCIRepository", "chart-" + chart, {"url": "oci://reg/keelson", "ref": {"tag": chart}}),
+                o("Kustomization", "dex", {"sourceRef": {"name": reads}}, lastAppliedRevision=rev),
+                o("HelmRelease", "keelson-profiles", {"chartRef": {"name": "chart-" + chart}}, lastAttemptedRevision=chart + "+abc")]))' "$@"
+}
+new=(0.6.1 oci://reg/keelson 26.10.0)
+old="$(rel 26.10.0-rc1 0.6.0 26.10.0-rc1@sha1:a up-26.10.0-rc1)"
+answers "$old" "$(rel 26.10.0 0.6.1 26.10.0-rc1@sha1:a up-26.10.0)"
+expect "engine_settle: waits until every object reads the sources of the release" "$(engine_settle "${new[@]}")" \
+  "==> settle: every Keelson Flux object reads the sources of 0.6.1"
+expect "engine_objects_json: the read" "$(last)" \
+  "kubectl --request-timeout=20s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson -o json"
+expect "engine_converged: Ready, but on the revision of the other release" "$(engine_converged "${new[@]}"; echo "rc=$?")" \
+  "Kustomization/dex has revision 26.10.0-rc1@sha1:a
+rc=1"
+answers "$old"
+expect "engine_settle: the other release is still there" "$(E2E_SETTLE_TIMEOUT=0m engine_settle "${new[@]}" 2>&1 || true)" \
+  "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: no GitRepository of this release no OCIRepository of this release GitRepository/up-26.10.0-rc1 is still there OCIRepository/chart-0.6.0 is still there Kustomization/dex reads up-26.10.0-rc1 HelmRelease/keelson-profiles reads chart-0.6.0"
+expect "engine_settle: a check that crashes (no chart version) does not pass" "$(unset E2E_CHART_VERSION; E2E_SETTLE_TIMEOUT=0m engine_settle 2>&1 | tail -n 1)" \
+  "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: the check itself failed"
+answers "$(rel 26.10.0 0.6.1 26.10.0@sha1:b up-26.10.0)"
+expect "engine_converged: the chart under test and this commit's upstream tag by default" \
+  "$(E2E_CHART_VERSION=0.6.1 E2E_REG_REPO=reg engine_converged; echo "rc=$?")" "rc=0"
+answers "$(rel 26.10.0 0.6.1 26.10.0@sha1:b up-26.10.0),$(obj Kustomization istio istio False/HealthCheckFailed)"
+expect "engine_converged: an object that is not Ready, and reads no source of the release" \
+  "$(engine_converged "${new[@]}")" "Kustomization/istio reads None"
 
 # engine_order_check runs lib/flux_order.py on the live Keelson objects
 order() {   # order <minute istio first succeeded> <minute dex first succeeded>

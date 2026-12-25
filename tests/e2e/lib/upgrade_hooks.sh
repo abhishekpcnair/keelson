@@ -6,14 +6,16 @@
 #                    seed.json names must be in before.json (--require). With MODULES=mlflow
 #                    (E2E_UPGRADE_MODULE, #373), read each seeded MLflow run back through the new server, which
 #                    must run the chart version of charts/keelson/modules/mlflow.yaml (lib/mlflow_upgrade.py read)
-#   snapshot <file>  CRDs, PVCs, Profiles and the Keelson Applications, as compact JSON; with seed.json,
-#                    also the Workspaces and the KFP runs of the namespaces it names
+#   snapshot <file>  CRDs, PVCs, Profiles and the engine's delivery objects, as compact JSON; with seed.json,
+#                    also the Workspaces and the KFP runs of the namespaces it names. Under Flux also every
+#                    Deployment, StatefulSet, DaemonSet and Namespace, and the objects of the Helm release
+#                    keelson-profiles-access
+#   back             Flux only, after the way back: write back.json and compare it with before.json
 #   seed             on the old release (#236): a pipeline run with upstream's pipeline_v2_test.py and
 #                    upstream's test Workspace with its PVC, from E2E_SEED_UPSTREAM; with
 #                    E2E_UPGRADE_MODULE=mlflow, also an MLflow run in each MLflow profile (#373);
 #                    writes seed.json
-# snapshot and seed still read Applications directly (lib/argocd_only.txt).
-# Environment: E2E_ENGINE_NS, E2E_CHART_VERSION, E2E_REG_REPO (from run.sh), ARGOCD_NS (from upgrade.sh), E2E_INSTALL,
+# Environment: E2E_ENGINE_NS, E2E_CHART_VERSION, E2E_REG_REPO (from run.sh), E2E_INSTALL, E2E_UPGRADE_FROM_REF,
 # E2E_UPGRADE_DIR, E2E_UPGRADE_FROM, E2E_UPGRADE_MODULE, E2E_SEED_UPSTREAM (the old tag's upstream cache; from upgrade.sh),
 # E2E_SETTLE_TIMEOUT (default 20m, whole minutes, one budget for all of settle).
 set -euo pipefail
@@ -21,7 +23,10 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 ns="$(engine_namespace)"
 kd() { kubectl --request-timeout=20s "$@"; }
-apps() { kd -n "$ns" get applications.argoproj.io -l app.kubernetes.io/part-of=keelson "$@"; }
+access_objects() { helm get manifest keelson-profiles-access -n "$ns" | kd get -f - -o json; }
+# What must keep its UID under Flux, and must be in before.json: an empty kind can't pass.
+FLUX_KEEP=(CustomResourceDefinition PersistentVolumeClaim Profile Workspace PipelineRun Deployment StatefulSet DaemonSet
+  Namespace Kustomization HelmRelease RoleBinding AuthorizationPolicy)
 seed_file="${E2E_UPGRADE_DIR:-}/seed.json"
 PROFILE=kubeflow-user-example-com   # the namespace of upstream's test Workspace and pipelines.sh's run
 
@@ -66,7 +71,11 @@ snapshot() {
   else
     echo '{"items":[]}' >"$d/2.json"
   fi
-  read_retry "$d/3.json" "the Keelson Applications" apps -o json
+  read_retry "$d/3.json" "the delivery objects of engine $E2E_ENGINE" engine_objects_json
+  if [[ "$E2E_ENGINE" == flux ]]; then
+    read_retry "$d/5.json" "the workloads and Namespaces" kd get deployments.apps,statefulsets.apps,daemonsets.apps,namespaces -A -o json
+    read_retry "$d/6.json" "the objects of the Helm release keelson-profiles-access" access_objects
+  fi
   local run_ns; local -a runs=()
   if [[ -n "$(seed_list Workspace/)" ]]; then
     read_retry "$d/4.json" "the Workspaces" kd get workspaces.kubeflow.org -A -o json
@@ -80,11 +89,22 @@ snapshot() {
   rm -rf "$d"
 }
 
+# compare [file] [upgrade_check.py compare options...]: the snapshot now (default after.json) against before.json.
 compare() {
-  local r rc=0; local -a require=()
-  snapshot "$E2E_UPGRADE_DIR/after.json"
+  local r rc=0 after="$E2E_UPGRADE_DIR/${1:-after.json}"; local -a require=("${@:2}")
+  if [[ "$E2E_ENGINE" == flux ]]; then
+    for r in "${FLUX_KEEP[@]}"; do require+=(--keep "$r"); done
+    if (( $# == 0 )); then   # after.json: the revisions say that the wait did not pass on the old release
+      engine_converged || fail "compare: the cluster does not run the chart under test (line above)"
+      log "compare: every Flux object is Ready on chart $E2E_CHART_VERSION and reports the revision of its source:"
+      engine_status
+      # An upgrade that also moves the upstream tag must change an image; the way back must restore each one.
+      [[ -z "${E2E_UPGRADE_FROM_REF:-}" ]] || require+=(--images changed)
+    fi
+  fi
+  snapshot "$after"
   for r in $(seed_list); do require+=(--require "$r"); done
-  py "$E2E_ROOT/hack/upgrade_check.py" compare "$E2E_UPGRADE_DIR/before.json" "$E2E_UPGRADE_DIR/after.json" \
+  py "$E2E_ROOT/hack/upgrade_check.py" compare "$E2E_UPGRADE_DIR/before.json" "$after" \
     --from "$E2E_UPGRADE_FROM" --notes "$E2E_ROOT/docs/upgrade.md" ${require[@]+"${require[@]}"} || rc=1
   # #373: the seeded MLflow runs, through the new servers, which must run this commit's chart pin.
   # Runs even when the compare failed; mlflow_upgrade.py read fails when seed.json has no MLflow runs.
@@ -92,7 +112,7 @@ compare() {
     local expect
     expect="$(py -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["source"]["helm"]["version"])' \
       "$E2E_ROOT/charts/keelson/modules/mlflow.yaml")" || fail "compare: no source.helm.version in charts/keelson/modules/mlflow.yaml"
-    ARGOCD_NS="$ns" py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" read "$seed_file" --expect "$expect" || rc=1
+    py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" read "$seed_file" --expect "$expect" || rc=1
   fi
   return "$rc"
 }
@@ -121,7 +141,7 @@ seed() {
   rm -rf "$d" && mkdir -p "$d"
   # shellcheck disable=SC2016  # expanded at exit, on purpose
   on_exit 'rm -rf "$E2E_UPGRADE_DIR/seed.tmp"'
-  if kd -n "$ns" get applications.argoproj.io pipelines >/dev/null 2>&1; then
+  if engine_status pipelines >/dev/null 2>&1; then
     # This commit's KFP_VERSION with the old tag's pipeline_v2_test.py: fine while both tags pin the
     # same upstream release. At the first upstream bump (v0.6.0), read it from the old tag instead.
     kfp="$(sed -n 's/^KFP_VERSION="\([0-9.]*\)".*/\1/p' "$E2E_ROOT/tests/e2e/pipelines.sh")"
@@ -155,8 +175,7 @@ print(" ".join(sorted(ids[1] - ids[0])))' "$d/runs-before.json" "$d/runs-after.j
   local mlflow_list mns; local -a mlflow_ns=()
   if [[ "${E2E_UPGRADE_MODULE:-}" == mlflow ]]; then
     # #373: one MLflow run per MLflow profile, through the old release's own servers.
-    mlflow_list="$(kd -n "$ns" get applications.argoproj.io -l keelson.io/module=mlflow \
-      -o jsonpath='{.items[*].spec.destination.namespace}')" || fail "seed: could not list the mlflow Applications"
+    mlflow_list="$(engine_module_namespaces mlflow)" || fail "seed: could not list the mlflow Applications"
     read -r -a mlflow_ns <<<"$mlflow_list"
     (( ${#mlflow_ns[@]} )) || fail "seed: MODULES=mlflow, but no Application has the label keelson.io/module=mlflow"
     py "$E2E_ROOT/tests/e2e/lib/mlflow_upgrade.py" seed "$d/mlflow.json" "${mlflow_ns[@]}" \
@@ -174,7 +193,8 @@ json.dump(seed, sys.stdout, indent=1)' "$d/mlflow.json" "${require[@]}" >"$seed_
 case "${1:-}" in
   settle) engine_settle ;;
   compare) compare ;;
+  back) compare back.json --images same ;;
   snapshot) snapshot "${2:?usage: upgrade_hooks.sh snapshot <file>}" ;;
   seed) seed ;;
-  *) fail "usage: upgrade_hooks.sh settle|compare|seed|snapshot <file>" ;;
+  *) fail "usage: upgrade_hooks.sh settle|compare|back|seed|snapshot <file>" ;;
 esac
