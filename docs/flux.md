@@ -195,7 +195,8 @@ To see the objects without a cluster, run `helm template` with the same argument
 |---|---|
 | Yes, on by default | `cert-manager`, `cert-manager-kubeflow`, `istio-crds`, `istio-namespace`, `istio`, `dex`, `oauth2-proxy`, `kubeflow-namespace`, `kubeflow-roles`, `kubeflow-istio-resources`, `dashboard`, `pipelines`, `workspaces`, `workspace-kinds` |
 | Yes, when you set `profiles`, or `tls.issuer` to `selfsigned` or `letsencrypt` | `keelson-profiles`, `keelson-tls` |
-| Not yet | `mlflow`, `keelson-mlflow`, `cluster-local-gateway`, `knative-serving`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
+| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving` |
+| Not yet | `mlflow`, `keelson-mlflow`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
 
 A module that does not work yet fails the render, so nothing is half installed. For example:
 
@@ -267,6 +268,7 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 |---|---|
 | The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
+| Knative Serving (`knative-serving`, `cluster-local-gateway`) | Two early runs of the branch that adds it: 16 Kustomizations Ready, and the Knative smoke test. The second one also turned `knative-serving` off and on: 527 objects and a Knative Service kept their identity |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
@@ -282,6 +284,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
+| `auth.clusterLocalGateway.requireJwt` | The chart renders it, and the output matches ArgoCD's. No run with Flux has tested it |
+| An upgrade between releases with Knative Serving on | v0.6.2 is the first release that can turn it on |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |
