@@ -219,10 +219,13 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: only this milestone's list has Flux scopes, and they are the push scopes.
+        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, and from v0.6.1 the upgrade scopes (#448).
+        want = {"integration/v0.6": m.PUSH_FLUX,
+                "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux"]}
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
-                self.assertEqual([s for s in scopes if "@" in s], m.PUSH_FLUX if branch == "integration/v0.6" else [])
+                self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
+        self.assertEqual(m.DEFAULTS["integration/v0.6.1"][:-2], m.DEFAULTS["integration/v0.6"])
 
     def test_push_scopes_keep_the_follow_on_checks(self):
         # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.
@@ -265,6 +268,18 @@ class Build(unittest.TestCase):
         with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade:helm': it waits twice"):
             m.build(["upgrade:helm"], self.mods, "46m")
         m.build(["profiles:helm"], self.mods, "46m")   # other scopes keep the 100m limit
+
+    def test_upgrade_flux(self):
+        # #448: no Flux checks (the scope ends on the old release), 40m for each of three waits, and
+        # only upgrade-pin:helm@flux has a from_ref.
+        got = m.build(["upgrade:helm@flux", "upgrade-pin:helm@flux"], self.mods, "40m")["include"]
+        self.assertEqual([(e["module"], e["upgrade"], e["checks"], e["engine"], e.get("from_ref")) for e in got],
+                         [("profiles", True, "", "flux", None), ("profiles", True, "", "flux", "26.10.0-rc1")])
+        with self.assertRaisesRegex(m.MatrixError, "longer than 40m for 'upgrade:helm@flux': it waits three times"):
+            m.build(["upgrade:helm@flux"], self.mods, "41m")
+        for scope in "upgrade-pin:helm", "upgrade-pin:root-app@flux":
+            with self.assertRaisesRegex(m.MatrixError, "must be upgrade-pin:helm@flux"):
+                m.build([scope], self.mods, "30m")
 
     def test_upgrade_mlflow(self):
         # #373: the upgrade test on the mlflow module, with the free-disk step of the mlflow rows.
