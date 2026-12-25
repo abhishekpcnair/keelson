@@ -24,5 +24,12 @@ keep: [crds, namespaces]   # ArgoCD never prunes these (#166, #289); make kustom
 ignoreDifferences:
   - {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: webhook.serving.knative.dev, jqPathExpressions: [".webhooks[]?.rules"]}
   - {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration, name: validation.webhook.serving.knative.dev, jqPathExpressions: [".webhooks[]?.rules"]}
+# The same two fields under Flux (ADR 0012 point 5, #434). Each webhook configuration has one webhook.
+flux:
+  ignore:
+    - target: {group: admissionregistration.k8s.io, kind: MutatingWebhookConfiguration, name: webhook.serving.knative.dev}
+      paths: [/webhooks/0/rules]
+    - target: {group: admissionregistration.k8s.io, kind: ValidatingWebhookConfiguration, name: validation.webhook.serving.knative.dev}
+      paths: [/webhooks/0/rules]
 smokeTest: tests/e2e/knative.sh
 upstreamHelmChart: common/knative/knative-serving/helm

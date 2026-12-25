@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scopes: core:helm@flux profiles:helm@flux tls:helm@flux
+# scopes: core:helm@flux profiles:helm@flux tls:helm@flux knative:helm@flux
 # Data safety under Flux (#395, ADR 0012 point 3): removing a Flux object never deletes a workload or
 # data. Access objects go with their release, unless the releases are suspended first.
 # It runs last (90): it ends with `helm uninstall keelson`. The steps cover every row of the ADR's table, but two:
@@ -189,7 +189,7 @@ helm get values "$RELEASE" -n "$NS" -o yaml >"$W/installed.yaml" || fail "could 
 no_terminating() { local p; p="$(k get namespaces -o jsonpath='{.items[*].status.phase}')" && [[ "$p" != *Terminating* ]]; }
 wait_until 600 "no namespace is being deleted" no_terminating
 all_ready "$SETTLE"
-if [[ "$SCOPE" != core:* ]]; then   # the component releases read the chart under test from the e2e registry, through Flux
+if [[ "$SCOPE" == profiles:* || "$SCOPE" == tls:* ]]; then   # the component releases read the chart under test from the e2e registry, through Flux
   k -n "$NS" get ocirepositories.source.toolkit.fluxcd.io "${KEELSON[@]}" \
     -o custom-columns='OCIREPOSITORY:.metadata.name,URL:.spec.url,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' \
     | tee "$W/sources" | grep -q ' True ' || { cat "$W/sources"; fail "no Keelson OCIRepository is Ready"; }

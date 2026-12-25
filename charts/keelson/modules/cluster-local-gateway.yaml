@@ -15,5 +15,6 @@ defaultEnabled: false
 stability: experimental
 docs: docs/modules/knative.md
 translations: [clusterLocalGateway]
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)
 smokeTest: none  # covered by tests/e2e/knative.sh
 upstreamHelmChart: common/istio/helm

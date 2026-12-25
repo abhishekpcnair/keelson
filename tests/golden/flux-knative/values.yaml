@@ -1,0 +1,9 @@
+# flux-knative: knative under Flux (ADR 0012, #434). The values equal knative's plus gitops.engine; `twin` names it.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+gitops:
+  engine: flux
