@@ -96,6 +96,9 @@ Skip step 2 above: the health checks are for ArgoCD. In step 3, use Helm, with t
 helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <new version> -f values.yaml
 ```
 
+If a HelmRelease installs Keelson, change `ref.tag` of your `OCIRepository` in Git instead ([Upgrade Keelson](flux.md#upgrade-keelson)).
+A run has moved the tag between two versions with the same content. No upgrade between two releases has been run this way.
+
 - **A new upstream tag is a new source object.** Its name holds the tag, for example `keelson-upstream-26-10-0`.
   Each Kustomization moves to the new source, path and patches in one step. New patches never meet the old tag.
 - **Kustomizations wait for each other.** `dependsOn` orders them, and Ready means healthy.

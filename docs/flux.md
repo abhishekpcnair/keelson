@@ -141,7 +141,7 @@ gitops:
   engine: flux
 ```
 
-Then upgrade the release:
+Then upgrade the release. If a HelmRelease named `keelson` installs Keelson, don't run this command: [change `spec.values`](#change-values) instead.
 
 ```sh
 helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0 \
@@ -218,6 +218,8 @@ These settings are for ArgoCD. Under Flux each one fails the render, and the mes
 helm uninstall keelson --namespace flux-system
 ```
 
+If a HelmRelease named `keelson` installs Keelson, don't run this command: [remove the HelmRelease](#remove-keelson-with-a-helmrelease) instead.
+
 This removes the Flux objects. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
 **The access that Keelson gave to contributors, viewers and groups is deleted.** ArgoCD leaves that access in place.
 To keep it, suspend the HelmReleases first: [the uninstall page](uninstall.md#keep-access-suspend-first) has the commands.
@@ -231,7 +233,7 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
   No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
 - **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
-- **A HelmRelease of your own is new.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is planned for testing. It is not yet verified end to end.
+- **One shape of HelmRelease.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is tested. Other settings, another name and another namespace are not.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
 - **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
@@ -239,7 +241,8 @@ Remove the Keelson release before you run `flux uninstall`.
 
 ## Install from Git with a HelmRelease
 
-> **Not yet verified end to end.** No cluster run of this section is recorded yet: the install, a values change, a new chart version and removal.
+> A cluster run has shown the install, a values change, a new chart version, removal and the engine guard, with the chart from an
+> in-cluster registry. [What is proven](#what-is-proven) lists this, and what is still open.
 
 With Flux you can keep the Keelson release in Git. Commit an `OCIRepository` and a `HelmRelease`.
 helm-controller then installs the chart, and you need no `helm install`:
@@ -282,32 +285,40 @@ spec:
 
 Put your settings under `spec.values`. They are the same keys as in `values.yaml`. On Kind, add `platform: kind` there.
 
-> **Already installed with `helm install`?** A HelmRelease named `keelson` in the same namespace takes that release over.
-> It uses only `spec.values`: the values of your `helm install` or `helm upgrade` are dropped, because helm-controller upgrades with reset values.
-> Profiles that are not in `spec.values` leave the release. Then `keelson-profiles` and `keelson-profiles-access` go, and with them the access of contributors, viewers and groups.
-> Without `platform: kind`, a Kind cluster gets the generic platform.
-> So copy your whole `values.yaml` under `spec.values` before you commit the HelmRelease. *(Read in the helm-controller source, not run.)*
+### Rules
 
 - **Keep the name and the namespace.** Name the HelmRelease `keelson` and put it in the namespace of the Flux controllers.
-  The Helm release is then `keelson` in that namespace, as after `helm install`. Another namespace is not tested.
+  The Helm release is then `keelson` in that namespace, as after `helm install`.
+- **Read with `helm`, change through the HelmRelease.** `helm get`, `helm status` and `helm history` work unchanged.
+  Don't run `helm upgrade` or `helm uninstall` on the release: the HelmRelease puts it back at its next reconcile.
+  After `helm upgrade` the release goes back to `spec.values`. After `helm uninstall` the HelmRelease installs Keelson again, and the access
+  of contributors, viewers and groups was deleted on the way. Change `spec.values` instead, or remove the HelmRelease. *(Read in source, not run.)*
+  Another namespace is not tested.
+- **Don't name your own source `keelson-chart-...` or `keelson-upstream-...`.** Keelson uses these names.
 - **Pin the tag.** Use `ref.tag` with one exact version. A `ref.semver` range would upgrade Kubeflow by itself.
-- **The HelmRelease does not wait for Kubeflow.** With `disableWait: true` it is Ready when Keelson's Flux objects are applied.
-  A `dependsOn` on this HelmRelease does not wait for Kubeflow either. To wait for Kubeflow itself, run the three commands below, in this order.
-  The first one matters: before the HelmRelease is Ready, Keelson's objects may not exist, and `kubectl wait` fails when nothing matches.
-  Without profiles and without Keelson's own TLS certificate there is no Keelson HelmRelease, so leave out the third command.
 - **Keep `disableWait` and `RetryOnFailure`.** Without them a slow install counts as failed. A remediation (`install.remediation.retries`,
   `upgrade.remediation`) then uninstalls Keelson or rolls it back before the next try. So never set a remediation either.
-- **Deleting the HelmRelease uninstalls Keelson.** So does removing it from Git, when a Kustomization of yours applies it with `prune: true`.
-  Kubeflow keeps running, but the access of contributors, viewers and groups is deleted *(not run)*.
-  To keep it, [suspend first](uninstall.md#keep-access-suspend-first).
-- **Leave `driftDetection` unset.** It is not tested.
+- **Leave the rest unset.** `driftDetection`, `targetNamespace`, `storageNamespace`, `releaseName`, `serviceAccountName`, `postRenderers`
+  and `commonMetadata` are not tested. Don't set `disableSchemaValidation` or `disableOpenAPIValidation`: Keelson relies on both checks.
 - **A Kustomization of yours that applies these objects** undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
 
 ```sh
 flux reconcile helmrelease keelson -n flux-system
 ```
 
-To wait for Kubeflow after a change:
+### Who owns what
+
+| Object | Owner |
+|---|---|
+| Your `OCIRepository` and HelmRelease `keelson` | You, or the Kustomization that applies your Git repository |
+| The Helm release `keelson` | helm-controller. Its record is a Secret in the namespace of the HelmRelease |
+| Keelson's `GitRepository`, Kustomizations, chart source and HelmReleases | The Helm release. helm-controller adds the labels `helm.toolkit.fluxcd.io/name` and `helm.toolkit.fluxcd.io/namespace` |
+| Workloads, CRDs and data | Keelson's Kustomizations and HelmReleases, as after `helm install` |
+
+### Wait for Kubeflow
+
+The HelmRelease does not wait for Kubeflow. With `disableWait: true` it is Ready when Keelson's Flux objects are applied.
+A `dependsOn` on this HelmRelease does not wait for Kubeflow either. After the first install, run these three commands, in this order:
 
 ```sh
 kubectl -n flux-system wait helmreleases.helm.toolkit.fluxcd.io keelson --for=condition=Ready --timeout=10m
@@ -316,6 +327,76 @@ kubectl -n flux-system wait kustomizations.kustomize.toolkit.fluxcd.io \
 kubectl -n flux-system wait helmreleases.helm.toolkit.fluxcd.io \
   -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=10m
 ```
+
+The first one matters: before the HelmRelease is Ready, Keelson's objects may not exist, and `kubectl wait` fails when nothing matches.
+Without profiles and without Keelson's own TLS certificate there is no Keelson HelmRelease, so leave out the third command.
+
+After a later change, these commands can pass too early: the objects are still Ready from before. First check that your change has arrived, as the next two sections say.
+
+### Change values
+
+Change `spec.values` in Git. helm-controller upgrades the release, and Flux applies the difference. To see that the change has arrived,
+look at the revision of the Helm release. It goes up by one:
+
+```sh
+helm -n flux-system history keelson --max 3
+```
+
+Then run the wait commands above.
+
+### Upgrade Keelson
+
+Change `ref.tag` of the `OCIRepository` to the new version. Read [Upgrade](upgrade.md) first, as for any upgrade.
+
+A change of the tag alone edits the `OCIRepository`, not the HelmRelease. So the HelmRelease can show Ready for the old chart for a while.
+Check that it shows the new chart version before you wait for Kubeflow:
+
+```sh
+flux get helmreleases -n flux-system
+```
+
+The `REVISION` of `keelson` is the chart version, with a digest that Flux adds, for example `0.6.1+3d4c0b9a440d`.
+Keelson's chart source gets a new name with the new version, and the old one is deleted. That is normal.
+
+If one commit changes the tag and adds values that only the new version knows, the first try can fail: Flux reads the two objects separately.
+The HelmRelease tries again every minute and settles when it has the new chart. *(Read in source, not run.)*
+
+### Already installed with `helm install`?
+
+A HelmRelease named `keelson` in the same namespace takes that release over. It uses only `spec.values`: the values of your
+`helm install` or `helm upgrade` are dropped, because helm-controller upgrades with reset values.
+Profiles that are not in `spec.values` leave the release, and with them the access of their contributors, viewers and groups.
+Without `platform: kind`, a Kind cluster gets the generic platform.
+So copy your whole `values.yaml` under `spec.values` before you commit the HelmRelease.
+
+This was run from a release whose HelmRelease had been deleted while suspended, not from a real `helm install`: the new HelmRelease
+took the release over, no workload or Flux object was replaced, and the release had the values of `spec.values` only.
+
+### Remove Keelson with a HelmRelease
+
+**Removing the HelmRelease `keelson` uninstalls Keelson.** How you remove it depends on who applies it:
+
+- If you applied it by hand, delete it: `kubectl -n flux-system delete helmreleases.helm.toolkit.fluxcd.io keelson`.
+- If a Kustomization of yours applies it from Git, remove it from Git first. Otherwise the Kustomization puts it back.
+  With `prune: true` the Kustomization then deletes it. Without pruning, also delete it with the command above.
+
+The uninstall is the same as `helm uninstall keelson`: the Flux objects go. Kubeflow keeps running, and CRDs, volumes, profiles and their namespaces stay.
+**The access of contributors, viewers and groups is deleted.**
+
+There are two kinds of HelmRelease to tell apart here: the HelmRelease `keelson`, which is yours, and Keelson's own HelmReleases.
+Which one you suspend before you remove the HelmRelease `keelson` decides what happens:
+
+| You suspend first | Result of removing the HelmRelease `keelson` |
+|---|---|
+| Nothing | Keelson is uninstalled. Access is deleted |
+| Keelson's own HelmReleases (`keelson-profiles`, `keelson-profiles-access`, `keelson-tls`), with [the commands of the uninstall page](uninstall.md#keep-access-suspend-first) | Keelson is uninstalled. Access stays *(not run through a HelmRelease; run with `helm uninstall`)* |
+| The HelmRelease `keelson` itself | **Nothing is uninstalled.** Flux deletes a suspended HelmRelease without an uninstall. Everything stays, and the Helm release `keelson` is yours to manage with the `helm` CLI |
+
+Two notes for a Kustomization of yours that applies the HelmRelease `keelson`. Both are read in the Flux source, *not run*:
+
+- It undoes a `kubectl patch` that suspends the HelmRelease `keelson` at its next reconcile. To detach Keelson, set `spec.suspend: true` in Git first, then remove the HelmRelease.
+- The annotation `kustomize.toolkit.fluxcd.io/prune: disabled` on the HelmRelease `keelson` makes the Kustomization skip it when it prunes, and when the Kustomization itself is deleted.
+  Removal is then an explicit `kubectl delete`.
 
 ## If something is not Ready
 
@@ -342,6 +423,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | Turning off a module, a profile, a contributor or TLS deletes no workload or data | The data-safety check, by UID. It turns `pipelines` off and on, and deletes the `dashboard` Kustomization |
 | The commands that keep access on uninstall | The same check, with two profiles. All 9 access objects stayed |
 | Helm refuses engine `flux` when Keelson's Applications exist, in any namespace | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application outside `argocd.namespace` and a stand-in CRD. No ArgoCD ran there |
+| A HelmRelease installs Keelson, with the example of this page | The example, pointed at an in-cluster registry with the chart of the commit. 16 objects Ready, the smoke tests passed, and the Helm release owns every Keelson Flux object |
+| With that HelmRelease: a values change and a new `ref.tag` settle, and deleting it keeps workloads and data and deletes access | Two runs on one commit ([first](https://github.com/abhishekpcnair/keelson/actions/runs/51794281647), [second](https://github.com/abhishekpcnair/keelson/actions/runs/51794307078)). Each step compared UIDs: 444 objects kept, 0 lost or replaced. The 2 access objects were gone after the removal |
+| With that HelmRelease: the engine guard refuses a change while a Keelson Application exists, and a suspended HelmRelease is deleted without an uninstall and takes the release over again | The same two runs. A stand-in Application and CRD, no ArgoCD. A retry was refused too, and the refused change landed after the stand-in was gone |
 | Helm refuses engine `flux` when the Kustomization CRD has no `spec.ignore` | A real `helm upgrade` and `helm install` on a running install, with a copy of the CRD without that field. Nothing changed. No old Flux ran there |
 
 | Not yet verified end to end | |
@@ -352,6 +436,12 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
 | `flux uninstall` | Read in the Flux source only |
+| A HelmRelease that pulls the published chart from `ghcr.io` | The run used an in-cluster registry and the chart of the commit |
+| A HelmRelease that takes over a real `helm install` | Run from a detached release only |
+| A Kustomization of yours around the HelmRelease, a real `flux bootstrap` repository, the prune annotation | Read in the Flux source only |
+| The HelmRelease in another namespace, or with `serviceAccountName` | Not run. With `serviceAccountName` the account must read the Kustomization CRD and list `applications.argoproj.io` in all namespaces where that kind is served |
+| The old-Flux guard through a HelmRelease | It uses the same `lookup` as the engine guard, which was run |
+| An upgrade from v0.6.0 through a HelmRelease, and keeping access by suspending Keelson's HelmReleases before the HelmRelease `keelson` is deleted | Not run |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |
 | `tls.issuer: letsencrypt`, and `viewers` in a profile | Not run on a cluster with Flux |
