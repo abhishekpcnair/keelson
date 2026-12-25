@@ -216,26 +216,25 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not <kind>/<namespace>/<name>", err)
 
-    def test_flux(self):   # #448: delivery objects, --keep, --images and --deleted-by-test
+    def test_flux(self):   # #448: delivery objects, --keep and --images
         def flux(kind, name, uid):
             return obj(kind, name, uid, "flux-system", apiVersion="x.toolkit.fluxcd.io/v1", partOf="keelson")
         before = [flux("Kustomization", "dex", "1"), flux("HelmRelease", "p", "2"), flux("GitRepository", "old", "3"),
                   obj("Deployment", "d", "4", "ns", images=["a:1"]), obj("Deployment", "e", "5", "ns", images=["a:1"]),
-                  obj("StatefulSet", "s", "6", "ns", owners=["Workspace/test"]), obj("Workspace", "test", "7", "ns")]
+                  obj("StatefulSet", "s", "6", "ns", owners=["Workspace/test"])]
         after = [flux("Kustomization", "dex", "1"), flux("GitRepository", "new", "8"),
                  obj("Deployment", "d", "9", "ns", images=["a:1"]), obj("Deployment", "e", "5", "ns", images=["a:2"])]
-        opts = dict(keep=["Deployment", "StatefulSet", "Namespace"], deleted=["Workspace/ns/test"])
+        opts = dict(keep=["Deployment", "StatefulSet", "Namespace"])
         fails, infos, _ = u.compare(before, after, "v0.6.0", NOTES, images="same", **opts)
         self.assertEqual(fails, ["before.json has no Namespace, so nothing shows that the upgrade keeps them",
                                  "Deployment ns/d: re-created (new UID)",
                                  "Deployment ns/e: images changed from ['a:1'] to ['a:2']",
-                                 "HelmRelease flux-system/p: gone, and no 'Removed Application' note for it"])
-        for line in ("GitRepository flux-system/old: gone", "GitRepository flux-system/new: new",
-                     "StatefulSet ns/s: gone; the smoke tests delete it, or its owner",
-                     "Workspace ns/test: gone; the smoke tests delete it, or its owner"):
+                                 "HelmRelease flux-system/p: gone, and no 'Removed Application' note for it",
+                                 "StatefulSet ns/s: gone"])
+        for line in ("GitRepository flux-system/old: gone", "GitRepository flux-system/new: new"):
             self.assertIn(line, infos)
         fails, infos, _ = u.compare(before, after, "v0.6.0", NOTES, images="changed", **opts)
-        self.assertEqual(len(fails), 3)   # the changed image is what this upgrade must show
+        self.assertEqual(len(fails), 4)   # the changed image is what this upgrade must show
         self.assertIn("Deployment ns/e: images changed from ['a:1'] to ['a:2']", infos)
         self.assertIn("no Deployment runs another image, so the upgrade did not change the upstream tag",
                       u.compare(before, before, "v0.6.0", NOTES, images="changed")[0])

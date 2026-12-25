@@ -44,7 +44,7 @@ export E2E_INSTALL="${E2E_INSTALL:-helm}"
 case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
 FROM_REF="${E2E_UPGRADE_FROM_REF:-}"
 [[ -z "$FROM_REF" || "$E2E_ENGINE" == flux ]] || fail "E2E_UPGRADE_FROM_REF is only for E2E_ENGINE=flux"
-[[ "$E2E_ENGINE" != flux || "$MODULE" != mlflow ]] || fail "the mlflow upgrade test is not ported to engine flux"
+[[ "$E2E_ENGINE" != flux || "$MODULE" == profiles ]] || fail "the upgrade test is ported to engine flux only for profiles, not '$MODULE'"
 UP="$E2E_CACHE/upgrade"
 HOOKS="$E2E_ROOT/tests/e2e/lib/upgrade_hooks.sh"
 mkdir -p "$UP"
@@ -120,7 +120,7 @@ flux_release() {
   shift 4
   log "$what: helm upgrade --install keelson $url --version $ver $*"
   helm upgrade --install keelson "$url" --version "$ver" -n "$E2E_ENGINE_NS" "$@" >/dev/null || fail "$what: helm failed"
-  helm list -n "$E2E_ENGINE_NS" -o json | grep -q "\"chart\":\"keelson-$ver\"" \
+  helm list -n "$E2E_ENGINE_NS" --filter '^keelson$' -o json | grep -q "\"chart\":\"keelson-$ver\"" \
     || fail "$what: the Helm release keelson does not have chart version $ver"
   engine_settle "$ver" "$url" "$tag"
   until pending="$(engine_converged "$ver" "$url" "$tag")"; do
@@ -149,7 +149,6 @@ s = yaml.safe_load(open(sys.argv[1]))["keelson"]["selfSource"]; print(s["repoURL
     || fail "could not read keelson.selfSource from the values.yaml of $FROM"
   old_args=(-f "$values" --set gitops.engine=flux)
   [[ -z "$FROM_REF" ]] || old_args+=(--set "upstream.manifestsRef=$FROM_REF" --skip-schema-validation)
-  old_args+=(--set modules.workspace-kinds.enabled=false)   # E3 scratch: 26.03.1 ships a broken workspace-kinds
   flux_release "old release $FROM" "$from_version" "$old_url" "$ref" "${old_args[@]}"
 else
 log "Installing $FROM with its own tests/e2e/run.sh"
@@ -160,44 +159,70 @@ fi
 
 export ARGOCD_NS E2E_UPGRADE_DIR="$UP" E2E_UPGRADE_FROM="$FROM" E2E_UPGRADE_MODULE="$MODULE"
 # 3b. Data made on the old release that the upgrade must keep (#236), from the tag's upstream cache.
-E2E_SEED_UPSTREAM="$E2E_ROOT/.cache/upstream/$ref" "$HOOKS" seed || log "E3: WARN: the seed step failed; going on without seed.json"
+E2E_SEED_UPSTREAM="$E2E_ROOT/.cache/upstream/$ref" "$HOOKS" seed
 log "Wrote .cache/e2e/upgrade/seed.json"
 
 # 4. Snapshot before the upgrade.
 "$HOOKS" snapshot "$UP/before.json"
 log "Wrote .cache/e2e/upgrade/before.json"
 
-# 5. Upgrade: this commit's chart, the old values file.
-E2E_TIMEOUT=12m E2E_SCENARIO="$values" E2E_SKIP_WAVE_ORDER=1 E2E_BEFORE_WAIT="$HOOKS settle" E2E_BEFORE_SMOKE="$HOOKS compare" \
-  bash "$E2E_ROOT/tests/e2e/run.sh" "$MODULE" || log "E3: the upgrade from $FROM on upstream $ref FAILED (expected). What a user sees:"
-k() { kubectl -n "$E2E_ENGINE_NS" "$@" 2>&1 || true; }
-log "E3: helm status"; helm status keelson -n "$E2E_ENGINE_NS" 2>&1 | head -8 || true
-log "E3: kubectl get kustomizations,helmreleases,gitrepositories,ocirepositories"
-k get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io
-log "E3: conditions of every Kustomization that is not Ready"
-k get kustomizations.kustomize.toolkit.fluxcd.io -o json | py -c 'import json, sys
+# SCRATCH (#448, never merge): rehearsal of "a field that cannot change" on workspaces-backend.
+KS=kustomizations.kustomize.toolkit.fluxcd.io
+k() { kubectl -n "$E2E_ENGINE_NS" "$@"; }
+plant() {
+  log "R: suspend workspaces, replace Deployment workspaces-backend with another spec.selector, resume"
+  k patch "$KS" workspaces --type merge -p '{"spec":{"suspend":true}}'
+  kubectl -n kubeflow-workspaces get deployment workspaces-backend -o json | py -c 'import json, sys
+d = json.load(sys.stdin)
+d.pop("status", None)
+d["metadata"] = {k: v for k, v in d["metadata"].items() if k in ("name", "namespace", "labels")}
+sel = d["spec"]["selector"]["matchLabels"]
+key = sorted(sel)[0]
+print("R: selector before:", json.dumps(sel), file=sys.stderr)
+sel[key] += "-planted"
+d["spec"]["template"]["metadata"]["labels"][key] = sel[key]
+print("R: selector planted:", json.dumps(sel), file=sys.stderr)
+print(json.dumps(d))' >"$UP/planted.json"
+  kubectl -n kubeflow-workspaces delete deployment workspaces-backend --wait=true
+  kubectl create -f "$UP/planted.json"
+  kubectl -n kubeflow-workspaces get deployment workspaces-backend -o jsonpath='R: planted Deployment uid={.metadata.uid} selector={.spec.selector}{"\n"}'
+  k patch "$KS" workspaces --type merge -p '{"spec":{"suspend":null}}'
+}
+record() {
+  log "R RECORD: $1"
+  engine_status 2>&1 | sed 's/^/R STATUS /' || true
+  k get "$KS" -o json | py -c 'import json, sys
 for o in json.load(sys.stdin)["items"]:
     c = {c["type"]: c for c in (o.get("status") or {}).get("conditions") or []}
     if c.get("Ready", {}).get("status") != "True":
-        print("E3 COND", o["metadata"]["name"], json.dumps(list(c.values())))'
-log "E3: kustomize-controller log, errors"
-k logs deployment/kustomize-controller --tail=3000 | grep -iE 'error|immutable|invalid|prun|delet' | tail -n 60 | cut -c1-1500
-log "E3: events of the Kustomizations"
-k get events --sort-by=.lastTimestamp | grep -iE 'warning|immutable|prun|delet' | tail -n 40 | cut -c1-1200
-log "E3: workloads"; kubectl get deployments.apps -A -o wide 2>&1 | cut -c1-260 || true
-kubectl get pods -A --field-selector=status.phase!=Running,status.phase!=Succeeded 2>&1 | head -30 || true
-log "E3: compare of the failed upgrade with before.json"
-"$HOOKS" snapshot "$UP/after.json" || log "E3: snapshot failed"
-keep=(); for kind in Deployment StatefulSet DaemonSet Namespace Kustomization HelmRelease RoleBinding AuthorizationPolicy; do keep+=(--keep "$kind"); done
-py "$E2E_ROOT/hack/upgrade_check.py" compare "$UP/before.json" "$UP/after.json" --from "$FROM" --notes "$E2E_ROOT/docs/upgrade.md" "${keep[@]}" \
-  || log "E3: the compare of the failed upgrade reports failures (above)"
-export E2E_TIMEOUT=25m
-# 6. Flux: the way back of docs/operations/failed-upgrade.md, from a finished upgrade: the old chart with
-# the old values. flux_release settles first, so its wait can't pass on the status of the chart under test.
-if [[ "$E2E_ENGINE" == flux ]]; then
-  [[ -n "$FROM_REF" ]] || log "Both sides run upstream $ref: the proof of the way back is the chart source and the chart version of the Helm release, not the revisions"
-  flux_release "way back to $FROM" "$from_version" "$old_url" "$ref" "${old_args[@]}"
-  "$HOOKS" back || log "E3: the compare after the way back to $FROM reports failures (above)"
-  log "Wrote .cache/e2e/upgrade/back.json"
-fi
-log "e2e upgrade ($FROM to this commit, $MODULE, $E2E_INSTALL, $E2E_ENGINE): PASS"
+        print("R COND", o["metadata"]["name"], json.dumps(list(c.values())))' || true
+  k get events --field-selector type=Warning --sort-by=.lastTimestamp 2>&1 | tail -n 6 | cut -c1-1500 | sed 's/^/R EVENT /' || true
+  kubectl get workspaces.kubeflow.org,pvc -n kubeflow-user-example-com -o custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid 2>&1 | sed 's/^/R DATA /' || true
+  kubectl -n kubeflow-workspaces get deployment workspaces-backend -o jsonpath='R BACKEND uid={.metadata.uid} selector={.spec.selector} image={.spec.template.spec.containers[0].image} ready={.status.readyReplicas}{"\n"}' 2>&1 || true
+}
+record "before the plant"
+plant
+E2E_TIMEOUT=8m E2E_SCENARIO="$values" E2E_SKIP_WAVE_ORDER=1 E2E_BEFORE_WAIT="$HOOKS settle" E2E_BEFORE_SMOKE="$HOOKS compare" \
+  bash "$E2E_ROOT/tests/e2e/run.sh" "$MODULE" || log "R: the upgrade did not become Ready (expected)"
+record "1. stuck upgrade"
+export E2E_REG_REPO=registry.e2e-registry.svc:5000/charts
+E2E_CHART_VERSION="$(k get ocirepositories.source.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson -o jsonpath='{.items[0].spec.ref.tag}')"
+export E2E_CHART_VERSION
+log "R: chart under test is $E2E_CHART_VERSION. Deleting the named Deployment, as docs/operations/failed-upgrade.md says"
+kubectl -n kubeflow-workspaces delete deployment workspaces-backend --wait=true
+start=$SECONDS
+until pending="$(engine_converged)"; do
+  (( SECONDS - start < 600 )) || { log "R: NOT Ready 600s after the delete: $pending"; break; }
+  log "R: [$(( SECONDS - start ))s after the delete] $pending"; sleep 20
+done
+record "2. after the delete ($(( SECONDS - start ))s)"
+"$HOOKS" compare || log "R: the compare reports failures (expected: only Deployment workspaces-backend, which was replaced by hand)"
+log "R: part 3, optional: plant again on the chart under test, then helm upgrade back while stuck"
+plant
+sleep 120
+record "3a. stuck again on the chart under test"
+helm upgrade keelson "$old_url" --version "$from_version" -n "$E2E_ENGINE_NS" "${old_args[@]}" >/dev/null || log "R: helm upgrade back failed"
+for i in 1 2 3 4 5 6 7 8; do sleep 45; log "R: [$(( i * 45 ))s after helm upgrade back] $(engine_converged "$from_version" "$old_url" "$ref" || true)"; done
+record "3b. after helm upgrade back while stuck"
+log "R: rehearsal done"
+exit 0

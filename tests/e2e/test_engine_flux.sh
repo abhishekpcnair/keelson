@@ -295,6 +295,8 @@ rc=1"
 answers "$old"
 expect "engine_settle: the other release is still there" "$(E2E_SETTLE_TIMEOUT=0m engine_settle "${new[@]}" 2>&1 || true)" \
   "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: no GitRepository of this release no OCIRepository of this release GitRepository/up-26.10.0-rc1 is still there OCIRepository/chart-0.6.0 is still there Kustomization/dex reads up-26.10.0-rc1 HelmRelease/keelson-profiles reads chart-0.6.0"
+expect "engine_settle: a check that crashes (no chart version) does not pass" "$(unset E2E_CHART_VERSION; E2E_SETTLE_TIMEOUT=0m engine_settle 2>&1 | tail -n 1)" \
+  "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: the check itself failed"
 answers "$(rel 26.10.0 0.6.1 26.10.0@sha1:b up-26.10.0)"
 expect "engine_converged: the chart under test and this commit's upstream tag by default" \
   "$(E2E_CHART_VERSION=0.6.1 E2E_REG_REPO=reg engine_converged; echo "rc=$?")" "rc=0"

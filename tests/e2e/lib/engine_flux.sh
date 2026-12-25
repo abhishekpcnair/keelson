@@ -298,7 +298,7 @@ engine_settle() {
   local limit="${E2E_SETTLE_TIMEOUT:-5m}" deadline out
   [[ "$limit" =~ ^([0-9]+)m$ ]] || fail "E2E_SETTLE_TIMEOUT '$limit' is not minutes, like 5m"
   deadline=$(( SECONDS + BASH_REMATCH[1] * 60 ))
-  while out="$(_flux_on spec "$@")"; [[ -n "$out" ]]; do
+  while out="$(_flux_on spec "$@")" || out="the check itself failed"; [[ -n "$out" ]]; do
     (( SECONDS < deadline )) || fail "settle: the Flux objects are not on the release after $limit; still: $out"
     sleep 10
   done

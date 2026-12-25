@@ -91,7 +91,7 @@ FREE_DISK = ("mlflow", "hub", "hub-external-db")
 UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow", "upgrade-pin": "profiles"}
 # upgrade-pin (#448): two releases with different upstream tags do not exist before v0.7.0, so the old
 # side runs this release candidate of the current tag. Remove the scope in the v0.7.0 bump PR (#432).
-FROM_REF = {"upgrade-pin": "26.03.1"}
+FROM_REF = {"upgrade-pin": "26.10.0-rc1"}
 
 SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)(?:@(argocd|flux))?\Z")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
@@ -101,7 +101,8 @@ MAX_TIMEOUT_S = 100 * 60
 # default). Its job has timeout-minutes: 160: 2 x 45m + 20m + about 25m for kind-up and installs.
 MAX_UPGRADE_TIMEOUT_S = 45 * 60
 # A Flux upgrade scope waits three times (the old release, this commit, the way back) and settles
-# three times (5m each, in practice seconds): 3 x 40m + 3 x 5m + about 25m = 160m.
+# three times. Worst case: 3 x 40m of waits + 3 x 5m of settle = 135m of the job's 160m. That leaves
+# 25m for kind-up, the seed and the smoke tests, which took about 10m in the runs of #448.
 MAX_FLUX_UPGRADE_TIMEOUT_S = 40 * 60
 
 

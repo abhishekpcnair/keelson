@@ -11,7 +11,7 @@
       app.kubernetes.io/part-of label) of a Flux object, and the images of a workload. --runs reads a KFP v2beta1
       runs list of NAMESPACE: each run is a PipelineRun named by its run_id, with its state.
   compare BEFORE AFTER --from TAG [--notes docs/upgrade.md] [--require KIND/NAMESPACE/NAME]...
-          [--keep KIND]... [--images changed|same] [--deleted-by-test KIND/NAMESPACE/NAME]...
+          [--keep KIND]... [--images changed|same]
       Fail on a CRD, PVC, Profile, Workspace or PipelineRun that is gone or has a new UID (a lost
       volume, run or custom resources), on a PVC with a new volumeName, a Workspace with a new home
       volume or a finished run with a new state (#236), on a --require object missing from BEFORE,
@@ -19,8 +19,7 @@
       --keep adds a kind that must keep its UID. BEFORE must have at least one object of it, so the
       check can't pass on an empty list (#448). A replaced Flux source is information.
       --images changed fails unless a Deployment runs another image; --images same fails on a
-      workload that does. --deleted-by-test names an object the smoke tests delete: it, and what it
-      owns, may be gone.
+      workload that does.
       A PVC that was already being deleted before the upgrade is information. New objects are
       information. Prints one line per finding, then a summary table.
 
@@ -37,9 +36,9 @@ import sys
 
 # Gone or new UID: fail.
 KEPT = ("CustomResourceDefinition", "PersistentVolumeClaim", "Profile", "Workspace", "PipelineRun")
-# Set before and changed after: fail (#236).
 DELIVERY = ("Application", "Kustomization", "HelmRelease")   # gone: fail, unless docs/upgrade.md notes it
 WORKLOADS = ("Deployment", "StatefulSet", "DaemonSet")
+# Set before and changed after: fail (#236).
 CHECKED = {"PersistentVolumeClaim": "volumeName", "Workspace": "home", "PipelineRun": "state"}
 FLUX_GROUP = "toolkit.fluxcd.io"  # the end of every Flux API group (#381)
 UNFINISHED = ("", "RUNTIME_STATE_UNSPECIFIED", "PENDING", "RUNNING", "CANCELING")   # a KFP run still going
@@ -123,10 +122,10 @@ def noted_removals(text, from_version):
     return names
 
 
-def compare(before, after, from_version, notes_text, require=(), keep=(), images=None, deleted=()):
+def compare(before, after, from_version, notes_text, require=(), keep=(), images=None):
     """Returns (failures, infos, table rows). notes_text None means the notes file was not found.
-    require: "kind/namespace/name" of objects that must be in before (#236). keep, images and deleted:
-    --keep, --images and --deleted-by-test (#448)."""
+    require: "kind/namespace/name" of objects that must be in before (#236). keep and images: --keep and
+    --images (#448)."""
     key = lambda o: (o["kind"], o["namespace"], o["name"])  # noqa: E731
     old, new = {key(o): o for o in before}, {key(o): o for o in after}
     noted = noted_removals(notes_text, from_version) if notes_text is not None else set()
@@ -155,10 +154,7 @@ def compare(before, after, from_version, notes_text, require=(), keep=(), images
         if problem is None:
             continue
         row[2 if n is None else 3] += 1
-        owners = [f"{r.split('/')[0]}/{o['namespace']}/{r.split('/', 1)[1]}" for r in o.get("ownerReferences") or []]
-        if n is None and set(["/".join(k)] + owners) & set(deleted):
-            infos.append(f"{ref}: gone; the smoke tests delete it, or its owner")
-        elif o["kind"] == "PersistentVolumeClaim" and o.get("deletionTimestamp"):
+        if o["kind"] == "PersistentVolumeClaim" and o.get("deletionTimestamp"):
             infos.append(f"{ref}: {problem}; it was already being deleted before the upgrade "
                          f"(owners: {', '.join(o.get('ownerReferences') or []) or 'none'})")
         elif o["kind"] in DELIVERY and n is None and o["name"] in noted:
@@ -195,7 +191,6 @@ def main(argv=None):
     c.add_argument("--require", action="append", default=[], metavar="KIND/NAMESPACE/NAME")
     c.add_argument("--keep", action="append", default=[], metavar="KIND")
     c.add_argument("--images", choices=("changed", "same"))
-    c.add_argument("--deleted-by-test", action="append", default=[], metavar="KIND/NAMESPACE/NAME")
     a = p.parse_args(argv)
 
     if a.cmd == "from-tag":
@@ -231,7 +226,7 @@ def main(argv=None):
     notes = open(a.notes).read() if os.path.isfile(a.notes) else None
     if notes is None:
         print(f"note: {a.notes} not found, so no removal notes apply")
-    fails, infos, rows = compare(before, after, a.from_tag, notes, a.require, a.keep, a.images, a.deleted_by_test)
+    fails, infos, rows = compare(before, after, a.from_tag, notes, a.require, a.keep, a.images)
     for line in fails:
         print(f"FAIL {line}")
     for line in infos:
