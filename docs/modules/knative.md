@@ -52,6 +52,13 @@ All of these except `cluster-local-gateway` are on by default.
 
 The Knative webhook rewrites the admission `rules` of two webhooks at runtime: `webhook.serving.knative.dev` and `validation.webhook.serving.knative.dev`. The module ignores `.webhooks[]?.rules` on these two, by name. Upstream's draft Helm chart leaves out the same two fields. No Knative webhook ships a `caBundle`, so nothing else is ignored.
 
+## Under Flux
+
+Both modules also run with `gitops.engine: flux`, from v0.6.2 ([Flux setup](../flux.md)). You turn them on in the same way.
+
+- Flux ignores the same `rules` on the same two webhooks, through `spec.ignore`.
+- `auth.clusterLocalGateway.requireJwt` renders the same path and patch. It is **not yet verified end to end** under Flux.
+
 ## Smoke test
 
 `tests/e2e/knative.sh` (`make e2e MODULES=knative`):

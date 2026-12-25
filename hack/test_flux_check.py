@@ -279,14 +279,23 @@ class FailClosed(unittest.TestCase):
         self.assertNotIn("modules.keelson-mlflow.enabled", r.stderr)
 
     def test_require_jwt_is_checked_under_flux_too(self):
-        """A security setting for a module that is not ported must not be accepted and then ignored (ADR 0012 point 1)."""
+        """A security setting must not be accepted and then ignored (ADR 0012 point 1). The module is ported (#434):
+        the setting fails without what it needs, and with it the Kustomization has the JWT check."""
         jwt = "auth: {clusterLocalGateway: {requireJwt: true}}"
         for values in ((FLUX, jwt), (FLUX, jwt, "platform: kind"), (jwt,)):
             r = render(*values)
             self.assertNotEqual(r.returncode, 0, values)
             self.assertIn("auth.clusterLocalGateway.requireJwt needs modules.cluster-local-gateway.enabled: true", r.stderr)
-        r = render(FLUX, jwt, "modules: {cluster-local-gateway: {enabled: true}}")
-        self.assertIn("module cluster-local-gateway is not ported to gitops.engine: flux", r.stderr)
+        on = "modules: {cluster-local-gateway: {enabled: true}}"
+        r = render(FLUX, jwt, on)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("auth.clusterLocalGateway.requireJwt: set auth.serviceAccountIssuers on platform generic", r.stderr)
+        r = render(FLUX, on, "auth: {clusterLocalGateway: {requireJwt: true}, serviceAccountIssuers: [{issuer: https://issuer.example.com}]}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        spec = next(d["spec"] for d in yaml.safe_load_all(r.stdout)
+                    if d and d["kind"] == "Kustomization" and d["metadata"]["name"] == "cluster-local-gateway")
+        self.assertEqual(spec["path"], "./common/istio/cluster-local-gateway/overlays/m2m-auth")
+        self.assertIn("https://issuer.example.com", spec["patches"][0]["patch"])
         self.assertEqual(objects(FLUX, "auth: {clusterLocalGateway: {requireJwt: false}}"), objects(FLUX))
 
     def test_a_patch_flux_cannot_carry_fails(self):

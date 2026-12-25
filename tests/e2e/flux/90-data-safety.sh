@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scopes: core:helm@flux profiles:helm@flux tls:helm@flux
+# scopes: core:helm@flux profiles:helm@flux tls:helm@flux knative:helm@flux
 # Data safety under Flux (#395, ADR 0012 point 3): removing a Flux object never deletes a workload or
 # data. Access objects go with their release, unless the releases are suspended first.
 # It runs last (90): it ends with `helm uninstall keelson`. The steps cover every row of the ADR's table, but two:
@@ -12,7 +12,7 @@
 # generated object, and names it. The old object must be of the second group, and must have left the inventory
 # of a Kustomization that is still there. A step expects none by default, and each one it names exactly once.
 # The scope decides the steps: core has no HelmRelease, so it runs steps 1, 2 and 8; tls runs the
-# keelson-tls steps and step 8; profiles runs steps 1 to 9.
+# keelson-tls steps and step 8; profiles runs steps 1 to 9; knative runs the steps of core and step K (#434).
 # Usage: E2E_ENGINE=flux E2E_SCOPE=profiles:helm@flux tests/e2e/flux/90-data-safety.sh  (after `make e2e`)
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -77,7 +77,7 @@ helm get values "$RELEASE" -n "$NS" -o yaml >"$W/installed.yaml" || fail "could 
 no_terminating() { local p; p="$(k get namespaces -o jsonpath='{.items[*].status.phase}')" && [[ "$p" != *Terminating* ]]; }
 wait_until 600 "no namespace is being deleted" no_terminating
 all_ready "$SETTLE"
-if [[ "$SCOPE" != core:* ]]; then   # the component releases read the chart under test from the e2e registry, through Flux
+if [[ "$SCOPE" == profiles:* || "$SCOPE" == tls:* ]]; then   # the component releases read the chart under test from the e2e registry, through Flux
   k -n "$NS" get ocirepositories.source.toolkit.fluxcd.io "${KEELSON[@]}" \
     -o custom-columns='OCIREPOSITORY:.metadata.name,URL:.spec.url,READY:.status.conditions[?(@.type=="Ready")].status,MESSAGE:.status.conditions[?(@.type=="Ready")].message' \
     | tee "$W/sources" | grep -q ' True ' || { cat "$W/sources"; fail "no Keelson OCIRepository is Ready"; }
@@ -113,6 +113,39 @@ if [[ "$SCOPE" != tls:* ]]; then
   track "after Kustomization dashboard was deleted"
   upgrade
   track "after helm upgrade brought dashboard back"
+fi
+
+if [[ "$SCOPE" == knative:* ]]; then
+  log "K. Disable knative-serving: its CRDs, namespace and Deployments stay, and a Knative Service too. Enable it: it adopts them"
+  KSVC=services.serving.knative.dev FIXTURE=knative-helm-routing   # the fixture name in the upstream script
+  # knative.sh deleted its fixture without waiting. Upstream's script makes it again: it keeps the fixture
+  # when its last check (403 without a JWT) fails, and with KNATIVE_HELM_KEEP_FIXTURE when it passes.
+  k -n "$P1" wait --for=delete "$KSVC/$FIXTURE" --timeout=60s >/dev/null || fail "the Knative Service of knative.sh is still there"
+  # At exit, so after the check of step 8: the cluster keeps no test object.
+  # shellcheck disable=SC2016  # expanded at exit, on purpose
+  on_exit 'k -n "$P1" delete "$KSVC/$FIXTURE" "$AP/$FIXTURE" --ignore-not-found --timeout=60s'
+  KNATIVE_HELM_KEEP_FIXTURE=true bash "$(upstream_dir)/tests/knative_serving_helm_smoke_test.sh" "$P1" \
+    || echo "  upstream's script failed: expected without the JWT check. The next line checks what this step needs"
+  k -n "$P1" wait --for=condition=Ready "$KSVC/$FIXTURE" --timeout=30s >/dev/null || fail "Knative Service $FIXTURE is not Ready before the step"
+  ksvc="$(uid "$KSVC" "$P1" "$FIXTURE")"
+  [[ -n "$ksvc" ]] || fail "Knative Service $FIXTURE is not there before the step"
+  same_ksvc() { [[ "$(uid "$KSVC" "$P1" "$FIXTURE")" == "$ksvc" ]] || fail "Knative Service $FIXTURE was lost or replaced $1"; }
+  knative_ids() { k -n "$NS" get "$KS" knative-serving -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}' | sort; }
+  knative_ids >"$W/knative" || fail "could not read the inventory of knative-serving"
+  for kind in apiextensions.k8s.io_CustomResourceDefinition apps_Deployment _Namespace; do
+    grep -q "_$kind\$" "$W/knative" || fail "the inventory of knative-serving has no $kind: the step would prove nothing"
+    log "  $(grep -c "_$kind\$" "$W/knative") $kind in the inventory"
+  done
+  track "before knative-serving was disabled"
+  upgrade --set modules.knative-serving.enabled=false
+  no_object "$KS" knative-serving || fail "Kustomization knative-serving is still there"
+  track "after knative-serving was disabled ($(wc -l <"$W/knative") objects in its inventory)"
+  same_ksvc "after knative-serving was disabled"
+  upgrade
+  knative_ids | diff "$W/knative" - || fail "the inventory of knative-serving differs after it came back"
+  track "after knative-serving was enabled again"
+  k -n "$P1" wait --for=condition=Ready "$KSVC/$FIXTURE" --timeout=120s >/dev/null || fail "Knative Service $FIXTURE is not Ready after the step"
+  same_ksvc "after knative-serving was enabled again"
 fi
 
 if [[ "$SCOPE" == tls:* ]]; then
@@ -210,6 +243,12 @@ fi
 if [[ "$SCOPE" == tls:* ]]; then secret="$(uid secrets istio-system keelson-tls)"; fi
 uninstall "8"
 track "after the uninstall"
+if [[ "$SCOPE" == knative:* ]]; then
+  same_ksvc "by the uninstall"
+  restarts="$(k -n "$NS" get pods -l app=kustomize-controller -o jsonpath='{.items[*].status.containerStatuses[*].restartCount}')"
+  [[ "$restarts" == 0 ]] || fail "want one kustomize-controller container with 0 restarts at the end, got '$restarts'"
+  log "  kustomize-controller has 0 restarts"
+fi
 if [[ "$SCOPE" == profiles:* ]]; then
   while read -r r n name _; do gone "$r" "$n" "$name"; done <"$W/access"
   log "  the $(grep -c . "$W/access") access objects are gone"

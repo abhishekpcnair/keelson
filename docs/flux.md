@@ -195,7 +195,8 @@ To see the objects without a cluster, run `helm template` with the same argument
 |---|---|
 | Yes, on by default | `cert-manager`, `cert-manager-kubeflow`, `istio-crds`, `istio-namespace`, `istio`, `dex`, `oauth2-proxy`, `kubeflow-namespace`, `kubeflow-roles`, `kubeflow-istio-resources`, `dashboard`, `pipelines`, `workspaces`, `workspace-kinds` |
 | Yes, when you set `profiles`, or `tls.issuer` to `selfsigned` or `letsencrypt` | `keelson-profiles`, `keelson-tls` |
-| Not yet | `mlflow`, `keelson-mlflow`, `cluster-local-gateway`, `knative-serving`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
+| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving` |
+| Not yet | `mlflow`, `keelson-mlflow`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
 
 A module that does not work yet fails the render, so nothing is half installed. For example:
 
@@ -417,6 +418,7 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 |---|---|
 | The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
+| Knative Serving (`knative-serving`, `cluster-local-gateway`) | Two early runs of the branch that adds it: 16 Kustomizations Ready, and the Knative smoke test. The second one also turned `knative-serving` off and on: 527 objects and a Knative Service kept their identity |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
@@ -436,6 +438,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
+| `auth.clusterLocalGateway.requireJwt` | The chart renders it, and the output matches ArgoCD's. No run with Flux has tested it |
+| An upgrade between releases with Knative Serving on | v0.6.2 is the first release that can turn it on |
 | An upgrade where an object leaves the upstream source or moves to another module | Read in the Flux source only. One try to run it did not get as far as the upgrade |
 | A real upstream change of a field that cannot change | Run as a rehearsal only: one Deployment was changed by hand, so it differed from both tags ([what was run](operations/failed-upgrade.md#a-field-that-cannot-change)) |
 | The way back from an upgrade that stopped half way | The way back ran from a finished upgrade. In the rehearsal it brought back every module but the stuck one. An interrupted `helm upgrade` was not run |

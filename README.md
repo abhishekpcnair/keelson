@@ -61,7 +61,7 @@ What the chart on `main` (`0.6.0`) installs, and how far each part is tested. "C
 | Identity | Dex static user, for Kind and development | CI e2e (logs in to the dashboard) |
 | Identity | Dex `oidc` connector | CI on pull requests checks that Dex opens the connector. A login through a real IdP is not yet verified end to end. |
 | Identity | Dex `microsoft` (Entra ID) and `github` (with GitHub Enterprise Server) connectors | Schema and render tests only. Not yet verified end to end. |
-| Engine | Flux in place of ArgoCD (`gitops.engine: flux`, `v0.6.0`), experimental: the default modules, profiles and self-signed TLS. The opt-in modules fail the render | CI e2e on Kind, by `helm install`: profiles and TLS on every push to `main`, the core modules on pull requests that change Flux files. See [Flux setup](docs/flux.md#what-is-proven) |
+| Engine | Flux in place of ArgoCD (`gitops.engine: flux`, `v0.6.0`), experimental: the default modules, profiles and self-signed TLS. From `v0.6.2` also the opt-in Knative Serving modules. The other opt-in modules fail the render | CI e2e on Kind, by `helm install`: profiles and TLS on every push to `main`, the core modules on pull requests that change Flux files. See [Flux setup](docs/flux.md#what-is-proven) |
 | Platform | Kind (`platform: kind`) | CI e2e |
 | Platform | AKS | [Guide](docs/guides/aks.md) only. Not yet validated. |
 | Platform | Other clusters (`platform: generic`) | Renders. Untested. |

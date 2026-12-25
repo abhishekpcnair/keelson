@@ -76,6 +76,9 @@ class Defaults(unittest.TestCase):
         v06 = m.DEFAULTS["integration/v0.6"]
         self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
+        # integration/v0.6.2 adds Knative under Flux (#434). It does not gate a tag or a pull request.
+        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], m.DEFAULTS["integration/v0.6.1"] + ["knative:helm@flux"])
+        self.assertNotIn("knative:helm@flux", m.PUSH_FLUX + m.PR_FLUX)
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
@@ -203,8 +206,8 @@ class Build(unittest.TestCase):
             with self.subTest(scope=scope):
                 with self.assertRaisesRegex(m.MatrixError, "the install helmrelease is for Flux only"):
                     m.build([scope], self.mods)
-        # On the v0.6.1 release list only: no other default list, and not the push or pull request list.
-        self.assertEqual({b for b, scopes in m.DEFAULTS.items() if any(":helmrelease" in s for s in scopes)}, {"integration/v0.6.1"})
+        # On the v0.6.1 release list, and on v0.6.2, which is built on it: no other default list, and not the push or pull request list.
+        self.assertEqual({b for b, scopes in m.DEFAULTS.items() if any(":helmrelease" in s for s in scopes)}, {"integration/v0.6.1", "integration/v0.6.2"})
         self.assertEqual([s for s in m.PUSH_FLUX + m.PR_FLUX if ":helmrelease" in s], [])
         # A real check names the scope, or tests/e2e/flux_checks.sh fails the job.
         with open(os.path.join(ROOT, "tests/e2e/flux/60-helmrelease.sh")) as f:
@@ -219,9 +222,10 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, and from v0.6.1 the upgrade scopes (#448).
+        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, from v0.6.1 the upgrade scopes (#448), and from v0.6.2 Knative (#434).
         want = {"integration/v0.6": m.PUSH_FLUX,
                 "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux", "profiles:helmrelease@flux"]}
+        want["integration/v0.6.2"] = want["integration/v0.6.1"] + ["knative:helm@flux"]
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
                 self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
