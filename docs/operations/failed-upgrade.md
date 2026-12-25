@@ -1,6 +1,7 @@
 # Recover from a failed upgrade
 
-This page is for one failure: ArgoCD has applied a newer CRD, and the new controller does not come up.
+This page is mainly for one failure: ArgoCD has applied a newer CRD, and the new controller does not come up.
+[Under Flux](#under-flux) also covers an upgrade that stops at a field that cannot change.
 A Git revert brings back the old controller. It does not move stored objects back to the old API version.
 
 No Keelson release has had this failure yet. Every release from `v0.1.0` to `v0.6.0` pins upstream `26.10.0`,
@@ -23,7 +24,8 @@ A rollback in Keelson is a change of the release tag, in Git or with `kubectl`.
 ## Under Flux
 
 This section is for `gitops.engine: flux` (experimental). The roll-back command below was run on Kind, from a **finished** upgrade
-(#448). It was not run from a failed or interrupted upgrade. The other points are **not yet verified end to end**.
+(#448). It was also run once from an upgrade that was stuck in a [rehearsal](#a-field-that-cannot-change), and not from an interrupted
+one. The other points are **not yet verified end to end**, unless they say what was run.
 The [table of paths](#choose-a-path) is the same for both engines: the API server's rules do not change. These points differ:
 
 - **Order.** There are no waves. Kustomizations that depend on the failed one wait for it. The HelmReleases
@@ -38,34 +40,83 @@ The [table of paths](#choose-a-path) is the same for both engines: the API serve
   ```
 
 - **Roll forward.** Fix the cause. Flux tries again by itself. To change objects by hand first, [pause Flux](backup-restore.md#pause-flux).
-- **Roll back.** If you paused Flux, resume it first. Then run `helm upgrade` with the old version and the same values. It must
-  be a release that supports Flux (v0.6.0 or later). If Git manages the release, change the version there *(not run)*:
+- **Roll back.** First use the [table of paths](#choose-a-path). Roll back only if it says so: the command does not undo a CRD
+  storage change or a database migration. If you paused Flux, resume it first. Then run `helm upgrade` with the old version and the
+  values file you used with the old version. It must be a release that supports Flux (v0.6.0 or later). If Git manages the release,
+  change the version there *(not run)*:
 
   ```sh
-  helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <old version> -f values.yaml
+  helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <old version> -f <old values file>
   ```
 
   Flux then walks back the same way it came. In the run, every object was Ready on v0.6.0 again after about 1 minute, or after 3 to
-  4 minutes when the upstream tag went back too. The six changed Deployments had their old image again, with the same UID. A
-  Workspace, its volume claim and a finished pipeline run kept their identity. The run did not check that the Workspace was Running
-  again, and did not read a file from its volume.
-  The command does not undo a CRD storage change or a database migration: the [table of paths](#choose-a-path) still applies.
+  4 minutes when the upstream tag went back too. The six Deployments whose image had changed had their old image again, with the same
+  UID. A Workspace, its volume claim and a finished pipeline run kept their identity. The run did not check that the Workspace was
+  Running again, and did not read a file from its volume.
+- **If `helm upgrade` itself was interrupted** *(not run)*. Look at the release first:
+
+  ```sh
+  helm -n flux-system status keelson
+  helm -n flux-system history keelson
+  ```
+
+  With status `deployed` or `failed`, run `helm upgrade` again, to the new version or to the old one. With `pending-upgrade`, Helm
+  refuses a new upgrade. Then run `helm -n flux-system rollback keelson <revision>` with the last revision that `history` shows as
+  `deployed`, and upgrade again after that.
 
 ### A field that cannot change
 
 Some fields cannot change on a live object, for example `spec.selector` of a Deployment. When a new upstream tag changes one, Flux
-cannot apply the object. It does not delete and recreate it. The Kustomization stays not Ready and retries every minute, and the
-Kustomizations that depend on it wait. This is read in the Flux 2.10 source. It is **not yet verified end to end**.
+cannot apply the object. It does not delete and recreate it.
 
-Read the message of the Kustomization:
+**What was run** (#448, [51794161864](https://github.com/abhishekpcnair/keelson/actions/runs/51794161864), on Kind): a rehearsal, not a real upstream change. On a v0.6.0 install, the Deployment
+`workspaces-backend` was replaced by hand with a copy that has another `spec.selector`. Then the release was upgraded to a chart with a
+new version and a new upstream tag. So the object in the cluster differed from **both** tags. No Keelson upgrade has met a real change
+of this kind yet.
+
+What you see:
+
+- The Kustomization of the module stays not Ready, with reason `ReconciliationFailed`, and retries. In the run, `workspaces` was still
+  failing after 8 minutes.
+- Kustomizations that depend on it wait, with `dependency 'flux-system/workspaces' is not ready`. In the run that was `workspace-kinds`.
+- Everything else finishes. In the run, the 12 other Kustomizations and both profile releases were Ready on the new version.
+- The module keeps its old revision. The run did not record whether Flux applied the module's other objects.
+
+Read the message of the Kustomization. The command shows it between retries too:
 
 ```sh
 kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io <module> \
   -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}'
 ```
 
-Then choose: [roll back](#under-flux) to the old release, or delete the named object yourself so that Flux creates it again.
-Deleting a Deployment stops its pods for a short time. Never delete a CRD, a PVC or a Namespace this way.
+It names the object and the field. In the run:
+
+```text
+Deployment/kubeflow-workspaces/workspaces-backend dry-run failed (Invalid): Deployment.apps "workspaces-backend" is invalid: spec.selector: Invalid value: {"matchLabels":{"app":"workspaces-backend","app.kubernetes.io/component":"api","app.kubernetes.io/name":"workspaces-backend","app.kubernetes.io/part-of":"kubeflow-workspaces"}}: field is immutable
+```
+
+Then use the [table of paths](#choose-a-path) first. Roll back only if it says so. You have two ways out:
+
+- **Delete the named object, so that Flux creates it again.** Do this only for a **Deployment, a DaemonSet or a Job**. Its pods stop
+  until the new ones run.
+
+  ```sh
+  kubectl -n <namespace of the object> delete deployment <name of the object>
+  ```
+
+  In the run, Flux created the Deployment again with the selector and image of the new tag, and every object was Ready 81 seconds
+  after the delete. The Workspace and its volume claim kept their UID.
+- **Roll back**, as above. In the run, a roll back from this state did not clear it: the other modules went back to the old
+  version and were Ready after about 3 minutes, but `workspaces` showed the same message and stayed on the new tag. That is because
+  the changed object differed from both tags. With a real upstream change, the old tag still fits the object, as long as you have
+  not deleted it *(not run)*.
+
+If you deleted the object and roll back later, the roll back meets the same wall in the other direction: the object now has the new
+value. Delete the object again *(not run)*.
+
+For any other kind, do not delete. Roll back, or ask in an issue first. A StatefulSet owns volume claims, and a Service or a custom
+resource can hold state that other objects use. **If the message names a PersistentVolumeClaim, never delete it:** that deletes the
+data. Roll back, and restore from a [backup](backup-restore.md) if the roll back does not fit. Never delete a CRD or a Namespace this way.
 
 ### A profile namespace is missing
 

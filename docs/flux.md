@@ -231,7 +231,7 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
   No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
 - **Upgrade between releases: run on Kind only, with `helm upgrade`.** From v0.6.0 to a chart with a new version, also with a new upstream tag, and back
-  ([what was run](upgrade.md#what-flux-does)). Not run: an upgrade where upstream removes an object or changes a field that cannot change.
+  ([what was run](upgrade.md#what-flux-does)). Not run: an upgrade where upstream removes an object. A field that cannot change was run as a rehearsal only.
 - **A HelmRelease of your own is new.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is planned for testing. It is not yet verified end to end.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
@@ -353,8 +353,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
-| An upgrade where an object leaves the upstream source, moves to another module, or changes a field that cannot change | Read in the Flux source only. One try to run it did not get as far as the upgrade |
-| The way back from an upgrade that stopped half way | The way back ran from a finished upgrade only |
+| An upgrade where an object leaves the upstream source or moves to another module | Read in the Flux source only. One try to run it did not get as far as the upgrade |
+| A real upstream change of a field that cannot change | Run as a rehearsal only: one Deployment was changed by hand, so it differed from both tags ([what was run](operations/failed-upgrade.md#a-field-that-cannot-change)) |
+| The way back from an upgrade that stopped half way | The way back ran from a finished upgrade. In the rehearsal it brought back every module but the stuck one. An interrupted `helm upgrade` was not run |
 | An upgrade through a HelmRelease of the Keelson chart | The chart was upgraded with `helm upgrade` (#441) |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |

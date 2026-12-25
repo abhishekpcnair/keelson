@@ -93,8 +93,8 @@ with the same values, then the [way back](operations/failed-upgrade.md#under-flu
 also moved it, from `26.10.0-rc1` to `26.10.0`. Every object was Ready each time, and no workload or data object was lost or replaced.
 The chart under test had a new version and the templates of v0.6.0: no chart file had changed since that tag. It came from a
 test registry, so the upgrade also set `keelson.selfSource.*`. **Not run:** an upgrade that removes an object
-from the source, moves one between modules, or changes a field that cannot change. The points below marked *(read in source)* rest on the
-Flux 2.10 source code only ([ADR 0012](adr/0012-flux-engine.md)).
+from the source or moves one between modules. A field that cannot change was run as a rehearsal only. The points below marked
+*(read in source)* rest on the Flux 2.10 and Helm source code only ([ADR 0012](adr/0012-flux-engine.md)).
 
 Skip step 2 above: the health checks are for ArgoCD. In step 3, use Helm, with the namespace you installed into:
 
@@ -105,15 +105,20 @@ helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson 
 - **A new chart version is a new chart source.** `keelson-chart-0-6-0` goes and the source of the new version appears.
   The two profile releases are upgraded in place.
 - **A new upstream tag is a new source object.** Its name holds the tag, for example `keelson-upstream-26-10-0`.
-  Each Kustomization moves to the new source, path and patches in one step. New patches never meet the old tag.
-  Helm creates the new source before it changes a Kustomization, and deletes the old one last.
-- **A new upstream tag rolls out like a first install.** Each Kustomization waits until its dependencies have applied the new tag.
-  On Kind this took 3 to 5 minutes, and the objects showed `ArtifactFailed` for a few seconds and then `DependencyNotReady` in between. That is normal.
+  Each Kustomization moves to the new source, path and patches in one step. New patches never meet the old tag *(read in source)*.
+  Helm creates the new source before it changes a Kustomization, and deletes the old one last *(read in source)*.
+- **A new upstream tag rolls out like a first install.** Each Kustomization waits until its dependencies have applied the new tag
+  *(read in source)*. On Kind this took 3 to 5 minutes.
+- **Objects are not Ready for some minutes, and that is normal.** In the runs they showed `ArtifactFailed` for less than 30 seconds,
+  then `DependencyNotReady`. In one run of four, `pipelines` also showed `BuildFailed` for about a minute and then became Ready by
+  itself; the run did not record its message. So wait a few minutes. If an object is still not Ready then, read its message
+  ([how to read it](troubleshooting/applications.md#under-flux)).
 - **Objects that stay in the source are changed in place.** In the run, six Deployments got a new image and kept their UID.
 - **Objects that leave the source are deleted**, except CRDs, PVCs and Namespaces *(read in source)*.
-- **A field that cannot change holds its module at not Ready.** For example a new `spec.selector` of a Deployment. Flux retries every
-  minute and never deletes the object to make it fit. The modules that depend on it wait. See
-  [how to find and clear it](operations/failed-upgrade.md#a-field-that-cannot-change). *(read in source)*
+- **A field that cannot change holds its module at not Ready.** For example a new `spec.selector` of a Deployment. Flux retries
+  and never deletes the object to make it fit. The modules that depend on it wait, and the others finish. This was run as a
+  rehearsal with one Deployment changed by hand. See
+  [what you see and how to clear it](operations/failed-upgrade.md#a-field-that-cannot-change).
 - **Kustomizations wait for each other.** `dependsOn` orders them, and Ready means healthy.
 - **There is no enforced order between Kustomizations and HelmReleases.** `keelson-profiles`, `keelson-profiles-access` and
   `keelson-tls` can change before the modules they need. If that fails, they retry every 30 seconds.
