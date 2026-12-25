@@ -91,7 +91,7 @@ FREE_DISK = ("mlflow", "hub", "hub-external-db")
 UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow", "upgrade-pin": "profiles"}
 # upgrade-pin (#448): two releases with different upstream tags do not exist before v0.7.0, so the old
 # side runs this release candidate of the current tag. Remove the scope in the v0.7.0 bump PR (#432).
-FROM_REF = {"upgrade-pin": "26.10.0-rc1"}
+FROM_REF = {"upgrade-pin": "26.03.1"}
 
 SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)(?:@(argocd|flux))?\Z")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
