@@ -232,7 +232,8 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
 - **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
   No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
-- **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
+- **Upgrade between releases: run on Kind only, with `helm upgrade`.** From v0.6.0 to a chart with a new version, also with a new upstream tag, and back
+  ([what was run](upgrade.md#what-flux-does)). Not run: an upgrade where upstream removes an object. A field that cannot change was run as a rehearsal only.
 - **One shape of HelmRelease.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is tested. Other settings, another name and another namespace are not.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
@@ -288,12 +289,11 @@ Put your settings under `spec.values`. They are the same keys as in `values.yaml
 ### Rules
 
 - **Keep the name and the namespace.** Name the HelmRelease `keelson` and put it in the namespace of the Flux controllers.
-  The Helm release is then `keelson` in that namespace, as after `helm install`.
+  The Helm release is then `keelson` in that namespace, as after `helm install`. Another namespace is not tested.
 - **Read with `helm`, change through the HelmRelease.** `helm get`, `helm status` and `helm history` work unchanged.
   Don't run `helm upgrade` or `helm uninstall` on the release: the HelmRelease puts it back at its next reconcile.
   After `helm upgrade` the release goes back to `spec.values`. After `helm uninstall` the HelmRelease installs Keelson again, and the access
   of contributors, viewers and groups was deleted on the way. Change `spec.values` instead, or remove the HelmRelease. *(Read in source, not run.)*
-  Another namespace is not tested.
 - **Don't name your own source `keelson-chart-...` or `keelson-upstream-...`.** Keelson uses these names.
 - **Pin the tag.** Use `ref.tag` with one exact version. A `ref.semver` range would upgrade Kubeflow by itself.
 - **Keep `disableWait` and `RetryOnFailure`.** Without them a slow install counts as failed. A remediation (`install.remediation.retries`,
@@ -421,6 +421,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
 | Turning off a module, a profile, a contributor or TLS deletes no workload or data | The data-safety check, by UID. It turns `pipelines` off and on, and deletes the `dashboard` Kustomization |
+| Upgrade from v0.6.0 to a chart with a new version with `helm upgrade`, and back to v0.6.0 | Two runs: every object Ready, and no CRD, PVC, Profile, Workspace, pipeline run, workload, Namespace or access object lost or replaced. The chart under test had the templates of v0.6.0 and came from a test registry |
+| The same upgrade with a new upstream tag (`26.10.0-rc1` to `26.10.0`), and back | Two runs. The upstream source was replaced, and six Deployments changed image and kept their UID. Going back restored the images |
 | The commands that keep access on uninstall | The same check, with two profiles. All 9 access objects stayed |
 | Helm refuses engine `flux` when Keelson's Applications exist, in any namespace | Server-side dry runs of `helm upgrade` and `helm install`, with one test Application outside `argocd.namespace` and a stand-in CRD. No ArgoCD ran there |
 | A HelmRelease installs Keelson, with the example of this page | The example, pointed at an in-cluster registry with the chart of the commit. 16 objects Ready, the smoke tests passed, and the Helm release owns every Keelson Flux object |
@@ -434,7 +436,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
-| Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
+| An upgrade where an object leaves the upstream source or moves to another module | Read in the Flux source only. One try to run it did not get as far as the upgrade |
+| A real upstream change of a field that cannot change | Run as a rehearsal only: one Deployment was changed by hand, so it differed from both tags ([what was run](operations/failed-upgrade.md#a-field-that-cannot-change)) |
+| The way back from an upgrade that stopped half way | The way back ran from a finished upgrade. In the rehearsal it brought back every module but the stuck one. An interrupted `helm upgrade` was not run |
 | `flux uninstall` | Read in the Flux source only |
 | A HelmRelease that pulls the published chart from `ghcr.io` | The run used an in-cluster registry and the chart of the commit |
 | A HelmRelease that takes over a real `helm install` | Run from a detached release only |
