@@ -15,6 +15,7 @@ it renders the baseline chart and the working tree chart with the baseline's val
 When the working tree's schema has `gitops.engine`, the working tree chart also renders with
 `--set gitops.engine=argocd`, and must give the same bytes again. The baseline chart gets that key too when its
 own schema has it (from v0.6.0). A baseline without it renders ArgoCD only, so its default render is the reference.
+A scenario whose own values select flux is compared with gitops.engine=argocd only: Flux output may change.
 
 Scenarios that only the working tree has are not compared. There is no list of expected differences and
 no SKIP: a missing tag, scenario or tool fails. Standard library only.
@@ -113,15 +114,16 @@ def diff(old, new):
 
 def compare(name, base_chart, head_chart, values, modes, base_engine):
     """Failure messages for one scenario. base_engine: the baseline chart accepts gitops.engine."""
-    out, wants = [], {}
+    try:
+        own = render(base_chart, values)
+        argo = render(base_chart, values, ENGINE) if base_engine else own
+    except FreezeError as e:
+        return [f"{name}: baseline chart: {e}"]
+    out = []
     for mode, extra in modes:
-        base_extra = extra if base_engine else ()
-        try:
-            if base_extra not in wants:
-                wants[base_extra] = render(base_chart, values, base_extra)
-        except FreezeError as e:
-            return out + [f"{name}: baseline chart: {e}"]
-        want = wants[base_extra]
+        if not extra and own != argo:
+            continue   # the scenario's own values select flux
+        want = argo if extra else own
         try:
             got = render(head_chart, values, extra)
         except FreezeError as e:
@@ -182,7 +184,7 @@ def main(argv=None):
     for f in failures:
         print(f"argo-freeze: FAIL {f}")
     if failures:
-        print("argo-freeze: ArgoCD output must not change in this milestone. Undo the change, or ask the maintainer.")
+        print("argo-freeze: ArgoCD output changed. Undo the change, or ask the maintainer.")
         return 1
     print("argo-freeze: OK, manifests and NOTES are equal")
     return 0

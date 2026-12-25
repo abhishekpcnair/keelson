@@ -252,7 +252,7 @@ No Flux template merges before these gates do.
 
 1. Take the chart at the tag in `tests/argo-freeze/BASELINE` (`v0.5.2`).
 2. Force `version` and `appVersion` in the baseline's `Chart.yaml` to HEAD's. The goldens embed the chart version in 1,339 lines, so a file diff would fail at every release.
-3. For each of the baseline's 52 scenarios, render the baseline chart and the HEAD chart with the same values. Then render HEAD again with `gitops.engine: argocd`. All three must be equal. The baseline chart never gets the `gitops` key: its schema rejects it.
+3. For each of the baseline's 52 scenarios, render the baseline chart and the HEAD chart with the same values. Then render HEAD again with `gitops.engine: argocd`. All three must be equal. The `v0.5.2` chart never gets the `gitops` key: its schema rejects it. From baseline `v0.6.0`, both charts get `gitops.engine: argocd`, and a scenario whose values select Flux is compared that way only, so Flux output may change.
 4. Compare `NOTES.txt` as the text after `NOTES:` in `helm install --dry-run=client` output. The header has a timestamp.
 5. Print the number of scenarios compared. Fail if it is not the baseline's count.
 
