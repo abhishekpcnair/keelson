@@ -86,8 +86,9 @@ Check them against the new release.
 
 ## What Flux does
 
-This section is for `gitops.engine: flux` (experimental). The first Flux release supports fresh installs only. No upgrade
-of a Flux install has been tested yet. The behaviour below is by design ([ADR 0012](adr/0012-flux-engine.md)).
+This section is for `gitops.engine: flux` (experimental). The first Flux release supports fresh installs only.
+**No upgrade of Keelson from one version to the next has been run under Flux**, because no earlier release has Flux. CI has run
+`helm upgrade` only with changed values on one chart version. The behaviour below is by design ([ADR 0012](adr/0012-flux-engine.md)).
 
 Skip step 2 above: the health checks are for ArgoCD. In step 3, use Helm, with the namespace you installed into:
 

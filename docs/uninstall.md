@@ -37,13 +37,17 @@ namespace. In ArgoCD v3.6.2, `shouldBeDeleted` in `controller/appcontroller.go` 
 This section is for `gitops.engine: flux` (experimental). The commands use `flux-system`. Change it if you set
 `gitops.flux.namespace`. The rules come from [ADR 0012](adr/0012-flux-engine.md#3-data-loss), point 3.
 A check with the real chart runs them on Kind ([#395](https://github.com/abhishekpcnair/keelson/issues/395)). It compares
-the UIDs of workloads, data and every object that a Keelson Kustomization applied. In these runs nothing was lost or replaced:
+the UIDs of workloads, data and every object that a Keelson Kustomization applied. In these runs nothing was lost or replaced, with one exception:
 
 | Install | What the check showed |
 |---|---|
-| Core ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673262902)) | All 437 tracked objects stay after `helm uninstall`: workloads, PVCs, CRDs, namespaces |
-| With profiles ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673199373)) | The same for 445 objects, `Profile`s included. The 9 access objects go. After a suspend first, they stay |
-| Self-signed TLS ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51673199373)) | The same for 440 objects. The `Certificate` and its Secret stay, also when you only turn TLS off |
+| Core ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | All 437 tracked objects stay after `helm uninstall`: workloads, PVCs, CRDs, namespaces |
+| With profiles ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | The same for 445 objects, `Profile`s included. The 9 access objects go. After a suspend first, they stay |
+| Self-signed TLS ([run](https://github.com/abhishekpcnair/keelson/actions/runs/51679408899)) | The same for 440 objects. The `Certificate` and its Secret stay, also when you only turn TLS off |
+
+The exception is the generated ConfigMap `oauth2-proxy-parameters-<hash>` in the namespace `oauth2-proxy`. Its name ends in a hash of its
+content. When `tls.issuer` changes, the content changes, so Flux makes a ConfigMap with a new name and deletes the old one. It holds
+settings from your values, not data. The check names it and allows it once for each TLS change.
 
 Not tested: `flux uninstall`, the data inside a PVC (the check compares the PVC's UID only), and the `ClusterIssuer` of
 `tls.issuer: letsencrypt`.
