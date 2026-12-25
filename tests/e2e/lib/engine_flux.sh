@@ -6,6 +6,7 @@
 _FLUX_KEELSON=(-l app.kubernetes.io/part-of=keelson)
 _FLUX_KS=kustomizations.kustomize.toolkit.fluxcd.io
 _FLUX_HR=helmreleases.helm.toolkit.fluxcd.io
+_FLUX_SOURCES=gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io
 _FLUX_CONTROLLERS=(source-controller kustomize-controller helm-controller)
 _flux_k() { kubectl --request-timeout=20s -n "$(engine_namespace)" "$@"; }
 # _flux_get [kubectl get args...]: Kustomizations and HelmReleases together. kubectl takes no object
@@ -19,10 +20,16 @@ _flux_get() { _flux_k get "$_FLUX_KS,$_FLUX_HR" "$@"; }
 #                             status.history entry and changes whenever a reconcile gets as far as an
 #                             apply. busy: a reconcile is running now. detail: as in engine_status.
 #   synced <name> <request> <mark>   "done", "wait <why>" or "failed <why>" for engine_sync
+#   on <spec|status> <chart version> <chart url> <upstream tag>   what is not yet on that release, on one
+#                             line; nothing when all is. The list on stdin also has the sources. spec: both
+#                             sources exist, every Keelson object reads them, no other Keelson source is left.
+#                             status: also every source and object is Ready, and every Kustomization has
+#                             applied "<upstream tag>@..." and every HelmRelease chart "<chart version>+...".
 # shellcheck disable=SC2016  # Python, not shell
 _FLUX_PY='import json, sys
 cmd, args = sys.argv[1], sys.argv[2:]
-items = [o for o in json.load(sys.stdin).get("items") or [] if o.get("kind") in ("Kustomization", "HelmRelease")]
+everything = json.load(sys.stdin).get("items") or []
+items = [o for o in everything if o.get("kind") in ("Kustomization", "HelmRelease")]
 
 def cond(o, kind):
     return next((c for c in (o.get("status") or {}).get("conditions") or [] if c.get("type") == kind), {})
@@ -82,6 +89,29 @@ elif cmd == "synced":
         print("done")
     else:
         print(("failed " if now == "failed" else "wait applied, but not Ready: ") + detail)
+elif cmd == "on":
+    mode, version, url, tag = args
+    want = {"GitRepository": lambda s: (s.get("ref") or {}).get("tag") == tag,
+            "OCIRepository": lambda s: s.get("url") == url and (s.get("ref") or {}).get("tag") == version}
+    names = {o["metadata"]["name"] for o in everything if want.get(o["kind"], lambda s: False)(o.get("spec") or {})}
+    out = [f"no {kind} of this release" for kind in want
+           if not any(o["kind"] == kind and o["metadata"]["name"] in names for o in everything)]
+    out += [] if items else ["no Kustomization or HelmRelease"]
+    for o in everything:
+        name, spec, st = o["kind"] + "/" + o["metadata"]["name"], o.get("spec") or {}, o.get("status") or {}
+        if o["kind"] in want and o["metadata"]["name"] not in names:
+            out.append(name + " is still there")
+            continue
+        reads = (spec.get("sourceRef") or spec.get("chartRef") or {}).get("name")
+        revision = {"Kustomization": (st.get("lastAppliedRevision", ""), tag + "@"),
+                    "HelmRelease": (st.get("lastAttemptedRevision", ""), version + "+")}.get(o["kind"])
+        if o["kind"] not in want and reads not in names:
+            out.append(f"{name} reads {reads}")
+        elif mode == "status" and state(o)[0] != "ready":
+            out.append(name + "=" + state(o)[1])
+        elif mode == "status" and revision and not revision[0].startswith(revision[1]):
+            out.append(f"{name} has revision {revision[0] or None}")
+    print(" ".join(out))
 else:
     sys.exit(f"_flux_py: unknown command {cmd}")'
 _flux_py() { py -c "$_FLUX_PY" "$@"; }
@@ -119,11 +149,36 @@ print("Flux " + "/".join(sorted(flux)) + ": " + ", ".join(out))' <<<"$json" 2>&1
   log "$versions"
 }
 
-# engine_install [helm args...]: install the chart under test with engine flux. Only a helm install:
-# the chart as a HelmRelease is not supported in the first release (ADR 0012 point 8).
+# engine_install [helm args...]: install the chart under test with engine flux, the E2E_INSTALL way:
+# a helm install, or the HelmRelease of docs/flux.md (helmrelease, #441).
 engine_install() {
-  [[ "$E2E_INSTALL" != root-app ]] || fail "E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm"
+  [[ "$E2E_INSTALL" != root-app ]] || fail "E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm or helmrelease"
+  if [[ "$E2E_INSTALL" == helmrelease ]]; then _flux_parent_install "$@"; return; fi
   helm upgrade --install "$RELEASE" "$CHART" -n "$(engine_namespace)" -f "$SCENARIO" "$@" --set gitops.engine=flux >/dev/null
+}
+
+# _flux_parent_install: push the chart under test and apply the example of docs/flux.md, as
+# lib/engine_flux_parent.py changes it for the e2e registry: url, ref.tag, insecure and values. The
+# values are the scenario plus keelson.selfSource.repoURL and insecure. targetRevision stays empty,
+# as a user leaves it. Returns when the HelmRelease is Ready and the Helm release exists. With
+# disableWait that means: applied. run.sh then waits for the Keelson objects.
+# E2E_PARENT_READY_S: how long to wait for the HelmRelease, in seconds (default 600).
+_flux_parent_install() {
+  local ns objs wait_s="${E2E_PARENT_READY_S:-600}"
+  ns="$(engine_namespace)"
+  (( $# == 0 )) || fail "E2E_INSTALL=helmrelease takes no extra helm arguments, got: $*"
+  e2e_registry_push
+  objs="$(py "$E2E_ROOT/tests/e2e/lib/engine_flux_parent.py" e2e "$E2E_ROOT/docs/flux.md" "$SCENARIO" "$E2E_REG_REPO" "$E2E_CHART_VERSION" "$ns")" \
+    || fail "could not build the HelmRelease from the example in docs/flux.md"
+  log "Applying the example of docs/flux.md. Changed for the e2e registry: url, ref.tag, insecure, values"
+  sed 's/^/  /' <<<"$objs"
+  kubectl apply -f - <<<"$objs" >/dev/null || fail "could not apply the OCIRepository and the HelmRelease $RELEASE"
+  if ! engine_ready "$RELEASE" "$wait_s"; then
+    _flux_k get "$_FLUX_HR" "$RELEASE" -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}: {.message}{"\n"}{end}' >&2 || true
+    fail "the HelmRelease $RELEASE in namespace '$ns' is not Ready after ${wait_s}s (conditions above)"
+  fi
+  helm status "$RELEASE" -n "$ns" >/dev/null || fail "the HelmRelease $RELEASE is Ready, but there is no Helm release $RELEASE in namespace '$ns'"
+  log "The HelmRelease $RELEASE is Ready and the Helm release $RELEASE exists"
 }
 
 # engine_expected: how many objects engine_status must list once all are there: the Kustomizations
@@ -247,12 +302,46 @@ engine_self_source_args() {
     --set keelson.selfSource.insecure=true
 }
 
-# engine_settle: not there yet. The upgrade test (tests/e2e/upgrade.sh) is not ported to Flux.
-engine_settle() { fail "engine_settle is not supported yet with E2E_ENGINE=flux"; }
+# engine_objects_json: every Keelson Kustomization, HelmRelease and source, as a JSON list.
+engine_objects_json() { _flux_k get "$_FLUX_KS,$_FLUX_HR,$_FLUX_SOURCES" "${_FLUX_KEELSON[@]}" -o json; }
+# engine_module_namespaces <module>: not there yet. Only the MLflow upgrade test asks, and it is not ported.
+engine_module_namespaces() { echo "engine_module_namespaces is not supported yet with E2E_ENGINE=flux" >&2; return 1; }
+
+# _flux_on <spec|status> [chart version] [chart url] [upstream tag]: `_flux_py on` for a release. The
+# default is the chart under test: E2E_CHART_VERSION in E2E_REG_REPO, with the upstream tag of this commit.
+_flux_on() {
+  local json tag
+  tag="${4:-$(sed -n 's/^  manifestsRef: *"\{0,1\}\([^" ]*\).*/\1/p' "$E2E_ROOT/charts/keelson/values.yaml")}"
+  json="$(engine_objects_json)" || { echo "the API server does not answer"; return 0; }
+  _flux_py on "$1" "${2:-${E2E_CHART_VERSION:?}}" "${3:-oci://${E2E_REG_REPO:?}/keelson}" "$tag" <<<"$json"
+}
+
+# engine_settle [chart version] [chart url] [upstream tag]: after `helm upgrade`, wait until the
+# sources of that release exist, every Keelson object reads them and the sources of the other release
+# are gone, so a Ready wait can't pass on the status of the other release. E2E_SETTLE_TIMEOUT (default 5m).
+engine_settle() {
+  local limit="${E2E_SETTLE_TIMEOUT:-5m}" deadline out
+  [[ "$limit" =~ ^([0-9]+)m$ ]] || fail "E2E_SETTLE_TIMEOUT '$limit' is not minutes, like 5m"
+  deadline=$(( SECONDS + BASH_REMATCH[1] * 60 ))
+  while out="$(_flux_on spec "$@")" || out="the check itself failed"; [[ -n "$out" ]]; do
+    (( SECONDS < deadline )) || fail "settle: the Flux objects are not on the release after $limit; still: $out"
+    sleep 10
+  done
+  log "settle: every Keelson Flux object reads the sources of ${1:-$E2E_CHART_VERSION}"
+}
+
+# engine_converged [chart version] [chart url] [upstream tag]: true when the cluster runs that release:
+# settled as above, everything Ready, and each object reports the revision of its source. If not, it
+# prints what is missing. Flux only.
+engine_converged() {
+  local out
+  out="$(_flux_on status "$@")" || return 1
+  [[ -z "$out" ]] || { echo "$out"; return 1; }
+}
 
 # engine_diagnostics <dir> [name...]: write the Kustomizations and HelmReleases (all Keelson ones, or
 # the named ones), the sources and the three controller logs into <dir>, best effort. Prints the
-# object table.
+# object table. With E2E_INSTALL=helmrelease also the HelmRelease that installs Keelson.
 engine_diagnostics() {
   local dir="$1" kind c; shift
   local -a sel=("${_FLUX_KEELSON[@]}")
@@ -267,5 +356,9 @@ engine_diagnostics() {
   for c in "${_FLUX_CONTROLLERS[@]}"; do
     _flux_k logs "deployment/$c" --tail=500 >"$dir/$c.log" 2>&1 || true
   done
+  # The HelmRelease that installs Keelson has no Keelson label: the user owns it (#441).
+  if [[ "${E2E_INSTALL:-}" == helmrelease ]]; then
+    _flux_k get "$_FLUX_HR" "${RELEASE:-keelson}" --ignore-not-found -o yaml >"$dir/parent-helmrelease.yaml" 2>&1 || true
+  fi
   cat "$dir/flux-objects.txt"
 }
