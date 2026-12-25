@@ -280,20 +280,41 @@ spec:
       engine: flux
 ```
 
-Put your settings under `spec.values`. They are the same keys as in `values.yaml`.
+Put your settings under `spec.values`. They are the same keys as in `values.yaml`. On Kind, add `platform: kind` there.
+
+> **Already installed with `helm install`?** A HelmRelease named `keelson` in the same namespace takes that release over.
+> It uses only `spec.values`: the values of your `helm install` or `helm upgrade` are dropped, because helm-controller upgrades with reset values.
+> Profiles that are not in `spec.values` leave the release. Then `keelson-profiles` and `keelson-profiles-access` go, and with them the access of contributors, viewers and groups.
+> Without `platform: kind`, a Kind cluster gets the generic platform.
+> So copy your whole `values.yaml` under `spec.values` before you commit the HelmRelease. *(Read in the helm-controller source, not run.)*
 
 - **Keep the name and the namespace.** Name the HelmRelease `keelson` and put it in the namespace of the Flux controllers.
   The Helm release is then `keelson` in that namespace, as after `helm install`. Another namespace is not tested.
 - **Pin the tag.** Use `ref.tag` with one exact version. A `ref.semver` range would upgrade Kubeflow by itself.
 - **The HelmRelease does not wait for Kubeflow.** With `disableWait: true` it is Ready when Keelson's Flux objects are applied.
-  Step 3 of [Install](#install) has the command that waits for Kubeflow itself. A `dependsOn` on this HelmRelease does not wait for that.
-- **Never set `install.remediation.retries` or `upgrade.remediation`.** A slow install then counts as failed, and Flux uninstalls it
-  or rolls it back before it tries again. The `RetryOnFailure` strategy repeats a failed try in place.
+  A `dependsOn` on this HelmRelease does not wait for Kubeflow either. To wait for Kubeflow itself, run the three commands below, in this order.
+  The first one matters: before the HelmRelease is Ready, Keelson's objects may not exist, and `kubectl wait` fails when nothing matches.
+  Without profiles and without Keelson's own TLS certificate there is no Keelson HelmRelease, so leave out the third command.
+- **Keep `disableWait` and `RetryOnFailure`.** Without them a slow install counts as failed. A remediation (`install.remediation.retries`,
+  `upgrade.remediation`) then uninstalls Keelson or rolls it back before the next try. So never set a remediation either.
+- **Deleting the HelmRelease uninstalls Keelson.** So does removing it from Git, when a Kustomization of yours applies it with `prune: true`.
+  Kubeflow keeps running, but the access of contributors, viewers and groups is deleted *(not run)*.
+  To keep it, [suspend first](uninstall.md#keep-access-suspend-first).
 - **Leave `driftDetection` unset.** It is not tested.
 - **A Kustomization of yours that applies these objects** undoes a plain `kubectl annotate`, `patch` or `edit` on them. To force a reconcile, use the CLI:
 
 ```sh
 flux reconcile helmrelease keelson -n flux-system
+```
+
+To wait for Kubeflow after a change:
+
+```sh
+kubectl -n flux-system wait helmreleases.helm.toolkit.fluxcd.io keelson --for=condition=Ready --timeout=10m
+kubectl -n flux-system wait kustomizations.kustomize.toolkit.fluxcd.io \
+  -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=20m
+kubectl -n flux-system wait helmreleases.helm.toolkit.fluxcd.io \
+  -l app.kubernetes.io/part-of=keelson --for=condition=Ready --timeout=10m
 ```
 
 ## If something is not Ready
