@@ -201,6 +201,8 @@ expect "engine_expected: root-app" "$(E2E_INSTALL=root-app engine_expected --set
 expect "engine_expected: root-app renders the chart" "$(last)" "helm template keelson charts/keelson -n argocd -f tests/golden/profiles/values.yaml --set extra=1"
 root_app_install() { echo "root_app_install $*"; }
 expect "engine_install: root-app" "$(E2E_INSTALL=root-app engine_install)" "root_app_install "
+expect "engine_install: helmrelease is for Flux only (#441)" "$(E2E_INSTALL=helmrelease engine_install 2>&1 || true)" \
+  "e2e: FAIL: E2E_INSTALL=helmrelease needs E2E_ENGINE=flux; with argocd use helm or root-app"
 expect "engine_ordered: helm is not" "$(E2E_INSTALL=helm rc engine_ordered)" 1
 expect "engine_ordered: root-app is" "$(E2E_INSTALL=root-app rc engine_ordered)" 0
 

@@ -6,6 +6,8 @@ A scope is a "<module>:<install>" string: <module> is a MODULES value of tests/e
 a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of hack/kind-up.sh and
 the E2E_ENGINE of the tests (#384). No suffix means argocd.
 A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on checks (#394).
+The install helmrelease (#441) is for Flux only: the chart under test goes in through the HelmRelease
+example of docs/flux.md. Dispatch only, as "profiles:helmrelease@flux"; it is in no default list.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
@@ -40,6 +42,7 @@ import re
 import sys
 
 INSTALLS = ("helm", "root-app")
+FLUX_ONLY_INSTALLS = ("helmrelease",)   # #441: a HelmRelease installs the chart
 
 _MAIN = ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"]
 _V02 = _MAIN + [f"{m}:{i}" for m in ("knative", "kserve", "katib", "trainer") for i in INSTALLS]
@@ -87,7 +90,7 @@ FREE_DISK = ("mlflow", "hub", "hub-external-db")
 # Upgrade scopes (#191, #373): the scope's module -> the MODULES value tests/e2e/upgrade.sh gets.
 UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow"}
 
-SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)(?:@(argocd|flux))?\Z")
+SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app|helmrelease)(?:@(argocd|flux))?\Z")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
 # The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
 MAX_TIMEOUT_S = 100 * 60
@@ -156,8 +159,11 @@ def build(scopes, modules, timeout="30m"):
     for s in scopes:
         m = SCOPE_RE.match(s)
         if not m:
-            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app>, with an optional @argocd or @flux")
+            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app|helmrelease>, with an optional @argocd or @flux")
         module, install, engine = m.group(1), m.group(2), m.group(3) or "argocd"
+        if install in FLUX_ONLY_INSTALLS and (engine != "flux" or module in UPGRADE_SCOPES):
+            raise MatrixError(f"scope '{s}': the install {install} is for Flux only, and not for an upgrade scope; "
+                              f"write <module>:{install}@flux")
         base = f"{module}:{install}"   # without the engine: the key of CHECKS
         s = base if engine == "argocd" else f"{base}@{engine}"
         if s in seen:

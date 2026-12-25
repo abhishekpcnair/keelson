@@ -193,6 +193,23 @@ class Build(unittest.TestCase):
         self.assertEqual((core["checks"], core["engine"], core["module"]), ("tests/e2e/flux_checks.sh", "flux", "core"))
         self.assertTrue(os.access(os.path.join(ROOT, m.FLUX_CHECKS), os.X_OK))
 
+    def test_helmrelease_is_for_flux_only(self):
+        # #441: the chart goes in through a HelmRelease. Only helm-controller can do that.
+        e = m.build(["profiles:helmrelease@flux"], self.mods)["include"][0]
+        self.assertEqual(e, {"scope": "profiles:helmrelease@flux", "module": "profiles", "install": "helmrelease",
+                             "checks": "tests/e2e/flux_checks.sh", "free_disk": False, "timeout": "30m",
+                             "upgrade": False, "fetch_depth": 1, "name": "profiles-helmrelease-flux", "engine": "flux"})
+        for scope in ("profiles:helmrelease", "profiles:helmrelease@argocd", "upgrade:helmrelease@flux"):
+            with self.subTest(scope=scope):
+                with self.assertRaisesRegex(m.MatrixError, "the install helmrelease is for Flux only"):
+                    m.build([scope], self.mods)
+        # Dispatch only in this PR: no default list, push list or pull request list has it.
+        listed = [s for scopes in m.DEFAULTS.values() for s in scopes] + m.PUSH_FLUX + m.PR_FLUX
+        self.assertEqual([s for s in listed if ":helmrelease" in s], [])
+        # A real check names the scope, or tests/e2e/flux_checks.sh fails the job.
+        with open(os.path.join(ROOT, "tests/e2e/flux/60-helmrelease.sh")) as f:
+            self.assertIn("# scopes: profiles:helmrelease@flux\n", f.read())
+
     def test_argocd_scopes_keep_their_checks(self):
         # No ArgoCD entry changed with #394: none runs the Flux checks.
         scopes = [f"{mod}:{i}" for mod in sorted(self.mods) for i in m.INSTALLS]

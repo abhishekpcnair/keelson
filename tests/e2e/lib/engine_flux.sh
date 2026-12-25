@@ -119,11 +119,36 @@ print("Flux " + "/".join(sorted(flux)) + ": " + ", ".join(out))' <<<"$json" 2>&1
   log "$versions"
 }
 
-# engine_install [helm args...]: install the chart under test with engine flux. Only a helm install:
-# the chart as a HelmRelease is not supported in the first release (ADR 0012 point 8).
+# engine_install [helm args...]: install the chart under test with engine flux, the E2E_INSTALL way:
+# a helm install, or the HelmRelease of docs/flux.md (helmrelease, #441).
 engine_install() {
-  [[ "$E2E_INSTALL" != root-app ]] || fail "E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm"
+  [[ "$E2E_INSTALL" != root-app ]] || fail "E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm or helmrelease"
+  if [[ "$E2E_INSTALL" == helmrelease ]]; then _flux_parent_install "$@"; return; fi
   helm upgrade --install "$RELEASE" "$CHART" -n "$(engine_namespace)" -f "$SCENARIO" "$@" --set gitops.engine=flux >/dev/null
+}
+
+# _flux_parent_install: push the chart under test and apply the example of docs/flux.md, as
+# lib/engine_flux_parent.py changes it for the e2e registry: url, ref.tag, insecure and values. The
+# values are the scenario plus keelson.selfSource.repoURL and insecure. targetRevision stays empty,
+# as a user leaves it. Returns when the HelmRelease is Ready and the Helm release exists. With
+# disableWait that means: applied. run.sh then waits for the Keelson objects.
+# E2E_PARENT_READY_S: how long to wait for the HelmRelease, in seconds (default 600).
+_flux_parent_install() {
+  local ns objs wait_s="${E2E_PARENT_READY_S:-600}"
+  ns="$(engine_namespace)"
+  (( $# == 0 )) || fail "E2E_INSTALL=helmrelease takes no extra helm arguments, got: $*"
+  e2e_registry_push
+  objs="$(py "$E2E_ROOT/tests/e2e/lib/engine_flux_parent.py" e2e "$E2E_ROOT/docs/flux.md" "$SCENARIO" "$E2E_REG_REPO" "$E2E_CHART_VERSION" "$ns")" \
+    || fail "could not build the HelmRelease from the example in docs/flux.md"
+  log "Applying the example of docs/flux.md. Changed for the e2e registry: url, ref.tag, insecure, values"
+  sed 's/^/  /' <<<"$objs"
+  kubectl apply -f - <<<"$objs" >/dev/null || fail "could not apply the OCIRepository and the HelmRelease $RELEASE"
+  if ! engine_ready "$RELEASE" "$wait_s"; then
+    _flux_k get "$_FLUX_HR" "$RELEASE" -o jsonpath='{range .status.conditions[*]}{.type}={.status}/{.reason}: {.message}{"\n"}{end}' >&2 || true
+    fail "the HelmRelease $RELEASE in namespace '$ns' is not Ready after ${wait_s}s (conditions above)"
+  fi
+  helm status "$RELEASE" -n "$ns" >/dev/null || fail "the HelmRelease $RELEASE is Ready, but there is no Helm release $RELEASE in namespace '$ns'"
+  log "The HelmRelease $RELEASE is Ready and the Helm release $RELEASE exists"
 }
 
 # engine_expected: how many objects engine_status must list once all are there: the Kustomizations
@@ -252,7 +277,7 @@ engine_settle() { fail "engine_settle is not supported yet with E2E_ENGINE=flux"
 
 # engine_diagnostics <dir> [name...]: write the Kustomizations and HelmReleases (all Keelson ones, or
 # the named ones), the sources and the three controller logs into <dir>, best effort. Prints the
-# object table.
+# object table. With E2E_INSTALL=helmrelease also the HelmRelease that installs Keelson.
 engine_diagnostics() {
   local dir="$1" kind c; shift
   local -a sel=("${_FLUX_KEELSON[@]}")
@@ -267,5 +292,9 @@ engine_diagnostics() {
   for c in "${_FLUX_CONTROLLERS[@]}"; do
     _flux_k logs "deployment/$c" --tail=500 >"$dir/$c.log" 2>&1 || true
   done
+  # The HelmRelease that installs Keelson has no Keelson label: the user owns it (#441).
+  if [[ "${E2E_INSTALL:-}" == helmrelease ]]; then
+    _flux_k get "$_FLUX_HR" "${RELEASE:-keelson}" --ignore-not-found -o yaml >"$dir/parent-helmrelease.yaml" 2>&1 || true
+  fi
   cat "$dir/flux-objects.txt"
 }

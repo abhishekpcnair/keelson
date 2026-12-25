@@ -27,6 +27,7 @@ engine_preflight() {
 
 # engine_install [helm args...]: install the chart under test the E2E_INSTALL way.
 engine_install() {
+  [[ "$E2E_INSTALL" != helmrelease ]] || fail "E2E_INSTALL=helmrelease needs E2E_ENGINE=flux; with argocd use helm or root-app"
   if [[ "$E2E_INSTALL" == root-app ]]; then root_app_install; return; fi
   helm upgrade --install "$RELEASE" "$CHART" -n "$(engine_namespace)" -f "$SCENARIO" "$@" >/dev/null
 }
