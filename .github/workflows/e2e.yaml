@@ -11,11 +11,11 @@ on:
     # manual run did before: profiles through the root Application, then pss.sh.
     inputs:
       scopes:
-        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux, for example ["core:helm@flux"]'
+        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux, for example ["core:helm@flux"]. The install helmrelease is for Flux only: ["profiles:helmrelease@flux"]'
         type: string
         default: '["profiles:root-app"]'
       timeout:
-        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>)"
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>, or 40m for an upgrade scope @flux)"
         type: string
         default: 30m
       kind_up_only:
@@ -242,7 +242,8 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && format('e2e-release-pr-{0}-{1}', github.event.pull_request.number, matrix.scope) || format('e2e-release-run-{0}-{1}', github.run_id, matrix.scope) }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    # An upgrade scope installs twice and settles in between (#191): 2 x 45m + 20m + kind-up.
+    # An upgrade scope installs twice and settles in between (#191): 2 x 45m + 20m + kind-up. Under
+    # Flux it waits three times, with the way back (#448): 3 x 40m + 3 x 5m + kind-up.
     # 160 is truthy, so the && || form is safe.
     timeout-minutes: ${{ matrix.upgrade && 160 || 120 }}
     steps:
@@ -319,6 +320,7 @@ jobs:
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
           E2E_ENGINE: ${{ matrix.engine }}
+          E2E_UPGRADE_FROM_REF: ${{ matrix.from_ref }}   # only upgrade-pin:helm@flux has one (#448)
           # Only private:helm@flux gets the job's token, as the password of its Git Secret (#445).
           E2E_GIT_TOKEN: ${{ matrix.scope == 'private:helm@flux' && github.token || '' }}
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and

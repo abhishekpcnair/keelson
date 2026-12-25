@@ -26,6 +26,7 @@ next() { head -n 1 "$1"; [ "$(wc -l <"$1")" -le 1 ] || sed -i 1d "$1"; }
 case "$*" in
   *"get deployment argocd-server") exit "${STUB_NO_ARGOCD:-0}" ;;
   *"jsonpath={range .items[*]}{.metadata.labels"*) printf 'istio\ndashboard\n' ;;
+  *"jsonpath={.items[*].spec.destination.namespace}") echo "team-a team-b" ;;
   *"jsonpath={range .items[*]}{.metadata.name}"*) printf 'keelson-profiles %s %s\n' "$E2E_REG_REPO" "${STUB_COMPONENT_VERSION:-}" ;;
   *"keelson-root -o jsonpath="*) printf '%s' "${STUB_ROOT_SYNC:-}" ;;
   *"jsonpath={.status.operationState.phase}") next "$STUB_DIR/phases" ;;
@@ -201,11 +202,15 @@ expect "engine_expected: root-app" "$(E2E_INSTALL=root-app engine_expected --set
 expect "engine_expected: root-app renders the chart" "$(last)" "helm template keelson charts/keelson -n argocd -f tests/golden/profiles/values.yaml --set extra=1"
 root_app_install() { echo "root_app_install $*"; }
 expect "engine_install: root-app" "$(E2E_INSTALL=root-app engine_install)" "root_app_install "
+expect "engine_install: helmrelease is for Flux only (#441)" "$(E2E_INSTALL=helmrelease engine_install 2>&1 || true)" \
+  "e2e: FAIL: E2E_INSTALL=helmrelease needs E2E_ENGINE=flux; with argocd use helm or root-app"
 expect "engine_ordered: helm is not" "$(E2E_INSTALL=helm rc engine_ordered)" 1
 expect "engine_ordered: root-app is" "$(E2E_INSTALL=root-app rc engine_ordered)" 0
 
 # engine_settle: waits for the root, the components and the refresh; one shared deadline
 echo '{"items": []}' >"$tmp/apps.json"
+expect "engine_objects_json: the Keelson Applications" "$(engine_objects_json)" '{"items": []}'
+expect "engine_module_namespaces" "$(engine_module_namespaces mlflow) $(grep -c ' -l keelson.io/module=mlflow -o jsonpath=' "$LOG")" "team-a team-b 1"
 export STUB_ROOT_SYNC="$E2E_CHART_VERSION/Succeeded/$E2E_CHART_VERSION" STUB_COMPONENT_VERSION="$E2E_CHART_VERSION"
 expect "engine_settle: settled" "$(E2E_INSTALL=root-app engine_settle | tr '\n' '|')" \
   "==> settle: keelson-root sync of chart $E2E_CHART_VERSION|==> settle: component Applications on chart $E2E_CHART_VERSION|==> settle: refresh of every Keelson Application|"
