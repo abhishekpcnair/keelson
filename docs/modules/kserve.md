@@ -113,10 +113,11 @@ A root Application should avoid this, because the sync waves order it. A root Ap
 
 Both modules also run with `gitops.engine: flux`, from v0.6.2 ([Flux setup](../flux.md)). You turn them on in the same way.
 
-- **First install.** Flux applies the CRDs first, then the controllers and the 15 ClusterServingRuntimes, and the webhook configurations last. So the runtimes do not meet their own webhook, and there is no failed first try.
+- **First install.** Flux applies the CRDs first, then the controllers and the 15 ClusterServingRuntimes, and the webhook configurations last. So the runtimes do not meet their own webhook. In one early run, `kserve` was Ready 61 seconds after `knative-serving`, which leaves no room for a failed try.
 - **Drift.** Flux ignores the same `/rules` of `kubeflow-kserve-admin`, through `spec.ignore`.
 - **`auth.clusterLocalGateway.requireJwt`** and `domain` render the same patches as under ArgoCD.
 - **One limit that ArgoCD does not have:** while `kserve-controller-manager` is down, Flux can't change the `kserve` module. [KServe controller down](../flux.md#kserve-controller-down) has the one command that gets you out.
+- **What a run has shown.** One early run on Kind, without and with the JWT check: all 18 Kustomizations Ready, and the smoke test below passed. With the JWT check, upstream's tests 1 to 7 passed. The controller-down case and its command ran as [the Flux page](../flux.md#kserve-controller-down) prints them.
 - The start-order problem above (`won't watch serving.knative.dev/v1/Service`) should not happen: `kserve` waits for `knative-serving` to be Ready. No run has looked for the line under Flux.
 
 ## ART explainer tag

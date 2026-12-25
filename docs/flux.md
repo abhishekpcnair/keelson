@@ -288,6 +288,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Knative Serving (`knative-serving`, `cluster-local-gateway`) | Two early runs of the branch that adds it: 16 Kustomizations Ready, and the Knative smoke test. The second one also turned `knative-serving` off and on: 527 objects and a Knative Service kept their identity |
+| KServe (`kserve`, `kserve-ui`), without and with `auth.clusterLocalGateway.requireJwt` | One early run of the branch that adds it: 18 Kustomizations Ready, and the KServe smoke test. With the JWT check, upstream's tests 1 to 7 passed. Both modules were turned off and on: 97 objects and an InferenceService kept their identity |
+| [KServe controller down](#kserve-controller-down): the failure, and the command that gets you out | The same run, with the controller at 0 replicas. The reconcile failed and changed none of 52 objects. A changed `domain` did not reach the cluster. After the command, it was there in 45 seconds, with no forced reconcile. The controller was down by replica count, not by a broken image |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
@@ -303,8 +305,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
-| `auth.clusterLocalGateway.requireJwt` | The chart renders it, and the output matches ArgoCD's. No run with Flux has tested it |
-| An upgrade between releases with Knative Serving on | v0.6.2 is the first release that can turn it on |
+| An upgrade between releases with Knative Serving or KServe on | v0.6.2 is the first release that can turn them on. With KServe, an upgrade that changes the controller image can meet [KServe controller down](#kserve-controller-down) |
+| kustomize-controller with more memory use than these runs | It peaked at 600 and 644 MiB with KServe on. Flux's default limit is 1 Gi. Keelson does not install Flux and does not change the limit |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |

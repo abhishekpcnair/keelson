@@ -3,6 +3,7 @@
 # Flux check (#435, ADR 0012): what happens to the kserve Kustomization when kserve-controller-manager is down.
 # Flux sends a dry run of every object on every reconcile, and the 15 ClusterServingRuntimes have a
 # validating webhook (failurePolicy: Fail) that this controller serves.
+#   0. Before anything: no Warning event of kserve names the webhook, so the install did not meet it.
 #   1. Controller at 0 replicas: a forced reconcile fails, the message names the webhook, no object changes.
 #   2. Controller back: the next reconcile is Ready, with no other action.
 #   3. The stuck case: controller at 0 and a changed value (`domain`) for kserve. The value does not reach
@@ -72,6 +73,11 @@ blocked() {
     || fail "$1: want Ready False with a message that names webhook $WEBHOOK, got: $cond ($(cat "$tmp/sync.err"))"
   log "  $1: Ready ${cond:0:400}"
 }
+# webhook_warnings: how many Warning events of the kserve Kustomization name the webhook. Events live for one hour.
+webhook_warnings() {
+  k -n "$NS" get events --field-selector "involvedObject.kind=Kustomization,involvedObject.name=$KS,type=Warning" \
+    -o jsonpath='{range .items[*]}{.message}{"\n"}{end}' | grep -c "$WEBHOOK" || true
+}
 restore() {   # 0 only when the cluster is as the check found it
   local ok=0 try
   [[ "$(replicas)" == "$was_replicas" ]] || scale "$was_replicas" || ok=1
@@ -103,6 +109,8 @@ was_domain="$(ingress_domain)"; rules="$(k get "$ROLE" -o jsonpath='{.rules}')";
 [[ -n "$rules" && "$rules" != "[]" ]] || fail "$ROLE has no rules after the install (upstream ships rules: [])"
 helm get values keelson -n "$NS" -o yaml >"$tmp/installed.yaml" || fail "could not read the values of release keelson"
 was_replicas="$(replicas)"
+# A stop condition of #435: the install must not have met the webhook. Step 1 shows that this read can see it.
+[[ "$(webhook_warnings)" == 0 ]] || fail "STOP (#435): $KS already failed on webhook $WEBHOOK before this check, so on the install or in the domain check"
 (( was_replicas > 0 )) || fail "$DEPLOY has $was_replicas replicas before the check"
 
 log "1/4 $DEPLOY at 0 replicas: a reconcile of $KS fails on the webhook and changes nothing"
@@ -113,7 +121,8 @@ objects >"$tmp/before"
 blocked "with the controller down"
 objects | diff "$tmp/before" - || fail "an object of $KS changed in a reconcile that failed (diff above)"
 [[ "$(replicas)" == 0 ]] || fail "Flux changed the replicas of $DEPLOY"
-log "  $(wc -l <"$tmp/before") objects have the same resourceVersion"
+(( $(webhook_warnings) > 0 )) || fail "no Warning event of $KS names the webhook: the read before step 1 proves nothing"
+log "  $(wc -l <"$tmp/before") objects have the same resourceVersion; before this step no event of $KS named the webhook, now $(webhook_warnings) do"
 
 log "2/4 $DEPLOY back: the next reconcile is Ready"
 up "$was_replicas" || fail "$DEPLOY did not come back, or its webhook does not answer"
