@@ -12,8 +12,10 @@ E2E_REG_REPO="registry.e2e-registry.svc:5000/charts"
 # (#383), so a caller needs one call. Also used by the helm mode when the scenario has a component
 # Application (MODULES=profiles, ADR 0004): component Applications pull this chart from
 # keelson.selfSource, and the chart under test is not published (#129).
+# With E2E_REG_PRIVATE set (MODULES=private, lib/private_sources.sh) the registry needs a login (#445).
 e2e_registry_push() {
   kubectl apply -f "$E2E_ROOT/tests/e2e/registry.yaml" >/dev/null || fail "could not apply tests/e2e/registry.yaml"
+  if [[ -n "${E2E_REG_PRIVATE:-}" ]]; then private_registry_lock; fi
   kubectl -n e2e-registry rollout status deployment/registry --timeout=180s >/dev/null \
     || fail "the e2e registry did not roll out"
 
@@ -36,14 +38,17 @@ e2e_registry_push() {
   for _ in $(seq 1 30); do
     kill -0 "$pf" 2>/dev/null || fail "the registry port-forward exited ($(cat "$pkg/port-forward.log" 2>/dev/null))"
     if curl -fs -o /dev/null "http://localhost:$E2E_REG_PORT/v2/"; then ready=1; break; fi
+    if [[ -n "${E2E_REG_PRIVATE:-}" && "$(_registry_code "http://localhost:$E2E_REG_PORT/v2/")" == 401 ]]; then ready=1; break; fi
     sleep 1
   done
   (( ready )) || fail "the e2e registry did not answer on localhost:$E2E_REG_PORT after 30 tries ($(cat "$pkg/port-forward.log" 2>/dev/null))"
+  if [[ -n "${E2E_REG_PRIVATE:-}" ]]; then private_registry_login "localhost:$E2E_REG_PORT"; fi
   if ! helm push "$tgz" "oci://localhost:$E2E_REG_PORT/charts" --plain-http >/dev/null; then
     kill "$pf" 2>/dev/null || true
     E2E_REG_PF=
     fail "helm push to the e2e registry failed"
   fi
+  if [[ -n "${E2E_REG_PRIVATE:-}" ]]; then private_registry_refuses "http://localhost:$E2E_REG_PORT" "$ver"; fi
   kill "$pf" 2>/dev/null || true
   E2E_REG_PF=
   log "Pushed keelson $ver to the e2e registry"

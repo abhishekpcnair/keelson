@@ -76,6 +76,9 @@ class Defaults(unittest.TestCase):
         v06 = m.DEFAULTS["integration/v0.6"]
         self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
+        # integration/v0.6.2 keeps every v0.6 scope and adds the private sources (#445), which gate no tag.
+        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], v06[:-1] + ["private:helm@flux", "upgrade:root-app"])
+        self.assertNotIn("private:helm@flux", m.PUSH_FLUX)
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
@@ -202,10 +205,11 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: only this milestone's list has Flux scopes, and they are the push scopes.
+        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, and in v0.6.2 the private sources (#445).
+        want = {"integration/v0.6": m.PUSH_FLUX, "integration/v0.6.2": m.PUSH_FLUX + ["private:helm@flux"]}
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
-                self.assertEqual([s for s in scopes if "@" in s], m.PUSH_FLUX if branch == "integration/v0.6" else [])
+                self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
 
     def test_push_scopes_keep_the_follow_on_checks(self):
         # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.
@@ -214,6 +218,11 @@ class Build(unittest.TestCase):
         profiles, tls = m.build(m.PUSH_FLUX, mods)["include"]
         self.assertEqual(profiles["checks"], "tests/e2e/pss.sh tests/e2e/auth_oidc.sh tests/e2e/groups.sh tests/e2e/flux_checks.sh")
         self.assertEqual(tls["checks"], "tests/e2e/tls_selfsigned.sh tests/e2e/flux_checks.sh")
+
+    def test_the_token_reaches_only_the_private_scope(self):  # #445
+        with open(os.path.join(ROOT, ".github/workflows/e2e.yaml")) as f:
+            lines = [line.strip() for line in f if "E2E_GIT_TOKEN" in line]
+        self.assertEqual(lines, ["E2E_GIT_TOKEN: ${{ matrix.scope == 'private:helm@flux' && github.token || '' }}"])
 
     def test_hub_helm_runs_the_profile_move(self):
         with open(os.path.join(ROOT, "tests/e2e/run.sh")) as f:

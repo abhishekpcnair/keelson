@@ -5,7 +5,7 @@
 # Ready), then run each enabled module's smoke test.
 # Engine state is read only through the engine_* functions of lib/engine.sh (#383).
 #
-# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|spark|dashboard-links|all> [extra helm args...]
+# Usage: tests/e2e/run.sh <core|profiles|lite|mlflow|external-mysql|katib-external-db|tls|hub|hub-external-db|knative|kserve|kserve-jwt|katib|trainer|spark|dashboard-links|private|all> [extra helm args...]
 #
 # docs/quickstart-kind.md ("Run the checks") describes this script. If you change how it installs
 # or waits, check that page too.
@@ -17,6 +17,7 @@
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
 #                ArgoCD only: under Flux a helm install is ordered too, and checked (dependsOn).
+#   E2E_GIT_TOKEN  MODULES=private only: a GitHub token, the password of the Git Secret (#445)
 #   E2E_PROOF=1  this is a proof run: fail unless every Kind node is cold (hack/kind-cache-status.sh, #251)
 #   KEEP=1       after success, keep a gateway port-forward on localhost:$GATEWAY_PORT open
 #                (Ctrl-C to stop) so you can look around by hand. It forwards the port the
@@ -83,8 +84,11 @@ case "$MODULES" in
   # tls: a fresh install with tls.issuer selfsigned from the start (#23), so the keelson-tls wave
   # must come after istio-system exists. kind-core plus the tls_selfsigned.sh overlay.
   tls) SCENARIO="$E2E_CACHE/tls-fresh-values.yaml" ;;
+  # private (#445): the profiles scenario, with a chart registry that needs a login and a Git login.
+  # Flux and helm only. It needs E2E_GIT_TOKEN. Then tests/e2e/flux/70-private-sources.sh.
+  private) SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml" ;;
   all)  fail "MODULES=all has no scenario yet; it maps to a broader golden scenario once one exists" ;;
-  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, kserve-jwt, katib, trainer, spark, dashboard-links or all)" ;;
+  *)    fail "unknown MODULES '$MODULES' (use core, profiles, lite, mlflow, external-mysql, katib-external-db, tls, hub, hub-external-db, knative, kserve, kserve-jwt, katib, trainer, spark, dashboard-links, private or all)" ;;
 esac
 
 to_seconds() {
@@ -201,7 +205,12 @@ collect_diagnostics() {
 }
 run_exit_diagnostics() {  # registered with on_exit: reads E2E_EXIT_RC, and lib.sh exits with it
   if [[ -n "${E2E_REG_PF:-}" ]]; then kill "$E2E_REG_PF" 2>/dev/null || true; fi   # registry port-forward (#129)
-  if (( E2E_EXIT_RC != 0 )); then collect_diagnostics; fi
+  if (( E2E_EXIT_RC != 0 )); then
+    collect_diagnostics
+    # The job uploads this folder. On a leak, or when the scan can't run, nothing is left of it (#445).
+    if [[ "$MODULES" == private ]]; then private_scan "${E2E_PRIVATE_DIR:-}/patterns" "$DIAG" || rm -rf "$DIAG"; fi
+  fi
+  if [[ -n "${E2E_PRIVATE_DIR:-}" ]]; then rm -rf "$E2E_PRIVATE_DIR"; fi
 }
 # on_exit, not a raw trap: a raw EXIT trap is replaced by the first on_exit call (#226).
 on_exit run_exit_diagnostics
@@ -215,6 +224,11 @@ run_hook() {   # run_hook <variable name> <command>
 }
 
 # 3. Install.
+if [[ "$MODULES" == private ]]; then
+  # shellcheck source=tests/e2e/lib/private_sources.sh
+  source "$E2E_ROOT/tests/e2e/lib/private_sources.sh"
+  private_prepare
+fi
 # The external-mysql and katib-external-db scenarios need their database server and Secret before
 # the install (#39, #167).
 if [[ "$MODULES" == external-mysql ]]; then
@@ -232,10 +246,14 @@ if [[ "$E2E_INSTALL" == root-app ]]; then
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$E2E_ENGINE_NS'"
   self_source=()
-  if [[ "$MODULES" == profiles || "$MODULES" == lite || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub || "$MODULES" == hub-external-db ]]; then
+  if [[ "$MODULES" == profiles || "$MODULES" == lite || "$MODULES" == mlflow || "$MODULES" == tls || "$MODULES" == hub || "$MODULES" == hub-external-db || "$MODULES" == private ]]; then
     # The scenario has a component Application: serve the chart under test from the registry.
     e2e_registry_push   # it also registers the registry with the engine
     mapfile -t self_source < <(engine_self_source_args)
+    if [[ "$MODULES" == private ]]; then
+      private_apply <"$E2E_PRIVATE_DIR/secrets.json" || fail "could not create the two Secrets of the private sources"
+      mapfile -t -O "${#self_source[@]}" self_source < <(private_source_args)
+    fi
   fi
   engine_install ${self_source[@]+"${self_source[@]}"} "$@"
 fi
