@@ -3,7 +3,6 @@
 # Remove a line when its file is ported. tests/e2e/test_engine_reads.sh keeps this list exact.
 tests/e2e/hub-profile-move.sh
 tests/e2e/katib.sh
-tests/e2e/kserve_domain.sh
 tests/e2e/lib/app_info.py
 tests/e2e/lib/mlflow_upgrade.py
 tests/e2e/lib/upgrade_hooks.sh
