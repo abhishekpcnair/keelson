@@ -32,3 +32,7 @@ upstreamHelmChart: applications/kserve/kserve/helm   # Draft; ADR 0002
 # caBundle (cainjector fills them in), and ArgoCD does not compare fields the desired manifest leaves out.
 ignoreDifferences:
   - {group: rbac.authorization.k8s.io, kind: ClusterRole, name: kubeflow-kserve-admin, jsonPointers: [/rules]}
+# Ported to Flux, no Flux-only data (ADR 0012, #435). The /rules pointer above becomes spec.ignore by rule.
+# Flux applies the ClusterServingRuntimes before the webhook configurations, so a first install does not
+# meet the webhook. Later reconciles do: docs/flux.md, "KServe controller down".
+flux: {}

@@ -1,0 +1,14 @@
+# flux-kserve-jwt: kserve-jwt under Flux (ADR 0012, #435). The values equal kserve-jwt's plus gitops.engine; `twin` names it.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+modules:
+  knative-serving: {enabled: true}
+  cluster-local-gateway: {enabled: true}
+  kserve: {enabled: true}
+  kserve-ui: {enabled: true}
+auth:
+  clusterLocalGateway:
+    requireJwt: true
+gitops:
+  engine: flux

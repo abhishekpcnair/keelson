@@ -13,5 +13,6 @@ defaultEnabled: false
 stability: experimental
 docs: docs/modules/kserve.md
 translations: []
+flux: {}   # ported to Flux, no Flux-only data (ADR 0012)
 smokeTest: none  # covered by tests/e2e/kserve.sh (upstream test 3, the models web app API)
 upstreamHelmChart: applications/kserve/kserve-ui/helm   # Draft; ADR 0002
