@@ -49,6 +49,9 @@ The [table of paths](#choose-a-path) is the same for both engines: the API serve
   helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <old version> -f <old values file>
   ```
 
+  If a HelmRelease installs Keelson, change `ref.tag` of your `OCIRepository` in Git to the old version instead
+  ([Upgrade Keelson](../flux.md#upgrade-keelson)) *(not run)*.
+
   Flux then walks back the same way it came. In the run, every object was Ready on v0.6.0 again after about 1 minute, or after 3 to
   4 minutes when the upstream tag went back too. The six Deployments whose image had changed had their old image again, with the same
   UID. A Workspace, its volume claim and a finished pipeline run kept their identity. The run did not check that the Workspace was
@@ -60,9 +63,17 @@ The [table of paths](#choose-a-path) is the same for both engines: the API serve
   helm -n flux-system history keelson
   ```
 
-  With status `deployed` or `failed`, run `helm upgrade` again, to the new version or to the old one. With `pending-upgrade`, Helm
-  refuses a new upgrade. Then run `helm -n flux-system rollback keelson <revision>` with the last revision that `history` shows as
-  `deployed`, and upgrade again after that.
+  First make sure that no other `helm` command or CI job is still running on this release.
+
+  With status `deployed` or `failed`, run `helm upgrade` again to the new version. To go to the old version instead, use the
+  [table of paths](#choose-a-path) first, as for any roll back.
+
+  With `pending-upgrade`, Helm refuses a new upgrade. `helm rollback` clears that, but it is a real roll back: Flux starts to go back
+  to the old release at once. So use the [table of paths](#choose-a-path) first. If it says not to roll back, stop and ask in an
+  issue. *(not run)*
+
+  If a HelmRelease installs Keelson, don't run `helm` on the release. Read its message, and change `ref.tag` of your `OCIRepository`
+  in Git if you go back ([Upgrade Keelson](../flux.md#upgrade-keelson)) *(not run)*.
 
 ### A field that cannot change
 

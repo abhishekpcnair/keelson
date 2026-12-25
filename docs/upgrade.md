@@ -113,7 +113,7 @@ A run has moved the tag between two versions with the same content. No upgrade b
 - **A new upstream tag rolls out like a first install.** Each Kustomization waits until its dependencies have applied the new tag
   *(read in source)*. On Kind this took 3 to 5 minutes.
 - **Objects are not Ready for some minutes, and that is normal.** In the runs they showed `ArtifactFailed` for less than 30 seconds,
-  then `DependencyNotReady`. In one run of four, `pipelines` also showed `BuildFailed` for about a minute and then became Ready by
+  then `DependencyNotReady`. In one of the two runs with a new upstream tag, `pipelines` also showed `BuildFailed` for about a minute and then became Ready by
   itself; the run did not record its message. So wait a few minutes. If an object is still not Ready then, read its message
   ([how to read it](troubleshooting/applications.md#under-flux)).
 - **Objects that stay in the source are changed in place.** In the run, six Deployments got a new image and kept their UID.
