@@ -317,7 +317,7 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No move from ArgoCD.** Install Keelson with Flux on a cluster that does not have Keelson yet.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
 - **Private sources take a Secret name only.** Cloud identity (`provider`, `serviceAccountName`) and a proxy Secret can't be set on the sources.
-  A cluster without access to `github.com` does not work ([checklist](#checklist-for-a-mirror)).
+  `pipelines` needs access to `github.com`, even with a mirror ([checklist](#checklist-for-a-mirror)). A cluster without that access is not tested.
 - **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
 - **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).

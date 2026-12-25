@@ -966,6 +966,9 @@ class FluxRules(unittest.TestCase):
             self.assertEqual((rc, rules(out)), (1, {"R7"}), out)
             self.assertIn("flux.yaml:Secret/git-login: Keelson never renders a Secret", out)
             self.assertNotIn("hunter2", out)
+        for items in ([secret], {"a": secret}):  # a list is read item by item; anything else fails as a whole
+            rc, out = self.with_sources({"apiVersion": "v1", "kind": "SecretList", "items": items})
+            self.assertEqual((rc, rules(out)), (1, {"R7"}), out)
 
     def test_f3_reads_a_source_that_nothing_uses(self):
         rc, out = self.with_sources("apiVersion: source.toolkit.fluxcd.io/v1\nkind: GitRepository\nmetadata: {name: spare}\n"

@@ -470,9 +470,9 @@ def check_flux(render, scenarios, errors):
 
 def check_resource(f, doc, errors):
     """R5 and R7 for a document that is no delivery object, e.g. component mode: Keelson renders no workloads and no Secret."""
-    if doc.get("kind") == "Secret":
+    if doc.get("kind") in ("Secret", "SecretList"):  # a SecretList that reaches this has items the reader could not read
         name = (doc.get("metadata") or {}).get("name", "<unnamed>")
-        errors.append(f"R7 {f}:Secret/{name}: Keelson never renders a Secret (hard rule 6); name an existing one with secretRef")
+        errors.append(f"R7 {f}:{doc['kind']}/{name}: Keelson never renders a Secret (hard rule 6); name an existing one with secretRef")
     if any(k == "image" for k, _ in walk(doc)):
         meta = doc.get("metadata") or {}
         errors.append(f"R5 {f}:{doc.get('kind')}/{meta.get('name', '<unnamed>')}: Keelson-owned resource sets an image")

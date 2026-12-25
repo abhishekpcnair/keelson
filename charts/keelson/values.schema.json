@@ -550,7 +550,7 @@
                   "additionalProperties": false,
                   "description": "The Secret with the CA of the registry, for the `OCIRepository`: key `ca.crt`, and for a client certificate `tls.crt` and `tls.key`.",
                   "properties": {
-                    "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "default": "", "description": "Experimental (Flux only). Secret name, never a login. The Secret must already exist in `gitops.flux.namespace`; Keelson never creates it. Empty: the field is not rendered. Under ArgoCD it does nothing: use an ArgoCD repository Secret." }
+                    "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$", "default": "", "description": "Experimental (Flux only). Secret name, never a certificate. The Secret must already exist in `gitops.flux.namespace`; Keelson never creates it. Empty: the field is not rendered. Under ArgoCD it does nothing: add the CA to the ConfigMap `argocd-tls-certs-cm`." }
                   }
                 }
               }
