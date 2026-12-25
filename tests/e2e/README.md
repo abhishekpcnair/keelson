@@ -303,7 +303,8 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `profiles:root-app` | `pss.sh` |
 | `tls:helm` | `tls_selfsigned.sh` |
 | `hub:helm` | `hub-profile-move.sh` |
-| `kserve:helm` | `kserve_domain.sh` (#164): upgrades the release with `domain: kubeflow.test` (`scenarios/kserve-domain/values.yaml`). It checks Knative's `config-domain`, KServe's `ingressDomain`, and the Route URL of a test Knative Service. It prints the Route's `Ready` condition as a `note` only. It restores the installed values at the end. |
+| `kserve:helm` | `kserve_domain.sh` (#164): upgrades the release with `domain: kubeflow.test` (`scenarios/kserve-domain/values.yaml`). It checks Knative's `config-domain`, KServe's `ingressDomain`, and the Route URL of a test Knative Service. It prints the Route's `Ready` condition as a `note` only. It restores the installed values at the end. It reads the engine through `lib/engine.sh`, so `kserve:helm@flux` runs it too (#435). |
+| `kserve:helm@flux`, `kserve-jwt:helm@flux` | The checks of the scope without `@flux`, then `flux_checks.sh`: for `kserve:helm@flux` `flux/62-kserve-webhook-down.sh`, and for both `flux/90-data-safety.sh` with step S (#435). Step S turns `kserve` and `kserve-ui` off and on with an InferenceService in the test profile, and prints the peak memory of kustomize-controller. |
 | `lite:<install>` | `pss.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
 | `upgrade:helm@flux` | none, also no `flux_checks.sh`: the scope ends on the old release ([Under Flux](#under-flux-448)) |

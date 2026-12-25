@@ -566,7 +566,8 @@ class FluxNamespaceGuard(unittest.TestCase):
                     self.assertIn(text, errors[0])
 
     def test_placed_and_cluster_scoped_objects_pass(self):
-        for kind, ns in (("ConfigMap", "auth"), ("ClusterRole", None), ("WorkspaceKind", None)):
+        for kind, ns in (("ConfigMap", "auth"), ("ClusterRole", None), ("WorkspaceKind", None),
+                         ("ClusterServingRuntime", None), ("ClusterStorageContainer", None)):
             with self.subTest(kind=kind):
                 guard, errors = self.run_check(kind, ns)
                 self.assertEqual((errors, guard.checked), ([], 1))
@@ -591,6 +592,16 @@ class FluxNamespaceGuard(unittest.TestCase):
             self.skipTest("no upstream cache")
         for f in crds:
             self.assertEqual(yaml.safe_load(f.read_text())["spec"]["scope"], "Cluster", f)
+
+    def test_kserve_cluster_kinds_are_cluster_scoped_upstream(self):
+        """#435: both kinds are in CLUSTER_KINDS only because their CRD says so at the pinned tag."""
+        files = list((pathlib.Path(__file__).parent.parent / ".cache/upstream").glob("*/applications/kserve/kserve/upstream/kserve.yaml"))
+        if not files:
+            self.skipTest("no upstream cache")
+        crds = [d for f in files for d in yaml.safe_load_all(f.read_text()) if isinstance(d, dict) and d.get("kind") == "CustomResourceDefinition"]
+        for kind in ("ClusterServingRuntime", "ClusterStorageContainer"):
+            self.assertEqual({d["spec"]["scope"] for d in crds if d["spec"]["names"]["kind"] == kind}, {"Cluster"}, kind)
+            self.assertIn(kind, kc.CLUSTER_KINDS)
 
 
 class ModelRegistry(unittest.TestCase):

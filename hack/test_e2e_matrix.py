@@ -77,8 +77,11 @@ class Defaults(unittest.TestCase):
         self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
         # integration/v0.6.2 adds Knative under Flux (#434). It does not gate a tag or a pull request.
-        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], m.DEFAULTS["integration/v0.6.1"] + ["knative:helm@flux"])
-        self.assertNotIn("knative:helm@flux", m.PUSH_FLUX + m.PR_FLUX)
+        # It also adds KServe under Flux, without and with the JWT check (#435). Neither gates a tag: they are slow and download models.
+        v062_flux = ["knative:helm@flux", "kserve:helm@flux", "kserve-jwt:helm@flux"]
+        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], m.DEFAULTS["integration/v0.6.1"] + v062_flux)
+        for scope in v062_flux:
+            self.assertNotIn(scope, m.PUSH_FLUX + m.PR_FLUX)
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
@@ -222,10 +225,10 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, from v0.6.1 the upgrade scopes (#448), and from v0.6.2 Knative (#434).
+        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, from v0.6.1 the upgrade scopes (#448), and from v0.6.2 Knative (#434) and KServe (#435).
         want = {"integration/v0.6": m.PUSH_FLUX,
                 "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux", "profiles:helmrelease@flux"]}
-        want["integration/v0.6.2"] = want["integration/v0.6.1"] + ["knative:helm@flux"]
+        want["integration/v0.6.2"] = want["integration/v0.6.1"] + ["knative:helm@flux", "kserve:helm@flux", "kserve-jwt:helm@flux"]
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
                 self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
@@ -251,6 +254,10 @@ class Build(unittest.TestCase):
         got = m.build(["kserve:helm", "kserve:root-app"], self.mods)["include"]
         self.assertEqual(got[0]["checks"], "tests/e2e/kserve_domain.sh")
         self.assertEqual(got[1]["checks"], "")
+        # #435: the Flux scope runs the domain check too, then the Flux checks. The JWT scope has no domain check.
+        flux = m.build(["kserve:helm@flux", "kserve-jwt:helm@flux"], self.mods | {"kserve-jwt"})["include"]
+        self.assertEqual(flux[0]["checks"], "tests/e2e/kserve_domain.sh tests/e2e/flux_checks.sh")
+        self.assertEqual(flux[1]["checks"], "tests/e2e/flux_checks.sh")
 
     def test_lite(self):
         # Entry shape of the lite scopes from fixture modules; the real run.sh is in Main.test_v05_list_builds_with_lite.

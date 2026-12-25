@@ -1151,7 +1151,9 @@ def check_kserve_art(where, base: str, patched: str, errors):
 # key, and only a kind that is built in as cluster-scoped or whose CRD says `scope: Cluster`.
 CLUSTER_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition",
                  "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration", "PriorityClass",
-                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer", "WorkspaceKind"}
+                 "StorageClass", "PersistentVolume", "APIService", "ClusterIssuer", "WorkspaceKind",
+                 # kserve (#435): both CRDs say `scope: Cluster` in the build of applications/kserve/kserve
+                 "ClusterServingRuntime", "ClusterStorageContainer"}
 REGISTRY_UPSTREAM_NS = "kubeflow-user-example-com"
 
 

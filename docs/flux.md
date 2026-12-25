@@ -195,8 +195,8 @@ To see the objects without a cluster, run `helm template` with the same argument
 |---|---|
 | Yes, on by default | `cert-manager`, `cert-manager-kubeflow`, `istio-crds`, `istio-namespace`, `istio`, `dex`, `oauth2-proxy`, `kubeflow-namespace`, `kubeflow-roles`, `kubeflow-istio-resources`, `dashboard`, `pipelines`, `workspaces`, `workspace-kinds` |
 | Yes, when you set `profiles`, or `tls.issuer` to `selfsigned` or `letsencrypt` | `keelson-profiles`, `keelson-tls` |
-| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving` |
-| Not yet | `mlflow`, `keelson-mlflow`, `kserve`, `kserve-ui`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
+| Yes, when you turn them on. From v0.6.2 | `cluster-local-gateway`, `knative-serving`, `kserve`, `kserve-ui` |
+| Not yet | `mlflow`, `keelson-mlflow`, `katib`, `trainer`, `spark-operator`, `model-catalog`, `model-registry` |
 
 A module that does not work yet fails the render, so nothing is half installed. For example:
 
@@ -240,6 +240,30 @@ Remove the Keelson release before you run `flux uninstall`.
 - **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
 - **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
 - **One missing profile namespace holds back access changes.** `keelson-profiles-access` can't finish while any profile namespace is missing. Until then, a contributor you removed from another profile keeps access. Fix or remove the broken profile.
+
+### KServe controller down
+
+Flux tests the objects of a module against the cluster before it applies them.
+KServe checks its 15 `ClusterServingRuntime` objects with a webhook, and `kserve-controller-manager` serves that webhook.
+So while this controller is down, the `kserve` Kustomization is not Ready. Its message names the webhook
+`clusterservingruntime.kserve-webhook-server.validator`.
+
+- **Flux still applies its first stage:** CRDs, ClusterRoles and Namespaces. Nothing else of the module changes. So an upgrade can bring new CRDs while the old controller is still the installed one.
+- **KServe itself is down too**, under any engine. The same controller serves the webhooks for InferenceServices and for model pods. A model that runs keeps answering. But no model pod can start: nothing restarts, moves to another node or scales up from zero, and you can't create or change an InferenceService. The command below does not help with that.
+
+If the controller comes back by itself, do nothing. The next try of Flux passes.
+
+If the fix is in the module itself (for example, a Keelson upgrade brings a new controller image), do the upgrade first.
+When the message of `kserve` names the webhook, delete the webhook configuration:
+
+```sh
+kubectl delete validatingwebhookconfiguration clusterservingruntime.serving.kserve.io
+```
+
+Flux tries again within a minute. It applies what waited, and it creates the webhook configuration again.
+If the new controller does not start, `kserve` fails in the same way on the next reconcile: fix the cause, then run the command again.
+While the configuration is gone, nothing checks a `ClusterServingRuntime` that you create or change.
+[The KServe page](modules/kserve.md#under-flux) says what a cluster run has shown.
 
 ## Install from Git with a HelmRelease
 
@@ -419,6 +443,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The commands on this page, from `flux check` to `helm uninstall`, except those in the next table | The published 0.6.0 chart, installed from the registry on a new cluster: install, login, add a user, reconcile, uninstall. Before the release, the rest of the commands ran with the chart from the repository |
 | The 14 core modules become healthy, in `dependsOn` order | Several runs. The smoke tests cover login, the dashboard, a pipeline run and a workspace |
 | Knative Serving (`knative-serving`, `cluster-local-gateway`) | Two early runs of the branch that adds it: 16 Kustomizations Ready, and the Knative smoke test. The second one also turned `knative-serving` off and on: 527 objects and a Knative Service kept their identity |
+| KServe (`kserve`, `kserve-ui`), without and with `auth.clusterLocalGateway.requireJwt` | Two early runs of the branch that adds it: 18 Kustomizations Ready, and the KServe smoke test. With the JWT check, upstream's tests 1 to 7 passed. Both modules were turned off and on: 97 objects and an InferenceService kept their identity |
+| [KServe controller down](#kserve-controller-down): the failure, and the command that gets you out | The same run, with the controller at 0 replicas. The reconcile failed. A changed `domain` did not reach the cluster. After the command, it was there in 45 and 56 seconds, with no forced reconcile. A third run ([51798798407](https://github.com/abhishekpcnair/keelson/actions/runs/51798798407)) put drift on one ClusterRole and one ConfigMap first: Flux repaired the ClusterRole and left the ConfigMap. In that run a model pod and an InferenceService were refused, as server-side dry runs. The controller was down by replica count, not by a broken image |
 | Profiles, contributors and groups | The smoke tests, and the Pod Security, login and group checks |
 | A self-signed TLS certificate | The TLS checks |
 | `helm uninstall` keeps workloads and data, and deletes a contributor's access | 122 objects (Deployments, StatefulSets, PVCs, CRDs, Profiles, namespaces) kept their identity |
@@ -438,8 +464,8 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | `flux get kustomizations -n flux-system --watch` | Not run as part of the guide |
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
-| `auth.clusterLocalGateway.requireJwt` | The chart renders it, and the output matches ArgoCD's. No run with Flux has tested it |
-| An upgrade between releases with Knative Serving on | v0.6.2 is the first release that can turn it on |
+| An upgrade between releases with Knative Serving or KServe on | v0.6.2 is the first release that can turn them on. With KServe, an upgrade that changes the controller image can meet [KServe controller down](#kserve-controller-down) |
+| kustomize-controller with more memory use than these runs | Its pod peaked at 600 to 644 MiB with KServe on (the kernel's count, file cache included). Flux's default limit is 1 Gi. Keelson does not install Flux and does not change the limit |
 | An upgrade where an object leaves the upstream source or moves to another module | Read in the Flux source only. One try to run it did not get as far as the upgrade |
 | A real upstream change of a field that cannot change | Run as a rehearsal only: one Deployment was changed by hand, so it differed from both tags ([what was run](operations/failed-upgrade.md#a-field-that-cannot-change)) |
 | The way back from an upgrade that stopped half way | The way back ran from a finished upgrade. In the rehearsal it brought back every module but the stuck one. An interrupted `helm upgrade` was not run |

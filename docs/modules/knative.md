@@ -57,7 +57,7 @@ The Knative webhook rewrites the admission `rules` of two webhooks at runtime: `
 Both modules also run with `gitops.engine: flux`, from v0.6.2 ([Flux setup](../flux.md)). You turn them on in the same way.
 
 - Flux ignores the same `rules` on the same two webhooks, through `spec.ignore`.
-- `auth.clusterLocalGateway.requireJwt` renders the same path and patch. It is **not yet verified end to end** under Flux.
+- `auth.clusterLocalGateway.requireJwt` renders the same path and patch. One early run of the KServe scenario with the JWT check has passed under Flux ([KServe](kserve.md#under-flux)). The Knative smoke test alone has not run with it under Flux.
 
 ## Smoke test
 

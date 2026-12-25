@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scopes: core:helm@flux profiles:helm@flux tls:helm@flux knative:helm@flux
+# scopes: core:helm@flux profiles:helm@flux tls:helm@flux knative:helm@flux kserve:helm@flux kserve-jwt:helm@flux
 # Data safety under Flux (#395, ADR 0012 point 3): removing a Flux object never deletes a workload or
 # data. Access objects go with their release, unless the releases are suspended first.
 # It runs last (90): it ends with `helm uninstall keelson`. The steps cover every row of the ADR's table, but two:
@@ -12,7 +12,7 @@
 # generated object, and names it. The old object must be of the second group, and must have left the inventory
 # of a Kustomization that is still there. A step expects none by default, and each one it names exactly once.
 # The scope decides the steps: core has no HelmRelease, so it runs steps 1, 2 and 8; tls runs the
-# keelson-tls steps and step 8; profiles runs steps 1 to 9; knative runs the steps of core and step K (#434).
+# keelson-tls steps and step 8; profiles runs steps 1 to 9; knative runs the steps of core and step K (#434); kserve and kserve-jwt run the steps of core and step S (#435).
 # Usage: E2E_ENGINE=flux E2E_SCOPE=profiles:helm@flux tests/e2e/flux/90-data-safety.sh  (after `make e2e`)
 set -euo pipefail
 # shellcheck source=tests/e2e/lib.sh
@@ -36,6 +36,7 @@ on_failure() {  # registered with on_exit: the HelmRelease conditions and the co
     mkdir -p "$E2E_CACHE/diagnostics/flux-data-safety"
     engine_diagnostics "$E2E_CACHE/diagnostics/flux-data-safety" || true
   fi
+  if [[ "$SCOPE" == kserve* ]]; then k -n "$P1" delete inferenceservices.serving.kserve.io keelson-e2e-kept --ignore-not-found --wait=false >/dev/null 2>&1 || true; fi
   rm -rf "$W"
 }
 on_exit on_failure
@@ -148,6 +149,40 @@ if [[ "$SCOPE" == knative:* ]]; then
   same_ksvc "after knative-serving was enabled again"
 fi
 
+if [[ "$SCOPE" == kserve* ]]; then
+  controller_report() {  # kustomize-controller builds 7.7 MB of YAML for kserve (#435). The peak is the cgroup value of its pod on the Kind node.
+    read -r kc_uid kc_node kc_restarts kc_last <<<"$(k -n "$NS" get pods -l app=kustomize-controller \
+      -o jsonpath='{range .items[*]}{.metadata.uid} {.spec.nodeName} {.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].lastState.terminated.reason}{"\n"}{end}')"
+    [[ "$kc_restarts" == 0 && -z "$kc_last" ]] || fail "STOP (#435): want one kustomize-controller pod with 0 restarts, got '$kc_restarts' restarts (last end: ${kc_last:-none}); do not raise its limits, report it"
+    peak="$(docker exec "$kc_node" sh -c "cat \$(find /sys/fs/cgroup -type d \\( -name '*pod${kc_uid//-/_}*' -o -name '*pod$kc_uid*' \\) | head -n 1)/memory.peak" 2>/dev/null || true)"
+    if [[ "$peak" =~ ^[0-9]+$ ]]; then peak="$(( peak / 1048576 )) MiB"; else peak="not measured"; fi
+    log "  kustomize-controller: 0 restarts, no OOM kill, peak memory of its pod, file cache included: $peak"
+  }
+
+  log "S. Disable kserve and kserve-ui: the CRDs, the namespace, the workloads and an InferenceService stay. Enable them: adopted"
+  ISVC=inferenceservices.serving.kserve.io KEPT=keelson-e2e-kept
+  printf 'apiVersion: serving.kserve.io/v1beta1\nkind: InferenceService\nmetadata: {name: %s, namespace: %s}\nspec: {predictor: {sklearn: {storageUri: "gs://kfserving-examples/models/sklearn/1.0/model"}}}\n' "$KEPT" "$P1" \
+    | k apply -f - >/dev/null || fail "could not create InferenceService $KEPT"
+  isvc="$(uid "$ISVC" "$P1" "$KEPT")"
+  [[ -n "$isvc" ]] || fail "InferenceService $KEPT is not there before the step"
+  same_isvc() { [[ "$(k -n "$P1" get "$ISVC" "$KEPT" -o jsonpath='{.metadata.uid} {.metadata.deletionTimestamp}')" == "$isvc " ]] || fail "InferenceService $KEPT was lost, replaced or is being deleted $1"; }
+  kserve_ids() { for n in kserve kserve-ui; do k -n "$NS" get "$KS" "$n" -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}' || return 1; done | sort; }
+  kserve_ids >"$W/kserve" || fail "could not read the inventories of kserve and kserve-ui"
+  for kind in apiextensions.k8s.io_CustomResourceDefinition apps_Deployment _Namespace serving.kserve.io_ClusterServingRuntime; do
+    grep -q "_$kind\$" "$W/kserve" || fail "the inventory of kserve has no $kind: the step would prove nothing"
+    log "  $(grep -c "_$kind\$" "$W/kserve") $kind in the inventory"
+  done
+  track "before kserve was disabled"
+  upgrade --set modules.kserve.enabled=false --set modules.kserve-ui.enabled=false
+  for n in kserve kserve-ui; do no_object "$KS" "$n" || fail "Kustomization $n is still there"; done
+  track "after kserve and kserve-ui were disabled ($(wc -l <"$W/kserve") objects in their inventories)"
+  same_isvc "after kserve was disabled"
+  upgrade
+  kserve_ids | diff "$W/kserve" - || fail "the inventories of kserve and kserve-ui differ after they came back"
+  track "after kserve and kserve-ui were enabled again"
+  same_isvc "after kserve was enabled again"
+fi
+
 if [[ "$SCOPE" == tls:* ]]; then
   # tls.issuer changes this generated ConfigMap, so its name gets another hash.
   renamed="ConfigMap oauth2-proxy/oauth2-proxy-parameters-"
@@ -249,6 +284,7 @@ if [[ "$SCOPE" == knative:* ]]; then
   [[ "$restarts" == 0 ]] || fail "want one kustomize-controller container with 0 restarts at the end, got '$restarts'"
   log "  kustomize-controller has 0 restarts"
 fi
+if [[ "$SCOPE" == kserve* ]]; then same_isvc "by the uninstall"; controller_report; fi
 if [[ "$SCOPE" == profiles:* ]]; then
   while read -r r n name _; do gone "$r" "$n" "$name"; done <"$W/access"
   log "  the $(grep -c . "$W/access") access objects are gone"
