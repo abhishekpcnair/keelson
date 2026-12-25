@@ -22,7 +22,10 @@ restore() {   # three tries: a cluster left with the old CRD would break every l
       if kubectl replace -f "$tmp/crd.json" >/dev/null; then swapped=0; break; fi
       sleep 5
     done
-    (( ! swapped )) || echo "e2e: FAIL: could not restore CRD $crd" >&2
+    if (( swapped )); then   # keep the only copy of the original CRD
+      echo "e2e: FAIL: could not restore CRD $crd: run kubectl replace -f $tmp/crd.json" >&2
+      return
+    fi
   fi
   rm -rf "$tmp"
 }

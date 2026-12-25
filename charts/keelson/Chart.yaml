@@ -98,7 +98,7 @@ annotations:
     - kind: changed
       description: The Flux engine is tested with Flux `v2.10.2` only. Keelson installs no Flux controller.
     - kind: changed
-      description: 'New page: [Flux setup](docs/flux.md), with what works, the limits and what a cluster run has proven'
+      description: 'New page: Flux setup (`docs/flux.md`), with what works, the limits and what a cluster run has proven'
       links:
       - name: 'Issue #398'
         url: https://github.com/abhishekpcnair/keelson/issues/398

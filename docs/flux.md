@@ -233,7 +233,7 @@ Remove the Keelson release before you run `flux uninstall`.
 - **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
 - **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
-- **`make status` reads ArgoCD only.** Use `flux get kustomizations` and `flux get helmreleases`.
+- **`make status` reads ArgoCD only.** Use `flux get kustomizations -n flux-system` and `flux get helmreleases -n flux-system`.
 - **Weaker order on upgrade.** HelmReleases don't wait for Kustomizations. They retry until it works.
 - **One missing profile namespace holds back access changes.** `keelson-profiles-access` can't finish while any profile namespace is missing. Until then, a contributor you removed from another profile keeps access. Fix or remove the broken profile.
 
