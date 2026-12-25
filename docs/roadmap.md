@@ -25,7 +25,7 @@ Release dates follow [issue #273](https://github.com/abhishekpcnair/keelson/issu
 |---|---|---|---|
 | v0.4 | Proof and day-2 safety | 3 weeks after the `v0.3.0` tag (about January 2027) | 26.10.x |
 | v0.5 | Production add-ons | 2026-12-15 at the latest ([#273](https://github.com/abhishekpcnair/keelson/issues/273)); release commit made 2026-12-08 | 26.10.x |
-| v0.6 | Flux engine (experimental) | Before the `27.03.0` tag; no date set | 26.10.x |
+| v0.6 | Flux engine (experimental) | Before the `27.03.0` tag; release commit made 2026-12-25 | 26.10.x |
 | v0.7 | First upstream bump. Nothing else | Within 4 weeks of the `27.03.0` tag (expected spring 2027) | 27.03.x |
 | v1.0 | Stability promise | `1.0.0-rc.1` 2 weeks after v0.7; `1.0.0` 2 weeks after the last rc with no blocker | 27.03.x |
 

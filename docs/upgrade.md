@@ -27,7 +27,7 @@ The `profiles` test with `helm upgrade`, and an upgrade on AKS, are **not yet ve
 
    ```sh
    curl -fsSLo argocd-cm-health.yaml \
-     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.5.2/hack/argocd/argocd-cm-health.yaml
+     https://raw.githubusercontent.com/abhishekpcnair/keelson/v0.6.0/hack/argocd/argocd-cm-health.yaml
    kubectl -n argocd patch configmap argocd-cm --type merge --patch-file argocd-cm-health.yaml
    ```
 
@@ -37,7 +37,7 @@ The `profiles` test with `helm upgrade`, and an upgrade on AKS, are **not yet ve
 
      ```sh
      kubectl -n argocd patch application keelson --type merge \
-       -p '{"spec":{"source":{"targetRevision":"v0.5.2"}}}'
+       -p '{"spec":{"source":{"targetRevision":"v0.6.0"}}}'
      ```
 
      If Git or a parent Application manages your root Application, change `targetRevision` there; a
@@ -46,7 +46,7 @@ The `profiles` test with `helm upgrade`, and an upgrade on AKS, are **not yet ve
    - **Plain Helm:** run `helm upgrade` with the new version and the same values file:
 
      ```sh
-     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.5.2 -f values.yaml
+     helm upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version 0.6.0 -f values.yaml
      ```
 
 4. Wait, then [check the install](#after-an-upgrade).
@@ -251,6 +251,20 @@ database (`Detected out-of-date database schema`). A Git revert does not undo th
   `https://abhishekpcnair.github.io/keelson/attestation/image-list/v1` (#229). A tool that verifies the image
   list passes that `--type` and reads `.predicate` directly. `--type custom` finds nothing on these releases.
   Older releases keep their `custom` attestation; the README has the command for each.
+
+### v0.5.2 to v0.6.0
+
+- **With ArgoCD, nothing changes.** No values change is needed, and no new Application appears. Both releases pin
+  upstream `26.10.0`. The rendered Applications and the install notes are the same, byte for byte, apart from the
+  chart version: in the links in `spec.info` and in the version that Keelson components pull (`0.5.2` becomes
+  `0.6.0`). `make argo-freeze` checked this for all 52 golden scenarios of v0.5.2 (#382).
+- `hack/argocd/argocd-cm-health.yaml` did not change, so re-applying it (step 2 above) changes nothing.
+- **Never change `gitops.engine` on a running install.** v0.6.0 adds this value, and its default is `argocd`.
+  `flux` is experimental and for new installs only. There is no supported move from ArgoCD to Flux, or back
+  ([Flux setup](flux.md)). With a root Application nothing stops the change, and ArgoCD would then prune every
+  Keelson Application.
+- The values schema only gains keys: `gitops.engine`, `gitops.flux.namespace` and `keelson.selfSource.insecure`.
+- Under Flux there is no upgrade to v0.6.0: v0.5.2 has no Flux engine ([What Flux does](#what-flux-does)).
 
 ### Switch to the renamed upstream repo
 

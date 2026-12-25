@@ -1,5 +1,120 @@
 # Changelog
 
+## v0.6.0
+
+2026-12-25. Keelson can now install Kubeflow with Flux in place of ArgoCD. **Flux support is experimental.** Upstream is still Kubeflow Community Distribution `26.10.0`.
+
+**If you use ArgoCD, nothing changes.** ArgoCD is still the default. The rendered Applications and the install notes are the same as in v0.5.2, byte for byte, apart from the chart version. No values change is needed. Never change `gitops.engine` on a running install: there is no supported move between the engines. See [Upgrade: v0.5.2 to v0.6.0](docs/upgrade.md#v052-to-v060).
+
+**If you want to try Flux**, follow [Flux setup](docs/flux.md). Set `gitops.engine: flux` and run `helm install` on a cluster that already has Flux 2.10 and no Keelson.
+
+What works under Flux, on Kind in CI:
+
+- The 14 default modules: cert-manager, Istio, Dex, oauth2-proxy, the dashboard, Pipelines and Workspaces.
+- Profiles, with contributors and groups, and a self-signed TLS certificate.
+- A module, a profile or TLS that you turn off, and `helm uninstall`, delete no workload and no data.
+
+What does not work under Flux yet:
+
+- The opt-in modules: MLflow, Knative, KServe, Katib, Trainer, Spark Operator, Model Registry and Model Catalog. The render fails and names the module, so nothing is half installed.
+- A move from ArgoCD to Flux, or back.
+- A private mirror of the Kubeflow manifests, or a private chart registry.
+- `make status`, and a signature check inside the cluster.
+
+What nobody has run under Flux:
+
+- A cluster other than Kind, and a Flux version other than 2.10.2.
+- An upgrade from one Keelson release to the next. This is the first release with Flux.
+- `helm install` of the published `0.6.0` chart. That can run only after the release.
+
+One thing differs from ArgoCD: under Flux, `helm uninstall` deletes the access that Keelson gave to contributors, viewers and groups. [Uninstall](docs/uninstall.md#keep-access-suspend-first) shows how to keep it.
+
+What ran on this tree:
+
+PENDING-RUNS
+
+SBOM: the `sbom` dry run passed on `integration/v0.6` at 0c33553 ([run 51684764714](https://github.com/abhishekpcnair/keelson/actions/runs/51684764714)), with chart version `0.5.2`. It is not on this tree; no image changed after it. The job took 37 minutes. The first pass attested 108 SBOMs in full and 1 by reference (`attested=108 referenced=1`). The second pass attested none: `sbom: attested=0 referenced=0 skipped=109 failed=0 not-tried=0`. That is the same 109 images as in v0.5.2. The dry run uses a throwaway key and does not write to the public transparency log.
+
+### Features
+
+- **Flux as a second GitOps engine, experimental.** New values `gitops.engine` (`argocd`, the default, or `flux`) and `gitops.flux.namespace`. With `flux`, the chart renders one `GitRepository` for the pinned Kubeflow release and one Flux `Kustomization` for each of the 14 default modules, in `dependsOn` order. ArgoCD output does not change (#385, #387, #392)
+- Under Flux, profiles and TLS are HelmReleases of the Keelson chart: `keelson-profiles`, `keelson-profiles-access` and `keelson-tls`. New value `keelson.selfSource.insecure` is for a plain-HTTP test registry (#393)
+- Under Flux, `helm install` and `helm upgrade` fail early in two cases: the cluster's Flux is older than 2.9, or ArgoCD already manages Keelson there, in any namespace. The second guard does not cover a root Application (#397, #429)
+- CI installs Keelson with Flux on Kind: `core:helm@flux` on pull requests that touch Flux files, and `profiles:helm@flux` and `tls:helm@flux` on every push to `main`, so both gate release tags. The Flux checks cover the `dependsOn` order, data safety by UID, a profile added later, ignored fields and the order of an upgrade (#383, #384, #388, #391, #394, #395, #396)
+- New gates in `make verify`: `make flux-parity` proves that each Flux scenario equals its ArgoCD twin, and `make flux-registry` checks the Flux data of the module files. `make argo-freeze` compares ArgoCD output with a released chart; it was a gate for this release only (#382, #389, #390)
+- `make rules` finds the unit tests by itself, and `hack/bump_report.py` knows the Flux engine (#379, #400)
+
+### Fixes
+
+- The rule checks, `list_images.py` and `image_sizes.py` read rendered output through one reader. An unknown delivery kind, a module without exactly one source and a Flux object without an ArgoCD twin now fail (#380, #381, #386, #409)
+- e2e only: `kserve.sh` no longer passes on an accepted 404 or 503 in upstream's test 2b. It repeats the host-based request for up to 60 s and needs a 200 with a prediction (#265)
+
+### Upstream
+
+- Keelson still pins Kubeflow Community Distribution `26.10.0`. The next upstream release, `27.03`, is planned for v0.7.
+- The Flux engine is tested with Flux `v2.10.2` only. Keelson installs no Flux controller.
+
+### Docs
+
+- New page: [Flux setup](docs/flux.md), with what works, the limits and what a cluster run has proven (#398, #427)
+- The uninstall, upgrade, failed-upgrade, backup and troubleshooting pages say what Flux does differently (#399)
+- ADR 0012 records the design of the Flux engine, and the result of each cluster check (#378, #429)
+- The README, the ledger and the release checklist record the checks of the `v0.5.2` tag (#185)
+
+### Not yet verified
+
+These rows of the [verification ledger](docs/verification.md) are not `verified`. Each needs a run before its docs drop the note.
+
+- Flux: `flux uninstall`; a CRD, PVC or Namespace that leaves the upstream source; the data inside a PVC after an uninstall; deleting the workloads and data after `helm uninstall` (#395): [Kind (v0.6 scope, Flux)](docs/verification.md#kind-v06-scope-flux)
+- Flux: `helm install` of the published `0.6.0`; the `flux bootstrap` patch; a cluster other than Kind; `gitops.flux.namespace` other than `flux-system`; an upgrade between two releases; `tls.issuer: letsencrypt`; profile `viewers` (#398): [Kind (v0.6 scope, Flux)](docs/verification.md#kind-v06-scope-flux)
+- Profile viewers, `profiles[].viewers` (#9): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- The local pull-through image cache for Kind, dev only (#251): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- `make doctor` on WSL: the `.wslconfig` and sysctl advice (#195): [Kind (v0.1 scope)](docs/verification.md#kind-v01-scope)
+- KServe Standard mode (#157): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Hub on external PostgreSQL through the root Application, and its TLS modes `require` and `verify-full` (#169): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- Module page notes that no smoke test covers (#157, #159, #161, #173), with the kept `mysql-pv-claim` and the Model Registry upgrade-first rule (#166): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- The move from deployKF (#160, #171): [Kind (v0.2 and v0.3 modules)](docs/verification.md#kind-v02-and-v03-modules)
+- `helm upgrade` in the `profiles` upgrade test, the snapshot upload when the upgrade test fails, and the upgrade on AKS (#187, #191): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Uninstall (#187): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Backup and restore (#189): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- The `KSN` error codes of `make kind-up`, `make e2e` and `make status` (#212, #213): [Kind (v0.4 scope)](docs/verification.md#kind-v04-scope)
+- Prune protection for upstream Namespaces (#289): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The Dex login gates (#265 part 2): cause documented upstream, not reproduced: [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ART explainer tag of an InferenceService made before the upgrade (#223): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The KServe controller restart after a plain `helm install` (#265 part 2b): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- Route `Ready`, path routing and host-based URLs on `domain` (#164): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The upstream bump drill, step 7 (#209): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch from bundled Katib MySQL (#167): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The memory figure of the Kind lite profile (#205): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The switch to the renamed upstream repo (#201): [Kind (v0.5 scope)](docs/verification.md#kind-v05-scope)
+- The ArgoCD UI look at the `spec.info` rows (#214): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- The dashboard menu look: hidden entries and an external link in a new tab (#216): [Kind (v0.5.1 scope)](docs/verification.md#kind-v051-scope)
+- Recovery from a failed upgrade: the API server part on Kind, and the full drill with ArgoCD and KServe (#368): [Kind (v0.5.2 scope)](docs/verification.md#kind-v052-scope)
+- The `sbom` job's error paths: a cosign retry that then succeeds, and the format of Fulcio errors (#278): [Release workflow](docs/verification.md#release-workflow)
+
+The AKS, Scheduled workflows and After a tag tables are exempt; they run after a release.
+
+### Known issues
+
+- A member of a profile group gets `403` on Workspaces through the gateway (#260). [Ledger](docs/verification.md#kind-v01-scope).
+- The external object store `weed` proof gate failed, so remote sync for Pipelines artifacts is deferred with no target release (#38, ADR 0007). [Ledger](docs/verification.md#kind-v02-and-v03-modules).
+- KServe after a plain `helm install`: InferenceServices may not start until the KServe controller restarts (#265). See [v0.5.0](#v050).
+- With `auth.clusterLocalGateway.requireJwt`, a request with a token gets `404` from `cluster-local-gateway` in the e2e runs (no route on that port, #262), so the runs show that a request with no token is denied, not that namespace isolation works (#172).
+
+### Known limits
+
+- The Flux engine is experimental, and its limits are listed in [Flux setup](docs/flux.md#limits). The short list is at the top of this section.
+- Under Flux, one missing profile namespace holds back every access change: until it is fixed, a contributor you removed from another profile keeps access.
+- MLflow has no supported downgrade from 3.19.0 (#367). See [v0.5.2](#v052).
+- `v0.2.0`, `v0.3.0` and `v0.4.0` have no SBOM archive and only partial SBOM attestations. This will not be fixed (#275). Use `v0.4.1` or later. [Ledger](docs/verification.md#release-workflow).
+- An SBOM over 16 MiB gets a signed reference, not a full attestation (#278). The dry run on 0c33553 had one, the same image as in `v0.5.2`:
+
+```
+REFERENCE: kserve/lmsysorg_sglang_v0.5.14.cdx.json 23466818 sha256:1bf6c3236fcc121164201b3883aaeedb38cdf8ba34ddeaffa2012c716090e6ba sbom-ref-lmsysorg_sglang_v0.5.14.1bf6c3236fcc.cdx.json
+```
+
+The tag run makes the SBOM again, so the sha256 on the release differs.
+
 ## v0.5.2
 
 2026-12-24. The second patch release after v0.5.0, still on upstream Kubeflow Community Distribution `26.10.0`. What you will notice:

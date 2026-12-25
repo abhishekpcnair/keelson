@@ -32,7 +32,7 @@ metadata:
 spec:
   chartRef:
     kind: OCIRepository
-    name: keelson-chart-0-5-2
+    name: keelson-chart-0-6-0
   releaseName: "keelson-profiles"
   targetNamespace: "kubeflow"
   interval: 10m
@@ -117,7 +117,7 @@ metadata:
 spec:
   chartRef:
     kind: OCIRepository
-    name: keelson-chart-0-5-2
+    name: keelson-chart-0-6-0
   releaseName: "keelson-profiles-access"
   targetNamespace: "kubeflow"
   interval: 10m
@@ -868,7 +868,7 @@ spec:
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
-  name: keelson-chart-0-5-2
+  name: keelson-chart-0-6-0
   namespace: "flux-system"
   labels:
     app.kubernetes.io/part-of: keelson
@@ -877,7 +877,7 @@ spec:
   timeout: 5m
   url: oci://ghcr.io/abhishekpcnair/charts/keelson
   ref:
-    tag: "0.5.2"
+    tag: "0.6.0"
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
