@@ -85,6 +85,13 @@ gitops:
   flux:
     # Experimental. Namespace of the Flux controllers; Keelson creates its Flux objects in it.
     namespace: flux-system
+    # Secrets for a private mirror or registry, by name only. They must already exist in `namespace`
+    # above; Keelson never creates them. docs/flux.md, "Private mirror and private registry".
+    upstream:
+      secretRef: { name: "" }                # login for upstream.manifestsRepo (https:// or ssh://)
+    selfSource:
+      secretRef: { name: "" }                # login for keelson.selfSource (kubernetes.io/dockerconfigjson)
+      certSecretRef: { name: "" }            # key ca.crt: the CA of a registry with a private certificate
 # Kubeflow profiles as code. Each entry becomes a Profile owned by `owner`.
 # Removing an entry never deletes the namespace (Prune=false). See
 # docs/configuration/profiles.md.
@@ -102,8 +109,8 @@ gitops:
 profiles: []
 # Where component Applications (keelson-profiles, ...) pull this chart from
 # (ADR 0004). The default works only for a published release. Set it for a
-# git checkout, a fork, a mirror or an air-gapped registry. Under Flux the registry must
-# be readable without a login: no value adds a secretRef in this release.
+# git checkout, a fork, a mirror or an air-gapped registry. For a private registry, use
+# gitops.flux.selfSource under Flux, or an ArgoCD repository Secret under ArgoCD.
 keelson:
   selfSource:
     repoURL: ghcr.io/abhishekpcnair/charts   # Helm OCI form: no oci:// scheme

@@ -108,6 +108,7 @@ spec:
 - Upstream: one `GitRepository` named `keelson-upstream-<tag>`, for example `keelson-upstream-26-10-0`, with `ref.tag`. Its `spec.ignore` keeps only `/applications` and `/common`. Any non-empty ignore also stops source-controller from dropping `*.tar.gz`, which model-catalog needs.
 - Keelson chart, for components: one `OCIRepository` named `keelson-chart-<version>` with `ref.tag`.
 - Third-party charts (MLflow, later): `OCIRepository` named `<chart>-chart-<version>` with tag **and** digest. Flux then enforces the digest that `make chart-cache` only checks offline.
+- Private sources (#445): `gitops.flux.upstream.secretRef` sets `secretRef` on the `GitRepository`. `gitops.flux.selfSource.secretRef` and `.certSecretRef` set the same fields on the Keelson chart's `OCIRepository`. Each holds the name of an existing Secret in `gitops.flux.namespace` and nothing else. The chart never creates a Secret and takes no login as a value. A Git Secret needs an `https://` or `ssh://` URL. Under ArgoCD these values do nothing: the login is an ArgoCD repository Secret. Rule F3 rejects `provider`, `serviceAccountName`, `proxySecretRef` and `verify` until an issue plans them.
 
 Why the name carries the pin: tag, path and patches must change together, as they do inside one Application. With a new name, a Kustomization changes `sourceRef`, `path` and `patches` in one write, and waits for the new source. Helm removes the old source afterwards. A HelmRelease's spec also changes when the chart version changes, so its generation moves.
 

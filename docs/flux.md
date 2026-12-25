@@ -212,6 +212,94 @@ These settings are for ArgoCD. Under Flux each one fails the render, and the mes
 - `argocd.destinationServer` with a remote cluster. Flux installs into its own cluster only
 - `argocd.pruneProtection.crds`, `.pvcs` or `.namespaces` set to `false`. Under Flux this protection is always on
 
+## Private mirror and private registry
+
+Keelson has two Flux sources: the Kubeflow manifests (`GitRepository`) and the Keelson chart (`OCIRepository`).
+Each can log in with a Secret that you create. The values hold only the Secret's name, never the login.
+This feature is **not yet verified end to end**: no cluster run has used it.
+
+Three rules hold for every Secret here:
+
+- You create it before you install, in the namespace of the Flux controllers (`gitops.flux.namespace`).
+- Keelson never creates, copies or prints it.
+- Don't put a login in a URL either, as in `https://user:token@git.example.com`. The URL is stored in plain text.
+
+### The Kubeflow manifests from a private Git mirror
+
+```sh
+kubectl -n flux-system create secret generic kubeflow-mirror-login \
+  --from-literal=username="$GIT_USER" --from-literal=password="$GIT_TOKEN"
+```
+
+```yaml
+upstream:
+  manifestsRepo: https://git.example.com/kubeflow/manifests
+gitops:
+  engine: flux
+  flux:
+    upstream:
+      secretRef: { name: kubeflow-mirror-login }
+```
+
+| URL | Keys in the Secret |
+|---|---|
+| `https://` | `username` and `password`, or `bearerToken`. For a private CA, also `ca.crt` |
+| `ssh://git@host/path` | `identity` (the private key) and `known_hosts` |
+
+With a Secret set, any other URL fails the render: a login must not travel over plain HTTP, and Flux does not take the `git@host:path` form.
+
+### The Keelson chart from a private registry
+
+Flux reads this chart only when you use profiles or Keelson's own TLS certificate.
+
+```sh
+kubectl -n flux-system create secret docker-registry chart-registry-login \
+  --docker-server=registry.example.com --docker-username="$REGISTRY_USER" --docker-password="$REGISTRY_TOKEN"
+# Only when the registry's certificate comes from a private CA:
+kubectl -n flux-system create secret generic chart-registry-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+keelson:
+  selfSource:
+    repoURL: registry.example.com/charts   # no oci:// in front
+    chart: keelson
+gitops:
+  engine: flux
+  flux:
+    selfSource:
+      secretRef: { name: chart-registry-login }
+      certSecretRef: { name: chart-registry-ca }   # leave out for a public CA
+```
+
+Your own `helm install` from that registry needs its own login: `helm registry login registry.example.com`.
+
+> **Warning:** `keelson.selfSource.insecure: true` together with a `secretRef` sends the login over plain HTTP. It is for a test registry only.
+
+### Checklist for a mirror
+
+1. **Mirror the tag.** The Git mirror must have the tag in `upstream.manifestsRef`. Keelson pins it by name, so check that both repositories give the same commit:
+
+    ```sh
+    git ls-remote https://github.com/kubeflow/manifests refs/tags/26.10.0
+    git ls-remote https://git.example.com/kubeflow/manifests refs/tags/26.10.0
+    ```
+
+2. **Copy the exact chart version.** The registry must have the same Keelson version that you install.
+3. **Keep `github.com` reachable.** The `pipelines` module loads files from `github.com/argoproj/argo-workflows` during its build.
+   Flux fetches them itself, without your mirror and without your Secret. Keelson can't redirect them.
+4. **Mirror the container images on your nodes.** Keelson never changes an image name. Use the registry mirror settings of your container runtime.
+5. **Install Flux from your own source.** The Flux controllers and their images are not part of Keelson.
+
+### When the login fails
+
+Helm can't see a missing or wrong Secret, so `helm install` still succeeds. Flux reports it on the source:
+
+```sh
+flux get sources git -n flux-system
+flux get sources oci -n flux-system
+```
+
 ## Remove Keelson
 
 ```sh
@@ -228,8 +316,8 @@ Remove the Keelson release before you run `flux uninstall`.
 
 - **No move from ArgoCD.** Install Keelson with Flux on a cluster that does not have Keelson yet.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
-- **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
-  No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
+- **Private sources take a Secret name only.** Cloud identity (`provider`, `serviceAccountName`) and a proxy Secret can't be set on the sources.
+  A cluster without access to `github.com` does not work ([checklist](#checklist-for-a-mirror)).
 - **No upgrade between releases has been run.** v0.6.0 is the first release with Flux, so there is no older Flux install to upgrade from.
 - **`helm install` only.** The Keelson chart as a HelmRelease of your own is not tested.
 - **No signature check in the cluster.** Keelson sets no cosign `verify` on its sources. [Check it by hand](verification.md#check-the-chart-signature-under-flux).
@@ -282,6 +370,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | The `flux bootstrap` form of the `--requeue-dependency` patch | Built offline with `kubectl kustomize`. Not run on a bootstrapped cluster |
 | Any cluster other than Kind | AKS and others are untested with Flux |
 | Upgrade from one Keelson release to the next | v0.6.0 is the first release with Flux |
+| A login to a private chart registry, with or without a private CA | Rendered and checked offline only |
+| A private Git repository | Rendered and checked offline only |
+| An upgrade to another Keelson version with private sources | Not run |
 | `flux uninstall` | Read in the Flux source only |
 | A CRD, PVC or Namespace that leaves the upstream source | Protected by a patch. No run has removed one from the source |
 | The data inside a PVC after an uninstall | The check compares the PVC's identity, not its content |

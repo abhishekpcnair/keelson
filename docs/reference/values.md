@@ -136,6 +136,14 @@ For the full default values, see `charts/keelson/values.yaml`.
 | `gitops.engine` | string | "argocd" | one of `argocd`, `flux` | Which GitOps engine Keelson renders objects for. `flux` is experimental. Choose it at install time. Do not change it on a running install: a move between engines is not supported, and under a root Application nothing stops it. |
 | `gitops.flux` | object | — | — | Settings for the experimental Flux engine. They do nothing under `argocd`. |
 | `gitops.flux.namespace` | string | "flux-system" | min length 1 | Experimental (Flux only). Namespace of the Flux controllers. Keelson creates its Flux objects in it, and no profile may take this name. |
+| `gitops.flux.selfSource` | object | — | — | Experimental (Flux only). Access to a private registry at `keelson.selfSource`. See docs/flux.md. |
+| `gitops.flux.selfSource.certSecretRef` | object | — | — | The Secret with the CA of the registry, for the `OCIRepository`: key `ca.crt`, and for a client certificate `tls.crt` and `tls.key`. |
+| `gitops.flux.selfSource.certSecretRef.name` | string | "" | max length 253; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Experimental (Flux only). Secret name, never a login. The Secret must already exist in `gitops.flux.namespace`; Keelson never creates it. Empty: the field is not rendered. Under ArgoCD it does nothing: use an ArgoCD repository Secret. |
+| `gitops.flux.selfSource.secretRef` | object | — | — | The Secret with the registry login, for the `OCIRepository`. Its type is `kubernetes.io/dockerconfigjson`. |
+| `gitops.flux.selfSource.secretRef.name` | string | "" | max length 253; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Experimental (Flux only). Secret name, never a login. The Secret must already exist in `gitops.flux.namespace`; Keelson never creates it. Empty: the field is not rendered. Under ArgoCD it does nothing: use an ArgoCD repository Secret. |
+| `gitops.flux.upstream` | object | — | — | Experimental (Flux only). Access to a private Git mirror at `upstream.manifestsRepo`. See docs/flux.md. |
+| `gitops.flux.upstream.secretRef` | object | — | — | The Secret with the Git login, for the `GitRepository`. HTTPS: keys `username` and `password`, or `bearerToken`, and `ca.crt` for a private CA. SSH: `identity` and `known_hosts`. The URL must start with `https://` or `ssh://`. |
+| `gitops.flux.upstream.secretRef.name` | string | "" | max length 253; pattern `^$\|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` | Experimental (Flux only). Secret name, never a login. The Secret must already exist in `gitops.flux.namespace`; Keelson never creates it. Empty: the field is not rendered. Under ArgoCD it does nothing: use an ArgoCD repository Secret. |
 
 ## `global`
 
@@ -180,7 +188,7 @@ For the full default values, see `charts/keelson/values.yaml`.
 |---|---|---|---|---|
 | `keelson` | object | — | — | Settings for Keelson's own chart, used by component Applications (ADR 0004). |
 | `keelson.dexIssuer` | string | — | pattern `^https?://[^/\s]+/dex$` | Internal. Only the engine sets it, in the profiles component Application: the parent's public Dex issuer when auth.dex.connectors is set. |
-| `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). Under Flux, the registry must be readable without a login: Keelson adds no `secretRef` in this release. |
+| `keelson.selfSource` | object | — | — | Where component Applications pull this chart from (ADR 0004). For a private registry, set `gitops.flux.selfSource` under Flux, or an ArgoCD repository Secret under ArgoCD. |
 | `keelson.selfSource.chart` | string, required | — | pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` | Chart name in the registry. |
 | `keelson.selfSource.insecure` | boolean | false | — | Experimental (Flux only). `true` makes Flux read the chart over plain HTTP. It is for a test registry without TLS, never for production. Under ArgoCD it does nothing: an insecure registry is set on the ArgoCD repository Secret. |
 | `keelson.selfSource.repoURL` | string, required | — | pattern `^[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._-]+)*$` | OCI registry path, no scheme (e.g. ghcr.io/org/charts). |

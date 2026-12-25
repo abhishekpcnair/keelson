@@ -147,6 +147,82 @@ spec:
   interval: 1h
   layerSelector: {mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip, operation: copy}
 ---
+# a secretRef holds only the name of a Secret (#445)
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-1
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.1}
+  interval: 1h
+  secretRef: {name: git-login, namespace: other}
+---
+# an empty secretRef name
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-2
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.2}
+  interval: 1h
+  secretRef: {name: ""}
+---
+# cloud identity is not planned yet, and a GitRepository has no certSecretRef
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-3
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.3}
+  interval: 1h
+  provider: azure
+  certSecretRef: {name: ca}
+---
+# a secretRef that is no map, and a proxy
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: keelson-upstream-26-10-4
+  namespace: flux-system
+spec:
+  url: https://github.com/kubeflow/manifests
+  ref: {tag: 26.10.4}
+  interval: 1h
+  secretRef: git-login
+  proxySecretRef: {name: proxy}
+---
+# a certSecretRef without a name
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-2
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.2}
+  interval: 1h
+  secretRef: {name: registry-login}
+  certSecretRef: {}
+---
+# a service account and a signature check are not planned yet
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: keelson-chart-0-6-3
+  namespace: flux-system
+spec:
+  url: oci://ghcr.io/abhishekpcnair/charts/keelson
+  ref: {tag: 0.6.3}
+  interval: 1h
+  serviceAccountName: puller
+  verify: {provider: cosign}
+---
 # sourceRef names a source that is not rendered
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization

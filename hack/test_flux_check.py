@@ -60,6 +60,23 @@ class Engine(unittest.TestCase):
         for values in ("gitops: {engine: argocd}", "gitops: {}", "gitops: {flux: {namespace: flux}}"):
             self.assertEqual(render(values).stdout, base.stdout, values)
 
+    def test_secret_names_do_nothing_under_argocd(self):  # #445
+        flux = "flux: {upstream: {secretRef: {name: a}}, selfSource: {secretRef: {name: b}, certSecretRef: {name: c}}}"
+        self.assertEqual(render("gitops: {%s}" % flux).stdout, render().stdout)
+        http = "upstream: {manifestsRepo: 'http://git.example.com/manifests'}"
+        self.assertEqual(render("gitops: {%s}" % flux, http).stdout, render(http).stdout)
+
+    def test_a_git_secret_needs_an_https_or_ssh_url(self):  # #445
+        secret = "gitops: {engine: flux, flux: {upstream: {secretRef: {name: git-login}}}}"
+        repo = "upstream: {manifestsRepo: '%s'}"
+        for url in ("http://git.example.com/manifests", "git@git.example.com:org/manifests", "git://git.example.com/manifests"):
+            err = self.fails("gitops.flux.upstream.secretRef.name: upstream.manifestsRepo must start with https:// or ssh://",
+                             secret, repo % url)
+            self.assertNotIn(url, err)  # the URL may hold a login
+            self.assertEqual(render(FLUX, repo % url).returncode, 0, "without a Secret the render does not change")
+        for url in ("https://git.example.com/manifests", "ssh://git@git.example.com/org/manifests"):
+            self.assertEqual(by_name(objects(secret, repo % url), "GitRepository").popitem()[1]["spec"]["url"], url)
+
     def test_flux_renders_no_argocd_object(self):
         """A broken engine guard in applications.yaml or appproject.yaml must not pass (#392)."""
         for values in (FLUX, "gitops: {engine: flux, flux: {namespace: gitops}}", FLUX + "\nargocd: {namespace: cd, project: p}"):

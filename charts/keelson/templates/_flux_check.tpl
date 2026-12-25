@@ -5,7 +5,7 @@ engine has no equivalent for these, so a silent ignore would change what the
 user asked for. It also fails, and names the module, when an enabled module is
 not ported (no `flux:` key, ADR 0012 point 1), has an unknown or bad key under
 `flux:`, or is a `helm` module: this build renders kustomize and `keelson`
-modules only. A `keelson` module must pass keelson.flux.checkReleases (_flux_helm.tpl). Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
+modules only. A Git Secret (gitops.flux.upstream.secretRef) needs an https:// or ssh:// URL. A `keelson` module must pass keelson.flux.checkReleases (_flux_helm.tpl). Last, it runs keelson.clusterLocalGateway.check, which the ArgoCD renderer
 also runs: `auth.clusterLocalGateway.requireJwt` must never be accepted and then do nothing.
 Call it from the parent render only. Three files call it: flux.yaml, then flux-helm.yaml and
 applications.yaml. Helm renders them in that order, so these messages come before a renderer error.
@@ -28,6 +28,10 @@ applications.yaml. Helm renders them in that order, so these messages come befor
 {{- if and (hasKey $protect $kind) (not (get $protect $kind)) -}}
 {{- fail (printf "argocd.pruneProtection.%s: false is not allowed with gitops.engine: flux. Under Flux, Keelson always keeps CRDs, PVCs and Namespaces; remove it" $kind) -}}
 {{- end -}}
+{{- end -}}
+{{- /* The message leaves the URL out: it may hold a login. */ -}}
+{{- if and ((((.Values.gitops).flux).upstream).secretRef).name (not (regexMatch `^(https|ssh)://` .Values.upstream.manifestsRepo)) -}}
+{{- fail "gitops.flux.upstream.secretRef.name: upstream.manifestsRepo must start with https:// or ssh://. A login never goes over plain HTTP, and Flux does not take the git@host:path form" -}}
 {{- end -}}
 {{- $all := (include "keelson.modules" . | fromYaml).modules -}}
 {{- $names := list -}}
