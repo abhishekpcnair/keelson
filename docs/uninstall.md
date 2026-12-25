@@ -77,7 +77,9 @@ kubectl -n flux-system get helmreleases.helm.toolkit.fluxcd.io \
 ```
 
 Continue only when every row shows `true`. If a row shows `<none>` or `false`, run the block again.
-If Git manages these objects, or the Keelson release itself, a GitOps parent may undo the patch. Pause the parent first.
+If a Kustomization of yours applies these HelmReleases from Git, it undoes the patch. Suspend that Kustomization first.
+If a HelmRelease named `keelson` installs Keelson ([Install from Git with a HelmRelease](flux.md#install-from-git-with-a-helmrelease)),
+**do not suspend that one**: it does not undo the patch *(read in source, not run)*, and a suspended HelmRelease `keelson` is deleted without any uninstall.
 
 Don't use `flux suspend helmrelease --all`. It also suspends HelmReleases of other teams in that namespace.
 `kubectl patch` has no label selector, so the first command patches the releases one by one.
@@ -87,6 +89,12 @@ Then uninstall. Use the namespace you installed into:
 ```sh
 helm -n flux-system uninstall keelson
 ```
+
+If a HelmRelease named `keelson` installs Keelson, don't run `helm uninstall`: the HelmRelease would install Keelson again.
+Remove that HelmRelease instead. If a Kustomization of yours applies it from Git, remove it from Git first; if that Kustomization does not prune, then also delete it with `kubectl`.
+If you applied it by hand, delete it with `kubectl`. That runs the same uninstall.
+A cluster run has shown it without the suspend first: workloads and data stayed, and the access objects were deleted.
+With the suspend first it is not run. [Remove Keelson](flux.md#remove-keelson-with-a-helmrelease) has the table of cases.
 
 ### Helm release Secrets that stay
 
@@ -111,7 +119,7 @@ record goes with that namespace.
 
 The [safe order](#safe-order) is the same for both engines. The commands under [Steps](#steps) are for ArgoCD:
 they read Applications and the AppProject, and Flux has neither. Under Flux, run `helm uninstall` first, so that
-Flux does not put objects back. Then delete the objects yourself, in the safe order. The controllers still run, so they can clean up.
+Flux does not put objects back. If a HelmRelease named `keelson` installs Keelson, [remove that HelmRelease](flux.md#remove-keelson-with-a-helmrelease) instead of `helm uninstall`. Then delete the objects yourself, in the safe order. The controllers still run, so they can clean up.
 
 Each object of a kustomize module has a label with the name of its Kustomization. For example, list the CRDs by module:
 

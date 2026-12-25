@@ -28,7 +28,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
 | `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles`, `tls` and `knative` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
-| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
+| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. `helmrelease` (#441) is for `E2E_ENGINE=flux` only: see [The Flux adapter](#the-flux-adapter). |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
 | `KIND_UP_WORKSPACE_IMAGES` | `1`, or `0` when `CI=true` | Read by `make kind-up`. `1` pre-pulls the notebook image of upstream's test Workspace into each worker node, and logs `pulled <image> on <node> in <N>s` (#276). `0` skips it. Unset, a problem only warns. The `kind` job sets `1`. The release matrix leaves it unset, so kind-up skips it there; its upgrade scope still pre-pulls (see the upgrade test's limits). Not yet verified end to end. |
@@ -73,6 +73,8 @@ The harness asks the GitOps engine what is installed and whether it is ready. It
 | `engine_register_registry` | Lets the engine pull from the in-cluster registry. `e2e_registry_push` calls it. |
 | `engine_self_source_args` | Prints the `helm` arguments that point component objects at the pushed chart, one per line. |
 | `engine_settle` | After an upgrade, waits until the engine works on the new chart. |
+| `engine_objects_json` | Prints the engine's Keelson delivery objects as a JSON list, for the upgrade snapshot. |
+| `engine_module_namespaces <module>` | Prints the namespaces the module's objects deploy to, on one line. |
 | `engine_diagnostics <dir> [name...]` | Writes the engine's objects and controller log into `<dir>` and prints a short table. |
 
 A shell script calls a function after `source lib.sh`. A Python test calls the wrapper:
@@ -91,7 +93,7 @@ Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` list
 |---|---|
 | `engine_namespace` | `gitops.flux.namespace`, default `flux-system`. |
 | `engine_preflight` | source-controller, kustomize-controller and helm-controller are Ready. It logs their image tags. |
-| `engine_install` | `helm upgrade --install` with `--set gitops.engine=flux`. `E2E_INSTALL=root-app` fails with `not supported yet`. |
+| `engine_install` | `helm upgrade --install` with `--set gitops.engine=flux`. `E2E_INSTALL=root-app` fails with `not supported yet`. With `E2E_INSTALL=helmrelease` (#441) it pushes the chart under test to the in-cluster registry and applies the `OCIRepository` and `HelmRelease` example of `docs/flux.md`. `lib/engine_flux_parent.py` changes only `url`, `ref.tag`, `insecure` and `spec.values`, and the log prints the applied objects. The values are the scenario plus `keelson.selfSource.repoURL` and `insecure`; `targetRevision` stays empty, as a user leaves it. It returns when the HelmRelease is Ready and the Helm release exists. Extra helm arguments and another namespace than `flux-system` fail. |
 | `engine_expected` | Counts the Kustomizations and HelmReleases of the release that have the Keelson label. |
 | `engine_status` | `ready` means the `Ready` condition is `True` and `observedGeneration` equals `generation`. `detail` is `<Ready status>/<reason>`, for example `False/DependencyNotReady`. |
 | `engine_sync` | Sets `reconcile.fluxcd.io/requestedAt`, and for a HelmRelease also `reconcile.fluxcd.io/forceAt`. See below. |
@@ -99,7 +101,10 @@ Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` list
 | `engine_info_check` | Prints `not applicable: Flux objects carry no info rows`. |
 | `engine_register_registry` | Does nothing. Flux needs no repository Secret. |
 | `engine_self_source_args` | Adds `--set keelson.selfSource.insecure=true`: the e2e registry serves plain HTTP. |
-| `engine_root_values`, `engine_settle` | Fail. There is no root install, and the upgrade test is not ported. |
+| `engine_root_values`, `engine_module_namespaces` | Fail. There is no root install, and the MLflow upgrade test is not ported. |
+| `engine_settle [chart version] [chart url] [upstream tag]` | Waits until an `OCIRepository` with that URL and version and a `GitRepository` with that tag exist, every Keelson object reads them, and no other Keelson source is left. The default is the chart under test. `E2E_SETTLE_TIMEOUT` defaults to `5m` here. |
+| `engine_converged [chart version] [chart url] [upstream tag]` | Flux only. True when the above holds, every source and object is Ready, every Kustomization has applied `<upstream tag>@...` and every HelmRelease chart `<chart version>+...`. If not, it prints what is missing. |
+| `engine_objects_json` | Also lists the `GitRepository` and `OCIRepository` objects. |
 | `engine_diagnostics` | Writes `flux-objects.txt`, `kustomizations.yaml`, `helmreleases.yaml`, `flux-sources.yaml` and the log of each of the three controllers. |
 
 `engine_sync` returns only after three things. The controller handled this request (`status.lastHandledReconcileAt`). The newest `status.history` entry changed. The object is Ready. The second one matters: the controller also marks a request as handled when a dependency was not ready and it applied nothing. A HelmRelease in sync runs no Helm action on a plain request, so `forceAt` forces one upgrade. The annotation is written with `--field-manager=keelson-e2e`: a parent Kustomization removes what a field manager named `kubectl...` wrote to its children.
@@ -290,7 +295,7 @@ Diagnostics go to `.cache/e2e/diagnostics/hub-profile-move/`. On any exit it upg
 
 ## Release matrix (#183)
 
-The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
+The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`; `helmrelease` only with `@flux`, as `profiles:helmrelease@flux`, which is on the `integration/v0.6.1` list). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
 
 | Scope | Follow-on checks |
 |---|---|
@@ -302,13 +307,15 @@ The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runne
 | `kserve:helm@flux`, `kserve-jwt:helm@flux` | The checks of the scope without `@flux`, then `flux_checks.sh`: for `kserve:helm@flux` `flux/62-kserve-webhook-down.sh`, and for both `flux/90-data-safety.sh` with step S (#435). Step S turns `kserve` and `kserve-ui` off and on with an InferenceService in the test profile, and prints the peak memory of kustomize-controller. |
 | `lite:<install>` | `pss.sh` |
 | `upgrade:<install>` | none; runs `make e2e-upgrade` instead of `make e2e` ([Upgrade test](#upgrade-test-191)) |
+| `upgrade:helm@flux` | none, also no `flux_checks.sh`: the scope ends on the old release ([Under Flux](#under-flux-448)) |
+| `upgrade-pin:helm@flux` | none; the same test with the old side on upstream `26.10.0-rc1` (matrix field `from_ref`). Flux only. The v0.7.0 bump PR removes it: from then on two releases have different upstream tags by themselves |
 | `upgrade-mlflow:<install>` | none; runs `make e2e-upgrade MODULES=mlflow` (#373). In no default list: start it by hand. The runner frees disk first, as for `mlflow` |
 | any other | none; `run.sh` runs the modules' smoke tests |
 
 `auth_oidc.sh`, `groups.sh`, `tls_selfsigned.sh`, `kserve_domain.sh` and `hub-profile-move.sh` upgrade the Helm release, so they run only after a `helm` install. For `mlflow` and `hub`, the runner frees disk before `kind-up`.
 
 Two ways to start it:
-- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>` or `upgrade-mlflow:<install>`, whose job stops after 160 minutes).
+- **By hand**, on any branch or tag. `scopes` is a JSON list; the default is `["profiles:root-app"]`, which is what a manual run did before. `timeout` sets `E2E_TIMEOUT` (default `30m`, at most `100m`, because the job stops after 120 minutes; at most `45m` when the scopes include `upgrade:<install>` or `upgrade-mlflow:<install>`, whose job stops after 160 minutes; at most `40m` for an upgrade scope with `@flux`, which waits three times).
   ```sh
   gh workflow run e2e.yaml --ref integration/v0.2 -f scopes='["kserve:helm","kserve:root-app"]'
   ```
@@ -322,8 +329,9 @@ Two ways to start it:
 | `integration/v0.5` | the `integration/v0.4` list, plus `katib-external-db:helm` (#167), `lite:helm` and `lite:root-app` (#205) |
 | `integration/v0.5.1` | the `integration/v0.5` list, plus `kserve-jwt:helm` and `kserve-jwt:root-app` (#172) |
 | `integration/v0.6` | the `integration/v0.5.1` list, plus `spark:helm` and `spark:root-app` (#206) |
+| `integration/v0.6.1` | the `integration/v0.6` list, plus `upgrade:helm@flux` and `upgrade-pin:helm@flux` (#448) |
 
-Every list ends with `upgrade:root-app`.
+Every list has `upgrade:root-app` once.
 
 The `setup` job checks every scope against the `MODULES` cases of `run.sh` on the tested commit. A module the branch doesn't have fails there, before any runner starts. Another base branch has no default list; start the matrix by hand.
 
@@ -421,7 +429,7 @@ make kind-up && E2E_INSTALL=root-app E2E_UPGRADE_FROM=v0.1.0-alpha.1 make e2e-up
 | `E2E_SETTLE_TIMEOUT` | `20m` | How long to wait until ArgoCD works on the new chart (step 5), in whole minutes. One budget for all of the step. |
 
 Limits:
-- The old release comes from its Git tag, not from `ghcr.io`. The test does not prove that the published chart can be pulled.
+- Under ArgoCD the old release comes from its Git tag, not from `ghcr.io`. That test does not prove that the published chart can be pulled. Under Flux it comes from `ghcr.io`.
 - ArgoCD and its health checks come from this commit's `make kind-up`. A user upgrades ArgoCD first too (step 2 of [the upgrade guide](../../docs/upgrade.md), #187).
 - The old release runs with its own harness, bugs included. If it fails, pick another tag.
 - `MODULES` is `profiles` (the default), `core` or `mlflow`. The tag's `run.sh` must have that `MODULES` value and its golden values file, or the test stops before it installs anything.
@@ -434,6 +442,25 @@ The data check (#236) is not yet verified end to end. It checks that the run and
 ```sh
 make kind-up && E2E_TIMEOUT=45m make e2e-upgrade MODULES=mlflow
 gh workflow run e2e.yaml --ref <branch> -f scopes='["upgrade-mlflow:helm","upgrade-mlflow:root-app"]' -f timeout=45m
+```
+
+### Under Flux (#448)
+
+With `E2E_ENGINE=flux` the test differs in these points:
+
+- **The old release comes from its registry.** Step 2 runs `helm upgrade --install keelson oci://<registry path of the tag's values.yaml> --version <tag>` with the tag's `tests/golden/profiles/values.yaml` and `--set gitops.engine=flux`. No old smoke tests run. It fails when the tag has no Flux engine.
+- **The old side is proven before the upgrade.** The Helm release must have the chart version of the tag, and `engine_converged` must hold for that version, its registry URL and the old upstream tag. A `--set` that did not take effect cannot give a green run.
+- **The snapshot is wider.** It also holds every Deployment, StatefulSet, DaemonSet and Namespace, the Flux objects, and the objects of the Helm release `keelson-profiles-access`. Each of these kinds, and each kind the compare already keeps, must keep its UID, and `before.json` must have at least one of each, so the compare cannot pass on an empty list. Of the Flux objects, only Kustomizations and HelmReleases must keep their UID. The sources (`GitRepository`, `OCIRepository`) are replaced by an upgrade, and the compare only lists that.
+- **Step 5 settles on Flux.** `engine_settle` waits for the new sources. After the Ready wait, the compare first checks `engine_converged` for the chart under test and logs each object's revision.
+- **Step 7, the way back.** `helm upgrade` to the old chart version with the old values, as in `docs/operations/failed-upgrade.md`. It settles on the old sources first, waits for `engine_converged`, then writes `back.json` and compares it with `before.json`. The way back starts from a finished upgrade.
+- **The seeded Workspace stays for the way back.** `upgrade.sh` sets `KEELSON_WORKSPACE_KEEP=1` for step 5, so `workspaces.sh` does not delete the Workspace `test` and its PVC on exit. The compare after the way back excuses nothing: these objects must have their UID and volume. It does not check that the Workspace is Running again, and it reads no file from the volume.
+- **`E2E_UPGRADE_FROM_REF`** (the `upgrade-pin` scope) puts the old side on another upstream tag, so the upgrade also replaces the upstream `GitRepository`. The values schema allows only final tags, so the two commands that install the old chart with this tag pass `--skip-schema-validation`: the first install and the way back. The chart under test never gets the flag, and `upgrade:helm@flux` never uses it. The compare of the upgrade then fails unless a Deployment has another image (`--images changed`), and the compare of the way back fails on any workload whose images differ from `before.json` (`--images same`). The variable is refused with another engine.
+- **Waits.** Three waits of `E2E_TIMEOUT` each (whole minutes), and three settle steps.
+- Only `MODULES=profiles` is ported. `core` and `mlflow` are refused at the start.
+
+```sh
+KEELSON_ENGINE=flux make kind-up && E2E_ENGINE=flux make e2e-upgrade MODULES=profiles
+gh workflow run e2e.yaml --ref <branch> -f scopes='["upgrade:helm@flux","upgrade-pin:helm@flux"]' -f timeout=40m
 ```
 
 On failure or timeout, the release matrix uploads `seed.json`, `before.json`, `after.json` and the old release's diagnostics. The upgrade passes in CI through the root Application, and with `helm` for `upgrade-mlflow`. The upload on a failure, and the `profiles` upgrade with `helm`, are not yet verified end to end.
