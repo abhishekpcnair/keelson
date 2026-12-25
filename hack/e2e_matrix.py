@@ -7,7 +7,7 @@ a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of h
 the E2E_ENGINE of the tests (#384). No suffix means argocd.
 A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on checks (#394).
 The install helmrelease (#441) is for Flux only: the chart under test goes in through the HelmRelease
-example of docs/flux.md. Dispatch only, as "profiles:helmrelease@flux"; it is in no default list.
+example of docs/flux.md. "profiles:helmrelease@flux" is on the integration/v0.6.1 list, so the release PR runs it.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
@@ -63,8 +63,10 @@ DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
              "integration/v0.5": _V05, "integration/v0.5.1": _V051,
              "integration/v0.6": _V06}.items()}
-# v0.6.1: the v0.6 list plus the upgrade between two Keelson releases under Flux (#448).
-DEFAULTS["integration/v0.6.1"] = DEFAULTS["integration/v0.6"] + ["upgrade:helm@flux", "upgrade-pin:helm@flux"]
+# v0.6.1: the v0.6 list plus the upgrade between two Keelson releases under Flux (#448), and Keelson
+# installed by a HelmRelease (#441).
+DEFAULTS["integration/v0.6.1"] = DEFAULTS["integration/v0.6"] + ["upgrade:helm@flux", "upgrade-pin:helm@flux",
+                                                                 "profiles:helmrelease@flux"]
 
 # Follow-on checks per scope. The helm-only ones upgrade the Helm release, so they can't run
 # after a root-app install.

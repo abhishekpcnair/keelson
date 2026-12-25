@@ -203,9 +203,9 @@ class Build(unittest.TestCase):
             with self.subTest(scope=scope):
                 with self.assertRaisesRegex(m.MatrixError, "the install helmrelease is for Flux only"):
                     m.build([scope], self.mods)
-        # Dispatch only in this PR: no default list, push list or pull request list has it.
-        listed = [s for scopes in m.DEFAULTS.values() for s in scopes] + m.PUSH_FLUX + m.PR_FLUX
-        self.assertEqual([s for s in listed if ":helmrelease" in s], [])
+        # On the v0.6.1 release list only: no other default list, and not the push or pull request list.
+        self.assertEqual({b for b, scopes in m.DEFAULTS.items() if any(":helmrelease" in s for s in scopes)}, {"integration/v0.6.1"})
+        self.assertEqual([s for s in m.PUSH_FLUX + m.PR_FLUX if ":helmrelease" in s], [])
         # A real check names the scope, or tests/e2e/flux_checks.sh fails the job.
         with open(os.path.join(ROOT, "tests/e2e/flux/60-helmrelease.sh")) as f:
             self.assertIn("# scopes: profiles:helmrelease@flux\n", f.read())
@@ -221,11 +221,11 @@ class Build(unittest.TestCase):
     def test_flux_scopes_by_default(self):
         # #395: only the lists from v0.6 on have Flux scopes: the push scopes, and from v0.6.1 the upgrade scopes (#448).
         want = {"integration/v0.6": m.PUSH_FLUX,
-                "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux"]}
+                "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux", "profiles:helmrelease@flux"]}
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
                 self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
-        self.assertEqual(m.DEFAULTS["integration/v0.6.1"][:-2], m.DEFAULTS["integration/v0.6"])
+        self.assertEqual(m.DEFAULTS["integration/v0.6.1"][:-3], m.DEFAULTS["integration/v0.6"])
 
     def test_push_scopes_keep_the_follow_on_checks(self):
         # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.

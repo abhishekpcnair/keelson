@@ -225,13 +225,14 @@ set_profiles p1 p2 p3
 refused() { [[ "$(engine_status "$PARENT" | awk '{print $3}')" != ready ]] && conditions | grep -qF "$want"; }
 wait_until 600 "step 4: the HelmRelease is not Ready and shows the guard's message. Do not retry: this is a safety gap, report it" refused
 conditions | grep -F "$want"
-# A retry must be refused too: wait longer than retryInterval (1m), until helm-controller counts one more failed upgrade.
-failures() { k -n "$NS" get "$HR" "$PARENT" -o jsonpath='{.status.upgradeFailures}'; }
+# A retry must be refused too: wait longer than retryInterval (1m), until helm-controller counts one more failed try.
+# With the RetryOnFailure strategy the count is status.failures; status.upgradeFailures stays unset.
+failures() { k -n "$NS" get "$HR" "$PARENT" -o jsonpath='{.status.failures}'; }
 failed="$(failures)"; failed="${failed:-0}"
 # shellcheck disable=SC2329  # wait_until calls it
 retried() { local now; now="$(failures)" && (( ${now:-0} > failed )) && refused; }
-wait_until 300 "step 4: one more refused upgrade after the first ($failed so far), with the stand-in Application still there. Do not retry: report it" retried
-log "  upgradeFailures went from $failed to $(failures): a retry was refused too"
+wait_until 300 "step 4: one more refused try after the first (status.failures is $failed), with the stand-in Application still there. Do not retry: report it" retried
+log "  status.failures went from $failed to $(failures): a retry was refused too"
 [[ "$(revision)" == "$rev" ]] || fail "step 4: the Helm revision moved from $rev to $(revision) while the guard refused. Do not retry: report it"
 diff "$W/generations" <(generations) || fail "step 4: a Keelson Flux object changed while the guard refused (diff above). Do not retry: report it"
 gone profiles.kubeflow.org "" "$P3"
