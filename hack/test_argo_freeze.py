@@ -135,6 +135,19 @@ class ArgoFreeze(unittest.TestCase):
         out = self.check(1, "FAIL a (gitops.engine=argocd): manifests differ")
         self.assertNotIn("(default engine): manifests", out)
 
+    def test_baseline_that_knows_the_engine_gets_it_too(self):
+        engine = CM + "  engine: {{ (.Values.gitops | default dict).engine | default \"argocd\" }}\n"
+        self.add_engine(engine)
+        self.write("tests/golden/b/values.yaml", "name: b\ngitops: {engine: flux}\n")
+        self.tag("v0.0.2")
+        args = ("--baseline", "v0.0.2")
+        self.check(0, "head modes: default engine, gitops.engine=argocd", args=args)
+        # Flux output may change. ArgoCD output may not, also in a scenario whose values say flux.
+        self.add_engine(engine + "{{ if eq (.Values.gitops | default dict).engine \"flux\" }}  new: flux{{ end }}\n")
+        self.check(0, args=args)
+        self.add_engine(engine.replace(" }}\n", " }}x\n"))
+        self.check(1, "FAIL a (default engine): manifests differ", "FAIL b (gitops.engine=argocd): manifests differ", args=args)
+
     def test_gitops_without_a_readable_engine_fails(self):
         schema = {**SCHEMA, "properties": {**SCHEMA["properties"], "gitops": {"$ref": "#/$defs/gitops"}}}
         self.write("charts/keelson/values.schema.json", json.dumps(schema))
