@@ -225,8 +225,13 @@ set_profiles p1 p2 p3
 refused() { [[ "$(engine_status "$PARENT" | awk '{print $3}')" != ready ]] && conditions | grep -qF "$want"; }
 wait_until 600 "step 4: the HelmRelease is not Ready and shows the guard's message. Do not retry: this is a safety gap, report it" refused
 conditions | grep -F "$want"
-sleep 90   # longer than retryInterval (1m): a retry must be refused too. While a retry runs, Ready shows no message
-wait_until 120 "step 4: the guard's message after a retry, with the stand-in Application still there. Do not retry: report it" refused
+# A retry must be refused too: wait longer than retryInterval (1m), until helm-controller counts one more failed upgrade.
+failures() { k -n "$NS" get "$HR" "$PARENT" -o jsonpath='{.status.upgradeFailures}'; }
+failed="$(failures)"; failed="${failed:-0}"
+# shellcheck disable=SC2329  # wait_until calls it
+retried() { local now; now="$(failures)" && (( ${now:-0} > failed )) && refused; }
+wait_until 300 "step 4: one more refused upgrade after the first ($failed so far), with the stand-in Application still there. Do not retry: report it" retried
+log "  upgradeFailures went from $failed to $(failures): a retry was refused too"
 [[ "$(revision)" == "$rev" ]] || fail "step 4: the Helm revision moved from $rev to $(revision) while the guard refused. Do not retry: report it"
 diff "$W/generations" <(generations) || fail "step 4: a Keelson Flux object changed while the guard refused (diff above). Do not retry: report it"
 gone profiles.kubeflow.org "" "$P3"
@@ -293,10 +298,12 @@ k -n "$NS" delete "$HR" "$PARENT" --timeout=600s >/dev/null \
   || fail "step 7: the HelmRelease was not deleted in 10 minutes: the uninstall hangs. Do not retry: report it"
 wait_until 300 "step 7: the Keelson Flux objects are gone" no_object "$OWNED" "${KEELSON[@]}"
 no_object secrets -l "owner=helm,name=$RELEASE" || fail "step 7: the HelmRelease is gone, but the record of the Helm release is not: no uninstall ran"
+removed=$(( SECONDS - t0 ))
+sleep 60   # a deletion that follows the uninstall would show by now
 track "after the removal"
 kept="$(py -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["objects"]))' "$W/state.json")"
 (( kept > 0 )) || fail "step 7: no kept object was tracked: the step would prove nothing"
 while read -r r n name _; do gone "$r" "$n" "$name"; done <"$W/access"
 for p in "$P1" "$P2" "$P3"; do present profiles.kubeflow.org "" "$p"; present namespaces "" "$p"; done
-log "helmrelease step 7 (removal): OK after $(( SECONDS - t0 ))s. $kept workload and data objects kept, 0 lost or replaced; $access access objects deleted; 3 Profiles and their namespaces stay"
+log "helmrelease step 7 (removal): OK after ${removed}s. $kept workload and data objects kept, 0 lost or replaced; $access access objects deleted; 3 Profiles and their namespaces stay"
 log "helmrelease ($PARENT in $NS): OK"

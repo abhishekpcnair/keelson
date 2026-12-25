@@ -6,7 +6,7 @@
 # NS (the namespace of the Flux objects), RELEASE (for engine_expected) and k (a bounded kubectl).
 
 # track <label> ["<Kind> <namespace>/<start of the name>"...]: compare the cluster with $W/state.json (see the
-# header), print the UID table, then add what is new. Fails when a tracked object is gone, is being deleted or
+# header of flux/90-data-safety.sh), print the UID table, then add what is new. Fails when a tracked object is gone, is being deleted or
 # has another UID. Each further argument is one generated object that this step must rename: the old one is pruned.
 # shellcheck disable=SC2016  # Python, not shell
 TRACK_PY='import concurrent.futures, json, subprocess, sys
