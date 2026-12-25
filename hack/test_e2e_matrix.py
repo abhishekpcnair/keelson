@@ -76,6 +76,9 @@ class Defaults(unittest.TestCase):
         v06 = m.DEFAULTS["integration/v0.6"]
         self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
+        # integration/v0.6.2 adds Knative under Flux (#434). It does not gate a tag or a pull request.
+        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], v06[:-1] + ["knative:helm@flux", "upgrade:root-app"])
+        self.assertNotIn("knative:helm@flux", m.PUSH_FLUX + m.PR_FLUX)
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
         for scopes in m.DEFAULTS.values():
@@ -202,10 +205,11 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: only this milestone's list has Flux scopes, and they are the push scopes.
+        # #395: the lists with Flux scopes. v0.6 has the push scopes, v0.6.2 also Knative (#434).
+        want = {"integration/v0.6": m.PUSH_FLUX, "integration/v0.6.2": m.PUSH_FLUX + ["knative:helm@flux"]}
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
-                self.assertEqual([s for s in scopes if "@" in s], m.PUSH_FLUX if branch == "integration/v0.6" else [])
+                self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
 
     def test_push_scopes_keep_the_follow_on_checks(self):
         # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.

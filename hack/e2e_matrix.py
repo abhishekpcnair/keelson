@@ -15,6 +15,7 @@ A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on check
     kserve-jwt:helm and kserve-jwt:root-app (#172). integration/v0.6 adds spark:helm and
     spark:root-app (#206). Spark merged into main after v0.5.1, so whichever release branch comes
     next must list them too, even if it is a v0.5.x patch. It also adds the PUSH_FLUX scopes (#395).
+    integration/v0.6.2 adds knative:helm@flux (#434).
   push (#395, ADR 0012 point 12): the PUSH_FLUX scopes, profiles:helm@flux and tls:helm@flux. The
     push run of the workflow must pass before tag-release tags, so both gate tags.
 
@@ -54,11 +55,13 @@ _V051 = _V05 + ["kserve-jwt:helm", "kserve-jwt:root-app"]
 PUSH_FLUX = ["profiles:helm@flux", "tls:helm@flux"]
 # Next release: the opt-in Spark Operator (#206), merged into main after v0.5.1, and the Flux engine (#395).
 _V06 = _V051 + ["spark:helm", "spark:root-app"] + PUSH_FLUX
+# v0.6.2: Knative Serving under Flux (#434). A release check only: not in PUSH_FLUX or PR_FLUX.
+_V062 = _V06 + ["knative:helm@flux"]
 # Each list ends with the upgrade test (#191), once.
 DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
              "integration/v0.5": _V05, "integration/v0.5.1": _V051,
-             "integration/v0.6": _V06}.items()}
+             "integration/v0.6": _V06, "integration/v0.6.2": _V062}.items()}
 
 # Follow-on checks per scope. The helm-only ones upgrade the Helm release, so they can't run
 # after a root-app install.
