@@ -11,7 +11,7 @@ on:
     # manual run did before: profiles through the root Application, then pss.sh.
     inputs:
       scopes:
-        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux, for example ["core:helm@flux"]'
+        description: 'JSON list of "<module>:<helm|root-app>" scopes, for example ["profiles:helm","tls:helm"]. A scope may end in @argocd (the default) or @flux, for example ["core:helm@flux"]. The install helmrelease is for Flux only: ["profiles:helmrelease@flux"]'
         type: string
         default: '["profiles:root-app"]'
       timeout:

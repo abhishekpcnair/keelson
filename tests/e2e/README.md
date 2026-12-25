@@ -28,7 +28,7 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
 | `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles` and `tls` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
-| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. |
+| `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. `helmrelease` (#441) is for `E2E_ENGINE=flux` only: see [The Flux adapter](#the-flux-adapter). |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
 | `KIND_UP_WORKSPACE_IMAGES` | `1`, or `0` when `CI=true` | Read by `make kind-up`. `1` pre-pulls the notebook image of upstream's test Workspace into each worker node, and logs `pulled <image> on <node> in <N>s` (#276). `0` skips it. Unset, a problem only warns. The `kind` job sets `1`. The release matrix leaves it unset, so kind-up skips it there; its upgrade scope still pre-pulls (see the upgrade test's limits). Not yet verified end to end. |
@@ -93,7 +93,7 @@ Some scripts still read ArgoCD Applications directly. `lib/argocd_only.txt` list
 |---|---|
 | `engine_namespace` | `gitops.flux.namespace`, default `flux-system`. |
 | `engine_preflight` | source-controller, kustomize-controller and helm-controller are Ready. It logs their image tags. |
-| `engine_install` | `helm upgrade --install` with `--set gitops.engine=flux`. `E2E_INSTALL=root-app` fails with `not supported yet`. |
+| `engine_install` | `helm upgrade --install` with `--set gitops.engine=flux`. `E2E_INSTALL=root-app` fails with `not supported yet`. With `E2E_INSTALL=helmrelease` (#441) it pushes the chart under test to the in-cluster registry and applies the `OCIRepository` and `HelmRelease` example of `docs/flux.md`. `lib/engine_flux_parent.py` changes only `url`, `ref.tag`, `insecure` and `spec.values`, and the log prints the applied objects. The values are the scenario plus `keelson.selfSource.repoURL` and `insecure`; `targetRevision` stays empty, as a user leaves it. It returns when the HelmRelease is Ready and the Helm release exists. Extra helm arguments and another namespace than `flux-system` fail. |
 | `engine_expected` | Counts the Kustomizations and HelmReleases of the release that have the Keelson label. |
 | `engine_status` | `ready` means the `Ready` condition is `True` and `observedGeneration` equals `generation`. `detail` is `<Ready status>/<reason>`, for example `False/DependencyNotReady`. |
 | `engine_sync` | Sets `reconcile.fluxcd.io/requestedAt`, and for a HelmRelease also `reconcile.fluxcd.io/forceAt`. See below. |
@@ -295,7 +295,7 @@ Diagnostics go to `.cache/e2e/diagnostics/hub-profile-move/`. On any exit it upg
 
 ## Release matrix (#183)
 
-The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
+The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`; `helmrelease` only with `@flux`, as `profiles:helmrelease@flux`, which is on the `integration/v0.6.1` list). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
 
 | Scope | Follow-on checks |
 |---|---|

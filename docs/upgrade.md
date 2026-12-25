@@ -102,6 +102,9 @@ Skip step 2 above: the health checks are for ArgoCD. In step 3, use Helm, with t
 helm -n flux-system upgrade keelson oci://ghcr.io/abhishekpcnair/charts/keelson --version <new version> -f values.yaml
 ```
 
+If a HelmRelease installs Keelson, change `ref.tag` of your `OCIRepository` in Git instead ([Upgrade Keelson](flux.md#upgrade-keelson)).
+A run has moved the tag between two versions with the same content. No upgrade between two releases has been run this way.
+
 - **A new chart version is a new chart source.** `keelson-chart-0-6-0` goes and the source of the new version appears.
   The two profile releases are upgraded in place.
 - **A new upstream tag is a new source object.** Its name holds the tag, for example `keelson-upstream-26-10-0`.

@@ -6,6 +6,8 @@ A scope is a "<module>:<install>" string: <module> is a MODULES value of tests/e
 a fresh runner. A scope may end in "@argocd" or "@flux", the KEELSON_ENGINE of hack/kind-up.sh and
 the E2E_ENGINE of the tests (#384). No suffix means argocd.
 A Flux scope also runs tests/e2e/flux_checks.sh, after its other follow-on checks (#394).
+The install helmrelease (#441) is for Flux only: the chart under test goes in through the HelmRelease
+example of docs/flux.md. "profiles:helmrelease@flux" is on the integration/v0.6.1 list, so the release PR runs it.
 
   workflow_dispatch: the scopes come from the `scopes` input, a JSON list.
   pull_request with the e2e-release label: the default list of the PR's branch (DEFAULTS).
@@ -41,6 +43,7 @@ import re
 import sys
 
 INSTALLS = ("helm", "root-app")
+FLUX_ONLY_INSTALLS = ("helmrelease",)   # #441: a HelmRelease installs the chart
 
 _MAIN = ["profiles:helm", "profiles:root-app", "external-mysql:helm", "tls:helm"]
 _V02 = _MAIN + [f"{m}:{i}" for m in ("knative", "kserve", "katib", "trainer") for i in INSTALLS]
@@ -60,8 +63,10 @@ DEFAULTS = {branch: scopes + ["upgrade:root-app"] for branch, scopes in
             {"main": _MAIN, "integration/v0.2": _V02, "integration/v0.3": _V03, "integration/v0.4": _V03,
              "integration/v0.5": _V05, "integration/v0.5.1": _V051,
              "integration/v0.6": _V06}.items()}
-# v0.6.1: the v0.6 list plus the upgrade between two Keelson releases under Flux (#448).
-DEFAULTS["integration/v0.6.1"] = DEFAULTS["integration/v0.6"] + ["upgrade:helm@flux", "upgrade-pin:helm@flux"]
+# v0.6.1: the v0.6 list plus the upgrade between two Keelson releases under Flux (#448), and Keelson
+# installed by a HelmRelease (#441).
+DEFAULTS["integration/v0.6.1"] = DEFAULTS["integration/v0.6"] + ["upgrade:helm@flux", "upgrade-pin:helm@flux",
+                                                                 "profiles:helmrelease@flux"]
 
 # Follow-on checks per scope. The helm-only ones upgrade the Helm release, so they can't run
 # after a root-app install.
@@ -93,7 +98,7 @@ UPGRADE_SCOPES = {"upgrade": "profiles", "upgrade-mlflow": "mlflow", "upgrade-pi
 # side runs this release candidate of the current tag. Remove the scope in the v0.7.0 bump PR (#432).
 FROM_REF = {"upgrade-pin": "26.10.0-rc1"}
 
-SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app)(?:@(argocd|flux))?\Z")
+SCOPE_RE = re.compile(r"^([a-z0-9][a-z0-9-]*):(helm|root-app|helmrelease)(?:@(argocd|flux))?\Z")
 TIMEOUT_RE = re.compile(r"^([0-9]+)([smh]?)$")
 # The release job has timeout-minutes: 120, and kind-up and the follow-on checks need time too.
 MAX_TIMEOUT_S = 100 * 60
@@ -166,8 +171,11 @@ def build(scopes, modules, timeout="30m"):
     for s in scopes:
         m = SCOPE_RE.match(s)
         if not m:
-            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app>, with an optional @argocd or @flux")
+            raise MatrixError(f"scope '{s}' is not <module>:<helm|root-app|helmrelease>, with an optional @argocd or @flux")
         module, install, engine = m.group(1), m.group(2), m.group(3) or "argocd"
+        if install in FLUX_ONLY_INSTALLS and (engine != "flux" or module in UPGRADE_SCOPES):
+            raise MatrixError(f"scope '{s}': the install {install} is for Flux only, and not for an upgrade scope; "
+                              f"write <module>:{install}@flux")
         base = f"{module}:{install}"   # without the engine: the key of CHECKS
         s = base if engine == "argocd" else f"{base}@{engine}"
         if s in seen:

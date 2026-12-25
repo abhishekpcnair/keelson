@@ -17,6 +17,8 @@
 #                ArgoCD Application that pulls the chart from an in-cluster OCI registry, and
 #                assert that the sync waves order the install. main and nightly use root-app.
 #                ArgoCD only: under Flux a helm install is ordered too, and checked (dependsOn).
+#                helmrelease (#441): Flux only. Apply the OCIRepository and HelmRelease example of
+#                docs/flux.md, pointed at the in-cluster registry. helm-controller installs the chart.
 #   E2E_PROOF=1  this is a proof run: fail unless every Kind node is cold (hack/kind-cache-status.sh, #251)
 #   KEEP=1       after success, keep a gateway port-forward on localhost:$GATEWAY_PORT open
 #                (Ctrl-C to stop) so you can look around by hand. It forwards the port the
@@ -41,7 +43,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../hack/lib/ksn.sh"
 
 MODULES="${1:-core}"
 export E2E_INSTALL="${E2E_INSTALL:-helm}"   # smoke tests read it (pipelines.sh)
-case "$E2E_INSTALL" in helm|root-app) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm or root-app)" ;; esac
+case "$E2E_INSTALL" in helm|root-app|helmrelease) ;; *) fail "unknown E2E_INSTALL '$E2E_INSTALL' (use helm, root-app or helmrelease)" ;; esac
 shift || true
 E2E_TIMEOUT="${E2E_TIMEOUT:-30m}"
 RELEASE=keelson
@@ -229,6 +231,9 @@ fi
 if [[ "$E2E_INSTALL" == root-app ]]; then
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) through a root Application (#22)"
   engine_install
+elif [[ "$E2E_INSTALL" == helmrelease ]]; then
+  log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) through a HelmRelease (#441)"
+  engine_install "$@"
 else
   log "Installing Keelson ($MODULES: ${SCENARIO#"$E2E_ROOT"/}) into namespace '$E2E_ENGINE_NS'"
   self_source=()
