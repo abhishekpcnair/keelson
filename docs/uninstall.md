@@ -77,7 +77,9 @@ kubectl -n flux-system get helmreleases.helm.toolkit.fluxcd.io \
 ```
 
 Continue only when every row shows `true`. If a row shows `<none>` or `false`, run the block again.
-If Git manages these objects, or the Keelson release itself, a GitOps parent may undo the patch. Pause the parent first.
+If a Kustomization of yours applies these three objects from Git, it undoes the patch. Suspend that Kustomization first.
+If a HelmRelease named `keelson` installs Keelson ([Install from Git with a HelmRelease](flux.md#install-from-git-with-a-helmrelease)),
+**do not suspend that one**: it does not undo the patch *(read in source, not run)*, and a suspended HelmRelease `keelson` is deleted without any uninstall.
 
 Don't use `flux suspend helmrelease --all`. It also suspends HelmReleases of other teams in that namespace.
 `kubectl patch` has no label selector, so the first command patches the releases one by one.
@@ -87,6 +89,10 @@ Then uninstall. Use the namespace you installed into:
 ```sh
 helm -n flux-system uninstall keelson
 ```
+
+If a HelmRelease named `keelson` installs Keelson, delete that HelmRelease instead, or remove it from Git. That runs the same uninstall.
+A cluster run has shown it without the suspend first: workloads and data stayed, and the access objects were deleted.
+With the suspend first it is not run. [Remove Keelson](flux.md#remove-keelson-with-a-helmrelease) has the table of cases.
 
 ### Helm release Secrets that stay
 
