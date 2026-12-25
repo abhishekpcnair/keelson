@@ -27,8 +27,9 @@ Don't set a raw `trap ... EXIT` in a script that sources `lib.sh`: a raw EXIT tr
 | `E2E_TIMEOUT` | `30m` | How long to wait for Synced + Healthy. Takes an `s`, `m` or `h` suffix. |
 | `KEEP` | `0` | `1` keeps a gateway port-forward on `localhost:$GATEWAY_PORT` open after a passing run, so you can look around. Press Ctrl-C to stop it. It forwards the port from [Reaching the gateway](#reaching-the-gateway) and prints the URL to open. With `domain` set, it also prints a hosts-file line and a `curl` line (#244). |
 | `GATEWAY_PORT` | `8080` | Local port for the gateway port-forward. `dex-login.sh` needs `8080`. |
-| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles` and `tls` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
+| `E2E_ENGINE` | `argocd` | The GitOps engine under test: `argocd` or `flux`. Any other value is an error. Under `flux` the `core`, `profiles`, `tls` and `private` scopes run, with `E2E_INSTALL=helm`. See [Engine interface](#engine-interface) and [The Flux adapter](#the-flux-adapter). It is not `E2E_INSTALL`: that one says how the chart gets in. |
 | `E2E_INSTALL` | `helm` | `helm` runs `helm upgrade --install`. `root-app` installs through a root ArgoCD Application that pulls the chart from an in-cluster OCI registry, then asserts the sync-wave order. CI uses `root-app` on `main` and nightly; PRs use `helm`. The release matrix sets it per scope. `helmrelease` (#441) is for `E2E_ENGINE=flux` only: see [The Flux adapter](#the-flux-adapter). |
+| `E2E_GIT_TOKEN` | | `MODULES=private` only: a GitHub token, the password of the Git Secret (#445). It needs no scope. CI passes the job's token to this scope only. |
 | `E2E_REG_PORT` | `5555` | Local port for the push to the in-cluster registry (`root-app` mode, and `MODULES=profiles` in `helm` mode). |
 | `KEELSON_WORKSPACE_PULL_ERROR_GRACE` | `300` | Seconds `workspaces.sh` waits while a container of the Workspace Pod waits with `ErrImagePull`, `ImagePullBackOff`, `InvalidImageName` or `ErrImageNeverPull` (#276). A Pod that is still pulling, scheduling or starting counts as Pending; `CrashLoopBackOff` fails at once. `KEELSON_WORKSPACE_ERROR_GRACE` (`180`) times a non-zero exit code, `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError`, a container that is not ready after a restart, and any other `Error`. The rules are in `lib/workspace_state.py`. It logs `Workspace test is Running after <N>s (time to Running)` and `workspace image: <the kubelet's Pulled message>`. Not yet verified end to end. |
 | `KIND_UP_WORKSPACE_IMAGES` | `1`, or `0` when `CI=true` | Read by `make kind-up`. `1` pre-pulls the notebook image of upstream's test Workspace into each worker node, and logs `pulled <image> on <node> in <N>s` (#276). `0` skips it. Unset, a problem only warns. The `kind` job sets `1`. The release matrix leaves it unset, so kind-up skips it there; its upgrade scope still pre-pulls (see the upgrade test's limits). Not yet verified end to end. |
@@ -123,6 +124,13 @@ The order check (`lib/flux_order.py`) takes each `dependsOn` edge and compares f
 |---|---|---|
 | `flux/20-profile-added.sh` | `profiles` | A profile added to a running install settles (ADR 0012 point 6). It suspends `keelson-profiles` first, so the access release must fail and retry. It prints the number of failed tries and the time to Ready. |
 | `flux/90-data-safety.sh` | `core`, `profiles`, `tls` | The data-loss table (ADR 0012 point 3), except two rows: `flux uninstall`, and an object of a kept kind (CRD, PVC, Namespace) that leaves the upstream source. It records UIDs, then compares them after each step. A step names each generated object that it expects to be renamed; any other missing object fails. It runs the suspend commands as the ADR prints them. It ends with `helm uninstall keelson`, so it runs last. |
+
+The scope `private:helm@flux` (#445) is the `profiles` scenario with two logins. `lib/private_sources.sh` turns on basic auth in the e2e registry, with a password made in the run. Before the install it shows that a pull of the chart gets `401` without a login. The Git Secret holds `E2E_GIT_TOKEN`. Upstream's repository is public, so the Git half proves only that Flux reads the Secret and that a wrong one fails the source. `flux/70-private-sources.sh` then swaps in wrong passwords. Its output, and every diagnostics file, is searched for both passwords. To run it by hand, with a GitHub token that has no permissions:
+
+```sh
+E2E_GIT_TOKEN="$TOKEN" E2E_ENGINE=flux make e2e MODULES=private
+E2E_ENGINE=flux E2E_SCOPE=private:helm@flux tests/e2e/flux_checks.sh
+```
 
 A push to `main` runs `profiles:helm@flux` and `tls:helm@flux` (`PUSH_FLUX` in `hack/e2e_matrix.py`), in the same `setup` and `release` jobs. `tag-release.yaml` tags a release commit only when the whole push run of this workflow passed, so both scopes gate tags.
 
@@ -329,6 +337,7 @@ Two ways to start it:
 | `integration/v0.5.1` | the `integration/v0.5` list, plus `kserve-jwt:helm` and `kserve-jwt:root-app` (#172) |
 | `integration/v0.6` | the `integration/v0.5.1` list, plus `spark:helm` and `spark:root-app` (#206) |
 | `integration/v0.6.1` | the `integration/v0.6` list, plus `upgrade:helm@flux` and `upgrade-pin:helm@flux` (#448) |
+| `integration/v0.6.2` | the `integration/v0.6.1` list, plus `private:helm@flux` (#445) |
 
 Every list has `upgrade:root-app` once.
 
