@@ -6,7 +6,6 @@ tests/e2e/katib.sh
 tests/e2e/kserve_domain.sh
 tests/e2e/lib/app_info.py
 tests/e2e/lib/mlflow_upgrade.py
-tests/e2e/lib/upgrade_hooks.sh
 tests/e2e/lib/wave_order.py
 tests/e2e/mlflow.py
 tests/e2e/prune_protection.sh

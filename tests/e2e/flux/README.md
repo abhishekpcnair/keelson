@@ -13,6 +13,7 @@ The runner fails when no check ran for the scope of the job. So every `@flux` sc
 | `40-upgrade-order.sh` | `profiles:helm@flux` | One upgrade that changes a Kustomization and both profile releases settles (ADR 0012 point 4). |
 | `50-engine-guard.sh` | `core:helm@flux` | Helm with engine `flux` fails when Keelson's ArgoCD Applications are in the cluster, in any namespace (#397, #429). |
 | `55-old-flux-guard.sh` | `core:helm@flux` | A real `helm upgrade` and `helm install` fail and change nothing when the Kustomization CRD has no `spec.ignore` (#429). It restores the CRD. |
+| `60-helmrelease.sh` | `profiles:helmrelease@flux` | Keelson installed by the HelmRelease example of `docs/flux.md` (#441). Ownership: the Helm release owns every Keelson Flux object, and the chart source of the component releases has the version without the `+<digest>` of helm-controller. A values change and a new `ref.tag` settle. The engine-change guard refuses a change while a stand-in Keelson Application exists, and nothing lands. A suspended HelmRelease is deleted without an uninstall and adopts the release when applied again. It ends with the removal of the HelmRelease: workloads and data stay, access goes. After every step, no object was lost or replaced by UID. |
 | `90-data-safety.sh` | `core:helm@flux`, `profiles:helm@flux`, `tls:helm@flux`, `knative:helm@flux` | No workload or data is deleted when a Flux object goes (ADR 0012 point 3). It ends with `helm uninstall keelson`. |
 
 ## Add a check

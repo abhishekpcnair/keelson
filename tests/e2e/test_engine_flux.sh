@@ -40,7 +40,10 @@ case "$*" in
   *"get $flux -l "*" -o jsonpath="*) printf 'istio\n\ndashboard\nkeelson-profiles\nkeelson-profiles\n' ;;
   *"get $flux -l "*" -o json") sel="${all#* -l }"; objs "${sel%% *}" ;;
   *"get $flux -o json") objs ;;
+  *"get $flux,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson -o json") objs ;;
   *" annotate "*) : ;;
+  "apply -f -") cat >"$STUB_DIR/applied.yaml" ;;
+  *" get helmreleases.helm.toolkit.fluxcd.io keelson -o jsonpath="*) echo "Ready=False/InstallFailed: stub message" ;;
   *" get gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io,helmcharts.source.toolkit.fluxcd.io -o yaml") echo "sources" ;;
   *" get "*".toolkit.fluxcd.io "*" --ignore-not-found -o wide") echo "NAME READY (${all#* get })" ;;
   *" get "*".toolkit.fluxcd.io "*" --ignore-not-found -o yaml") echo "items" ;;
@@ -53,7 +56,10 @@ STUB
 cat > "$tmp/bin/helm" <<'STUB'
 #!/usr/bin/env bash
 echo "helm $*" >>"$LOG"
-case "$1 $2" in "get manifest") cat "$STUB_DIR/manifest.yaml" ;; esac
+case "$1 $2" in
+  "get manifest") cat "$STUB_DIR/manifest.yaml" ;;
+  "status keelson") [ -z "${STUB_NO_RELEASE:-}" ] || exit 1 ;;
+esac
 STUB
 chmod +x "$tmp/bin/kubectl" "$tmp/bin/helm"
 export PATH="$tmp/bin:$PATH"
@@ -267,7 +273,41 @@ expect "engine_module_patches: a module of HelmReleases has none" "$(engine_modu
 expect "engine_module_patches: module not installed" "$(engine_module_patches spark 2>&1 || true)" \
   "engine_module_patches: no Kustomization or HelmRelease has the label keelson.io/module=spark"
 expect "engine_root_values: Flux has no root install" "$(rc engine_root_values)" 1
-expect "engine_settle: not supported yet" "$(engine_settle 2>&1 || true)" "e2e: FAIL: engine_settle is not supported yet with E2E_ENGINE=flux"
+expect "engine_module_namespaces: not supported yet" "$(rc engine_module_namespaces mlflow)" 1
+
+# engine_settle, engine_converged, engine_objects_json (#448): a release is its two sources and what reads them
+rel() {   # rel <upstream tag> <chart version> <revision of Kustomization dex> <the source dex reads>: one answer
+  python3 -c 'import json, sys
+tag, chart, rev, reads = sys.argv[1:]
+def o(kind, name, spec, **st):
+    ready = {"observedGeneration": 1, "conditions": [{"type": "Ready", "status": "True", "reason": "ok"}]}
+    return json.dumps({"kind": kind, "metadata": {"name": name, "generation": 1}, "spec": spec, "status": {**ready, **st}})
+print(",".join([o("GitRepository", "up-" + tag, {"ref": {"tag": tag}}),
+                o("OCIRepository", "chart-" + chart, {"url": "oci://reg/keelson", "ref": {"tag": chart}}),
+                o("Kustomization", "dex", {"sourceRef": {"name": reads}}, lastAppliedRevision=rev),
+                o("HelmRelease", "keelson-profiles", {"chartRef": {"name": "chart-" + chart}}, lastAttemptedRevision=chart + "+abc")]))' "$@"
+}
+new=(0.6.1 oci://reg/keelson 26.10.0)
+old="$(rel 26.10.0-rc1 0.6.0 26.10.0-rc1@sha1:a up-26.10.0-rc1)"
+answers "$old" "$(rel 26.10.0 0.6.1 26.10.0-rc1@sha1:a up-26.10.0)"
+expect "engine_settle: waits until every object reads the sources of the release" "$(engine_settle "${new[@]}")" \
+  "==> settle: every Keelson Flux object reads the sources of 0.6.1"
+expect "engine_objects_json: the read" "$(last)" \
+  "kubectl --request-timeout=20s -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io,gitrepositories.source.toolkit.fluxcd.io,ocirepositories.source.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson -o json"
+expect "engine_converged: Ready, but on the revision of the other release" "$(engine_converged "${new[@]}"; echo "rc=$?")" \
+  "Kustomization/dex has revision 26.10.0-rc1@sha1:a
+rc=1"
+answers "$old"
+expect "engine_settle: the other release is still there" "$(E2E_SETTLE_TIMEOUT=0m engine_settle "${new[@]}" 2>&1 || true)" \
+  "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: no GitRepository of this release no OCIRepository of this release GitRepository/up-26.10.0-rc1 is still there OCIRepository/chart-0.6.0 is still there Kustomization/dex reads up-26.10.0-rc1 HelmRelease/keelson-profiles reads chart-0.6.0"
+expect "engine_settle: a check that crashes (no chart version) does not pass" "$(unset E2E_CHART_VERSION; E2E_SETTLE_TIMEOUT=0m engine_settle 2>&1 | tail -n 1)" \
+  "e2e: FAIL: settle: the Flux objects are not on the release after 0m; still: the check itself failed"
+answers "$(rel 26.10.0 0.6.1 26.10.0@sha1:b up-26.10.0)"
+expect "engine_converged: the chart under test and this commit's upstream tag by default" \
+  "$(E2E_CHART_VERSION=0.6.1 E2E_REG_REPO=reg engine_converged; echo "rc=$?")" "rc=0"
+answers "$(rel 26.10.0 0.6.1 26.10.0@sha1:b up-26.10.0),$(obj Kustomization istio istio False/HealthCheckFailed)"
+expect "engine_converged: an object that is not Ready, and reads no source of the release" \
+  "$(engine_converged "${new[@]}")" "Kustomization/istio reads None"
 
 # engine_order_check runs lib/flux_order.py on the live Keelson objects
 order() {   # order <minute istio first succeeded> <minute dex first succeeded>
@@ -308,7 +348,40 @@ expect "engine_install: helm arguments of scope profiles" "$(last)" \
   "helm upgrade --install keelson charts/keelson -n flux-system -f tests/golden/profiles/values.yaml --set keelson.selfSource.repoURL=registry.e2e-registry.svc:5000/charts --set keelson.selfSource.targetRevision=0.6.0-e2e.1.gabc --set keelson.selfSource.insecure=true --set extra=1 --set gitops.engine=flux"
 expect "engine_install: no kubectl call, so no ArgoCD Secret" "$(calls '^kubectl')" 0
 expect "engine_install: root-app is not supported yet" "$(E2E_INSTALL=root-app engine_install 2>&1 || true)" \
-  "e2e: FAIL: E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm"
+  "e2e: FAIL: E2E_INSTALL=root-app is not supported yet with E2E_ENGINE=flux; use helm or helmrelease"
+
+# E2E_INSTALL=helmrelease (#441): push the chart, apply the example of docs/flux.md, wait for the HelmRelease.
+SCENARIO="$E2E_ROOT/tests/golden/profiles/values.yaml"
+# shellcheck disable=SC2329  # e2e_registry_push calls curl
+hr_install() { ( curl() { :; }; export E2E_CACHE="$tmp/cache" E2E_INSTALL=helmrelease; engine_install "$@" ) 2>&1; }
+answers "$(obj HelmRelease keelson - Unknown/Progressing),$all" "$(obj HelmRelease keelson - True/InstallSucceeded),$all"
+: >"$LOG"
+out="$(hr_install)"
+expect "helmrelease: ends when the HelmRelease is Ready and the Helm release exists" "$(tail -n 1 <<<"$out")" \
+  "==> The HelmRelease keelson is Ready and the Helm release keelson exists"
+expect "helmrelease: pushes the chart, applies, waits, reads the release" \
+  "$(grep -oE '^(helm (push|upgrade|status)|kubectl apply -f -$|kubectl .* get kustomizations[^ ]* -o json)' "$LOG" | awk '{print $1, $2}' | uniq | tr '\n' ' ')" \
+  "helm push kubectl apply kubectl --request-timeout=20s helm status "
+ver="$(sed -nE 's/^==> Pushed keelson (.*) to the e2e registry$/\1/p' <<<"$out")"
+expect "helmrelease: applies the example, at the pushed chart" "$(grep -E '^(kind|  url|    tag|  insecure|  name): ' "$tmp/applied.yaml" | tr -s ' \n' ' ')" \
+  "kind: OCIRepository name: keelson url: oci://$E2E_REG_REPO/keelson tag: $ver insecure: true kind: HelmRelease name: keelson "
+expect "helmrelease: no targetRevision, as a user leaves it" "$(grep -c targetRevision "$tmp/applied.yaml" || true) $(grep -c "repoURL: $E2E_REG_REPO" "$tmp/applied.yaml")" "0 1"
+expect "helmrelease: the log prints the applied objects" "$(grep -c '^  kind: HelmRelease$' <<<"$out")" 1
+expect "helmrelease: no helm install" "$(calls '^helm upgrade')" 0
+answers "$(obj HelmRelease keelson - False/InstallFailed),$all"
+expect "helmrelease: not Ready in time fails with the conditions" "$(E2E_PARENT_READY_S=0 hr_install | tail -n 3)" \
+  "engine_ready keelson: not ready after 0s: keelson - failed 0.6.0 False/InstallFailed
+Ready=False/InstallFailed: stub message
+e2e: FAIL: the HelmRelease keelson in namespace 'flux-system' is not Ready after 0s (conditions above)"
+answers "$(obj HelmRelease keelson - True/InstallSucceeded),$all"
+expect "helmrelease: Ready without a Helm release fails" "$(STUB_NO_RELEASE=1 hr_install | tail -n 1)" \
+  "e2e: FAIL: the HelmRelease keelson is Ready, but there is no Helm release keelson in namespace 'flux-system'"
+expect "helmrelease: extra helm arguments are refused" "$(hr_install --set extra=1 | tail -n 1)" \
+  "e2e: FAIL: E2E_INSTALL=helmrelease takes no extra helm arguments, got: --set extra=1"
+expect "helmrelease: another namespace is refused" "$(E2E_ENGINE_NS=gitops hr_install | tail -n 2 | cut -c1-200)" \
+  "engine_flux_parent.py: the example is for namespace flux-system, the Flux controllers of this run are in gitops: another namespace is not tested
+e2e: FAIL: could not build the HelmRelease from the example in docs/flux.md"
+SCENARIO=tests/golden/profiles/values.yaml
 cat >"$tmp/manifest.yaml" <<'YAML'
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -342,6 +415,9 @@ expect "engine_diagnostics: prints the table of both kinds" "$(engine_diagnostic
 NAME READY (helmreleases.helm.toolkit.fluxcd.io -l app.kubernetes.io/part-of=keelson --ignore-not-found -o wide)"
 expect "engine_diagnostics: files" "$(cd "$tmp/diag" && echo *)" \
   "flux-objects.txt flux-sources.yaml helm-controller.log helmreleases.yaml kustomizations.yaml kustomize-controller.log source-controller.log"
+expect "engine_diagnostics: helmrelease mode adds the HelmRelease that installs Keelson" \
+  "$(E2E_INSTALL=helmrelease engine_diagnostics "$tmp/diag" >/dev/null; cat "$tmp/diag/parent-helmrelease.yaml"; rm "$tmp/diag/parent-helmrelease.yaml"; grep -c 'get helmreleases.helm.toolkit.fluxcd.io keelson --ignore-not-found -o yaml' "$LOG")" "items
+1"
 expect "engine_diagnostics <names>" "$(engine_diagnostics "$tmp/diag" dex keelson-tls | head -n 1)" \
   "NAME READY (kustomizations.kustomize.toolkit.fluxcd.io dex keelson-tls --ignore-not-found -o wide)"
 

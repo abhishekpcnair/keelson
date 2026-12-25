@@ -27,6 +27,7 @@ engine_preflight() {
 
 # engine_install [helm args...]: install the chart under test the E2E_INSTALL way.
 engine_install() {
+  [[ "$E2E_INSTALL" != helmrelease ]] || fail "E2E_INSTALL=helmrelease needs E2E_ENGINE=flux; with argocd use helm or root-app"
   if [[ "$E2E_INSTALL" == root-app ]]; then root_app_install; return; fi
   helm upgrade --install "$RELEASE" "$CHART" -n "$(engine_namespace)" -f "$SCENARIO" "$@" >/dev/null
 }
@@ -111,6 +112,11 @@ print(json.dumps({"operation": {"initiatedBy": {"username": sys.argv[1]}, "sync"
 engine_modules() {
   _argo_apps "${_ARGO_KEELSON[@]}" -o jsonpath='{range .items[*]}{.metadata.labels.keelson\.io/module}{"\n"}{end}'
 }
+
+# engine_objects_json: every Keelson Application, as a JSON list (the upgrade snapshot).
+engine_objects_json() { _argo_apps "${_ARGO_KEELSON[@]}" -o json; }
+# engine_module_namespaces <module>: the destination namespace of each of the module's Applications, on one line.
+engine_module_namespaces() { _argo_apps -l "keelson.io/module=$1" -o jsonpath='{.items[*].spec.destination.namespace}'; }
 
 # engine_ordered: true when the engine orders this install, so every pod starts after istiod.
 # Under ArgoCD a helm install is not: sync waves do nothing between its Applications. A root Application is.

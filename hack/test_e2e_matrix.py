@@ -77,7 +77,7 @@ class Defaults(unittest.TestCase):
         self.assertEqual(v06[:-1], v051[:-1] + ["spark:helm", "spark:root-app", "profiles:helm@flux", "tls:helm@flux"])
         self.assertEqual(v06[-1], "upgrade:root-app")
         # integration/v0.6.2 adds Knative under Flux (#434). It does not gate a tag or a pull request.
-        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], v06[:-1] + ["knative:helm@flux", "upgrade:root-app"])
+        self.assertEqual(m.DEFAULTS["integration/v0.6.2"], m.DEFAULTS["integration/v0.6.1"] + ["knative:helm@flux"])
         self.assertNotIn("knative:helm@flux", m.PUSH_FLUX + m.PR_FLUX)
         # pss.sh checks the kind-core label (keelson.io/e2e), which this scenario does not set (#169).
         self.assertNotIn("hub-external-db:helm", m.CHECKS)
@@ -196,6 +196,23 @@ class Build(unittest.TestCase):
         self.assertEqual((core["checks"], core["engine"], core["module"]), ("tests/e2e/flux_checks.sh", "flux", "core"))
         self.assertTrue(os.access(os.path.join(ROOT, m.FLUX_CHECKS), os.X_OK))
 
+    def test_helmrelease_is_for_flux_only(self):
+        # #441: the chart goes in through a HelmRelease. Only helm-controller can do that.
+        e = m.build(["profiles:helmrelease@flux"], self.mods)["include"][0]
+        self.assertEqual(e, {"scope": "profiles:helmrelease@flux", "module": "profiles", "install": "helmrelease",
+                             "checks": "tests/e2e/flux_checks.sh", "free_disk": False, "timeout": "30m",
+                             "upgrade": False, "fetch_depth": 1, "name": "profiles-helmrelease-flux", "engine": "flux"})
+        for scope in ("profiles:helmrelease", "profiles:helmrelease@argocd", "upgrade:helmrelease@flux"):
+            with self.subTest(scope=scope):
+                with self.assertRaisesRegex(m.MatrixError, "the install helmrelease is for Flux only"):
+                    m.build([scope], self.mods)
+        # On the v0.6.1 release list, and on v0.6.2, which is built on it: no other default list, and not the push or pull request list.
+        self.assertEqual({b for b, scopes in m.DEFAULTS.items() if any(":helmrelease" in s for s in scopes)}, {"integration/v0.6.1", "integration/v0.6.2"})
+        self.assertEqual([s for s in m.PUSH_FLUX + m.PR_FLUX if ":helmrelease" in s], [])
+        # A real check names the scope, or tests/e2e/flux_checks.sh fails the job.
+        with open(os.path.join(ROOT, "tests/e2e/flux/60-helmrelease.sh")) as f:
+            self.assertIn("# scopes: profiles:helmrelease@flux\n", f.read())
+
     def test_argocd_scopes_keep_their_checks(self):
         # No ArgoCD entry changed with #394: none runs the Flux checks.
         scopes = [f"{mod}:{i}" for mod in sorted(self.mods) for i in m.INSTALLS]
@@ -205,11 +222,14 @@ class Build(unittest.TestCase):
                 self.assertEqual(e["engine"], "argocd")
 
     def test_flux_scopes_by_default(self):
-        # #395: the lists with Flux scopes. v0.6 has the push scopes, v0.6.2 also Knative (#434).
-        want = {"integration/v0.6": m.PUSH_FLUX, "integration/v0.6.2": m.PUSH_FLUX + ["knative:helm@flux"]}
+        # #395: only the lists from v0.6 on have Flux scopes: the push scopes, from v0.6.1 the upgrade scopes (#448), and from v0.6.2 Knative (#434).
+        want = {"integration/v0.6": m.PUSH_FLUX,
+                "integration/v0.6.1": m.PUSH_FLUX + ["upgrade:helm@flux", "upgrade-pin:helm@flux", "profiles:helmrelease@flux"]}
+        want["integration/v0.6.2"] = want["integration/v0.6.1"] + ["knative:helm@flux"]
         for branch, scopes in m.DEFAULTS.items():
             with self.subTest(branch=branch):
                 self.assertEqual([s for s in scopes if "@" in s], want.get(branch, []))
+        self.assertEqual(m.DEFAULTS["integration/v0.6.1"][:-3], m.DEFAULTS["integration/v0.6"])
 
     def test_push_scopes_keep_the_follow_on_checks(self):
         # #395: under Flux a scope runs every follow-on check it runs under ArgoCD, then the Flux checks.
@@ -252,6 +272,18 @@ class Build(unittest.TestCase):
         with self.assertRaisesRegex(m.MatrixError, "longer than 45m for 'upgrade:helm': it waits twice"):
             m.build(["upgrade:helm"], self.mods, "46m")
         m.build(["profiles:helm"], self.mods, "46m")   # other scopes keep the 100m limit
+
+    def test_upgrade_flux(self):
+        # #448: no Flux checks (the scope ends on the old release), 40m for each of three waits, and
+        # only upgrade-pin:helm@flux has a from_ref.
+        got = m.build(["upgrade:helm@flux", "upgrade-pin:helm@flux"], self.mods, "40m")["include"]
+        self.assertEqual([(e["module"], e["upgrade"], e["checks"], e["engine"], e.get("from_ref")) for e in got],
+                         [("profiles", True, "", "flux", None), ("profiles", True, "", "flux", "26.10.0-rc1")])
+        with self.assertRaisesRegex(m.MatrixError, "longer than 40m for 'upgrade:helm@flux': it waits three times"):
+            m.build(["upgrade:helm@flux"], self.mods, "41m")
+        for scope in "upgrade-pin:helm", "upgrade-pin:root-app@flux":
+            with self.assertRaisesRegex(m.MatrixError, "must be upgrade-pin:helm@flux"):
+                m.build([scope], self.mods, "30m")
 
     def test_upgrade_mlflow(self):
         # #373: the upgrade test on the mlflow module, with the free-disk step of the mlflow rows.
