@@ -290,7 +290,7 @@ Diagnostics go to `.cache/e2e/diagnostics/hub-profile-move/`. On any exit it upg
 
 ## Release matrix (#183)
 
-The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`; `helmrelease` only with `@flux`, by hand, as `profiles:helmrelease@flux`). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
+The `release` job in `.github/workflows/e2e.yaml` runs one scope per fresh runner. A scope is `<module>:<install>`: a `MODULES` value and an `E2E_INSTALL` value (`helm` or `root-app`; `helmrelease` only with `@flux`, as `profiles:helmrelease@flux`, which is on the `integration/v0.6.1` list). Each runner does `make kind-up`, `make e2e`, then the follow-on checks of its scope. One failing scope does not stop the others.
 
 | Scope | Follow-on checks |
 |---|---|
