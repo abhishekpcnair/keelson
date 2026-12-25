@@ -1,5 +1,5 @@
 """Offline tests (#427) of two parts of the Flux checks, cut out of the scripts and run against a stub kubectl:
-`track` of flux/90-data-safety.sh and the reads of flux/40-upgrade-order.sh. Needs no cluster.
+`track` of flux/90-data-safety.sh, the reads of flux/40-upgrade-order.sh and step 1 of flux/60-helmrelease.sh (#441). Needs no cluster.
 Run: python3 -m unittest tests/e2e/test_flux_check_parts.py"""
 import json
 import os
@@ -13,6 +13,7 @@ import unittest
 E2E = pathlib.Path(__file__).resolve().parent
 TRACK = re.search(r"(?ms)^TRACK_PY='(.*?)'$", (E2E / "flux/90-data-safety.sh").read_text())[1]
 READS = "\n".join(re.findall(r"(?ms)^(?:has_label|has_binding|one_controller)\(\) \{$.*?^\}$", (E2E / "flux/40-upgrade-order.sh").read_text()))
+OWNERSHIP = re.search(r"(?ms)^OWNERSHIP_PY='(.*?)'$", (E2E / "flux/60-helmrelease.sh").read_text())[1]
 STUB = """#!/usr/bin/env python3
 import json, os, sys
 a = [x for x in sys.argv[1:] if not x.startswith("--request-timeout")]
@@ -121,6 +122,72 @@ class UpgradeOrderReads(Stubbed):
         pod = "profiles-deployment-1-a\nother-1\n"
         self.assertEqual(self.read("one_controller", {"pods": pod})[0], 0)
         self.assertEqual(self.read("one_controller", {"pods": pod + "profiles-deployment-2-b\n"})[0], 1)
+
+
+
+class Ownership(unittest.TestCase):
+    """Step 1 of flux/60-helmrelease.sh: each case changes one thing of a good install."""
+    OWNER = {"helm.toolkit.fluxcd.io/name": "keelson", "helm.toolkit.fluxcd.io/namespace": "flux-system"}
+
+    def obj(self, kind, name, **spec):
+        return {"kind": kind, "metadata": {"name": name, "labels": {"app.kubernetes.io/part-of": "keelson", **self.OWNER}}, "spec": spec}
+
+    def good(self):
+        chart = "keelson-chart-0-6-1-e2e-7-gabc"
+        return {
+            "parent": {"spec": {"chartRef": {"kind": "OCIRepository", "name": "keelson"}},
+                       "status": {"history": [{"version": 1, "status": "superseded", "chartVersion": "0.6.0+aaa"},
+                                              {"version": 2, "status": "deployed", "chartVersion": "0.6.1-e2e.7.gabc+0123456789ab"}]}},
+            "sources": [{"kind": "OCIRepository", "metadata": {"name": "keelson"}, "spec": {"ref": {"tag": "0.6.1-e2e.7.gabc"}}}],
+            "owned": [self.obj("GitRepository", "keelson-upstream-26-10-0"), self.obj("Kustomization", "istio"),
+                      self.obj("OCIRepository", chart, ref={"tag": "0.6.1-e2e.7.gabc"}),
+                      self.obj("HelmRelease", "keelson-profiles", chartRef={"name": chart}),
+                      self.obj("HelmRelease", "keelson-profiles-access", chartRef={"name": chart})],
+            "values": {"keelson": {"selfSource": {"repoURL": "registry/charts", "insecure": True}}},
+        }
+
+    def run_step(self, s):
+        with tempfile.TemporaryDirectory() as d:
+            for key, value in s.items():
+                pathlib.Path(d, key + ".json").write_text(json.dumps({"items": value} if isinstance(value, list) else value))
+            return subprocess.run([sys.executable, "-c", OWNERSHIP, "flux-system", "keelson", d], capture_output=True, text=True)
+
+    def test_a_good_install_passes(self):
+        r = self.run_step(self.good())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [
+            "the HelmRelease keelson deployed chart 0.6.1-e2e.7.gabc+0123456789ab; the component releases use "
+            "keelson-chart-0-6-1-e2e-7-gabc with tag 0.6.1-e2e.7.gabc",
+            "owned by the Helm release: 1 GitRepository, 2 HelmRelease, 1 Kustomization, 1 OCIRepository"])
+
+    def test_each_broken_install_fails(self):
+        def no_digest(s): s["parent"]["status"]["history"][1]["chartVersion"] = "0.6.1-e2e.7.gabc"
+        def not_deployed(s): s["parent"]["status"]["history"][1]["status"] = "failed"
+        def no_history(s): s["parent"]["status"] = {}
+        def other_tag(s): s["sources"][0]["spec"]["ref"]["tag"] = "0.6.0"
+        def revision_set(s): s["values"]["keelson"]["selfSource"]["targetRevision"] = "0.6.1-e2e.7.gabc"
+        def not_owned(s): del s["owned"][1]["metadata"]["labels"]["helm.toolkit.fluxcd.io/name"]
+        def other_owner(s): s["owned"][3]["metadata"]["labels"]["helm.toolkit.fluxcd.io/namespace"] = "other"
+        def no_kustomization(s): del s["owned"][1]
+        def digest_in_tag(s): s["owned"][2]["spec"]["ref"]["tag"] += "+0123456789ab"
+        def digest_in_name(s): s["owned"][2]["metadata"]["name"] += "-0123456789ab"
+        def other_chart(s): s["owned"][4]["spec"]["chartRef"]["name"] = "keelson-chart-0-6-0"
+        def two_charts(s): s["owned"].append(self.obj("OCIRepository", "keelson-chart-0-6-0", ref={"tag": "0.6.0"}))
+        cases = [(no_digest, "want deployed and <version>+<digest>"), (not_deployed, "with status 'failed'"),
+                 (no_history, "reports chart version ''"), (other_tag, "the tag of the source of keelson is '0.6.0'"),
+                 (revision_set, "keelson.selfSource.targetRevision is set"),
+                 (not_owned, "Kustomization/istio has the labels"), (other_owner, "HelmRelease/keelson-profiles has the labels"),
+                 (no_kustomization, "no Keelson Kustomization found"),
+                 (digest_in_tag, "the chart source is keelson-chart-0-6-1-e2e-7-gabc with tag '0.6.1-e2e.7.gabc+0123456789ab'"),
+                 (digest_in_name, "the chart source is keelson-chart-0-6-1-e2e-7-gabc-0123456789ab"),
+                 (other_chart, "want one Keelson chart source"), (two_charts, "want one Keelson chart source")]
+        for change, message in cases:
+            with self.subTest(change.__name__):
+                s = self.good()
+                change(s)
+                r = self.run_step(s)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn(message, r.stderr)
 
 
 if __name__ == "__main__":
