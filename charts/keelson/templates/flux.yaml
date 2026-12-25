@@ -19,6 +19,10 @@ spec:
   url: {{ .Values.upstream.manifestsRepo }}
   ref:
     tag: {{ .Values.upstream.manifestsRef | quote }}
+  {{- with ((((.Values.gitops).flux).upstream).secretRef).name }}
+  secretRef:
+    name: {{ . | quote }}
+  {{- end }}
   # Keep only the two folders that modules read. Any non-empty list also stops Flux from dropping *.tar.gz.
   ignore: |
     /*

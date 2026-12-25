@@ -14,7 +14,8 @@ keelson-chart-{{ include "keelson.flux.slug" (.Values.keelson.selfSource.targetR
 
 {{/*
 keelson.flux.chartSource: the OCIRepository that every component HelmRelease reads (point 7), pinned by tag.
-`insecure` is written only when keelson.selfSource.insecure is true. Fails when the source is not an OCI
+`insecure` is written only when keelson.selfSource.insecure is true. `secretRef` and `certSecretRef` name existing
+Secrets, and are written only when gitops.flux.selfSource names one (point 2). Fails when the source is not an OCI
 registry path: a HelmRelease `chartRef` cannot name a Helm repository. Call with the root context.
 */}}
 {{- define "keelson.flux.chartSource" -}}
@@ -38,6 +39,14 @@ spec:
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
+  {{- with ((((.Values.gitops).flux).selfSource).secretRef).name }}
+  secretRef:
+    name: {{ . | quote }}
+  {{- end }}
+  {{- with ((((.Values.gitops).flux).selfSource).certSecretRef).name }}
+  certSecretRef:
+    name: {{ . | quote }}
+  {{- end }}
   {{- if $s.insecure }}
   insecure: true
   {{- end }}

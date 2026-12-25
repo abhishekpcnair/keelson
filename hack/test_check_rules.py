@@ -893,6 +893,15 @@ class FluxRules(unittest.TestCase):
                    ("OCIRepository/keelson-chart-0-5-2", "the name must end in -0-6-0, the slug of its pin '0.6.0'"),
                    ("OCIRepository/mlflow-chart-3-18-0", "ref.digest 'sha256:abc123' is not sha256:<64 hex digits>"),
                    ("OCIRepository/keelson-chart-0-6-1", "url must start with oci://"),
+                   ("GitRepository/keelson-upstream-26-10-1", "secretRef must be a map with only a non-empty name"),
+                   ("GitRepository/keelson-upstream-26-10-2", "secretRef must be a map with only a non-empty name"),
+                   ("GitRepository/keelson-upstream-26-10-3", "certSecretRef is not allowed"),
+                   ("GitRepository/keelson-upstream-26-10-3", "provider is not allowed"),
+                   ("GitRepository/keelson-upstream-26-10-4", "proxySecretRef is not allowed"),
+                   ("GitRepository/keelson-upstream-26-10-4", "secretRef must be a map with only a non-empty name"),
+                   ("OCIRepository/keelson-chart-0-6-2", "certSecretRef must be a map with only a non-empty name"),
+                   ("OCIRepository/keelson-chart-0-6-3", "serviceAccountName is not allowed"),
+                   ("OCIRepository/keelson-chart-0-6-3", "verify is not allowed"),
                    ("old-source", "sourceRef GitRepository/keelson-upstream-26-03-0 is not a source rendered in this file"),
                    ("no-source", "no spec.sourceRef"), ("wrong-kind", "chartRef must name an OCIRepository, got GitRepository"),
                    ("other-namespace", "chartRef OCIRepository/keelson-chart-0-6-0 is not a source rendered in this file (namespace tenant)")],
@@ -938,6 +947,28 @@ class FluxRules(unittest.TestCase):
             self.assertEqual(rc == 0, ok, out)
         self.assertEqual(rules(out), {"F3", "R2"})
         self.assertIn(f"the name must end in -sha256-{'ab' * 32}", out)
+
+    def test_f3_allows_a_secret_by_name(self):  # #445
+        rc, out = self.run_main(self.changed("keelson-upstream-26-10-0", secretRef={"name": "git-login"}),
+                                self.changed("keelson-chart-0-6-0", secretRef={"name": "registry-login"}, certSecretRef={"name": "ca"}),
+                                self.DOCS["istio"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("check_rules: F3 checked 2 source(s) in 1 Flux scenario(s)\n", out)
+
+    def test_f3_never_prints_what_a_bad_secret_ref_holds(self):  # #445
+        rc, out = self.with_sources(self.changed("keelson-upstream-26-10-0", secretRef={"name": "x", "password": "hunter2"}))
+        self.assertEqual((rc, rules(out)), (1, {"F3"}), out)
+        self.assertNotIn("hunter2", out)
+
+    def test_r7_a_rendered_secret_fails_under_either_engine(self):  # #445, hard rule 6
+        secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "git-login"}, "stringData": {"password": "hunter2"}}
+        for rc, out in (self.with_sources(secret), self.run_main(TestRenderedReader.APP, secret)):
+            self.assertEqual((rc, rules(out)), (1, {"R7"}), out)
+            self.assertIn("flux.yaml:Secret/git-login: Keelson never renders a Secret", out)
+            self.assertNotIn("hunter2", out)
+        for items in ([secret], {"a": secret}):  # a list is read item by item; anything else fails as a whole
+            rc, out = self.with_sources({"apiVersion": "v1", "kind": "SecretList", "items": items})
+            self.assertEqual((rc, rules(out)), (1, {"R7"}), out)
 
     def test_f3_reads_a_source_that_nothing_uses(self):
         rc, out = self.with_sources("apiVersion: source.toolkit.fluxcd.io/v1\nkind: GitRepository\nmetadata: {name: spare}\n"

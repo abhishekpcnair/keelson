@@ -52,6 +52,8 @@ Checks:
       its own issue and an Advisor approval (ADR 0007 amendment 2).
       Flux: `spec.values` is read like valuesObject, `valuesFrom` fails (it
       can't be read), and `images` fails on a Kustomization or a post-renderer.
+  R7  No rendered document is a Secret, in either engine or in component mode
+      (hard rule 6, #445). Values only name a Secret that already exists.
   F1  Flux Kustomization (ADR 0012 points 1 and 3): `deletionPolicy: Orphan`,
       `prune: true`, `wait: true`, `retryInterval` and `timeout` set, no
       `postBuild`, and `force` absent or false.
@@ -64,7 +66,9 @@ Checks:
       digest, when there is no tag) with every run of other characters turned
       into `-`. An OCIRepository URL starts with `oci://`. Every Kustomization
       `sourceRef` and HelmRelease `chartRef` names a source in the same file,
-      and a `chartRef` names an OCIRepository.
+      and a `chartRef` names an OCIRepository. `secretRef` (both kinds) and
+      `certSecretRef` (OCIRepository) hold only a non-empty `name` (#445).
+      `provider`, `serviceAccountName`, `proxySecretRef` and `verify` fail.
   F4  Flux graph (point 4): every `dependsOn` entry names an object of the same
       kind in the same file and namespace, and there is no cycle.
   Each of F1 to F4 prints how many objects it checked. When a rendered file
@@ -182,6 +186,9 @@ R5_PINNED_CONFIG = {
 # Flux (#386). What R2 and R5 call the revision and the values, per engine.
 WORDS = {"argocd": ("targetRevision", "helm.valuesObject"), "flux": ("ref", "spec.values")}
 FLUX_REF_KEYS = {"GitRepository": {"tag"}, "OCIRepository": {"tag", "digest"}}
+# Fields that name a Secret, per source kind (#445). The other access fields fail until an issue plans them.
+FLUX_SECRET_KEYS = {"GitRepository": {"secretRef"}, "OCIRepository": {"secretRef", "certSecretRef"}}
+FLUX_ACCESS_KEYS = ("certSecretRef", "provider", "proxySecretRef", "secretRef", "serviceAccountName", "verify")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 PINNED_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")  # fullmatch: no -rc, no digest, no newline, never latest
 # Module stability levels (M1, #190). The roadmap graduation rule moves a module to `ga`.
@@ -374,6 +381,12 @@ def check_flux_sources(render, errors) -> int:
             errors.append(f"F3 {where}: the name must end in -{pin_slug(o.pin)}, the slug of its pin '{o.pin}'")
         if o.kind == "OCIRepository" and not o.url.startswith("oci://"):
             errors.append(f"F3 {where}: url must start with oci://, got '{o.url}'")
+        for key in (k for k in FLUX_ACCESS_KEYS if k in _spec(o.doc)):
+            value = _spec(o.doc)[key]
+            if key not in FLUX_SECRET_KEYS[o.kind]:
+                errors.append(f"F3 {where}: {key} is not allowed on this source (ADR 0012 point 2)")
+            elif not (isinstance(value, dict) and set(value) == {"name"} and isinstance(value["name"], str) and value["name"].strip()):
+                errors.append(f"F3 {where}: {key} must be a map with only a non-empty name")  # never print it: it may hold a login
     for mod in (m for m in render.modules if m.engine == "flux"):
         key, src = "chartRef" if mod.kind == "HelmRelease" else "sourceRef", mod.source
         if not src.ref:
@@ -456,7 +469,10 @@ def check_flux(render, scenarios, errors):
 
 
 def check_resource(f, doc, errors):
-    """R5 for non-Application output, i.e. component mode: Keelson renders no workloads."""
+    """R5 and R7 for a document that is no delivery object, e.g. component mode: Keelson renders no workloads and no Secret."""
+    if doc.get("kind") in ("Secret", "SecretList"):  # a SecretList that reaches this has items the reader could not read
+        name = (doc.get("metadata") or {}).get("name", "<unnamed>")
+        errors.append(f"R7 {f}:{doc['kind']}/{name}: Keelson never renders a Secret (hard rule 6); name an existing one with secretRef")
     if any(k == "image" for k, _ in walk(doc)):
         meta = doc.get("metadata") or {}
         errors.append(f"R5 {f}:{doc.get('kind')}/{meta.get('name', '<unnamed>')}: Keelson-owned resource sets an image")

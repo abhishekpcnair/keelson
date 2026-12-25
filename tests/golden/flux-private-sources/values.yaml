@@ -1,0 +1,17 @@
+# flux-private-sources: Secret names on the two Flux sources (ADR 0012 point 2, #445). The values equal profiles's plus gitops; `twin` names it.
+# The URLs stay upstream's: rule R1 allows no other in a golden. The only difference from flux-profiles is three fields.
+platform: kind
+profileNamespaceLabels:
+  keelson.io/e2e: "true"
+profiles:
+  - name: kubeflow-user-example-com
+    owner: user@example.com
+    contributors: [bob@example.com]
+gitops:
+  engine: flux
+  flux:
+    upstream:
+      secretRef: { name: kubeflow-mirror-login }
+    selfSource:
+      secretRef: { name: chart-registry-login }
+      certSecretRef: { name: chart-registry-ca }

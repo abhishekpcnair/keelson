@@ -212,6 +212,94 @@ These settings are for ArgoCD. Under Flux each one fails the render, and the mes
 - `argocd.destinationServer` with a remote cluster. Flux installs into its own cluster only
 - `argocd.pruneProtection.crds`, `.pvcs` or `.namespaces` set to `false`. Under Flux this protection is always on
 
+## Private mirror and private registry
+
+Keelson has two Flux sources: the Kubeflow manifests (`GitRepository`) and the Keelson chart (`OCIRepository`).
+Each can log in with a Secret that you create. The values hold only the Secret's name, never the login.
+This feature is **not yet verified end to end**: no cluster run has used it.
+
+Three rules hold for every Secret here:
+
+- You create it before you install, in the namespace of the Flux controllers (`gitops.flux.namespace`).
+- Keelson never creates, copies or prints it.
+- Don't put a login in a URL either, as in `https://user:token@git.example.com`. The URL is stored in plain text.
+
+### The Kubeflow manifests from a private Git mirror
+
+```sh
+kubectl -n flux-system create secret generic kubeflow-mirror-login \
+  --from-literal=username="$GIT_USER" --from-literal=password="$GIT_TOKEN"
+```
+
+```yaml
+upstream:
+  manifestsRepo: https://git.example.com/kubeflow/manifests
+gitops:
+  engine: flux
+  flux:
+    upstream:
+      secretRef: { name: kubeflow-mirror-login }
+```
+
+| URL | Keys in the Secret |
+|---|---|
+| `https://` | `username` and `password`, or `bearerToken`. For a private CA, also `ca.crt` |
+| `ssh://git@host/path` | `identity` (the private key) and `known_hosts` |
+
+With a Secret set, any other URL fails the render: a login must not travel over plain HTTP, and Flux does not take the `git@host:path` form.
+
+### The Keelson chart from a private registry
+
+Flux reads this chart only when you use profiles or Keelson's own TLS certificate.
+
+```sh
+kubectl -n flux-system create secret docker-registry chart-registry-login \
+  --docker-server=registry.example.com --docker-username="$REGISTRY_USER" --docker-password="$REGISTRY_TOKEN"
+# Only when the registry's certificate comes from a private CA:
+kubectl -n flux-system create secret generic chart-registry-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+keelson:
+  selfSource:
+    repoURL: registry.example.com/charts   # no oci:// in front
+    chart: keelson
+gitops:
+  engine: flux
+  flux:
+    selfSource:
+      secretRef: { name: chart-registry-login }
+      certSecretRef: { name: chart-registry-ca }   # leave out for a public CA
+```
+
+Your own `helm install` from that registry needs its own login: `helm registry login registry.example.com`.
+
+> **Warning:** `keelson.selfSource.insecure: true` together with a `secretRef` sends the login over plain HTTP. It is for a test registry only.
+
+### Checklist for a mirror
+
+1. **Mirror the tag.** The Git mirror must have the tag in `upstream.manifestsRef`. Keelson pins it by name, so check that both repositories give the same commit:
+
+    ```sh
+    git ls-remote https://github.com/kubeflow/manifests refs/tags/26.10.0
+    git ls-remote https://git.example.com/kubeflow/manifests refs/tags/26.10.0
+    ```
+
+2. **Copy the exact chart version.** The registry must have the same Keelson version that you install.
+3. **Keep `github.com` reachable.** The `pipelines` module loads files from `github.com/argoproj/argo-workflows` during its build.
+   Flux fetches them itself, without your mirror and without your Secret. Keelson can't redirect them.
+4. **Mirror the container images on your nodes.** Keelson never changes an image name. Use the registry mirror settings of your container runtime.
+5. **Install Flux from your own source.** The Flux controllers and their images are not part of Keelson.
+
+### When the login fails
+
+Helm can't see a missing or wrong Secret, so `helm install` still succeeds. Flux reports it on the source:
+
+```sh
+flux get sources git -n flux-system
+flux get sources oci -n flux-system
+```
+
 ## Remove Keelson
 
 ```sh
@@ -230,8 +318,8 @@ Remove the Keelson release before you run `flux uninstall`.
 
 - **No move from ArgoCD.** Install Keelson with Flux on a cluster that does not have Keelson yet.
 - **No multi-tenant lockdown.** Pipelines loads a remote base, so `--no-remote-bases=true` on kustomize-controller breaks it. The controllers also need their default rights.
-- **No private sources.** Keelson can't log in to a private mirror of the Kubeflow manifests or to a private chart registry in this release.
-  No value adds a `secretRef` to the `GitRepository` or the `OCIRepository`. The controllers must be able to read both without a login.
+- **Private sources take a Secret name only.** Cloud identity (`provider`, `serviceAccountName`) and a proxy Secret can't be set on the sources.
+  `pipelines` needs access to `github.com`, even with a mirror ([checklist](#checklist-for-a-mirror)). A cluster without that access is not tested.
 - **Upgrade between releases: run on Kind only, with `helm upgrade`.** From v0.6.0 to a chart with a new version, also with a new upstream tag, and back
   ([what was run](upgrade.md#what-flux-does)). Not run: an upgrade where upstream removes an object. A field that cannot change was run as a rehearsal only.
 - **One shape of HelmRelease.** [Install from Git with a HelmRelease](#install-from-git-with-a-helmrelease) has the one shape that is tested. Other settings, another name and another namespace are not.
@@ -361,6 +449,39 @@ Keelson's chart source gets a new name with the new version, and the old one is 
 If one commit changes the tag and adds values that only the new version knows, the first try can fail: Flux reads the two objects separately.
 The HelmRelease tries again every minute and settles when it has the new chart. *(Read in source, not run.)*
 
+### Private registry with a HelmRelease
+
+Not yet verified end to end. Two sources read the Keelson chart: your own `OCIRepository` `keelson`, and Keelson's chart source for profiles
+and TLS. Each one needs the login. Both are in the same namespace, so one Secret is enough. Make it as in
+[Private mirror and private registry](#the-keelson-chart-from-a-private-registry).
+
+Add these lines to your `OCIRepository`:
+
+```yaml
+spec:
+  url: oci://registry.example.com/charts/keelson
+  secretRef: { name: chart-registry-login }
+  certSecretRef: { name: chart-registry-ca }   # leave out for a public CA
+```
+
+And these to `spec.values` of the HelmRelease, for Keelson's own source:
+
+```yaml
+keelson:
+  selfSource:
+    repoURL: registry.example.com/charts   # no oci:// in front
+    chart: keelson
+gitops:
+  engine: flux
+  flux:
+    selfSource:
+      secretRef: { name: chart-registry-login }
+      certSecretRef: { name: chart-registry-ca }   # leave out for a public CA
+```
+
+A private Git mirror needs only the values: `upstream.manifestsRepo` and `gitops.flux.upstream.secretRef`.
+Don't put a login in `spec.values`. The Secrets stay out of Git, or go in encrypted with a tool of your choice.
+
 ### Already installed with `helm install`?
 
 A HelmRelease named `keelson` in the same namespace takes that release over. It uses only `spec.values`: the values of your
@@ -439,6 +560,9 @@ Start with an object whose dependencies are all ready. Read all its conditions, 
 | An upgrade where an object leaves the upstream source or moves to another module | Read in the Flux source only. One try to run it did not get as far as the upgrade |
 | A real upstream change of a field that cannot change | Run as a rehearsal only: one Deployment was changed by hand, so it differed from both tags ([what was run](operations/failed-upgrade.md#a-field-that-cannot-change)) |
 | The way back from an upgrade that stopped half way | The way back ran from a finished upgrade. In the rehearsal it brought back every module but the stuck one. An interrupted `helm upgrade` was not run |
+| A login to a private chart registry, with or without a private CA | Rendered and checked offline only |
+| A private Git repository | Rendered and checked offline only |
+| An upgrade to another Keelson version with private sources, and a HelmRelease `keelson` that reads a private registry | Not run |
 | `flux uninstall` | Read in the Flux source only |
 | A HelmRelease that pulls the published chart from `ghcr.io` | The run used an in-cluster registry and the chart of the commit |
 | A HelmRelease that takes over a real `helm install` | Run from a detached release only |

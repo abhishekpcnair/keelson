@@ -142,6 +142,24 @@ class Releases(unittest.TestCase):
         self.assertEqual(render(PROFILE, on).stdout, render(PROFILE, off).stdout)
         self.assertIn("/keelson/selfSource/insecure", render(FLUX, PROFILE, on.replace("true", "'yes'")).stderr)
 
+    def test_secret_names_reach_the_two_sources_and_nothing_else(self):  # #445
+        names = ("gitops: {engine: flux, flux: {upstream: {secretRef: {name: git-login}}, "
+                 "selfSource: {secretRef: {name: '123'}, certSecretRef: {name: ca.internal}}}}")
+        docs = objects(names, PROFILE, TLS)
+        git = by_name(docs, "GitRepository").popitem()[1]["spec"]
+        oci = by_name(docs, "OCIRepository").popitem()[1]["spec"]
+        self.assertEqual(git.pop("secretRef"), {"name": "git-login"})
+        self.assertEqual((oci.pop("secretRef"), oci.pop("certSecretRef")), ({"name": "123"}, {"name": "ca.internal"}))
+        self.assertEqual(docs, self.flux)
+
+    def test_each_secret_name_stands_alone(self):  # #445
+        for path, kind, field in (("upstream: {secretRef", "GitRepository", "secretRef"),
+                                  ("selfSource: {secretRef", "OCIRepository", "secretRef"),
+                                  ("selfSource: {certSecretRef", "OCIRepository", "certSecretRef")):
+            docs = objects("gitops: {engine: flux, flux: {%s: {name: s}}}}" % path, PROFILE, TLS)
+            self.assertEqual(by_name(docs, kind).popitem()[1]["spec"].pop(field), {"name": "s"})
+            self.assertEqual(docs, self.flux, "no other field or object changes")
+
     def test_target_revision_is_the_tag_and_the_source_name(self):
         docs = objects(FLUX, PROFILE, "keelson: {selfSource: {repoURL: ghcr.io/x/charts, chart: keelson, targetRevision: 0.6.0-rc.1}}")
         source = by_name(docs, "OCIRepository")
