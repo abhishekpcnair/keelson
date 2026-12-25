@@ -17,11 +17,16 @@
 #     compare it with before.json (compare), before the new smoke tests. Each object in seed.json must be
 #     in both, with the same UID, PVC volume, Workspace home volume and run state. With mlflow, the
 #     compare also reads each seeded MLflow run back through the new servers (tests/e2e/lib/mlflow_upgrade.py).
+# Under E2E_ENGINE=flux (#448) step 3 installs the published chart of the tag from its registry and runs
+# no old smoke tests, the compare also covers the workloads, Namespaces and Flux objects, and a step 6
+# goes the way back to the tag and compares again (back.json).
 # Environment:
 #   E2E_UPGRADE_FROM    tag to upgrade from (a prerelease is used only when named here)
+#   E2E_UPGRADE_FROM_REF  Flux only: the old side runs this upstream tag (upstream.manifestsRef), so the
+#                       upgrade also replaces the upstream source. Its two installs skip the values schema.
 #   E2E_INSTALL         helm (default) or root-app; the same for both installs
-#   E2E_TIMEOUT         as in run.sh, for each of the two waits
-#   E2E_SETTLE_TIMEOUT  how long the settle step waits (default 20m)
+#   E2E_TIMEOUT         as in run.sh, for each of the two waits (Flux: three, in whole minutes)
+#   E2E_SETTLE_TIMEOUT  how long the settle step waits (default 20m; Flux: 5m, and it settles three times)
 # Output in .cache/e2e/upgrade/: seed.json, before.json, after.json, and old-diagnostics/ when the old
 # run failed.
 set -euo pipefail
@@ -145,8 +150,6 @@ s = yaml.safe_load(open(sys.argv[1]))["keelson"]["selfSource"]; print(s["repoURL
   old_args=(-f "$values" --set gitops.engine=flux)
   [[ -z "$FROM_REF" ]] || old_args+=(--set "upstream.manifestsRef=$FROM_REF" --skip-schema-validation)
   flux_release "old release $FROM" "$from_version" "$old_url" "$ref" "${old_args[@]}"
-  log "STEP 1 OF THE BUILD (#448): only the old install is in place; the upgrade is not built yet"
-  exit 0
 else
 log "Installing $FROM with its own tests/e2e/run.sh"
 env -u E2E_SCENARIO -u E2E_SKIP_WAVE_ORDER -u E2E_BEFORE_WAIT -u E2E_BEFORE_SMOKE -u KEEP \
@@ -166,4 +169,12 @@ log "Wrote .cache/e2e/upgrade/before.json"
 # 5. Upgrade: this commit's chart, the old values file.
 E2E_SCENARIO="$values" E2E_SKIP_WAVE_ORDER=1 E2E_BEFORE_WAIT="$HOOKS settle" E2E_BEFORE_SMOKE="$HOOKS compare" \
   bash "$E2E_ROOT/tests/e2e/run.sh" "$MODULE" || fail "the upgrade from $FROM failed"
-log "e2e upgrade ($FROM to this commit, $MODULE, $E2E_INSTALL): PASS"
+# 6. Flux: the way back of docs/operations/failed-upgrade.md, from a finished upgrade: the old chart with
+# the old values. flux_release settles first, so its wait can't pass on the status of the chart under test.
+if [[ "$E2E_ENGINE" == flux ]]; then
+  [[ -n "$FROM_REF" ]] || log "Both sides run upstream $ref: the proof of the way back is the chart source and the chart version of the Helm release, not the revisions"
+  flux_release "way back to $FROM" "$from_version" "$old_url" "$ref" "${old_args[@]}"
+  "$HOOKS" back || fail "the compare after the way back to $FROM failed"
+  log "Wrote .cache/e2e/upgrade/back.json"
+fi
+log "e2e upgrade ($FROM to this commit, $MODULE, $E2E_INSTALL, $E2E_ENGINE): PASS"

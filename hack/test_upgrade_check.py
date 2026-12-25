@@ -216,21 +216,36 @@ class Main(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("not <kind>/<namespace>/<name>", err)
 
-    def test_flux_objects_fail(self):   # #381
-        def flux(**labels):
-            return {"apiVersion": "kustomize.toolkit.fluxcd.io/v1", "kind": "Kustomization",
-                    "metadata": {"name": "dex", "namespace": "flux-system", "uid": "1", "labels": labels}}
-        none = self.write([])
-        for labels, want in ({"app.kubernetes.io/part-of": "keelson"}, 1), ({"app.kubernetes.io/part-of": "x"}, 0), ({}, 0):
-            rc, out, _ = self.main("snapshot", self.write({"items": [flux(**labels)]}))
-            self.assertEqual(rc, 0)
-            snap = self.write(json.loads(out))
-            for when, args in ("before", (snap, none)), ("after", (none, snap)):
-                with self.subTest(labels=labels, when=when):
-                    rc, out, _ = self.main("compare", *args, "--from", "v0.1.0")
-                    self.assertEqual(rc, want, out)
-                    self.assertEqual(f"FAIL {when}: Kustomization flux-system/dex: "
-                                     "upgrade check does not read Flux objects yet" in out, bool(want))
+    def test_flux(self):   # #448: delivery objects, --keep, --images and --deleted-by-test
+        def flux(kind, name, uid):
+            return obj(kind, name, uid, "flux-system", apiVersion="x.toolkit.fluxcd.io/v1", partOf="keelson")
+        before = [flux("Kustomization", "dex", "1"), flux("HelmRelease", "p", "2"), flux("GitRepository", "old", "3"),
+                  obj("Deployment", "d", "4", "ns", images=["a:1"]), obj("Deployment", "e", "5", "ns", images=["a:1"]),
+                  obj("StatefulSet", "s", "6", "ns", owners=["Workspace/test"]), obj("Workspace", "test", "7", "ns")]
+        after = [flux("Kustomization", "dex", "1"), flux("GitRepository", "new", "8"),
+                 obj("Deployment", "d", "9", "ns", images=["a:1"]), obj("Deployment", "e", "5", "ns", images=["a:2"])]
+        opts = dict(keep=["Deployment", "StatefulSet", "Namespace"], deleted=["Workspace/ns/test"])
+        fails, infos, _ = u.compare(before, after, "v0.6.0", NOTES, images="same", **opts)
+        self.assertEqual(fails, ["before.json has no Namespace, so nothing shows that the upgrade keeps them",
+                                 "Deployment ns/d: re-created (new UID)",
+                                 "Deployment ns/e: images changed from ['a:1'] to ['a:2']",
+                                 "HelmRelease flux-system/p: gone, and no 'Removed Application' note for it"])
+        for line in ("GitRepository flux-system/old: gone", "GitRepository flux-system/new: new",
+                     "StatefulSet ns/s: gone; the smoke tests delete it, or its owner",
+                     "Workspace ns/test: gone; the smoke tests delete it, or its owner"):
+            self.assertIn(line, infos)
+        fails, infos, _ = u.compare(before, after, "v0.6.0", NOTES, images="changed", **opts)
+        self.assertEqual(len(fails), 3)   # the changed image is what this upgrade must show
+        self.assertIn("Deployment ns/e: images changed from ['a:1'] to ['a:2']", infos)
+        self.assertIn("no Deployment runs another image, so the upgrade did not change the upstream tag",
+                      u.compare(before, before, "v0.6.0", NOTES, images="changed")[0])
+        # An empty snapshot can't pass: every kind that must be kept must be there before the upgrade.
+        self.assertEqual(len(u.compare([], [], "v0.6.0", NOTES, keep=["Deployment", "Kustomization"])[0]), 2)
+        rc, out, _ = self.main("snapshot", self.write({"kind": "Deployment", "metadata": {"name": "d"}, "spec": {"template": {
+            "spec": {"initContainers": [{"image": "i:1"}], "containers": [{"image": "c:1"}]}}}}))
+        self.assertEqual((rc, json.loads(out)[0]["images"]), (0, ["i:1", "c:1"]))
+        empty = self.write([])
+        self.assertEqual(self.main("compare", empty, empty, "--from", "v0.6.0", "--keep", "Namespace")[0], 1)
 
     def test_snapshot_runs(self):
         runs = self.write({"runs": [{"run_id": "r1", "state": "SUCCEEDED"}]})

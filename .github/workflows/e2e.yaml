@@ -15,7 +15,7 @@ on:
         type: string
         default: '["profiles:root-app"]'
       timeout:
-        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>)"
+        description: "E2E_TIMEOUT: how long run.sh waits for Synced and Healthy (s, m or h suffix; at most 100m, or 45m when the scopes include upgrade:<install> or upgrade-mlflow:<install>, or 40m for an upgrade scope @flux)"
         type: string
         default: 30m
       kind_up_only:
@@ -319,6 +319,7 @@ jobs:
           E2E_INSTALL: ${{ matrix.install }}
           E2E_TIMEOUT: ${{ matrix.timeout }}
           E2E_ENGINE: ${{ matrix.engine }}
+          E2E_UPGRADE_FROM_REF: ${{ matrix.from_ref }}   # only upgrade-pin:helm@flux has one (#448)
       # Follow-on checks on the same cluster (hack/e2e_matrix.py CHECKS): profiles runs pss.sh, and
       # with helm also auth_oidc.sh and groups.sh; lite runs pss.sh; tls:helm runs tls_selfsigned.sh.
       # Every @flux scope ends with flux_checks.sh (#394).

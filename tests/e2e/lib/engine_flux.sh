@@ -98,8 +98,6 @@ elif cmd == "on":
            if not any(o["kind"] == kind and o["metadata"]["name"] in names for o in everything)]
     out += [] if items else ["no Kustomization or HelmRelease"]
     for o in everything:
-        if (o["metadata"].get("labels") or {}).get("app.kubernetes.io/part-of") != "keelson":
-            continue
         name, spec, st = o["kind"] + "/" + o["metadata"]["name"], o.get("spec") or {}, o.get("status") or {}
         if o["kind"] in want and o["metadata"]["name"] not in names:
             out.append(name + " is still there")
@@ -279,12 +277,17 @@ engine_self_source_args() {
     --set keelson.selfSource.insecure=true
 }
 
+# engine_objects_json: every Keelson Kustomization, HelmRelease and source, as a JSON list.
+engine_objects_json() { _flux_k get "$_FLUX_KS,$_FLUX_HR,$_FLUX_SOURCES" "${_FLUX_KEELSON[@]}" -o json; }
+# engine_module_namespaces <module>: not there yet. Only the MLflow upgrade test asks, and it is not ported.
+engine_module_namespaces() { echo "engine_module_namespaces is not supported yet with E2E_ENGINE=flux" >&2; return 1; }
+
 # _flux_on <spec|status> [chart version] [chart url] [upstream tag]: `_flux_py on` for a release. The
 # default is the chart under test: E2E_CHART_VERSION in E2E_REG_REPO, with the upstream tag of this commit.
 _flux_on() {
   local json tag
   tag="${4:-$(sed -n 's/^  manifestsRef: *"\{0,1\}\([^" ]*\).*/\1/p' "$E2E_ROOT/charts/keelson/values.yaml")}"
-  json="$(_flux_k get "$_FLUX_KS,$_FLUX_HR,$_FLUX_SOURCES" -o json)" || { echo "the API server does not answer"; return 0; }
+  json="$(engine_objects_json)" || { echo "the API server does not answer"; return 0; }
   _flux_py on "$1" "${2:-${E2E_CHART_VERSION:?}}" "${3:-oci://${E2E_REG_REPO:?}/keelson}" "$tag" <<<"$json"
 }
 
